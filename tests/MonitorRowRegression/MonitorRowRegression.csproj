@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowRingMath.cs" Link="MonitorRowRingMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowClaims.cs" Link="MonitorRowClaims.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowCrewRoster.cs" Link="MonitorRowCrewRoster.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowObjectiveWatch.cs" Link="MonitorRowObjectiveWatch.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowEscalationWatch.cs" Link="MonitorRowEscalationWatch.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowScramble.cs" Link="MonitorRowScramble.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowMoonLedger.cs" Link="MonitorRowMoonLedger.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowCeremonyMath.cs" Link="MonitorRowCeremonyMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\Layout\ShipFlightPhaseMath.cs" Link="ShipFlightPhaseMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\ShipSystems\Rendering\OffscreenRigParking.cs" Link="OffscreenRigParking.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorWallFaceSelectionMath.cs" Link="MonitorWallFaceSelectionMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\Takeover\QuotaUnlockAnnouncementPolicy.cs" Link="QuotaUnlockAnnouncementPolicy.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,13 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Y4NGZCompany\Core\Y4NGZCompanyConfigMigration.cs" Link="Y4NGZCompanyConfigMigration.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Y4NGZCompanyPaths.cs" Link="Y4NGZCompanyPaths.cs" />
+  </ItemGroup>
+</Project>

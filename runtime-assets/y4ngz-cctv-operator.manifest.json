@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "interactionId": "y4ngz.cctv.operator",
+  "durationSeconds": 0,
+  "bundleInternalName": "y4ngzcctvplayeranimations",
+  "body": {
+    "enabled": true,
+    "bundleFileName": "y4ngz-cctv-playeranimations.lethalbundle",
+    "controllerAssetName": "Y4NGZ_CCTV_PlayerMetarig",
+    "enterTrigger": "Y4NGZ_CCTV_Enter",
+    "exitTrigger": "Y4NGZ_CCTV_Exit",
+    "fullBodyLayer": "CCTVOperatorFullBody",
+    "firstPersonArmsLayer": "CCTVFirstPersonArms",
+    "startLayerWeight": 1,
+    "rebuildRigBuilders": true,
+    "exitSeconds": 0.87,
+    "preserveGameplayCamera": false,
+    "stopOnVanillaSpecialAnimation": false
+  }
+}

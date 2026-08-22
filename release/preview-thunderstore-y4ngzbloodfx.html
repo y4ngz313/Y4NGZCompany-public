@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thunderstore preview - Y4NGZBloodFX</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #16171f;
+    color: #f5f6fa;
+    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+  }
+  .topbar {
+    background: #1f2b3e;
+    border-bottom: 1px solid #2c3e58;
+    padding: 10px 24px;
+    font-size: 13px;
+    color: #8fa3bf;
+  }
+  .topbar b { color: #f5f6fa; }
+  .listing-head {
+    max-width: 960px;
+    margin: 24px auto 0;
+    padding: 0 16px;
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+  .listing-head .icon {
+    width: 96px;
+    height: 96px;
+    border-radius: 8px;
+    background: #21232d url("icon.png") center/cover;
+    border: 1px solid #34374a;
+    flex: 0 0 96px;
+  }
+  .listing-head h1 { margin: 0 0 4px; font-size: 26px; }
+  .listing-head p { margin: 0; color: #a6adc4; font-size: 14px; }
+  .card {
+    max-width: 960px;
+    margin: 20px auto 60px;
+    background: #21232d;
+    border: 1px solid #34374a;
+    border-radius: 8px;
+    padding: 28px 36px;
+    overflow-wrap: anywhere;
+  }
+  .markdown h1, .markdown h2 {
+    border-bottom: 1px solid #34374a;
+    padding-bottom: 6px;
+  }
+  .markdown h1 { font-size: 28px; }
+  .markdown h2 { font-size: 22px; margin-top: 34px; }
+  .markdown h3 { font-size: 17px; margin-top: 24px; color: #6fd3a4; }
+  .markdown a { color: #56c8ff; }
+  .markdown blockquote {
+    margin: 14px 0;
+    padding: 6px 16px;
+    border-left: 4px solid #00b976;
+    background: #1a1c25;
+    color: #c3c9dc;
+  }
+  .markdown code {
+    background: #16171f;
+    border: 1px solid #34374a;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 0.9em;
+  }
+  .markdown pre {
+    overflow-x: auto;
+    background: #16171f;
+    border: 1px solid #34374a;
+    border-radius: 6px;
+    padding: 14px;
+  }
+  .markdown pre code { border: 0; padding: 0; }
+  .markdown table { border-collapse: collapse; margin: 12px 0; max-width: 100%; }
+  .markdown th, .markdown td {
+    border: 1px solid #34374a;
+    padding: 6px 14px;
+    font-size: 14px;
+  }
+  .markdown th { background: #1a1c25; }
+  .markdown hr { border: none; border-top: 1px solid #34374a; margin: 30px 0; }
+  .markdown img {
+    max-width: 100%;
+    border-radius: 6px;
+    display: block;
+    margin: 14px 0;
+  }
+  .media-placeholder {
+    margin: 14px 0;
+    padding: 34px 20px;
+    border: 2px dashed #3d415a;
+    border-radius: 6px;
+    background: repeating-linear-gradient(45deg, #1a1c25, #1a1c25 12px, #1e2029 12px, #1e2029 24px);
+    color: #7f86a3;
+    text-align: center;
+    font-size: 14px;
+  }
+  .media-placeholder b { color: #a6adc4; }
+  @media (max-width: 640px) {
+    .listing-head { align-items: flex-start; }
+    .listing-head .icon { width: 72px; height: 72px; flex-basis: 72px; }
+    .card {
+      margin-top: 16px;
+      padding: 20px;
+      border-left: 0;
+      border-right: 0;
+      border-radius: 0;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">Local preview of <b>readmes/Y4NGZBloodFX.md</b> &mdash; approximates the <b>Thunderstore</b> listing page. Same-repo images load from disk; missing files show as dashed placeholders.</div>
+  <div class="listing-head">
+    <div class="icon" role="img" aria-label="Y4NGZBloodFX icon"></div>
+    <div>
+      <h1>Y4NGZBloodFX</h1>
+      <p>HDRP decal-based blood and gore for Lethal Company. Persistent wound decals, pooling, and splatter, driven by a small public API so other mods can use it too.</p>
+    </div>
+  </div>
+  <div class="card"><div class="markdown" id="content"></div></div>
+<script>
+  var md = "# Y4NGZ BLOOD FX\r\n\r\nVanilla blood is a flat sprite that puffs and disappears. **Y4NGZBloodFX** replaces it with real HDRP decals: blood that lands where the hit landed, sticks to the surface it hit, stays on the body as it moves and ragdolls, and is still there when you walk back through that corridor twenty minutes later. Nothing about the game changes — it just looks like something happened.\r\n\r\nStandalone visual mod. Install it by itself and every source of damage in your game gets better blood. Install it beside the other Y4NGZ mods and they route their gore through it automatically.\r\n\r\n## What you get\r\n\r\n- **Wound decals on bodies** — projected onto the actual mesh, tracking it through movement and ragdoll instead of floating in place\r\n- **World splatter** — walls, floors and props take blood at the point of impact, oriented to the spray direction rather than the camera\r\n- **Pooling** — bodies bleed out where they land\r\n- **Per-creature blood colour** — not everything on the moon bleeds human red\r\n- **Budgeted** — decal count, lifetime, size and density are all capped and configurable, and old decals fade out rather than piling up, so a long round does not become a frame-rate problem\r\n\r\nNo items, no enemies, no netcode. Every effect is drawn locally on top of damage the game already replicated, so it does not have to be installed by everyone in the lobby — though it looks better if it is.\r\n\r\n## Works great with\r\n\r\n- **Contracted** — Bundy\u0027s paired finishers and the wounds he accumulates over a hunt switch from particle rigs to full decal gore: the wound appears on the victim during the finisher, blood pools underneath afterwards, and the surrounding geometry gets splattered. Remove this package and Contracted falls back to the classic particles with nothing broken.\r\n- **LethalCCTV** — the mess shows up on the camera feed like everything else. Nothing to configure.\r\n- **Y4NGZ Upgrades** — firearm hits bleed from the point the bullet landed, in that creature\u0027s own colour.\r\n\r\n## For other mod authors\r\n\r\nThis package is deliberately usable on its own. It exposes a small, stable public surface for making a creature bleed at a point along a direction in a colour you choose, and this assembly owns the budget so your mod does not have to grow a competing decal system. It depends on nothing but BepInEx, so taking it as a dependency is cheap.\r\n\r\n## Dependencies\r\n\r\nBepInExPack. That is the whole list — this package does not need Y4NGZCore, Contracted, or anything else.\r\n\r\nLethal Company already runs on HDRP, so the decal path works on a stock install. On very low graphics settings decals are the first thing to thin out; the config lets you push density back up.\r\n\r\n## Config\r\n\r\n`BepInEx/config/com.y4ngz.bloodfx.cfg` — decal budget, lifetime, size, pooling, spray density and creature colour handling.\r\n\r\nIf you previously ran the merged Y4NGZ Company package, your blood settings are imported into this file once, automatically, on first run — and you should uninstall that old package so the game does not load two copies of this system.\r\n\r\n## Generative AI Usage\r\n\r\n- The entire code base of this mod was created with generative AI.\r\n\r\n## Bugs \u0026 Feedback\r\n\r\nOpen an issue on [GitHub](https://github.com/y4ngz313/Y4NGZCompany) with your log (`BepInEx/LogOutput.log`).\r\n\r\n## Assets Used\r\n\r\nhttps://assetstore.unity.com/packages/vfx/particles/spells/realistic-blood-vfx-blood-effects-blood-blood-vfx-334130\r\n\r\nhttps://assetstore.unity.com/packages/3d/characters/chainsaw-industrial-with-blood-fx-88655\r\n";
+  var el = document.getElementById("content");
+
+  function showRaw(text) {
+    var pre = document.createElement("pre");
+    pre.style.whiteSpace = "pre-wrap";
+    pre.textContent = text;
+    el.appendChild(pre);
+  }
+
+  if (typeof marked === "undefined") {
+    showRaw(md);
+  } else {
+    try {
+      el.innerHTML = marked.parse(md);
+      el.querySelectorAll("img").forEach(function (img) {
+        function placeholder() {
+          if (!img.isConnected) return;
+          var div = document.createElement("div");
+          var label = document.createElement("b");
+          var file = (img.getAttribute("src") || "").split("/").pop();
+          div.className = "media-placeholder";
+          label.textContent = img.alt || "untitled";
+          div.append("Image unavailable - ");
+          div.appendChild(label);
+          div.appendChild(document.createElement("br"));
+          div.append(file);
+          img.replaceWith(div);
+        }
+
+        img.addEventListener("error", placeholder);
+        if (img.complete && img.naturalWidth === 0) placeholder();
+      });
+    } catch (error) {
+      el.innerHTML = "";
+      showRaw(md);
+    }
+  }
+</script>
+</body>
+</html>

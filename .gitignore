@@ -1,0 +1,63 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.dll
+*.pdb
+*.deps.json
+*.exe
+*.zip
+*.log
+*.stackdump
+*.bak*
+*.codex-backup*
+deploy/
+
+# Local dependency/reference DLLs copied for Lawson's machine.
+src/**/libs/
+src/**/lib/
+src/**/refs/
+
+# Local packaging output.
+release/staging/
+release/dist/
+release/build-deploy-sink/
+
+# Local isolated worktrees.
+.worktrees/
+
+# Large runtime bundles (>50 MB) are distributed via GitHub Releases,
+# not git. Download and drop into runtime-assets/ (see README).
+runtime-assets/lgucontracts.bundle
+runtime-assets/bundy.bundle
+runtime-assets/y4ngz-stadium/
+
+# Masters and working files (audio masters, source art, diagnostic bundles) —
+# local-only, never shipped. See docs/ASSET_PIPELINE.md (#151).
+/authoring/
+
+# Local clone of https://github.com/sentfromspacevr/robust-weight-transfer
+# (own git repo + vendored ~215 MB Python runtime). See README.
+tools/robust-weight-transfer/
+
+# Blender autosaves.
+*.blend1
+
+# Claude Code local session state.
+.claude/scheduled_tasks.lock
+
+# Local working/pipeline directories — not part of the published repo.
+/docs/archive/
+/artifacts/
+/research/
+/previews/
+/unity/
+/tools/
+/scripts/
+# Experiment scratch (~1.3 GB: ML models, Python venvs, trial metadata),
+# agent planning state, and derived preview renders (~233 MB of PNGs).
+# Nothing here is build-referenced or irreplaceable source.
+/scratch/
+/.planning/
+/assets/

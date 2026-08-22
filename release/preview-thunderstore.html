@@ -1,0 +1,140 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Thunderstore preview - Y4NGZCompany</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #16171f;
+    color: #f5f6fa;
+    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+  }
+  .topbar {
+    background: #1f2b3e;
+    border-bottom: 1px solid #2c3e58;
+    padding: 10px 24px;
+    font-size: 13px;
+    color: #8fa3bf;
+  }
+  .topbar b { color: #f5f6fa; }
+  .listing-head {
+    max-width: 960px;
+    margin: 24px auto 0;
+    padding: 0 16px;
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+  .listing-head .icon {
+    width: 96px; height: 96px;
+    border-radius: 8px;
+    background: #21232d url("icon.png") center/cover;
+    border: 1px solid #34374a;
+    flex: 0 0 96px;
+  }
+  .listing-head h1 { margin: 0 0 4px; font-size: 26px; }
+  .listing-head p { margin: 0; color: #a6adc4; font-size: 14px; }
+  .card {
+    max-width: 960px;
+    margin: 20px auto 60px;
+    background: #21232d;
+    border: 1px solid #34374a;
+    border-radius: 8px;
+    padding: 28px 36px;
+  }
+  .markdown h1, .markdown h2 {
+    border-bottom: 1px solid #34374a;
+    padding-bottom: 6px;
+  }
+  .markdown h1 { font-size: 28px; }
+  .markdown h2 { font-size: 22px; margin-top: 34px; }
+  .markdown h3 { font-size: 17px; margin-top: 24px; color: #6fd3a4; }
+  .markdown a { color: #56c8ff; }
+  .markdown blockquote {
+    margin: 14px 0;
+    padding: 6px 16px;
+    border-left: 4px solid #00b976;
+    background: #1a1c25;
+    color: #c3c9dc;
+    font-style: italic;
+  }
+  .markdown code {
+    background: #16171f;
+    border: 1px solid #34374a;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 0.9em;
+  }
+  .markdown table { border-collapse: collapse; margin: 12px 0; }
+  .markdown th, .markdown td {
+    border: 1px solid #34374a;
+    padding: 6px 14px;
+    font-size: 14px;
+  }
+  .markdown th { background: #1a1c25; }
+  .markdown hr { border: none; border-top: 1px solid #34374a; margin: 30px 0; }
+  .markdown img {
+    max-width: 100%;
+    border-radius: 6px;
+    display: block;
+    margin: 14px 0;
+  }
+  .gif-placeholder {
+    margin: 14px 0;
+    padding: 34px 20px;
+    border: 2px dashed #3d415a;
+    border-radius: 6px;
+    background: repeating-linear-gradient(45deg, #1a1c25, #1a1c25 12px, #1e2029 12px, #1e2029 24px);
+    color: #7f86a3;
+    text-align: center;
+    font-size: 14px;
+  }
+  .gif-placeholder b { color: #a6adc4; }
+</style>
+</head>
+<body>
+  <div class="topbar">Local preview &mdash; approximates the <b>Thunderstore</b> listing page. Same-repo images load from disk, not GitHub; slots with no file on disk show as dashed placeholders.</div>
+  <div class="listing-head">
+    <div class="icon"></div>
+    <div>
+      <h1>Y4NGZCompany</h1>
+      <p>Y4NGZ company-side contracts, ship systems, terminal/shop, CCTV, monitor takeover, and Bundy.</p>
+    </div>
+  </div>
+  <div class="card"><div class="markdown" id="content"></div></div>
+<script>
+  var md = "\u003c!--\r\n  GIF SLOTS: every image below points at previews/thunderstore/\u003cname\u003e.gif in the\r\n  GitHub repo. Drop a .gif with the matching name into that folder, push to main,\r\n  and the slot fills in automatically. Delete any image line you don\u0027t want.\r\n--\u003e\r\n\r\n# Generative AI Usage\r\n - The entire code base of this mod was created with generative AI.\r\n\r\n\r\n# Y4NGZ COMPANY\r\n\r\n**Y4NGZ Company** is a massive mod that adds \r\n\r\n---\r\n\r\n## Ship Systems\r\n\r\n##Quota##\r\n - Quota is originally set based on number of players in lobby\r\n - Completing a quota will always have it go up a static amount\r\n - Player deaths result in a 10-20% increase in quota amount for the current quota\r\n - Failing a contract results in a 10-25% increase in quota amount for the current quota\r\n - Successfully completing a contract results in a 10-25% decrease in quota amount for the current quota\r\n - All of this information is clearly transmitted to the players at the end of each run via the modified performance report\r\n\r\n![Performance Report](../release/previews/thunderstore/Performance%20Report.gif)\r\n\r\n##Takeover##\r\n - Appears after each quota\r\n\t- Fully customizable\r\n\t- Can set your own image/video to play\r\n\t- Can set your own dialogue/audio\r\n\t- Can set your own custom rewards per quota\r\n\t\t- Constellations\r\n\t\t- Credits\r\n\t\t- Tokens from Y4NGZ Upgrades\r\n - Currently has WIP ending upon completing of 10th quota/any quota set in config\r\n\r\n##Terminal##\r\n - All terminal menus are navigated using arrow keys + ESC + Enter\r\n - Moons List\r\n\t- Moons now shows what contract exists on a moon while in terminal\r\n\t- If constellations are installed, there is a nice split view that shows both constellations and the moons inside them at once\r\n\r\n - Ship Upgrades\r\n\t- Turret\r\n\t- CCTV\r\n\t- Battery Upgrades\r\n\t- Fuel Upgrades\r\n\t- Alarm\r\n\t- Lighting\r\n\t- Compatibility\r\n\t\t- 2 story ship as purchasable upgrade\r\n\t\t- Wider ship as purchasable upgrade\r\n\t\t- Ship Windows as purchasable upgrade\r\n\t\t- Bodycams as purchasable upgrade (viewed in CCTV)\r\n - Store\r\n\r\n##Fuel##\r\n - Cost per constellation/cost per moon\r\n - Fuel Chute\r\n - Oil Rig\r\n\t- If you\u0027re running low on fuel during a run, moons with an active oil rig will be identified on the terminal allowing players to purchase a fuel tank and fill it up to gather more fuel\r\n - In Facility Spawns\r\n\r\n##Power##\r\n - Certain actions cost power\r\n - The Stranger/Masked can destroy the battery, preventing players from leaving before the auto-pilot takes off\r\n  \t- Restoring power via\r\n\t   - Spare Battery found/purchased\r\n\t   - Apparatus in facility\r\n\t   - Upgrade from Y4NGZ Upgrades Technician Class\r\n\r\n![Surveillance](../release/previews/thunderstore/CCTV.gif)\r\n\r\n##Surveillance##\r\n - CCTV view, purchasable from the store, allows players in the ship to observe the CCTV feed from the ship\r\n\t- Interactions with other upgrades\r\n\t- Can ping enemies/objective/items for in-facility players\r\n \t- Can hack mainframe\r\n\t\t- Turn on/off alarm\r\n\t\t- Obtain access to company stashes\r\n\t\t- Speak to players via intercom system\r\n\t\t- Interact with interactive objects (doors, buttons, etc)\r\n\r\n---\r\n\r\n## Facility\r\n\r\n![Facility](../release/previews/thunderstore/Alarm%20Active.gif)\r\n\r\n##CCTV Cameras##\r\n - CCTV cameras with red dots are passive\r\n - CCTV cameras with orange dots are active and upon spotting a player will activate alarm\r\n\t- Alert monsters\r\n\t- Lock Doors\r\n\t- Turn off all facility lights\r\n\r\n(../release/previews/thunderstore/Alarm%20Active.gif)\r\n\r\n##Mainframe##\r\n - The central control of the whole Facility\r\n - Successfully hacking it will allow the player to control alarms, access security codes, and speak on the facility intercom\r\n \r\n##Stash##\r\n - Vaults containing stashed items as set by config\r\n - Opening them will require entering randomized 4 digit codes\r\n \r\n---\r\n\r\n## Contracts\r\n\r\n##Blackout Audit##\r\n - Restore power to the facility\r\n - Number of breakers scales with risk level of moon\r\n\r\n##Containment Breach##\r\n - Survive a set number of waves in a locked facility\r\n\r\n##Defuse##\r\n - Defuse a bomb by a set time period\r\n\r\n##Payload##\r\n - Retrieve the asset from the facility\r\n\r\n##Shadow Raid##\r\n - Get the drill. Find the container. Acquire the drive. Escape.\r\n\r\n##Survey##\r\n- Place a set number of survey beacons in the facility based on sound.\r\n\r\n##Whistleblower##\r\n- Eliminate the snitch.\r\n\r\n---\r\n\r\n## Escalations\r\n\r\n##Congregation##\r\n- A band of mysterious travelers has appeared\r\n\r\n##Blacksite Retrieval##\r\n- Spec Ops unit after the same thing as you are\r\n\r\n##The Stranger##\r\n\r\n---\r\n\r\n## Experience\r\n\r\n** Custom UI\r\n - 4 Different color themes\r\n** Interactive Audio\r\n - Better ambience upon entering facilities\r\n\r\n** Interactive combat\r\n - Dynamic crosshair\r\n\t- Heavily compatible with firearms in Y4NGZUpgrades\r\n - Directional Damage flashes\r\n - World Feedback\r\n - Custom player blood VFX\r\n - Procedural hit reactions from monsters\r\n\r\n**Several Custom animations via Y4NGZ Interactions API\r\n - Enter/exit on CCTV ship control\r\n - Enter/exit on mainframe control/hack\r\n - Payload cart operations\r\n\r\n---\r\n\r\n## Interior Support\r\n\r\nInterior objects (cameras, mainframe, stashes, objectives) spawn **per tile**, so the mod works on modded interiors — but not every interior is 100% functional out of the box.\r\n\r\n**Authored placements ship for:** all vanilla interiors, all Beaniebe interiors, SlaughterHouse, ACF Interior, Subsystems Interior, CIDOM Metro Interior, The Baroness, and Generic Interiors.\r\n\r\nFor anything else, placements fall back in three tiers:\r\n\r\n| Tier | Source |\r\n|---|---|\r\n| Authored | Hand-placed via Y4NGZ Diagnostics |\r\n| Rated | Scored spots from the CCTV debug menu |\r\n| Random | Runtime generation |\r\n\r\nWhat each system needs:\r\n\r\n- **CCTV / Alarms** - mostly happy with random placements; authored is not normally needed.\r\n- **Mainframe / Company Stashes** — work on random, but benefit a lot from authored tiles.\r\n- **Objective objects (Defuse, Shadow Raid)** — require authored placements; those contracts won\u0027t roll on unsupported interiors.\r\n\r\nWant your favorite interior fully supported? Enable the placement settings in config to generate placement files for **any** interior — and feel free to share them.\r\n\r\n---\r\n\r\n## Compatibility\r\n\r\n**Required dependencies** install automatically with a mod manager (BepInEx, LethalLib, DawnLib, Interactive Terminal API, CSync, LethalNetworkAPI, InputUtils).\r\n\r\n**Plays nice with:**\r\n\r\n- **Y4NGZ Upgrades** — contract completion grants XP, Lucky-8 spawning, Technician Tablet hacking of stashes/security.\r\n- **OpenBodyCams**, \r\n- **LethalConstellations**\r\n\t- Terminal modifications are essentially based around Lethal Constellations being installed, although it technically isn\u0027t required.\r\n- **2StoryShip**\r\n\t- Makes the 2 story ship a purchasable upgrade if installed\r\n- **WiderShip**\r\n\t- Makes the wider ship a purchasable upgrade if installed\r\n- **Wesley\u0027s Moons**\r\n- **Wesley\u0027s Interiors**\r\n- **Generic Interiors**\r\n- **Most of DemonMae Interiors**\r\n- **Code Rebirth**\r\n\r\n**Not compatible with:**\r\n\r\n- Mods that change the general behavior of the **terminal**.\r\n- Mods that change the general behavior of the **ship monitors**.\r\n- Mods that too heavily change the **UI**.\r\n\r\n---\r\n\r\n## Bugs \u0026 Feedback\r\n\r\nFound a bug or an interior that misbehaves? Open an issue on [GitHub](https://github.com/y4ngz313/Y4NGZCompany) — include your log (`BepInEx/LogOutput.log`) and the moon/interior you were on.\r\n\r\n## Assets Used\r\n\r\nhttps://assetstore.unity.com/packages/3d/animations/chainsaw-attacks-227373\r\n\r\nhttps://assetstore.unity.com/packages/3d/characters/chainsaw-industrial-with-blood-fx-88655\r\n\r\nhttps://assetstore.unity.com/packages/3d/props/weapons/asgs-interactive-ied-briefcase-290206\r\n\r\nhttps://assetstore.unity.com/packages/3d/props/industrial/hq-shipping-container-modular-203201\r\n\r\nhttps://assetstore.unity.com/packages/3d/props/electronics/keypad-free-262151\r\n\r\nhttps://assetstore.unity.com/packages/vfx/particles/spells/realistic-blood-vfx-blood-effects-blood-blood-vfx-334130\r\n\r\nhttps://pizzadoggy.itch.io/the-humble-bundle\r\n\r\nhttps://sketchfab.com/3d-models/payday-2-drill-3bb1dd716d2a4b8b9d794c6da71828ea\r\n\r\nhttps://assetstore.unity.com/packages/3d/characters/creatures/ophanim-throne-angel-281106\r\n\r\nhttps://sketchfab.com/3d-models/scp-mtf-ninetailedfox-2673984b99a24836986c9987d2977100\r\n\r\nhttps://sketchfab.com/3d-models/cctv-ea4b5571f08049adbe9069ebf71aeff8\r\n\r\n";
+  if (md && typeof md === "object" && typeof md.value === "string") md = md.value;
+  var el = document.getElementById("content");
+  function showRaw(text) {
+    var pre = document.createElement("pre");
+    pre.style.whiteSpace = "pre-wrap";
+    pre.textContent = text;
+    el.appendChild(pre);
+  }
+  if (typeof marked === "undefined") {
+    showRaw(md);
+  } else try {
+    el.innerHTML = marked.parse(md);
+    el.querySelectorAll("img").forEach(function (img) {
+      function placeholder() {
+        var div = document.createElement("div");
+        div.className = "gif-placeholder";
+        var file = (img.getAttribute("src") || "").split("/").pop();
+        div.innerHTML = "GIF slot &mdash; <b>" + (img.alt || "untitled") + "</b><br>" + file;
+        img.replaceWith(div);
+      }
+      img.addEventListener("error", placeholder);
+      if (img.complete && img.naturalWidth === 0) placeholder();
+    });
+  } catch (e) {
+    el.innerHTML = "";
+    showRaw(md);
+  }
+</script>
+</body>
+</html>

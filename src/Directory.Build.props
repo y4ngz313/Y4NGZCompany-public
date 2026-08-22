@@ -1,0 +1,32 @@
+<Project>
+
+  <!-- Shared build settings for every plugin assembly under src\. Individual
+       projects add only what is specific to them (assembly identity, package
+       and reference sets, content, deploy targets). -->
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <RestoreAdditionalProjectSources>
+      https://api.nuget.org/v3/index.json;
+      https://nuget.bepinex.dev/v3/index.json;
+      https://nuget.samboy.dev/v3/index.json
+    </RestoreAdditionalProjectSources>
+    <GameManagedDir Condition="'$(GameManagedDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Lethal Company\Lethal Company_Data\Managed</GameManagedDir>
+    <TestProfileRoot Condition="'$(TestProfileRoot)' == ''">$(APPDATA)\com.kesomannen.gale\lethal-company\profiles\Current</TestProfileRoot>
+    <BepInExCore Condition="'$(BepInExCore)' == ''">$(TestProfileRoot)\BepInEx\core</BepInExCore>
+    <BepInExPlugins Condition="'$(BepInExPlugins)' == ''">$(TestProfileRoot)\BepInEx\plugins</BepInExPlugins>
+    <!-- The worktree this build is running from. Every worktree resolves the same
+         $(TestProfileRoot), so this is the only thing that distinguishes one build's
+         deploy from another's. This file lives in src\, one level below the root. -->
+    <CompanyRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</CompanyRepoRoot>
+  </PropertyGroup>
+
+</Project>

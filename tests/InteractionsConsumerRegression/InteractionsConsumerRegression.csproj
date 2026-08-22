@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Y4NGZInteractionsProject Condition="'$(Y4NGZInteractionsProject)' == ''">..\..\..\..\Interactions\Y4NGZInteractions\src\Y4NGZInteractions\Y4NGZInteractions.csproj</Y4NGZInteractionsProject>
+  </PropertyGroup>
+  <Target Name="ValidateInteractionsConsumerReference" BeforeTargets="ResolveReferences">
+    <Error Text="Missing canonical Y4NGZInteractions project. Set Y4NGZInteractionsProject to its Y4NGZInteractions.csproj." Condition="!Exists('$(Y4NGZInteractionsProject)')" />
+  </Target>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="UnityEngine.Modules" Version="2022.3.62" />
+    <ProjectReference Include="$(Y4NGZInteractionsProject)" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thunderstore preview - Contracted</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #16171f;
+    color: #f5f6fa;
+    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+  }
+  .topbar {
+    background: #1f2b3e;
+    border-bottom: 1px solid #2c3e58;
+    padding: 10px 24px;
+    font-size: 13px;
+    color: #8fa3bf;
+  }
+  .topbar b { color: #f5f6fa; }
+  .listing-head {
+    max-width: 960px;
+    margin: 24px auto 0;
+    padding: 0 16px;
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+  .listing-head .icon {
+    width: 96px;
+    height: 96px;
+    border-radius: 8px;
+    background: #21232d url("icon.png") center/cover;
+    border: 1px solid #34374a;
+    flex: 0 0 96px;
+  }
+  .listing-head h1 { margin: 0 0 4px; font-size: 26px; }
+  .listing-head p { margin: 0; color: #a6adc4; font-size: 14px; }
+  .card {
+    max-width: 960px;
+    margin: 20px auto 60px;
+    background: #21232d;
+    border: 1px solid #34374a;
+    border-radius: 8px;
+    padding: 28px 36px;
+    overflow-wrap: anywhere;
+  }
+  .markdown h1, .markdown h2 {
+    border-bottom: 1px solid #34374a;
+    padding-bottom: 6px;
+  }
+  .markdown h1 { font-size: 28px; }
+  .markdown h2 { font-size: 22px; margin-top: 34px; }
+  .markdown h3 { font-size: 17px; margin-top: 24px; color: #6fd3a4; }
+  .markdown a { color: #56c8ff; }
+  .markdown blockquote {
+    margin: 14px 0;
+    padding: 6px 16px;
+    border-left: 4px solid #00b976;
+    background: #1a1c25;
+    color: #c3c9dc;
+  }
+  .markdown code {
+    background: #16171f;
+    border: 1px solid #34374a;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 0.9em;
+  }
+  .markdown pre {
+    overflow-x: auto;
+    background: #16171f;
+    border: 1px solid #34374a;
+    border-radius: 6px;
+    padding: 14px;
+  }
+  .markdown pre code { border: 0; padding: 0; }
+  .markdown table { border-collapse: collapse; margin: 12px 0; max-width: 100%; }
+  .markdown th, .markdown td {
+    border: 1px solid #34374a;
+    padding: 6px 14px;
+    font-size: 14px;
+  }
+  .markdown th { background: #1a1c25; }
+  .markdown hr { border: none; border-top: 1px solid #34374a; margin: 30px 0; }
+  .markdown img {
+    max-width: 100%;
+    border-radius: 6px;
+    display: block;
+    margin: 14px 0;
+  }
+  .media-placeholder {
+    margin: 14px 0;
+    padding: 34px 20px;
+    border: 2px dashed #3d415a;
+    border-radius: 6px;
+    background: repeating-linear-gradient(45deg, #1a1c25, #1a1c25 12px, #1e2029 12px, #1e2029 24px);
+    color: #7f86a3;
+    text-align: center;
+    font-size: 14px;
+  }
+  .media-placeholder b { color: #a6adc4; }
+  @media (max-width: 640px) {
+    .listing-head { align-items: flex-start; }
+    .listing-head .icon { width: 72px; height: 72px; flex-basis: 72px; }
+    .card {
+      margin-top: 16px;
+      padding: 20px;
+      border-left: 0;
+      border-right: 0;
+      border-radius: 0;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">Local preview of <b>readmes/Contracted.md</b> &mdash; approximates the <b>Thunderstore</b> listing page. Same-repo images load from disk; missing files show as dashed placeholders.</div>
+  <div class="listing-head">
+    <div class="icon" role="img" aria-label="Contracted icon"></div>
+    <div>
+      <h1>Contracted</h1>
+      <p>Contracts, escalations including Bundy, ship systems, a custom terminal and shop, the monitor takeover, and quota progression for Lethal Company.</p>
+    </div>
+  </div>
+  <div class="card"><div class="markdown" id="content"></div></div>
+<script>
+  var md = "I am Y4NGZ, an up and coming rapper out of NYC/Detroit. All of my mods are inspired by the music I write, if you are interested in knowing more about me please check out my soundcloud: https://soundcloud.com/y4ngz\r\n\r\n### Generative AI Usage\r\n\r\n- The entire code base of this mod was created with generative AI. All assets are either free, paid for, or generated using AI tools. If you do not wish to play with anything AI generated do NOT install any of my mods.\r\n\r\n# CONTRACTED\r\n\r\nEvery moon now comes with a job attached. **Contracted** puts a contract on the board for each destination — defuse the bomb, survive the waves, get the drive out — and hangs your quota on whether you finish it. Vanilla behavior, AKA Salvage, still exists. Deaths push the quota up. Completions pull it down. Between the rewritten terminal you route from, the ship store you outfit from, the escalations that come looking for you on the way, and the monitor takeover that plays when a quota lands, it is the whole shift, not a side objective.\r\n\r\n---\r\n\r\n## What you get\r\n\r\n### Contracts\r\n\r\nNine directives, rolled per moon and scaled to its risk level:\r\n\r\n- **Blackout Audit** — restore facility power, breaker count scales with the moon\r\n\r\n- **Containment Breach** — survive a set number of waves in a locked facility\r\n\r\n![Facility](../release/gifs/contract4.png)\r\n\r\n- **Defuse** — crack the case and disarm it before the timer runs out\r\n\r\n- **Payload Haul** — get the asset out of the facility\r\n\r\n- **Shadow Raid** — get the drill, find the container, take the drive, leave\r\n\r\n- **Survey** — place survey beacons by sound\r\n\r\n- **Whistleblower** — eliminate the snitch\r\n\r\n![Facility](../release/gifs/contract2.png)\r\n\r\n- **Pest Control** — trap creatures in a cage and winch them out\r\n\r\n- **Waste Disposal** — burn scrap for a quota cut\r\n\r\nThe contract you saw on the terminal is the contract you land on: routing locks the assignment, so it cannot re-roll under you between the listing and the drop.\r\n\r\n### Quota that tracks performance\r\n\r\nScrap stops being the only valve.\r\n\r\n- Starting quota is 200 plus 10% per player in the lobby\r\n- Each following quota is 20% above the previous starting figure, not the modified one\r\n- Every player death adds 5% to the live quota\r\n- A failed contract adds 10–25%, a completed one takes 10–25% off\r\n\r\nThe end-of-round performance report itemizes every addition and subtraction so nobody has to guess who cost the crew what. All of these numbers are configurable via the config as well as the additions/subtractions for each Contract.\r\n\r\n### Escalations\r\n\r\n- **The Stranger** — a chainsaw psycho who stalks one player at a time, you can hide from him but you can\u0027t escape him\r\n- **Blacksite Retrieval** — a spec-ops unit on the moon for the same asset you are\r\n- **Congregation** — a band of travelers has appeared, and they are not here to help\r\n\r\n### Ship systems\r\n\r\n![Facility](../release/gifs/contract1.gif)\r\n\r\n- **Terminal** — a rebuilt moons and constellations menu. Contracts are attached to moons, so this is effectively load-bearing rather than cosmetic\r\n\r\n\r\n- **Store** — a reorganized shop with a dedicated ship upgrades menu: turret, CCTV station, battery, fuel, alarm, lighting. Ship windows and bodycams become purchasable upgrades too. **2 Story Ship** and **Wider Ship Mod** are optional integrations, not bundled with this pack: install one (or both) and Contracted suppresses its normal start-of-round auto-apply, so the ship starts vanilla and the layout appears as a purchasable upgrade instead; without them, those upgrades simply don\u0027t appear. Tested against Wider Ship Mod 1.4.3 and 2 Story Ship 2.2.14\r\n- **Fuel** — priced per moon and per constellation, with a fuel chute, in-facility tank spawns, and oil-rig moons flagged on the terminal when you are running dry\r\n- **Power** — actions draw ship power, and the Stranger/Masked enemies can destroy the battery outright, stranding the crew until the auto-pilot fires. Spares can be found, bought, or pulled from a facility apparatus\r\n\r\nAll of these features are fully configurable and can be disabled outright. Fuel is disabled by default as I am not fully happy with the current state of it, it is fully functional though. Disabling the custom terminal is not recommended as it will be harder to tell what Contracts are on what moon without it. The power system can be somewhat glitchy if an interior has no apparatus or a spare battery fails to spawn inside the interior.\r\n\r\n### Takeover\r\n\r\n![Facility](../release/gifs/contract3.png)\r\n\r\nThe Monitor takeover is a way to allow quota completion to have a little more flavor and feel like an accomplishment rather than just a boring increase. Quota rewards can be modified to include constellations, store unlocks, ship upgrade unlocks, suits, cosmetics, emotes, moons, and tokens. You can choose all of this per quota, or have it be fully randomized. By default, this mod ships with my intended content for the quota takeover.\r\n\r\n**Swapping in your own content.** The mod creates `BepInEx/config/Y4NGZCompany/MonitorTakeovers/` on first launch. Drop your files in there and point the config at them by filename — files anywhere else are rejected, and anything missing or unreadable quietly falls back to the built-in content. Every player needs an identical copy of each custom file, or clients without it will see the built-in content instead.\r\n\r\nPer quota (`70 - Quota Progression - Quota NN`):\r\n\r\n - `MediaFile` - what plays on the screen. PNG, JPG/JPEG or MP4 (H.264 is the safest bet). Up to 512 MB for MP4, 32 MB for images\r\n - `Dialogue` - the lines that play with it, typed inline (use `\\n` for a line break)\r\n - `DialogueFile` - the same thing as a UTF-8 `.txt` file in the folder\r\n\r\nShared across every quota (`71 - Monitor Takeover - Shared`):\r\n\r\n - `DefaultMediaFile` - used for any quota that has no `MediaFile` of its own\r\n - `LoopMedia` - loops an MP4 for the length of the takeover\r\n - `EnableMediaAudio` - off by default; turn it on to hear an MP4\u0027s own audio track\r\n - `MumbleAudioFiles` - comma-separated MP3/WAV/OGG filenames that replace the takeover\u0027s mumble voices (up to 12 clips, 32 MB each)\r\n - `AlarmAudioFile` - one MP3/WAV/OGG that replaces the takeover alarm\r\n\r\n### Interior support\r\n\r\nObjectives spawn per tile, so modded interiors are supported. Authored placements ship for all vanilla interiors, all Beaniebe interiors, SlaughterHouse, ACF, Subsystems, CIDOM Metro, The Baroness and Generic Interiors; everything else falls back to rated and then random spots. Defuse and Shadow Raid prefer authored placements and steer the interior pool toward them; where none exist, Shadow Raid places its container procedurally and Defuse falls back to procedural spots. You can generate placement files for any interior by enabling the debug menu and creating placements with the placement tool, and sharing them is encouraged.\r\n\r\n---\r\n\r\n## Works great with\r\n\r\nEach of these is a separate Thunderstore package and each is entirely optional. Contracted runs fine alone — a missing companion degrades quietly instead of breaking.\r\n\r\n- **LethalCCTV** — the biggest one. Contract objectives ping on the camera feed for whoever stayed in the ship, hacking the mainframe hands out company stash codes, and facility security reacts to what the contract is doing. The ship CCTV station also becomes a store upgrade rather than always-on.\r\n- **Y4NGZBloodFX** — Bundy\u0027s finishers and his own accumulated wounds switch from particle rigs to persistent HDRP decals. Without it he falls back to the classic particles and nothing else changes.\r\n- **Y4NGZAtmosphere** — the escalation music tier goes live: it swells while Bundy is closing on you unseen and cuts the moment the chase actually starts. Without it, that cue simply never fires.\r\n- **Y4NGZ Upgrades** — contracts pay XP, and the Technician Tablet can hack security and stashes.\r\n- **LethalConstellations** — strongly recommended. The terminal rework is built around constellation routing.\r\n\r\nAlso plays nicely with OpenBodyCams, Wesley\u0027s Moons, Wesley\u0027s Interiors, Generic Interiors, most of DemonMae\u0027s interiors, Code Rebirth and FacilityMeltdown. 2 Story Ship and Wider Ship Mod are covered above as optional ship-upgrade integrations, not general compatibility.\r\n\r\n**Not compatible with** mods that rewrite terminal behavior, mods that rewrite ship monitor behavior, or mods that heavily replace the UI.\r\n\r\n---\r\n\r\n## Dependencies\r\n\r\nThe only one worth knowing about is **Y4NGZCore**, the shared library this package is built on.\r\n\r\nBepInExPack, LethalLib, DawnLib, Interactive Terminal API, CSync, LethalNetworkAPI, InputUtils, Y4NGZCore.\r\n\r\nThe other Y4NGZ packages are deliberately *not* listed as dependencies. They are companions, and listing them would force the install.\r\n\r\n## Config\r\n\r\n`BepInEx/config/com.y4ngz.company.cfg`\r\n\r\nEvery module can be turned off individually.\r\n\r\n## Coming from the old Y4NGZ Company package?\r\n\r\nUninstall it — leaving the old merged package installed loads both DLL sets at once. Your settings carry over: this package keeps the same config file the old one used.\r\n\r\n## Bugs \u0026 Feedback\r\n\r\nFound a bug or an interior that misbehaves? Open an issue on [GitHub](https://github.com/y4ngz313/Y4NGZCompany) — include your log (`BepInEx/LogOutput.log`) and the moon and interior you were on.\r\n\r\nThis project is entirely open source; fork, re-upload or modify anything in the repo as you please.\r\n\r\n## Assets Used\r\n\r\nhttps://assetstore.unity.com/packages/3d/animations/chainsaw-attacks-227373\r\n\r\nhttps://assetstore.unity.com/packages/3d/characters/chainsaw-industrial-with-blood-fx-88655\r\n\r\nhttps://assetstore.unity.com/packages/3d/props/weapons/asgs-interactive-ied-briefcase-290206\r\n\r\nhttps://assetstore.unity.com/packages/3d/props/industrial/hq-shipping-container-modular-203201\r\n\r\nhttps://assetstore.unity.com/packages/3d/props/electronics/keypad-free-262151\r\n\r\nhttps://pizzadoggy.itch.io/the-humble-bundle\r\n\r\nhttps://sketchfab.com/3d-models/payday-2-drill-3bb1dd716d2a4b8b9d794c6da71828ea\r\n\r\nhttps://assetstore.unity.com/packages/3d/characters/creatures/ophanim-throne-angel-281106\r\n\r\nhttps://sketchfab.com/3d-models/scp-mtf-ninetailedfox-2673984b99a24836986c9987d2977100\r\n";
+  var el = document.getElementById("content");
+
+  function showRaw(text) {
+    var pre = document.createElement("pre");
+    pre.style.whiteSpace = "pre-wrap";
+    pre.textContent = text;
+    el.appendChild(pre);
+  }
+
+  if (typeof marked === "undefined") {
+    showRaw(md);
+  } else {
+    try {
+      el.innerHTML = marked.parse(md);
+      el.querySelectorAll("img").forEach(function (img) {
+        function placeholder() {
+          if (!img.isConnected) return;
+          var div = document.createElement("div");
+          var label = document.createElement("b");
+          var file = (img.getAttribute("src") || "").split("/").pop();
+          div.className = "media-placeholder";
+          label.textContent = img.alt || "untitled";
+          div.append("Image unavailable - ");
+          div.appendChild(label);
+          div.appendChild(document.createElement("br"));
+          div.append(file);
+          img.replaceWith(div);
+        }
+
+        img.addEventListener("error", placeholder);
+        if (img.complete && img.naturalWidth === 0) placeholder();
+      });
+    } catch (error) {
+      el.innerHTML = "";
+      showRaw(md);
+    }
+  }
+</script>
+</body>
+</html>

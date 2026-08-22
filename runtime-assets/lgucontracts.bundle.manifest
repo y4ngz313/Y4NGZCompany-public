@@ -1,0 +1,508 @@
+ManifestFileVersion: 0
+CRC: 1645004227
+Hashes:
+  AssetFileHash:
+    serializedVersion: 2
+    Hash: 09c88981c53e8f141968ab40e6ba8186
+  TypeTreeHash:
+    serializedVersion: 2
+    Hash: cacb59a395028214bb28a6fc20e912d8
+  IncrementalBuildHash:
+    serializedVersion: 2
+    Hash: 09c88981c53e8f141968ab40e6ba8186
+HashAppended: 0
+ClassTypes:
+- Class: 1
+  Script: {instanceID: 0}
+- Class: 4
+  Script: {instanceID: 0}
+- Class: 20
+  Script: {instanceID: 0}
+- Class: 21
+  Script: {instanceID: 0}
+- Class: 23
+  Script: {instanceID: 0}
+- Class: 28
+  Script: {instanceID: 0}
+- Class: 33
+  Script: {instanceID: 0}
+- Class: 43
+  Script: {instanceID: 0}
+- Class: 48
+  Script: {instanceID: 0}
+- Class: 64
+  Script: {instanceID: 0}
+- Class: 65
+  Script: {instanceID: 0}
+- Class: 74
+  Script: {instanceID: 0}
+- Class: 82
+  Script: {instanceID: 0}
+- Class: 83
+  Script: {instanceID: 0}
+- Class: 90
+  Script: {instanceID: 0}
+- Class: 91
+  Script: {instanceID: 0}
+- Class: 95
+  Script: {instanceID: 0}
+- Class: 108
+  Script: {instanceID: 0}
+- Class: 111
+  Script: {instanceID: 0}
+- Class: 114
+  Script: {fileID: 11500000, guid: 0cd44c1031e13a943bb63640046fad76, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 23c1ce4fb46143f46bc5cb5224c934f6, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 7a68c43fe1f2a47cfa234b5eeaa98012, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: e2ac5d48f7ac3dd4c942c39754704854, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 71c1514a6bd24e1e882cebbe1904ce04, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 1f664f9a675c7ff4689df5ab3302c58a, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 7ab9caf6fbb14f2daf1fb0a4c86bea77, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: db08735561a38424182823d8d175333b, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 59b62015c442b5d4aa2e61a0db5552f8, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: ee2d51cd96616d7418f4bdf22e018f4a, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 474bcb49853aa07438625e644c072ee6, type: 3}
+- Class: 115
+  Script: {instanceID: 0}
+- Class: 137
+  Script: {instanceID: 0}
+- Class: 198
+  Script: {instanceID: 0}
+- Class: 199
+  Script: {instanceID: 0}
+- Class: 222
+  Script: {instanceID: 0}
+- Class: 223
+  Script: {instanceID: 0}
+- Class: 224
+  Script: {instanceID: 0}
+SerializeReferenceClassIdentifiers:
+- AssemblyName: Unity.RenderPipelines.Core.Runtime
+  ClassName: UnityEngine.Rendering.BitArray128
+- AssemblyName: Unity.RenderPipelines.HighDefinition.Runtime
+  ClassName: UnityEngine.Rendering.HighDefinition.BoolScalableSettingValue
+- AssemblyName: Unity.RenderPipelines.HighDefinition.Runtime
+  ClassName: UnityEngine.Rendering.HighDefinition.FrameSettings
+- AssemblyName: Unity.RenderPipelines.HighDefinition.Runtime
+  ClassName: UnityEngine.Rendering.HighDefinition.FrameSettingsOverrideMask
+- AssemblyName: Unity.RenderPipelines.HighDefinition.Runtime
+  ClassName: UnityEngine.Rendering.HighDefinition.HDPhysicalCamera
+- AssemblyName: Unity.RenderPipelines.HighDefinition.Runtime
+  ClassName: UnityEngine.Rendering.HighDefinition.IntScalableSettingValue
+- AssemblyName: Unity.RenderPipelines.HighDefinition.Runtime
+  ClassName: UnityEngine.Rendering.HighDefinition.ObsoleteFrameSettings
+- AssemblyName: Unity.RenderPipelines.HighDefinition.Runtime
+  ClassName: UnityEngine.Rendering.HighDefinition.ObsoleteLightLoopSettings
+- AssemblyName: Unity.TextMeshPro
+  ClassName: TMPro.FaceInfo_Legacy
+- AssemblyName: Unity.TextMeshPro
+  ClassName: TMPro.FontAssetCreationSettings
+- AssemblyName: Unity.TextMeshPro
+  ClassName: TMPro.KerningTable
+- AssemblyName: Unity.TextMeshPro
+  ClassName: TMPro.TMP_Character
+- AssemblyName: Unity.TextMeshPro
+  ClassName: TMPro.TMP_FontFeatureTable
+- AssemblyName: Unity.TextMeshPro
+  ClassName: TMPro.TMP_FontWeightPair
+- AssemblyName: Unity.TextMeshPro
+  ClassName: TMPro.VertexGradient
+- AssemblyName: UnityEngine.CoreModule
+  ClassName: UnityEngine.Events.PersistentCallGroup
+- AssemblyName: UnityEngine.CoreModule
+  ClassName: UnityEngine.Events.UnityEvent
+- AssemblyName: UnityEngine.TextCoreFontEngineModule
+  ClassName: UnityEngine.TextCore.FaceInfo
+- AssemblyName: UnityEngine.TextCoreFontEngineModule
+  ClassName: UnityEngine.TextCore.Glyph
+- AssemblyName: UnityEngine.TextCoreFontEngineModule
+  ClassName: UnityEngine.TextCore.GlyphMetrics
+- AssemblyName: UnityEngine.TextCoreFontEngineModule
+  ClassName: UnityEngine.TextCore.GlyphRect
+- AssemblyName: UnityEngine.UI
+  ClassName: UnityEngine.UI.MaskableGraphic/CullStateChangedEvent
+Assets:
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultStab.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_29.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/footstep_02.wav
+- Assets/ASGS_Briefcase_IED/Materials/M_Briefcase_IED_HD_Lit.mat
+- Assets/DeadDrop/Art/ModularBombKit/DeadDrop_ModularBombKit.fbx
+- Assets/Y4NGZ/Contracts/Breach/Drill/Materials/BreachDrillScreen.mat
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/Data_Tape_1001_albedo.jpeg
+- Assets/AngelDemon/Sounds/Seraphim_Voice4.wav
+- Assets/Y4NGZ/Contracts/Breach/Drill/Source/BreachDrill.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_RouterTexture.mat
+- Assets/AngelDemon/Prefabs/URP_HDRP/Ophanim_Third_Ring.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_18.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_11.mat
+- Assets/AngelDemon/Textures/T_Eye_Albedo2.tga
+- Assets/Y4NGZ/Contracts/Breach/Drill/Materials/BreachDrillBody.mat
+- Assets/AngelDemon/Textures/Ring/T_var1_AlbedoTransparency.tga
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/12.obj
+- Assets/Y4NGZ/Contracts/Breach/Drill/Generated/BreachDrillRotatingBit.asset
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Helicopter/blades.mp3
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_5.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/26.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_30.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Alright lets move out.wav
+- Assets/AngelDemon/Prefabs/URP_HDRP/Ophanim_First_Ring.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/30.obj
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteSoldierWeaponMat.mat
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Meshes/ContainmentBarsGeometry.asset
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/14.obj
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_metallic.jpeg
+- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_Emission.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_ConsoleTexture.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Military/Soldier_Walking.fbx
+- Assets/AngelDemon/Sounds/Seraphim_Voice7.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/8.obj
+- Assets/AngelDemon/Textures/T_feathers_Normal.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Alarm/Source/SCI-FI_Lever.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_server2.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/11.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_albedo.jpg
+- Assets/Y4NGZ/Contracts/Breach/Drill/Textures/drill_small_df.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/Materials/0.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Prefabs/CCTVAlarmSupport.prefab
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/FBX/Humanoid@ScaredHostage.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/5.obj
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_20.mat
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/character.fbx
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultRitual.wav
+- Assets/AngelDemon/Sounds/Seraphim_Voice2.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/I'm going in first.wav
+- Assets/Y4NGZ/Contracts/Breach/Gate/Textures/Diffuse.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/stand_collapse.fbx
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteCargoCrate.prefab
+- Assets/Y4NGZ/Contracts/CultEscalation/Controllers/CultistRed.controller
+- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistWhiteMat.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/21.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/29.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/18.png
+- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_04.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Prefabs/CCTVMainframeSupport.prefab
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/HitFront.anim
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/2.obj
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/G42_lc.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/stab_and_go.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/4.obj
+- Assets/Effects/ParticlePack/EffectExamples/Smoke & Steam Effects/Prefabs/SmokeEffect.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Dont Panic.wav
+- Assets/Y4NGZ/Contracts/CultEscalation/Prefabs/CultistBlack.prefab
+- Assets/AngelDemon/Sounds/Seraphim_HolyChant.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/21.obj
+- Assets/ASGS_Briefcase_IED/Materials/Textures/Bonus_Textures/T_Briefcase_IED_Height.png
+- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_02.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_7.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/6.obj
+- Assets/AngelDemon/Textures/T_Eye_Albedo.tga
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/29.obj
+- Assets/Y4NGZ/Contracts/CompanyStash/Textures/armored-cabinet-normal.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Military/BlacksiteSoldier.fbx
+- Assets/Y4NGZ/Contracts/CompanyStash/Materials/CompanyStashCabinet.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/27.obj
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Military/Soldier_Reloading.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_2.mat
+- Assets/Keypad/Sounds/sfx_keypadClick.wav
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/glass_1001_albedo.jpeg
+- Assets/Y4NGZ/Contracts/CompanyStash/Textures/armored-cabinet-occlusion-roughness-metallic.png
+- Assets/Y4NGZ/Contracts/Breach/Gate/Source/BreachGate.fbx
+- Assets/Y4NGZ/Contracts/Breach/Drill/Prefabs/BreachDrill.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_28.mat
+- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistBlackMat.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/25.obj
+- Assets/AngelDemon/Sounds/Seraphim_Voice11.wav
+- Assets/Y4NGZ/Contracts/CompanyStash/Textures/CompanyStashCabinet_MaskMap.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Military2/MTF.fbx
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/pray_kneel.fbx
+- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistBlackCleanDiffuse.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Stay Alert.wav
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/WalkForwardHandsUp.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/I'm Hit.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Cover me.wav
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/Data_Tape_1001_emissive.jpeg
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_opacity.jpeg
+- Assets/ASGS_Briefcase_IED/Materials/Textures/Bonus_Textures/T_Briefcase_IED_Metallic.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_CollisionProxy_Mat.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/19.obj
+- Assets/AngelDemon/Textures/T_Eyelashes_Base_Color.png
+- Assets/Sounds/CombatMagicSpellsVIISFX/Heal1/SFX_SpellCast01Heal.wav
+- Assets/Effects/100BestEffectPack/Effects/HolyEffect/HolyEffect5.prefab
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/stab_and_go.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/13.obj
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/7.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt03.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/11.obj
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Briefcase_IED_Color.png
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Materials/BreachHardDrive.mat
+- Assets/AngelDemon/Animations/Ophanim.controller
+- Assets/Y4NGZ/Contracts/CultEscalation/Prefabs/CultistWhite.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/grenade.ogg
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteHelicopterMat.mat
+- Assets/Y4NGZ/Contracts/Breach/Gate/Textures/Diffuse_Normal.png
+- Assets/AngelDemon/Sounds/Seraphim_Voice1.wav
+- Assets/AngelDemon/Textures/Eye_var2/T_eye_var2_Normal.tga
+- Assets/AngelDemon/Prefabs/URP_HDRP/Ophaim_feathers.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/1.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteSoldierMat.mat
+- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_MaskMap.png
+- Assets/ASGS_Briefcase_IED/Materials/M_Num_Pad_Display_HD_Lit.mat
+- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_Metallic.png
+- Assets/Keypad/Textures/Panel_normale.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Reload.wav
+- Assets/Y4NGZ/Contracts/Whistleblower/Prefabs/WhistleblowerVisual.prefab
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/FBX/Humanoid@CalmDown1Hostage.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/2.png
+- Assets/AngelDemon/Textures/Eye_var2/T_eye_var2_Emission.tga
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_1.mat
+- Assets/Y4NGZ/Contracts/CompanyStash/Materials/CompanyStashKeypadButton.mat
+- Assets/Y4NGZ/Contracts/Breach/Gate/Textures/Diffuse_Glossyness.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/mge375_lc.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistRedCleanDiffuse.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/10.obj
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Locked and Loaded.wav
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Materials/ContainmentLockdownBarsSides.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_roughness.jpg
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Materials/ContainmentLockdownBars.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/15.png
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Prefabs/ContainmentLockdownBars.prefab
+- Assets/Effects/100BestEffectPack/Effects/HolyEffect/HolyEffect.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Military/Soldier_HitReaction.fbx
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/stand_collapse.fbx
+- Assets/AngelDemon/Textures/Body/T_Ophaim_var2_AlbedoTransparency.tga
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Enemy Spotted.wav
+- Assets/Y4NGZ/Contracts/CompanyStash/Prefabs/CompanyStash.prefab
+- Assets/Y4NGZ/Contracts/CultEscalation/Prefabs/CultistRed.prefab
+- Assets/Keypad/Textures/Button_normal.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_14.mat
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/casual_stand.fbx
+- Assets/AngelDemon/Sounds/Seraphim_Voice9.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/13.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt05.wav
+- Assets/ASGS_Briefcase_IED/Materials/Textures/Bonus_Textures/T_Briefcase_IED_Specular.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/gunshot_3_round_burst.ogg
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/footstep_01.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteHelicopter.prefab
+- Assets/AngelDemon/Sounds/Seraphim_Voice5.wav
+- Assets/Y4NGZ/Contracts/CompanyStash/Materials/CompanyStashKeypadPanel.mat
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Num_Pad_Display_Emissive.png
+- Assets/Y4NGZ/Contracts/CompanyStash/Textures/armored-cabinet-albedo-opacity.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_8.mat
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultDetectionSuspense.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/kvm_test_lc.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_23.mat
+- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 10 Foot.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_6.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Stick together.wav
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/Data_Tape_1001_normal.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Rifle/BlacksiteRifle.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/5.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/MilitaryCrate/crate.fbx
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Source/Metal_fence.fbx
+- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_05.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_24.mat
+- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 20 Foot.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/20.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/20.obj
+- Assets/AngelDemon/Textures/Ring/T_Ring_var2_AlbedoTransparency.tga
+- Assets/DeadDrop/Art/ModularBombKit/DeadDrop_BriefcaseOpen_NoOriginalWires.fbx
+- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistWhiteCleanDiffuse.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteSoldierLensMat.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_normal.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_DarkMetal.mat
+- Assets/AngelDemon/Textures/Body/T_Ophaim_var1_AlbedoTransparency.tga
+- Assets/Y4NGZ/Contracts/Breach/Gate/Materials/BreachGate.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVAlarmBox.mat
+- Assets/ASGS_Briefcase_IED/Materials/M_Briefcase_IED.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/7.obj
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/pray_kneel.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_13.mat
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt01.wav
+- Assets/AngelDemon/Sounds/Seraphim_Voice10.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/10.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_Frame.mat
+- Assets/ASGS_Briefcase_IED/Materials/Textures/Bonus_Textures/T_Briefcase_IED_ORM.png
+- Assets/ASGS_Briefcase_IED/Materials/Textures/Bonus_Textures/T_Briefcase_IED_AO.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_PortPanelTexture.mat
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Death.anim
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/SeraphimExecutionImpact.mp3
+- Assets/Effects/FullOpaqueFire/Prefabs/VFX/VFX_FullOpaqueFire.prefab
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt04.wav
+- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 40 Foot.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/24port4_lc.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/FBX/Humanoid@IdleBreatheHandsUp.fbx
+- Assets/ASGS_Briefcase_IED/Materials/Textures/Bonus_Textures/T_Briefcase_IED_Normal_DirX.png
+- Assets/ASGS_Briefcase_IED/Materials/Textures/Bonus_Textures/T_Briefcase_IED_Roughness.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Rifle/BlacksiteRifle_BaseColor.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_25.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_ServerBTexture.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/9.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Military2/MTF_newdiffuse02.jpeg
+- Assets/AngelDemon/Prefabs/URP_HDRP/Ophaim_fullmesh (1).prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/14.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/28.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/GE_1500_UPS_UV_lc.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_15.mat
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Briefcase_IED_MetSmooth.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/CCTVMainframeSupport_NewMainFrame_v2.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/g5_mk2_lc.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Doors/universfield-opening-metal-door-199581.mp3
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_10.mat
+- Assets/AngelDemon/Textures/Ring/T_Ring_var2_Normal.tga
+- Assets/Y4NGZ/Contracts/Breach/Gate/Prefabs/BreachGate.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Military2/MTF_lens_diffuse01.png
+- Assets/Keypad/Sounds/sfx_keypadDeniedd.wav
+- Assets/AngelDemon/Textures/Eye_var2/T_eye_var2_AlbedoTransparency.tga
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVAlarmLever.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteSoldier.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/patch_panel2__lc.png
+- Assets/Effects/FreeQuickEffectsVol1/Prefabs/vfx_Sparks_01.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Generated/BlacksiteCrateBody.asset
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_AO.jpg
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/15.obj
+- Assets/AngelDemon/Sounds/SeraphimVoice5.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteCrateMat.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Retreat.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Military/Soldier_AimingIdle.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/6.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Military2/mtf_newnormal01.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt02.wav
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_albedo.jpeg
+- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_03.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/17.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Generated/BlacksiteCrateLid.asset
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/FBX/Humanoid@WalkForwardHandsUp.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_UPSTexture.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/24.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Lets get out of here.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_ServerATexture.mat
+- Assets/AngelDemon/Textures/T_Normal Map from Mesh feathers.png
+- Assets/ASGS_Briefcase_IED/Materials/Textures/Bonus_Textures/T_Briefcase_IED_Gloss.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/8.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Military/Soldier_RifleRun.fbx
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/FBX/Humanoid@GetHitFrontHostage.fbx
+- Assets/AngelDemon/Textures/Body/T_Ophaim_var2_Normal.tga
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/Materials/2.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_UPS2Texture.mat
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/character.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_17.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_12.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Military/Soldier_FiringRifle.fbx
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/casual_idle.fbx
+- Assets/Y4NGZ/Contracts/Breach/Drill/Generated/BreachDrillBodyWithoutBit.asset
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/16.png
+- Assets/ASGS_Briefcase_IED/Materials/M_Briefcase_IED_Display.mat
+- Assets/DeadDrop/Prefabs/P_DeadDrop_BombPreview.prefab
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/blackcultist_stumblerun.fbx
+- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_Roughness.png
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Source/model.dae
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/pray_kneel.fbx
+- Assets/AngelDemon/Sounds/Seraphim_Voice6.wav
+- Assets/Y4NGZ/Contracts/Breach/Gate/Textures/Diffuse_AO.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/CalmDown.anim
+- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_01.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/30.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_PatchTexture.mat
+- Assets/AngelDemon/Textures/T_Eye_Normal.tga
+- Assets/Y4NGZ/Contracts/Breach/Drill/Textures/payday-2-drill-screen-12-0-s-307x512.jpeg
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_Screen.mat
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_normal.png
+- Assets/Keypad/Textures/Button_albedo.png
+- Assets/Effects/48 Particle Effect Pack/Effect/Sparking3.prefab
+- Assets/Keypad/Sounds/sfx_keypadGranted.wav
+- Assets/Keypad/Prefabs/KeypadStandard.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/28.obj
+- Assets/AngelDemon/Sounds/Seraphim_Voice8.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/3.obj
+- Assets/AngelDemon/Prefabs/URP_HDRP/Ophanim_Second_Ring.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_4.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/4.png
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Prefabs/BreachHardDrive.prefab
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/stab_and_go.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/23.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/1.obj
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/25.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Controllers/WhistleblowerVisual.controller
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/server2.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_26.mat
+- Assets/Y4NGZ/Contracts/Whistleblower/Materials/WhistleblowerMat.mat
+- Assets/AngelDemon/Prefabs/URP_HDRP/Ophanim_Eye.prefab
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_19.mat
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/redcultist_stumblerun.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_server1.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/switch_2960_lc.png
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Materials/BreachHardDriveGlass.mat
+- Assets/AngelDemon/Sounds/Seraphim_Voice3.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Affirmative.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Hold this Position.wav
+- Assets/Effects/100BestEffectPack/Effects/BloodEffect/BloodEffect3.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Fire In The hole.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/18.obj
+- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistRedMat.mat
+- Assets/AngelDemon/Textures/Body/T_Ophaim_var1_Normal.tga
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Military2/MTF_P90_diffuse02.jpeg
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Helicopter/BlacksiteHelicopter.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/Materials/1.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/gunshot02.ogg
+- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_Normal.png
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Briefcase_IED_Normal_OGL.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/12.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_22.mat
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Num_Pad_Display_Color.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_21.mat
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_roughness.jpeg
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Briefcase_IED_MaskMap.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Roger That.wav
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_27.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/19.png
+- Assets/ASGS_Briefcase_IED/Materials/M_Briefcase_IED_URP.mat
+- Assets/Keypad/Textures/Panel_albedoo.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Models/Whistleblower.fbx
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Enemy Down.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Controllers/BlacksiteSoldier.controller
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/23.obj
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/FBX/Humanoid@DeathFrontHandsUpHostage.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/server1.png
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Briefcase_IED_SpecSmooth.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Controllers/CultistBlack.controller
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/casual_idle.fbx
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/16.obj
+- Assets/AngelDemon/Prefabs/URP_HDRP/Ophaim_fullmesh.prefab
+- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_BaseColor.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/9.obj
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/22.png
+- Assets/AngelDemon/Textures/T_feathers_Base_Color.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/Materials/CCTVMainframe_SwitchTexture.mat
+- Assets/Y4NGZ/Contracts/CompanyStash/Source/armored-cabinet.fbx
+- Assets/AngelDemon/Textures/T_feathers_Base_Color alpha.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/24.obj
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/26.obj
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/3.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/22.obj
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/27.png
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_16.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/NewMainFrame/UnityAssets/textures_lc/router4k_lc.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/IdleHandsUp.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteRifleMat.mat
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_3.mat
+- Assets/Y4NGZ/Contracts/CultEscalation/Controllers/CultistWhite.controller
+- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVMainframe_9.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/gunshot01.ogg
+- Assets/Y4NGZ/Contracts/InteriorSupport/Mainframe/Source/17.obj
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/ContainmentLockdownBars_AlbedoAlpha.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/character.fbx
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Num_Pad_Display_MaskMap.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Scared.anim
+Dependencies: []

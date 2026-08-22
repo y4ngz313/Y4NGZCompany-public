@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "interactionId": "y4ngz.cctv.operator.viewmodel",
+  "durationSeconds": 0,
+  "bundleInternalName": "y4ngzcctvviewmodel",
+  "localViewmodel": {
+    "bundleFileName": "y4ngz-cctv-viewmodel.animationbundle",
+    "prefabAssetName": "Y4NGZ_CCTV_LocalViewmodel",
+    "controllerAssetName": "Y4NGZ_CCTV_LocalViewmodel",
+    "activeBool": "Y4NGZ_CCTV_Seated",
+    "enterTrigger": "Y4NGZ_CCTV_Enter",
+    "exitTrigger": "Y4NGZ_CCTV_Exit",
+    "exitSeconds": 0.87,
+    "cameraAnchorPath": "Y4NGZ_ViewmodelCameraAnchor",
+    "cameraLocalPosition": {
+      "x": 0.0,
+      "y": -0.42,
+      "z": 0.95
+    },
+    "cameraLocalEuler": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "localScale": {
+      "x": 0.55,
+      "y": 0.55,
+      "z": 0.55
+    },
+    "hideVanillaFirstPersonArms": true,
+    "prefabRenderersToHide": [],
+    "prefabRenderersToShow": [
+      "CCTV_Viewmodel_ArmsClosed"
+    ]
+  }
+}

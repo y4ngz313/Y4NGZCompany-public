@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LethalCCTV/LethalCCTV.csproj" />
+    <Project Path="src/Y4NGZAtmosphere/Y4NGZAtmosphere.csproj" />
+    <Project Path="src/Y4NGZBloodFX/Y4NGZBloodFX.csproj" />
+    <Project Path="src/Y4NGZCompany/Y4NGZCompany.csproj" />
+    <Project Path="src/Y4NGZCore/Y4NGZCore.csproj" />
+  </Folder>
+</Solution>

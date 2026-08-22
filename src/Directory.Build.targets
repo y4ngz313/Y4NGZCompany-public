@@ -1,0 +1,66 @@
+<Project>
+
+  <!-- Shared deploy plumbing for every plugin assembly under src\. Auto-imported by
+       the SDK after each project file, so the targets below are visible to all five
+       projects without an explicit <Import>. -->
+
+  <!--
+    Deploy provenance, shared by all five plugin projects since #393.
+
+    Every worktree resolves the same $(TestProfileRoot), so two branches produce two
+    DLLs into the same $(DeployTarget) and only the last Release build survives; the
+    copy below is unconditional and git commits are invisible to it. A build from a
+    stale branch has already discarded another branch's work silently. Print the stamp
+    we are about to overwrite, then record our own, so the clobber shows up in build
+    output instead of being discovered in-game.
+
+    Each git probe tolerates failure: no git, no repository, or a detached HEAD must
+    not fail a deploy.
+
+    Callers invoke this with <CallTarget> rather than DependsOnTargets, because the
+    copy has to happen at a specific point in the caller's sequence - after
+    netcode-patch has rewritten $(TargetPath), not before it.
+  -->
+  <Target Name="DeployY4NGZAssemblyWithStamp">
+    <Error Condition="'$(DeployTarget)' == ''" Text="DeployY4NGZAssemblyWithStamp requires $(DeployTarget) to be set." />
+    <MakeDir Directories="$(DeployTarget)" />
+    <Exec Command="git -C &quot;$(CompanyRepoRoot)&quot; rev-parse --abbrev-ref HEAD"
+          ConsoleToMSBuild="true" StandardOutputImportance="low" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="DeployStampBranch" />
+    </Exec>
+    <Exec Command="git -C &quot;$(CompanyRepoRoot)&quot; rev-parse --short HEAD"
+          ConsoleToMSBuild="true" StandardOutputImportance="low" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="DeployStampCommit" />
+    </Exec>
+    <!-- `git diff` with the quiet flag deliberately exits 1 when the tree is dirty,
+         which Exec reports as MSB3073 even behind ContinueOnError. Porcelain status
+         exits 0 either way and answers the same question, including untracked files
+         - which matter here, because an untracked .cs still compiles into the
+         deployed DLL. Its output is only tested for emptiness, never stamped. -->
+    <Exec Command="git -C &quot;$(CompanyRepoRoot)&quot; status --porcelain"
+          ConsoleToMSBuild="true" StandardOutputImportance="low" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="DeployStampStatus" />
+    </Exec>
+    <PropertyGroup>
+      <DeployStampBranch Condition="'$(DeployStampBranch)' == ''">unknown-branch</DeployStampBranch>
+      <DeployStampCommit Condition="'$(DeployStampCommit)' == ''">unknown-commit</DeployStampCommit>
+      <DeployStampState Condition="'$(DeployStampStatus)' == ''">clean</DeployStampState>
+      <DeployStampState Condition="'$(DeployStampStatus)' != ''">dirty</DeployStampState>
+      <DeployStampState Condition="'$(DeployStampCommit)' == 'unknown-commit'">unknown-state</DeployStampState>
+      <DeployStampFile>$(DeployTarget)\deploy-stamp.txt</DeployStampFile>
+    </PropertyGroup>
+    <ReadLinesFromFile File="$(DeployStampFile)" Condition="Exists('$(DeployStampFile)')">
+      <Output TaskParameter="Lines" ItemName="PreviousDeployStamp" />
+    </ReadLinesFromFile>
+    <Message Importance="high" Condition="'@(PreviousDeployStamp)' != ''"
+             Text="Deploy [$(AssemblyName)]: replacing previous deploy [@(PreviousDeployStamp, ' | ')]" />
+    <Message Importance="high" Condition="'@(PreviousDeployStamp)' == ''"
+             Text="Deploy [$(AssemblyName)]: no previous stamp in $(DeployTarget) (first stamped deploy)" />
+    <Message Importance="high"
+             Text="Deploy [$(AssemblyName)]: writing $(DeployStampBranch) @ $(DeployStampCommit) ($(DeployStampState)) from $(CompanyRepoRoot)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DeployTarget)" />
+    <WriteLinesToFile File="$(DeployStampFile)" Overwrite="true" WriteOnlyWhenDifferent="false"
+                      Lines="assembly=$(AssemblyName);branch=$(DeployStampBranch);commit=$(DeployStampCommit);state=$(DeployStampState);worktree=$(CompanyRepoRoot);configuration=$(Configuration);utc=$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))" />
+  </Target>
+
+</Project>

@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup Condition="'$(BundyBundleSourcePath)' == ''">
+    <BundyBundleSourcePath>$(MSBuildThisFileDirectory)authoring\diagnostics\bundy_directsampled_transformprobe.bundle</BundyBundleSourcePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BundyBundleExpectedSha256)' == ''">
+    <BundyCleanProbeMode>true</BundyCleanProbeMode>
+    <BundyBundleExpectedSha256>0AE13934877EE2D2AFC30E37DBA8FE40998B86F93E1AF61CDD6EC18D7ABF2E8A</BundyBundleExpectedSha256>
+  </PropertyGroup>
+</Project>
