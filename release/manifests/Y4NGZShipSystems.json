@@ -1,0 +1,11 @@
+﻿{
+    "name":  "ShipSystems",
+    "version_number":  "1.0.1",
+    "description":  "Ship fuel and a battery that can break.",
+    "website_url":  "https://github.com/y4ngz313",
+    "dependencies":  [
+                         "BepInEx-BepInExPack-5.4.2305",
+                         "TeamXiaolan-DawnLib-0.9.25",
+                         "Y4NGZ313-Y4NGZCore-1.0.10"
+                     ]
+}

@@ -309,6 +309,49 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             RestorePendingHeadPresentationForPlayer(player, "api-fallback");
         }
 
+        /// <summary>
+        /// #593: mirror of the head restore for the right-arm hide. The
+        /// interaction-begin hide collapses `shoulder.R` to ~0 before the API
+        /// is even asked, and only the API branch lifts it again (the #576
+        /// start-window lift, then <see cref="CaptureRightArmPresentationScale"/>
+        /// adopting the cache). On the fallback branch the collapse survived
+        /// into <see cref="CaptureManualArmIkChainsBeforeControllerSwap"/>,
+        /// which read degenerate bone lengths and logged
+        /// 'ManualIK arm=R pre-swap chain has invalid lengths'. Restoring here
+        /// hands the legacy capture a real pose; the legacy path re-applies its
+        /// own enter hide immediately afterwards.
+        /// </summary>
+        private static void RestorePendingRightArmPresentationForApiFallback(
+            PlayerControllerB player)
+        {
+            RestorePendingRightArmPresentationForPlayer(player, "api-fallback");
+        }
+
+        private static void RestorePendingRightArmPresentationForPlayer(
+            PlayerControllerB player,
+            string reason)
+        {
+            InteractionBeginPresentationState pending = _interactionBeginPresentation;
+            if (pending == null || !ReferenceEquals(pending.Player, player) ||
+                !pending.RightShoulderCaptured)
+            {
+                return;
+            }
+
+            RestorePendingRightArmPresentation(pending, reason);
+            ClearPendingRightArmPresentation(pending);
+        }
+
+        private static void ClearPendingRightArmPresentation(
+            InteractionBeginPresentationState pending)
+        {
+            pending.RightShoulder = null;
+            pending.RightShoulderScale = Vector3.one;
+            pending.RightShoulderCaptured = false;
+            pending.RightShoulderHidden = false;
+            ClearConsumedInteractionBeginPresentation(pending);
+        }
+
         private static void RestorePendingHeadPresentationForPlayer(
             PlayerControllerB player,
             string reason)

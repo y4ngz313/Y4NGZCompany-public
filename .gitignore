@@ -23,6 +23,7 @@ src/**/refs/
 release/staging/
 release/dist/
 release/build-deploy-sink/
+release/mirrors/
 
 # Local isolated worktrees.
 .worktrees/
@@ -34,7 +35,7 @@ runtime-assets/bundy.bundle
 runtime-assets/y4ngz-stadium/
 
 # Masters and working files (audio masters, source art, diagnostic bundles) —
-# local-only, never shipped. See docs/ASSET_PIPELINE.md (#151).
+# local-only, never shipped. See docs/assets/README.md (#151).
 /authoring/
 
 # Local clone of https://github.com/sentfromspacevr/robust-weight-transfer
@@ -44,8 +45,16 @@ tools/robust-weight-transfer/
 # Blender autosaves.
 *.blend1
 
-# Claude Code local session state.
+# Claude Code local session state, branch-scoped approval evidence and the
+# standing commit/push grant both harness gates read.
 .claude/scheduled_tasks.lock
+.claude/approvals.local.json
+.claude/approvals.standing.json
+.claude/regression-stamp.local.json
+
+# Generated agent setup evidence and Codex link to canonical Claude skills.
+/.agents/local/
+/.agents/skills
 
 # Local working/pipeline directories — not part of the published repo.
 /docs/archive/
@@ -61,3 +70,19 @@ tools/robust-weight-transfer/
 /scratch/
 /.planning/
 /assets/
+
+# Independent Blacksite transport sidecar is a local release artifact.
+/runtime-assets/blacksite-ship.bundle
+
+# Blacksite baton, rope animation and contextual voice sidecar.
+/runtime-assets/blacksite-equipment.bundle
+
+# #874 S5.2: the sidecar a stage supersedes, kept beside it so the stale-bundle check has
+# something to run against. Same rule as the bundle it replaces: local evidence, never Git.
+/runtime-assets/stage5/
+/runtime-assets/stage6/
+/runtime-assets/929/
+
+# Unity bundle-build manifests remain local evidence.
+/runtime-assets/*.manifest
+/runtime-assets/runtime-assets

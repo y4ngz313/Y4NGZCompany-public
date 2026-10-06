@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The monitor arbitration layer is plain BCL on purpose, so the real sources compile
+         and execute here rather than a copy. Everything the arbiter needs is linked in:
+         a Unity reference anywhere in this closure would end the ability to prove exact
+         restore and refcount behaviour off-engine, which is the whole point of keeping the
+         arbiter feature- AND engine-neutral. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutNotifications.cs" Link="ShipLayoutNotifications.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutOrders.cs" Link="ShipLayoutOrders.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorSurfaces.cs" Link="MonitorSurfaces.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorPriority.cs" Link="MonitorPriority.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorLeases.cs" Link="MonitorLeases.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorArbiter.cs" Link="MonitorArbiter.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorClaimProbes.cs" Link="MonitorClaimProbes.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Hud\RefCountedSuppression.cs" Link="RefCountedSuppression.cs" />
+  </ItemGroup>
+</Project>

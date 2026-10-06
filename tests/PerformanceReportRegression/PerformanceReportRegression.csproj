@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
@@ -7,9 +7,17 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpLedger.cs" Link="PerformanceReportXpLedger.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpPanelPlan.cs" Link="PerformanceReportXpPanelPlan.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportMotion.cs" Link="PerformanceReportMotion.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportNoteSlots.cs" Link="PerformanceReportNoteSlots.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportNoteContributions.cs" Link="PerformanceReportNoteContributions.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportXpAmounts.cs" Link="PerformanceReportXpAmounts.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\ShipTerminal\TerminalSalesMath.cs" Link="TerminalSalesMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportPreviewSample.cs" Link="PerformanceReportPreviewSample.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportCellLayout.cs" Link="PerformanceReportCellLayout.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractProgressionEventKind.cs" Link="ContractProgressionEventKind.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportWording.cs" Link="PerformanceReportWording.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Runtime\Sales\TerminalSalesMath.cs" Link="TerminalSalesMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractPerformanceReportLayout.cs" Link="ContractPerformanceReportLayout.cs" />
   </ItemGroup>
 </Project>

@@ -115,6 +115,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static FirstPersonRightHandPoseTuning _leftHandPoseTuning;
         private static bool _firstPersonLeftHandTuneEditingLastFrame;
         private static float _nextFirstPersonLeftHandTuneStatusAt;
+        private static bool _localAuthoredOperatorAnimationsEnabled;
 
         internal static bool IsFirstPersonRightHandTuningHotkeyActive { get; private set; }
         internal static bool IsFirstPersonLeftHandTuningHotkeyActive { get; private set; }
@@ -124,11 +125,20 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _firstPersonRightHandEditModeActive || _firstPersonLeftHandEditModeActive;
 
         internal static bool UseLocalAuthoredOperatorAnimations =>
-            SurveillanceBootstrap.Config?.LocalAuthoredOperatorAnimationsEnabled != null &&
-            SurveillanceBootstrap.Config.LocalAuthoredOperatorAnimationsEnabled.Value;
+            _localAuthoredOperatorAnimationsEnabled;
 
         internal static bool UseInteractionsApiOperatorSession =>
             CCTVOperatorInteractionsBridge.ConfigEnabled;
+
+        /// <summary>
+        /// #593/#638: the legacy path is the API's automatic runtime fallback.
+        /// A missing Interactions install or rejected pack must still get the
+        /// authored controller, first-person arms layer, and manual arm solve.
+        /// The old player-facing API/local-authored switches are retired; the
+        /// local flag is now only a temporary developer hand-tuning override.
+        /// </summary>
+        internal static bool UseAuthoredLegacyOperatorPresentation =>
+            UseLocalAuthoredOperatorAnimations || UseInteractionsApiOperatorSession;
 
         // #575 config-surface reduction: the operator-presentation family below
         // is calibration, not preference. Every one of these already sat at its
@@ -145,11 +155,16 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             !UseInteractionsApiOperatorSession ||
             (_localSession != null && !_localSession.UsesInteractionsApi);
 
+        // #593: a live session that is not driving a dedicated viewmodel is
+        // rendering the world body, so its first-person arms belong on screen
+        // whichever path owns the animator. The old extra
+        // `UsesInteractionsApi || UseLocalAuthoredOperatorAnimations` term left
+        // `thisPlayerModelArms` in MonitorFocus's hidden-obstructor set for the
+        // whole API-fallback session, which is the armless enter intro.
         internal static bool ShouldShowAuthoredFirstPersonArms =>
             _localSession != null
-                ? (!_localSession.UsesDedicatedLocalViewmodel &&
-                   (_localSession.UsesInteractionsApi || UseLocalAuthoredOperatorAnimations))
-                : UseInteractionsApiOperatorSession || UseLocalAuthoredOperatorAnimations;
+                ? !_localSession.UsesDedicatedLocalViewmodel
+                : UseAuthoredLegacyOperatorPresentation;
 
         internal static bool UseManualFirstPersonArmIk => true;
 
@@ -172,26 +187,14 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         internal static bool ApiKeepCameraAnchorDuringControl => true;
 
-        // The reach assist was retired by the 2026-07-22 camera-lean redesign
-        // (the assist moved the anchor toward contacts, which the redesign
-        // forbids; reach comes from the enter camera path leaning in). Its two
-        // config keys and its runtime branch were deleted for 1.0 (#575).
-
         internal static bool UseApiExitRetractToRest => true;
 
         internal static float ApiExitRetractSeconds => 0.30f;
 
-        // Yaw-flat camera-frame anchor, the verified Current-profile tuning:
-        // Z=-0.32 (was 0.2) with the yaw-flat frame keeps the shoulder mid
-        // below the bottom frustum plane so the truncated arm caps stay
-        // off-screen (#575; round-6 regression evidence).
+        // Calibrated in the final camera frame so entry pitch cannot reveal
+        // the shoulder cuts. The closer operating eye preserves control reach.
         internal static Vector3 ApiCameraAnchorOffset =>
-            new Vector3(0f, -0.25f, -0.32f);
-
-        // The pitch-relative anchor frame lost its last consumer for 1.0 (#575):
-        // the gate promoted to a compile-time false, so the yaw-flat frame above
-        // is the only camera-hold frame. Its switch and view offset were deleted
-        // with the dead branches rather than left as unreachable constants.
+            new Vector3(0f, -0.70f, 0.72f);
 
         internal static bool UseApiShoulderCapPlugs => true;
 
@@ -204,10 +207,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         internal static bool UseApiElbowPoleHints => true;
 
         internal static Vector3 ApiLeftElbowPoleStation =>
-            new Vector3(0.20f, 0.90f, 0.90f);
+            new Vector3(-0.10f, 0.90f, 1.05f);
 
         internal static Vector3 ApiRightElbowPoleStation =>
-            new Vector3(0.22f, 0.90f, 0.20f);
+            new Vector3(0.05f, 0.72f, -0.13f);
 
         internal static bool PinRightHandRestToStationDuringApiSession => true;
 
@@ -242,8 +245,14 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         private static bool _localThirdPersonPreviewEnabled;
 
+        // #593: resolving the authored controller when the API session is
+        // merely REQUESTED costs nothing on the healthy path - the station
+        // warm-up already cached it, and OperatorAnimSession.Begin ignores the
+        // controller entirely once the API session starts. It is only consumed
+        // on the fallback branch, which is precisely where the frozen,
+        // controller-less legacy session came from.
         private static bool ShouldApplyLocalAuthoredController =>
-            UseLocalAuthoredOperatorAnimations || _localThirdPersonPreviewEnabled;
+            UseAuthoredLegacyOperatorPresentation || _localThirdPersonPreviewEnabled;
 
         internal static void SetLocalThirdPersonPreviewEnabled(bool enabled)
         {
@@ -298,11 +307,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             bool interactionsApiSessionActive =
                 string.Equals(label, "left-hand-edit", StringComparison.Ordinal) &&
                 IsLocalInteractionsApiSessionActive;
-            if (!interactionsApiSessionActive &&
-                !UseLocalAuthoredOperatorAnimations &&
-                SurveillanceBootstrap.Config?.LocalAuthoredOperatorAnimationsEnabled != null)
+            if (!interactionsApiSessionActive && !UseLocalAuthoredOperatorAnimations)
             {
-                SurveillanceBootstrap.Config.LocalAuthoredOperatorAnimationsEnabled.Value = true;
+                _localAuthoredOperatorAnimationsEnabled = true;
                 RefreshLocalAuthoredOperatorAnimationSetting(label + "-enabled-first-person-arms");
                 MonitorFocus.RefreshLocalOperatorFirstPersonVisibility();
             }
@@ -323,6 +330,15 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             RefreshLocalSessionForPreview(string.IsNullOrWhiteSpace(reason)
                 ? "local-authored-setting-changed"
                 : reason);
+        }
+
+        internal static void SetLocalAuthoredOperatorAnimationsEnabled(bool enabled, string reason)
+        {
+            if (_localAuthoredOperatorAnimationsEnabled == enabled)
+                return;
+
+            _localAuthoredOperatorAnimationsEnabled = enabled;
+            RefreshLocalAuthoredOperatorAnimationSetting(reason);
         }
 
         internal static bool IsLocalSessionActive(PlayerControllerB player)
@@ -425,6 +441,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             CCTVOperatorAnimSync.Tick();
         }
 
+        internal static void EvaluateLocalEnterAnimationBeforeCamera(float presentationSeconds, bool complete)
+            => _localSession?.EvaluateApiEnterAnimatorFromCameraClock(presentationSeconds, complete);
+
         /// <summary>
         /// Runs after MonitorFocus has applied the gameplay camera pose and moved
         /// the arms-only root into its captured camera-relative viewmodel pose.
@@ -434,16 +453,19 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         internal static void TickLocalFirstPersonHandsAfterCamera()
         {
             _localSession?.TickFirstPersonHandsAfterCamera();
+            CCTVOperatorAnimSync.TickRemoteHandsAfterCamera();
             OperatorAnimSession.TickPostExitArmsTelemetry();
         }
 
         private static void OnCameraPreCull(Camera camera)
         {
+            _localSession?.PrepareFirstPersonHandsForRender(camera);
             _localSession?.TraceFirstPersonHandsPreCull(camera);
         }
 
         private static void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
+            _localSession?.PrepareFirstPersonHandsForRender(camera);
             _localSession?.TraceFirstPersonHandsPreCull(camera);
         }
 
@@ -964,7 +986,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             SurveillanceBootstrap.Log?.LogInfo(
                 $"[LethalCCTV] Local operator anim session refreshed for {reason}; " +
                 $"thirdPersonPreview={_localThirdPersonPreviewEnabled}, " +
-                $"localAuthoredConfig={UseLocalAuthoredOperatorAnimations}, " +
+                $"localAuthoredOverride={UseLocalAuthoredOperatorAnimations}, " +
                 $"controllerRequested={(controller != null ? controller.name : "<none>")}.");
         }
 
@@ -987,12 +1009,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         {
             if (_localSession == null || !_localSession.IsActive) return;
             if (_firstPersonRightHandEditModeActive) return;
-            if (ShouldSuppressCameraUnsafeRightHandAction("camera-select"))
-            {
-                _localSession.SetActiveSlotQuiet(slot);
-                return;
-            }
-
             _localSession.SelectCamera(slot);
             CCTVOperatorAnimSync.SendSelectCamera(_localSession.Player, slot);
         }
@@ -1038,7 +1054,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         private static bool ShouldSuppressCameraUnsafeRightHandAction(string actionId)
         {
-            return false;
+            return actionId != "device-command-open" && actionId != "object-action-accepted" && actionId != "stand-up";
         }
 
         internal static int ResolveActionButtonId(string actionId)

@@ -141,7 +141,7 @@ public sealed class BundyChainsawRumble : MonoBehaviour
         if (!_loggedFirstTick && BundyLogGate.Allows(BundyLogCategory.Anim, 2))
         {
             _loggedFirstTick = true;
-            Debug.Log(
+            LogRumbleInfo(
                 $"[BundyChainsawRumble] first vibration tick: freq={FrequencyHz:F1}Hz, " +
                 $"amplitude={AmplitudeDegrees:F2}deg, envelope={_revEnvelope:F3}deg, " +
                 $"axis={bladeAxis}, prop='{prop.name}', loopSource={(_loop != null)}.");
@@ -184,7 +184,7 @@ public sealed class BundyChainsawRumble : MonoBehaviour
             // Not an error — the sprint clips legitimately do not bind the prop. Logged once so the
             // "which clips animate the saw" question is answerable from a log rather than a re-probe.
             _warnedNoAnimatorWrites = true;
-            Debug.Log(
+            LogRumbleInfo(
                 "[BundyChainsawRumble] no upstream writer for the prop's localRotation this frame " +
                 "(expected during sprint, whose clips carry no BundyProp_Chainsaw bindings); " +
                 "holding the cached authored pose so the offset cannot compound.");
@@ -233,7 +233,7 @@ public sealed class BundyChainsawRumble : MonoBehaviour
         {
             _loopResolved = true;
             if (BundyLogGate.Allows(BundyLogCategory.Anim, 2))
-                Debug.Log($"[BundyChainsawRumble] bound to engine loop source '{LoopAudioObjectName}'.");
+                LogRumbleInfo($"[BundyChainsawRumble] bound to engine loop source '{LoopAudioObjectName}'.");
         }
     }
 
@@ -258,10 +258,10 @@ public sealed class BundyChainsawRumble : MonoBehaviour
             $"runsAfterSolver={ok}.";
 
         if (!ok)
-            Debug.LogWarning(message + " EXPECTED the rumble to run AFTER the hand solver; the front " +
+            LogRumbleWarning(message + " EXPECTED the rumble to run AFTER the hand solver; the front " +
                              "grip will be solved against the vibrated pose and the arm will shake.");
         else if (BundyLogGate.Allows(BundyLogCategory.Anim, 2))
-            Debug.Log(message);
+            LogRumbleInfo(message);
     }
 
     private static int ReadExecutionOrder(Type type)
@@ -275,6 +275,25 @@ public sealed class BundyChainsawRumble : MonoBehaviour
         if (deltaTime <= 0f)
             return 0f;
         return 1f - Mathf.Exp(-deltaTime / Mathf.Max(0.0001f, timeConstant));
+    }
+
+    // #716 F3: these lines used to go straight to Unity's Debug, so they bypassed BepInEx's Bundy
+    // logger (and its source name) even though every call site already consults BundyLogGate. The
+    // "[BundyChainsawRumble]" prefix inside the messages is left alone; a later pass unifies prefixes.
+    private static void LogRumbleInfo(string message)
+    {
+        if (BundyPlugin.Log != null)
+            BundyPlugin.Log.LogInfo(message);
+        else
+            Debug.Log(message);
+    }
+
+    private static void LogRumbleWarning(string message)
+    {
+        if (BundyPlugin.Log != null)
+            BundyPlugin.Log.LogWarning(message);
+        else
+            Debug.LogWarning(message);
     }
 
     private void OnDisable()

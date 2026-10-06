@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #615 task 4.1. Every gated and every exempt site of the global UI master switch sits in
+         a type that derives from MonoBehaviour, binds a BepInEx ConfigEntry, or touches
+         HUDManager / QuickMenuManager - none of which exist off-engine, so none of them can be
+         Compile Include'd into a net8.0 console suite the way the Core module contracts are.
+
+         What this suite executes instead is the *matcher*: the same guard-recognition routine
+         runs against the real source files AND against synthetic fixtures that deliberately omit
+         (or fake) the guard, and the fixture expectations are asserted in both directions. A
+         check that cannot fail proves nothing, so the negative controls are run and observed
+         rather than described. See Program.AssertGuardMatcherMatchesWhatItClaimsTo. -->
+  </ItemGroup>
+</Project>

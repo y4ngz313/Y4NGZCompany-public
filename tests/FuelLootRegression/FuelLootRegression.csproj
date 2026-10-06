@@ -7,6 +7,15 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\Fuel\FuelScrapSyncInvariant.cs" Link="FuelScrapSyncInvariant.cs" />
+    <Compile Include="../../src/Shared/MoonCatalogueDetailRow.cs" Link="MoonCatalogueDetailRow.cs" />
+    <Compile Include="../../src/Shared/MoonCatalogueColumns.cs" Link="MoonCatalogueColumns.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelPresentation.cs" Link="FuelPresentation.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Fuel\FuelScrapSyncInvariant.cs" Link="FuelScrapSyncInvariant.cs" />
+    <!-- #679: the fuel price economy. These three files are deliberately free of Unity and
+         BepInEx references so the precedence chain, the config-key sanitiser and the catalogue
+         tag formatter can be exercised here as plain unit checks. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Fuel\Economy\MoonFuelPriceResolver.cs" Link="MoonFuelPriceResolver.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Fuel\Economy\MoonFuelConfigKeys.cs" Link="MoonFuelConfigKeys.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Fuel\Economy\MoonFuelCatalogueTagFormatter.cs" Link="MoonFuelCatalogueTagFormatter.cs" />
   </ItemGroup>
 </Project>

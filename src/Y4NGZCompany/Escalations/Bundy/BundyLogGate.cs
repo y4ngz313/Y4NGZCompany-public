@@ -32,6 +32,18 @@ namespace Y4NGZCompany.Escalations.Bundy
     {
         internal const int DefaultVerbosity = 1;
 
+        // #716 F3: the master alone, for writers that have no category/verbosity of their own -
+        // BundyAIBase.WriteInfoLine is the one that mattered, because the direct callers of it were
+        // bypassing this gate completely and logging through every finisher.
+        internal static bool MasterEnabled
+        {
+            get
+            {
+                BundyConfig config = BundyPlugin.ModConfig;
+                return config != null && (config.DebugLogs?.Value ?? false);
+            }
+        }
+
         internal static bool Allows(BundyLogCategory category, int verbosity)
         {
             BundyConfig config = BundyPlugin.ModConfig;

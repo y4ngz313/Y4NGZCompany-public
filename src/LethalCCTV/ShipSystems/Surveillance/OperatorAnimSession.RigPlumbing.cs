@@ -250,29 +250,28 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             return path;
         }
 
+        // #593: the authored first-person arms layer follows the same gate as
+        // the authored legacy controller. Weighting it off while the API
+        // fallback plays the authored clip is what left the arms frozen.
         private bool ShouldShowFirstPersonArmsLayer()
         {
             return _isLocal &&
-                   Y4NGZPlayerAnimationBridge.UseLocalAuthoredOperatorAnimations &&
+                   Y4NGZPlayerAnimationBridge.UseAuthoredLegacyOperatorPresentation &&
                    !MonitorFocus.IsStationThirdPersonDebugViewActive;
         }
 
         /// <summary>
         /// Presentation gate for the manual two-bone solve, which is the ONE
-        /// writer both operator paths share. ShouldShowFirstPersonArmsLayer()
-        /// is a legacy-controller predicate: it additionally requires
-        /// `Enable Local Authored Operator Animations`, documented as the
-        /// "legacy-path opt-in used only when the Interactions API operator
-        /// session is disabled or unavailable". Gating the API-mode solve on a
-        /// per-profile legacy opt-in was always wrong: it makes the sanctioned
-        /// final bone writer's existence depend on a key that says it applies
-        /// only when the API is NOT in use.
+        /// writer both operator paths share. The old local-authored config key
+        /// was a legacy-controller predicate; gating the API-mode solve on that
+        /// per-profile opt-in was always wrong because it made the sanctioned
+        /// final bone writer depend on a setting for the other path.
         ///
         /// This is a latent-bug fix, not a regression fix. The solve did run
         /// historically — nine archived API-mode captures log `api_first_solved`,
         /// including the user-approved Tests 39-42 (commit 8beaae3) — because
         /// the profile in use then set that legacy opt-in true alongside API
-        /// mode. On a profile that leaves it at its `false` default the solve
+        /// mode. On a profile that left it at its `false` default the solve
         /// silently stops, the arms hang in a camera-relative rest pose, and
         /// only the shoulder cap plugs remain in frame. Accept API mode here so
         /// the writer no longer depends on profile state; the 3P debug-view
@@ -280,13 +279,13 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         ///
         /// NOTE: this restores the arm SOLVE only. It does not place the
         /// shoulders — that is ResolveApiShoulderAnchorTarget's camera-relative
-        /// offset, which is a separate config surface and a separate defect.
+        /// offset, which is separate calibration and a separate defect.
         /// </summary>
         private bool ShouldSolveFirstPersonArms()
         {
             return _isLocal &&
                    (_interactionsApiMode ||
-                    Y4NGZPlayerAnimationBridge.UseLocalAuthoredOperatorAnimations) &&
+                    Y4NGZPlayerAnimationBridge.UseAuthoredLegacyOperatorPresentation) &&
                    !MonitorFocus.IsStationThirdPersonDebugViewActive;
         }
 

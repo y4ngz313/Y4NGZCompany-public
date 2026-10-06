@@ -11,30 +11,45 @@ using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
 using Y4NGZCompany.Facility.Interior;
-using Y4NGZCompany.ShipSystems.ShipTerminal;
+using Y4NGZCore.Modules.Sales;
 namespace Y4NGZCompany.Contracts.ShadowRaid
 {
     internal static class ShadowRaidContract
     {
         private static bool _initialized;
         private static readonly List<NetworkObject> SpawnedObjects = new List<NetworkObject>();
+        // #949 S11H U1: the containers THIS round placed, in placement order. The reward stage
+        // reads this rather than the global live-container snapshot, so a round that placed
+        // nothing configures nothing. Kept as ids rather than components because the reward
+        // stage can run several spawn attempts after the container stage succeeded, and an id
+        // survives a destroyed component where a reference does not.
+        private static readonly List<ulong> PlacedContainerIdsThisRound = new List<ulong>();
         private static InteriorTileSelection _cachedSelection;
         private static List<InteriorApproachAnchor> _cachedApproaches;
         private static bool _hasCachedPlacement;
         private static bool _containersSpawned;
         private static bool _rewardSpawned;
         private static bool _hardDriveFound;
+        private static bool _drillCompleted;
         private static bool _drillDeliveryRequested;
         private static bool _drillDelivered;
         private static bool _drillPendingDropshipSpawn;
         private static bool _drillQueuedInVanillaDropship;
         private static bool _loggedFallbackScanGate;
+        // #1107: the two edges the drill fallback poll's object scan is allowed to run on, so the
+        // scan can never sit on the 0.5s cadence. Both die with the delivery, beside the delivery
+        // latches they gate (ResetRunState and CancelPendingDrillDelivery).
+        private static bool _drillFallbackDoorsSeenOpen;
+        private static bool _drillDeliveryTimeoutHandled;
         private static bool _loggedVanillaDropshipPrep;
         private static bool _loggedNoAuthoredContainerMatch;
         private static MethodInfo _dropshipLandMethod;
         private static FieldInfo _dropshipDoorsOpenedField;
         private static FieldInfo _dropshipItemsToDeliverField;
         private static ItemDropship _cachedDropship;
+        private static Terminal _cachedTerminal;
+        private static bool _loggedMissingDropship;
+        private static bool _loggedUnavailableDrillItem;
         private static int _drillTerminalItemIndex = -1;
         private static float _drillDeliveryRequestedAt;
         private static float _nextDrillSpawnAttemptAt;
@@ -43,9 +58,46 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private static float _nextProceduralContainerSearchAt;
         internal static bool DrillDelivered => _drillDelivered;
         internal static bool DrillAttached => FindActiveDrill()?.Attached ?? false;
-        internal static bool DrillCompleted => FindActiveDrill()?.Completed ?? false;
+        // The reusable drill clears its transient completion in the same Update. The
+        // container retains the networked completion, including for late joiners.
+        internal static bool DrillCompleted => _drillCompleted
+            || (_drillCompleted = BreachContainerController.HasCompletedDrill());
         internal static float DrillRemainingSeconds => FindActiveDrill()?.RemainingSeconds ?? 0f;
         internal static bool HardDriveFound => _hardDriveFound;
+        // #1076: the contract's first failure path. A Blacksite ship that leaves with the drive
+        // aboard voids this contract exactly the way it voids Whistleblower, and until now the card
+        // simply never resolved: "Recover the hard drive" stayed open on an object that had left
+        // the moon. Per peer and one-way; it is raised by
+        // MoonContractState.NotifyBlacksiteObjectiveDeparted, on the host directly and on every
+        // other peer from the progression channel's named message (or its round-keyed replay, for
+        // a late joiner). It cannot be read off the drive or the mission: both are despawned in the
+        // departure's own call stack, before NGO flushes anything. No new RPC.
+        private static bool _driveExtracted;
+        internal static bool DriveExtracted => _driveExtracted;
+
+        /// <summary>#1076: raise the departure latch. True on the transition only.</summary>
+        internal static bool NoteDriveDeparted()
+        {
+            if (_driveExtracted)
+                return false;
+            _driveExtracted = true;
+            ContractsBootstrap.Log?.LogInfo(
+                "[MoonContracts.ShadowRaid] Hard drive extracted by the recovery team; contract voided.");
+            return true;
+        }
+
+        /// <summary>
+        /// #1076: the squad's hold on the drive, refreshed from the replicated manifest snapshots
+        /// on every peer. Called from the card poll (MoonContractState.GetShadowRaidObjectives),
+        /// which is the only reader. A departed drive is nobody's possession any more, and the
+        /// snapshot list it would come from is gone with the mission, so the latch answers first.
+        /// </summary>
+        internal static BlacksitePossessionReading RefreshBlacksitePossession()
+        {
+            return _driveExtracted
+                ? default
+                : BlacksitePossessionReader.Read(BlacksiteObjectiveKind.ShadowDrive);
+        }
 
         internal static void ResetRunState()
         {
@@ -56,20 +108,183 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _containersSpawned = false;
             _rewardSpawned = false;
             _hardDriveFound = false;
+            // #1076: the departure latch dies with the run, beside the objective latches it sits next to.
+            _driveExtracted = false;
+            _drillCompleted = false;
             _drillDeliveryRequested = false;
             _drillDelivered = false;
             _drillPendingDropshipSpawn = false;
             _drillQueuedInVanillaDropship = false;
             _loggedVanillaDropshipPrep = false;
             _loggedFallbackScanGate = false;
+            // #1107
+            _drillFallbackDoorsSeenOpen = false;
+            _drillDeliveryTimeoutHandled = false;
             _loggedNoAuthoredContainerMatch = false;
+            _loggedMissingDropship = false;
+            _loggedUnavailableDrillItem = false;
+            _cachedTerminal = null;
             _drillDeliveryRequestedAt = 0f;
             _nextDrillSpawnAttemptAt = 0f;
             _nextDrillFallbackPollAt = 0f;
             _nextRoomSpawnAttemptAt = 0f;
             _nextProceduralContainerSearchAt = 0f;
             BreachContainerPlacer.ResetScanState();
+            // #949 S11H U1: the objects die with the round. Despawning happens before the list
+            // is dropped, because the list is the only handle the host has on them.
+            PurgeRoundObjects();
             SpawnedObjects.Clear();
+            PlacedContainerIdsThisRound.Clear();
+            // The static container registry and the round token advance on every peer, not just
+            // the host: a client keeps its own copy of both and asks the same liveness question.
+            BreachContainerController.PurgeRound();
+            ShadowRaidRoundRegistry.BeginNewRound();
+        }
+
+        /// <summary>
+        /// #949 S11H U1: despawns everything this round spawned, before ResetRunState drops the
+        /// list. Until this existed the list was simply cleared, so an Assurance container and
+        /// its crate were still spawned, active instances when the crew landed on March (Test 3,
+        /// log 8161-8168 and 11701); the March reward stage found the orphan as the only live
+        /// container and put March's drive inside it.
+        ///
+        /// <para>Every despawn is guarded on NetworkManager.Singleton being present, listening
+        /// and the server, and on the object still being spawned. That is the same guard
+        /// MoonContractPatches.cs uses on its runtime pass and for the same reason: one of the
+        /// two callers of ResetRunState is the GameNetworkManager.Disconnect postfix
+        /// (StartOfRoundPatches.cs), which runs while the NetworkManager is shutting down, and
+        /// Stage 11 U6 saw exactly that path throw NotListeningException out of
+        /// PayloadContract.TrySpawnCart. A skipped despawn is reported, never silent.</para>
+        ///
+        /// <para>Anything the crew is holding or has stowed in the ship is left alone. The
+        /// end-of-round caller is the EndOfGameClientRpc prefix, which runs before vanilla
+        /// counts what came home, so despawning a drive out of the ship there would delete
+        /// value the crew earned. An object in the ship has left the round; an object lying in
+        /// a dungeon that is about to be unloaded has not.</para>
+        /// </summary>
+        private static void PurgeRoundObjects()
+        {
+            if (SpawnedObjects.Count == 0)
+                return;
+
+            NetworkManager network = NetworkManager.Singleton;
+            bool canDespawn = network != null && network.IsListening && network.IsServer;
+
+            int despawned = 0;
+            int skippedNetcodeDown = 0;
+            int skippedCrewSecured = 0;
+            int skippedNotSpawned = 0;
+            int containers = 0;
+            int crates = 0;
+            int drives = 0;
+            int drills = 0;
+
+            // Reverse order: crates, drives and drills are appended after the containers they
+            // belong to, and despawning a container can take its children with it. Walking
+            // backwards despawns the children first, so each count names an object this method
+            // actually removed rather than one netcode had already taken.
+            for (int i = SpawnedObjects.Count - 1; i >= 0; i--)
+            {
+                NetworkObject spawnedObject = SpawnedObjects[i];
+                if (spawnedObject == null)
+                    continue;
+
+                if (!canDespawn)
+                {
+                    skippedNetcodeDown++;
+                    continue;
+                }
+
+                if (!spawnedObject.IsSpawned)
+                {
+                    skippedNotSpawned++;
+                    continue;
+                }
+
+                if (IsCrewSecured(spawnedObject))
+                {
+                    skippedCrewSecured++;
+                    continue;
+                }
+
+                ShadowRaidObjectKind kind = ResolveRoundObjectKind(spawnedObject);
+                spawnedObject.Despawn(destroy: true);
+                despawned++;
+                switch (kind)
+                {
+                    case ShadowRaidObjectKind.Crate:
+                        crates++;
+                        break;
+                    case ShadowRaidObjectKind.Drive:
+                        drives++;
+                        break;
+                    case ShadowRaidObjectKind.Drill:
+                        drills++;
+                        break;
+                    default:
+                        containers++;
+                        break;
+                }
+            }
+
+            int skipped = skippedNetcodeDown + skippedCrewSecured + skippedNotSpawned;
+            if (despawned == 0 && skipped == 0)
+                return;
+
+            string skippedDetail = skipped == 0
+                ? string.Empty
+                : $", skipped={skipped}: netcodeDown={skippedNetcodeDown}, crewSecured={skippedCrewSecured}, notSpawned={skippedNotSpawned}";
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.ShadowRaid] Purged {despawned} Shadow Raid object(s) from round {ShadowRaidRoundRegistry.CurrentRound} at run reset (containers={containers}, crates={crates}, drives={drives}, drills={drills}{skippedDetail}).");
+        }
+
+        /// <summary>
+        /// #949 S11H U1: what the crew is carrying or has stowed is theirs, not the round's.
+        /// The same test the objective manifest uses for a crew-secured prop.
+        /// </summary>
+        private static bool IsCrewSecured(NetworkObject spawnedObject)
+        {
+            var prop = spawnedObject.GetComponent<GrabbableObject>();
+            return prop != null
+                   && (prop.isInShipRoom
+                       || prop.isInElevator
+                       || prop.isHeld
+                       || prop.isPocketed
+                       || prop.playerHeldBy != null);
+        }
+
+        /// <summary>
+        /// #949 S11H U1: the registry answers first, because it was told the kind at the moment
+        /// the object was tracked. The component probe behind it is the belt for an entry that
+        /// predates its stamp, and runs only once per object per reset.
+        /// </summary>
+        private static ShadowRaidObjectKind ResolveRoundObjectKind(NetworkObject spawnedObject)
+        {
+            if (ShadowRaidRoundRegistry.TryGetKind(spawnedObject.NetworkObjectId, out ShadowRaidObjectKind kind))
+                return kind;
+
+            if (spawnedObject.GetComponent<ShadowRaidCargoCrate>() != null)
+                return ShadowRaidObjectKind.Crate;
+            if (spawnedObject.GetComponent<BreachHardDriveItem>() != null)
+                return ShadowRaidObjectKind.Drive;
+            if (spawnedObject.GetComponent<BreachDrillItem>() != null)
+                return ShadowRaidObjectKind.Drill;
+            return ShadowRaidObjectKind.Container;
+        }
+
+        /// <summary>
+        /// #949 S11H U1: the one place a Shadow Raid object joins the round. The host's despawn
+        /// list and the round token are written together so they can never disagree about what
+        /// this round owns.
+        /// </summary>
+        private static void TrackSpawnedObject(NetworkObject spawnedObject, ShadowRaidObjectKind kind)
+        {
+            if (spawnedObject == null)
+                return;
+
+            if (!SpawnedObjects.Contains(spawnedObject))
+                SpawnedObjects.Add(spawnedObject);
+            ShadowRaidRoundRegistry.Register(spawnedObject.NetworkObjectId, kind);
         }
 
         internal static void NotifyHardDriveFound(string source)
@@ -160,6 +375,14 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return _cachedDropship;
         }
 
+        private static Terminal FindTerminal()
+        {
+            // Same self-healing cache as FindDropship: one scene scan instead of one per frame.
+            if (_cachedTerminal == null)
+                _cachedTerminal = UnityEngine.Object.FindObjectOfType<Terminal>();
+            return _cachedTerminal;
+        }
+
         private static bool IsServerRuntime()
         {
             NetworkManager manager = NetworkManager.Singleton;
@@ -170,8 +393,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (round != null && round.IsServer)
                 return true;
 
-            StartOfRound start = StartOfRound.Instance;
-            return start != null && (start.IsServer || start.IsHost);
+            return NetRole.IsServerOrHost();
         }
 
         private static bool IsShadowRaidContractActive()
@@ -270,6 +492,9 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _drillQueuedInVanillaDropship = false;
             _loggedVanillaDropshipPrep = false;
             _loggedFallbackScanGate = false;
+            // #1107: a cancelled delivery re-arms both scan edges with the rest of the delivery state.
+            _drillFallbackDoorsSeenOpen = false;
+            _drillDeliveryTimeoutHandled = false;
             _drillDeliveryRequestedAt = 0f;
             _nextDrillSpawnAttemptAt = 0f;
             _nextDrillFallbackPollAt = 0f;
@@ -358,6 +583,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
             markers.Add(new MoonContractObjectiveMarker
             {
+                Key = "shadow-raid:room",
+                IsArea = true,
                 Label = "SHADOW RAID ROOM",
                 Position = selection.FloorPosition + Vector3.up * 0.85f,
                 Radius = 1.75f,
@@ -376,6 +603,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
                     markers.Add(new MoonContractObjectiveMarker
                     {
+                        Target = container,
+                        Key = "container:" + container.GetInstanceID(),
                         Label = $"SHADOW RAID CONTAINER {i + 1}",
                         Position = container.transform.position + Vector3.up * 0.2f,
                         Radius = 1.2f,
@@ -393,6 +622,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 {
                     markers.Add(new MoonContractObjectiveMarker
                     {
+                        IsArea = true,
+                        Key = $"shadow-raid:placement:{i}",
                         Label = $"SHADOW RAID PLACEMENT {i + 1}",
                         Position = canonicalContainers[i].WorldPosition + Vector3.up * 0.2f,
                         Radius = 1.2f,
@@ -407,6 +638,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             {
                 markers.Add(new MoonContractObjectiveMarker
                 {
+                    Target = drill,
+                    Key = "drill:" + drill.GetInstanceID(),
                     Label = HardDriveFound ? "HARD DRIVE FOUND" : (drill.Attached ? "DRILL" : "DELIVERED DRILL"),
                     Position = drill.transform.position + Vector3.up * 0.7f,
                     Radius = 1.2f,
@@ -451,7 +684,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] No Shadow Raid containers were spawned this attempt; will retry while the contract is active.");
             }
 
-            if (!_rewardSpawned)
+            // #949 S11H U1: the reward stage runs only behind this round's own container stage.
+            // It used to run on every attempt, including the attempts where the container stage
+            // spawned nothing, and it read the global container registry: on Test 3 that is how
+            // March's drive ended up in an Assurance crate and _rewardSpawned latched true with
+            // March's own containers still empty.
+            if (!_rewardSpawned && _containersSpawned)
             {
                 _rewardSpawned = SpawnRewardPropsInsideContainers();
                 progressed |= _rewardSpawned;
@@ -478,20 +716,34 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (start == null || !start.shipHasLanded)
                 return;
 
+            // Every early return below used to re-run on the next frame, so a delivery that had to wait
+            // paid a FindObjectOfType<Terminal> and a LogWarning per frame. Back the whole retry off.
+            _nextDrillSpawnAttemptAt = Time.time + 0.5f;
+
             var dropship = FindDropship();
             if (dropship == null)
             {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] ItemDropship was not found; Shadow Raid drill dropship delivery is waiting for a dropship instance.");
+                if (!_loggedMissingDropship)
+                {
+                    _loggedMissingDropship = true;
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] ItemDropship was not found; Shadow Raid drill dropship delivery is waiting for a dropship instance.");
+                }
+
                 return;
             }
 
             if (!dropship.IsServer)
                 return;
 
-            var terminal = UnityEngine.Object.FindObjectOfType<Terminal>();
+            Terminal terminal = FindTerminal();
             if (!EnsureDrillTerminalDeliveryItem(terminal, out int drillItemIndex))
             {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Could not queue Shadow Raid drill through dropship because the drill item was not available.");
+                if (!_loggedUnavailableDrillItem)
+                {
+                    _loggedUnavailableDrillItem = true;
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Could not queue Shadow Raid drill through dropship because the drill item was not available.");
+                }
+
                 _nextDrillSpawnAttemptAt = Time.time + 2f;
                 return;
             }
@@ -577,11 +829,25 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             // Resources.FindObjectsOfTypeAll scan inside TryFinalizeDropshipSpawnedDrill cannot
             // find anything before then. Polling it anyway every 0.5s while the delivery waited
             // owned the sustained 30-48ms UpdateRuntime hitches measured on 2026-08-04.
-            bool finalizeScanAllowed = dropship != null && (timedOut || DropshipDoorsOpen(dropship));
-            if (!finalizeScanAllowed && dropship != null && !_loggedFallbackScanGate)
+            // #1107: the 12s timeout used to re-open that same gate PERMANENTLY, so an undelivered
+            // drill put the scan straight back on the 0.5s cadence for the rest of the round (60
+            // "Slow contract runtime pass" lines at 18.6-65.7ms, 2026-09-16 Test 3). The gate is now
+            // edge-triggered instead of level-triggered: the scan runs on the closed->open door
+            // transition, and on the single pass in which the timeout first expires. Nothing new
+            // can appear between those edges - vanilla instantiates the whole cargo list inside
+            // OpenShipDoorsOnServer, before shipDoorsOpened is set - so the steady path keeps only
+            // the cheap BreachDrillItem.FindActive() registry check below.
+            bool doorsOpen = dropship != null && DropshipDoorsOpen(dropship);
+            bool doorsJustOpened = doorsOpen && !_drillFallbackDoorsSeenOpen;
+            _drillFallbackDoorsSeenOpen = doorsOpen;
+            bool timeoutJustExpired = timedOut && !_drillDeliveryTimeoutHandled;
+            _drillDeliveryTimeoutHandled |= timedOut;
+
+            bool finalizeScanAllowed = dropship != null && (doorsJustOpened || timeoutJustExpired);
+            if (!finalizeScanAllowed && !doorsOpen && dropship != null && !_loggedFallbackScanGate)
             {
                 _loggedFallbackScanGate = true;
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ShadowRaid] Drill fallback poll idling until the dropship doors open; per-poll object scans suppressed (#267).");
+                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ShadowRaid] Drill fallback poll idling until the dropship doors open; per-poll object scans suppressed (#267, #1107).");
             }
 
             if (finalizeScanAllowed && TryFinalizeDropshipSpawnedDrill(dropship, "runtime poll"))
@@ -598,6 +864,22 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 TrySpawnPendingDrillAtDropship(dropship, timedOut ? "dropship timeout" : "runtime poll");
                 if (_drillDelivered)
                     return;
+
+                // #1107: the 2026-09-16 round ended with drills=0 and no line saying why. This is
+                // deliberately NOT behind BlacksiteDiagnostics: the shipped log has to be able to
+                // explain an undelivered drill. It rides the same one-shot timeout edge as the scan
+                // above, so it is emitted at most once per delivery request - a cancellation
+                // re-arms the edge along with the rest of the delivery state.
+                if (timeoutJustExpired)
+                {
+                    ContractsBootstrap.Log?.LogWarning(
+                        "[MoonContracts.ShadowRaid] Shadow Raid drill still undelivered 12s after the delivery request; "
+                        + $"doorsOpen={doorsOpen}, landed={dropship.shipLanded}, delivering={dropship.deliveringOrder}, "
+                        + $"queuedInVanillaCargo={_drillQueuedInVanillaDropship}, pendingDropshipSpawn={_drillPendingDropshipSpawn}. "
+                        + "The fallback spawn needs open dropship doors; when they are open, the placement failure is "
+                        + "reported by SpawnDrillAtPositions instead. The poll now waits for the next door-open edge "
+                        + "instead of rescanning every 0.5s (#1107).");
+                }
 
                 if (_drillPendingDropshipSpawn)
                     return;
@@ -673,7 +955,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (spawnedObject != null)
             {
                 PrepareSpawnedDrillForPickup(spawnedObject.gameObject, dynamicDelivery: true);
-                SpawnedObjects.Add(spawnedObject);
+                // #949 S11H U1
+                TrackSpawnedObject(spawnedObject, ShadowRaidObjectKind.Drill);
                 LogSpawnedDrillPickupState(spawnedObject.gameObject);
             }
 
@@ -719,7 +1002,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     item.spawnPrefab = drillPrefab;
                     itemIndex = i;
                     _drillTerminalItemIndex = i;
-                    TerminalSalesCapacity.Ensure(terminal);
+                    // Someone else may have grown buyableItemsList without widening the sale
+                    // table. Absent provider: nothing is resized and the terminal owner's own
+                    // SetItemSales guard is the backstop — see ISalesCapacityService.
+                    SalesCapacity.EnsureCapacity(
+                        buyableItems.Length,
+                        terminal.buyableVehicles != null ? terminal.buyableVehicles.Length : 0);
                     return true;
                 }
             }
@@ -729,7 +1017,18 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             Array.Copy(buyableItems, expandedItems, buyableItems.Length);
             expandedItems[itemIndex] = drillItemProperties;
             terminal.buyableItemsList = expandedItems;
-            TerminalSalesCapacity.EnsureForAppendedItem(terminal, buyableItems.Length);
+            // Append-then-ensure: the item is already in buyableItemsList by the time this
+            // runs, so an absent provider cannot refuse the append — it only means the item
+            // ships without a sale-percentage slot. Core registers both the provider
+            // and the rollover guard independently of the optional custom terminal.
+            if (!SalesCapacity.EnsureCapacityForAppendedItem(
+                    buyableItems.Length,
+                    terminal.buyableVehicles != null ? terminal.buyableVehicles.Length : 0))
+            {
+                ContractsBootstrap.Log?.LogInfo(
+                    "[MoonContracts.ShadowRaid] Drill added without a sale-percentage slot; no " +
+                    "sales-capacity provider is registered.");
+            }
             _drillTerminalItemIndex = itemIndex;
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.ShadowRaid] Added Shadow Raid drill to hidden dropship delivery item list at terminal index {itemIndex}.");
             return true;
@@ -801,8 +1100,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             PrepareSpawnedDrillForPickup(drillObject, dynamicDelivery: true);
 
             NetworkObject networkObject = drillObject.GetComponent<NetworkObject>();
-            if (networkObject != null && !SpawnedObjects.Contains(networkObject))
-                SpawnedObjects.Add(networkObject);
+            // #949 S11H U1
+            TrackSpawnedObject(networkObject, ShadowRaidObjectKind.Drill);
 
             if (TryGetDrillDeliveryPrefab(out _, out Item drillItemProperties))
                 drill.InitializeRuntime(MoonContractState.GetShadowRaidDrillDurationSecondsForCurrentMoon(), drillItemProperties?.itemName ?? "Shadow Raid Drill");
@@ -959,8 +1258,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     if (container != null)
                         container.ConfigureRuntime(containerSize);
 
+                    // #949 S11H U1: this round's placement result, which is the only set the
+                    // reward stage may configure a cache into.
+                    TrackSpawnedObject(spawnedObject, ShadowRaidObjectKind.Container);
                     if (spawnedObject != null)
-                        SpawnedObjects.Add(spawnedObject);
+                        PlacedContainerIdsThisRound.Add(spawnedObject.NetworkObjectId);
                 }
 
                 spawned++;
@@ -1028,8 +1330,10 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     if (container != null)
                         container.ConfigureRuntime(placement.SizeName);
 
+                    // #949 S11H U1: see SpawnContainers.
+                    TrackSpawnedObject(spawnedObject, ShadowRaidObjectKind.Container);
                     if (spawnedObject != null)
-                        SpawnedObjects.Add(spawnedObject);
+                        PlacedContainerIdsThisRound.Add(spawnedObject.NetworkObjectId);
                 }
 
                 spawned++;
@@ -1054,10 +1358,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 return false;
             }
 
-            List<BreachContainerController> containers = BreachContainerController.GetActiveContainersSnapshot();
+            // #949 S11H U1: this round's placement result, not the global snapshot.
+            List<BreachContainerController> containers = ResolveRewardCandidateContainers();
             if (containers.Count == 0)
             {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Cannot spawn Shadow Raid loot because no active Shadow Raid containers exist.");
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.ShadowRaid] Cannot spawn Shadow Raid loot because round {ShadowRaidRoundRegistry.CurrentRound} has no live container of its own (placed={PlacedContainerIdsThisRound.Count}).");
                 return false;
             }
 
@@ -1082,8 +1387,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 if (crate == null)
                     continue;
 
-                if (cacheNetworkObject != null && !SpawnedObjects.Contains(cacheNetworkObject))
-                    SpawnedObjects.Add(cacheNetworkObject);
+                // #949 S11H U1
+                TrackSpawnedObject(cacheNetworkObject, ShadowRaidObjectKind.Crate);
 
                 bool objectiveContainer = i == objectiveIndex;
                 Item containedItem = objectiveContainer
@@ -1094,7 +1399,14 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 {
                     configured = crate.ConfigureContainedItemServer(containedItem, objectiveContainer);
                     if (objectiveContainer && configured)
+                    {
                         hardDriveConfigured = true;
+                        // #949 S11H U1: the drive is spawned inside the crate, so this is the
+                        // first frame the host knows its id. Only the objective drive is
+                        // tracked: the non-objective caches hold vanilla scrap, which the game
+                        // owns and the round reset has no business despawning.
+                        TrackConfiguredDrive(crate);
+                    }
                 }
                 if (!configured)
                     allCachesConfigured = false;
@@ -1110,6 +1422,60 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] One or more embedded military caches did not receive their required contained item.");
 
             return spawned > 0 && hardDriveConfigured && allCachesConfigured;
+        }
+
+        /// <summary>
+        /// #949 S11H U1: the containers the reward stage may configure, resolved through the
+        /// pure rule the console fixture pins (ShadowRaidRoundRegistry.RewardCandidates): this
+        /// round's own placement result, in placement order, intersected with what is still a
+        /// live container. The global snapshot stays where it belongs, on the callers that ask
+        /// "which containers exist right now" (TryGetBlacksiteRetrievalTarget and
+        /// AddObjectiveMarkers), which the round token now answers correctly on its own.
+        /// </summary>
+        private static List<BreachContainerController> ResolveRewardCandidateContainers()
+        {
+            var candidates = new List<BreachContainerController>();
+            if (PlacedContainerIdsThisRound.Count == 0)
+                return candidates;
+
+            List<BreachContainerController> live = BreachContainerController.GetActiveContainersSnapshot();
+            var liveIds = new List<ulong>(live.Count);
+            for (int i = 0; i < live.Count; i++)
+            {
+                if (live[i] != null && live[i].NetworkId != 0UL)
+                    liveIds.Add(live[i].NetworkId);
+            }
+
+            List<ulong> candidateIds = ShadowRaidRoundRegistry.RewardCandidates(PlacedContainerIdsThisRound, liveIds);
+            for (int i = 0; i < candidateIds.Count; i++)
+            {
+                BreachContainerController container = BreachContainerController.FindByNetworkId(candidateIds[i]);
+                if (container != null)
+                    candidates.Add(container);
+            }
+
+            return candidates;
+        }
+
+        /// <summary>
+        /// #949 S11H U1: joins the objective drive to the round, so the next run reset despawns
+        /// it instead of leaving it lying in an unloaded dungeon. A drive the crew is carrying
+        /// or has stowed in the ship is skipped by the purge itself, not here.
+        /// </summary>
+        private static void TrackConfiguredDrive(ShadowRaidCargoCrate crate)
+        {
+            ulong driveId = crate != null ? crate.ContainedItemNetworkId : 0UL;
+            if (driveId == 0UL)
+                return;
+
+            NetworkManager network = NetworkManager.Singleton;
+            if (network?.SpawnManager == null
+                || !network.SpawnManager.SpawnedObjects.TryGetValue(driveId, out NetworkObject driveObject))
+            {
+                return;
+            }
+
+            TrackSpawnedObject(driveObject, ShadowRaidObjectKind.Drive);
         }
 
         private static List<AuthoredInteriorPlacementPose> SelectAuthoredContainerPoses(List<AuthoredInteriorPlacementPose> authoredContainers)

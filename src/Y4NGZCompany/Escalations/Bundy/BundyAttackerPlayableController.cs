@@ -42,6 +42,11 @@ namespace Y4NGZCompany.Escalations.Bundy
         private float _cleanupAt;
         private bool _active;
         private Coroutine _endOfFrameRoutine;
+        // #716 G6: last frame the playable graph was actually evaluated (see UpdateSequencePlayback).
+        private int _lastSequenceEvaluationFrame = -1;
+        // #716 F4: "no attacker sequence for this paired action" is a normal outcome with the
+        // shipped bundle; report it once per session instead of per action.
+        private static bool _missingAttackerMetadataLogged;
         private int _currentStrongestIndex = -1;
         private float _currentStrongestLocalTime;
         private float _currentStrongestWeight;
@@ -85,7 +90,21 @@ namespace Y4NGZCompany.Escalations.Bundy
                 action.attackerSequence == null ||
                 action.attackerSequence.Length == 0)
             {
-                LogWarning($"Attacker playable begin skipped; paired action '{actionId}' is missing attacker metadata.");
+                // #716 F4: the shipped bundle carries no attacker sequences for the non-chainsaw
+                // paired actions, so this fired at Warning on every one of them for the whole
+                // session. It is a normal-path outcome (the attacker keeps its Animator-driven
+                // pose), so it is one Info line per session, not a warning per action.
+                // The gate is checked here, not inside LogInfo, so the once-flag is only spent on a
+                // line that actually printed - otherwise the first finisher with diagnostics off
+                // would consume the notice for the whole session.
+                if (!_missingAttackerMetadataLogged && BundyLogGate.Allows(BundyLogCategory.Anim, 1))
+                {
+                    _missingAttackerMetadataLogged = true;
+                    LogInfo(
+                        $"Attacker playable not used for paired action '{actionId}' (no attacker sequence in the " +
+                        "bundle); the attacker keeps its Animator pose. Logged once per session.");
+                }
+
                 return false;
             }
 
@@ -204,6 +223,9 @@ namespace Y4NGZCompany.Escalations.Bundy
             _currentStrongestIndex = -1;
             _currentStrongestLocalTime = 0f;
             _currentStrongestWeight = 0f;
+            // #716 G6: a new action must evaluate even if the previous one already stamped this
+            // frame (an end and a begin can land in the same frame).
+            _lastSequenceEvaluationFrame = -1;
             _lastSyncDebugPhaseIndex = -1;
             _nextSyncDebugTickAt = 0f;
             _syncDebugTick = 0;
@@ -277,8 +299,9 @@ namespace Y4NGZCompany.Escalations.Bundy
             while (_active)
             {
                 yield return wait;
+                // #716 G6: the authoritative pass of the frame; forces past the frame latch.
                 if (_active)
-                    UpdateSequencePlayback();
+                    UpdateSequencePlayback(force: true);
             }
         }
 
@@ -320,6 +343,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             _currentStrongestIndex = -1;
             _currentStrongestLocalTime = 0f;
             _currentStrongestWeight = 0f;
+            _lastSequenceEvaluationFrame = -1;
             _lastSyncDebugPhaseIndex = -1;
             _nextSyncDebugTickAt = 0f;
             _syncDebugTick = 0;
@@ -385,10 +409,22 @@ namespace Y4NGZCompany.Escalations.Bundy
             }
         }
 
-        private void UpdateSequencePlayback()
+        /// <summary>
+        /// #716 G6 frame latch. LateUpdate and the end-of-frame loop both reached this every frame,
+        /// so the attacker graph evaluated twice for one pose. The end-of-frame pass is the
+        /// authoritative one (it runs after Unity's animation update) and passes
+        /// <paramref name="force"/>; while that loop is running the earlier callers reuse its pose.
+        /// </summary>
+        private void UpdateSequencePlayback(bool force = false)
         {
             if (!_graph.IsValid() || !_sequenceMixer.IsValid() || _clipPlayables == null || _clipPlayables.Length == 0)
                 return;
+
+            if (!force &&
+                (_lastSequenceEvaluationFrame == Time.frameCount || _endOfFrameRoutine != null))
+            {
+                return;
+            }
 
             float elapsed = Mathf.Clamp((float)GetElapsedSeconds(), 0f, Mathf.Max(0f, _clipSequenceLength));
             float[] weights = _sequenceWeights;
@@ -459,6 +495,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             for (int i = 0; i < _clipPlayables.Length; i++)
                 _sequenceMixer.SetInputWeight(i, weights[i] / totalWeight);
 
+            _lastSequenceEvaluationFrame = Time.frameCount;
             _graph.Evaluate(0f);
             if (!_active || _clipPlayables == null || _clipPlayables.Length == 0 || weights.Length == 0)
                 return;
@@ -590,8 +627,13 @@ namespace Y4NGZCompany.Escalations.Bundy
         // logs on every client in release. Anim category, per-tick tier.
         private static bool SyncDebugEnabled => BundyLogGate.Allows(BundyLogCategory.Anim, 2);
 
+        /// <summary>#716 F3. Same as the victim controller: attacker Info lines are diagnostics and
+        /// now sit under the DebugLogs master + Anim/verbosity gate.</summary>
         private static void LogInfo(string message)
         {
+            if (!BundyLogGate.Allows(BundyLogCategory.Anim, 1))
+                return;
+
             if (BundyPlugin.Log != null)
                 BundyPlugin.Log.LogInfo("[Bundy] " + message);
         }

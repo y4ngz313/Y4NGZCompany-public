@@ -12,6 +12,8 @@ namespace Y4NGZCompany.Core
     {
         public const int ProtocolVersion = 1;
 
+        // The trailing optional parameter keeps every existing caller source-compatible; 0
+        // disables the spread rule for one request without touching the shared default.
         public static bool RequestLargeBackWallPlacement(
             string requesterId,
             float width,
@@ -19,7 +21,8 @@ namespace Y4NGZCompany.Core
             float depth,
             float frontClearance,
             float minEntranceDistance,
-            Action<bool, Vector3, Quaternion, Vector3, string> onComplete)
+            Action<bool, Vector3, Quaternion, Vector3, string> onComplete,
+            float minSeparationFromOtherFixtures = InteriorPlacementRequest.DefaultMinSeparationFromOtherFixturesMeters)
         {
             // #393: the plugin's own host component, not the plugin component — the latter
             // rides BepInEx's shared manager object, which another mod's Find-based cleanup
@@ -38,6 +41,7 @@ namespace Y4NGZCompany.Core
                 Role = InteriorPlacementRole.LargeFloorFixtureBackToWall,
                 Footprint = BuildLargeBackWallFootprint(width, height, depth, frontClearance),
                 MinEntranceDistance = Mathf.Max(8f, minEntranceDistance),
+                MinSeparationFromOtherFixturesMeters = Mathf.Max(0f, minSeparationFromOtherFixtures),
                 AllowEntranceRoom = false,
                 RequireWallContact = true,
                 RequireFloorContact = true,

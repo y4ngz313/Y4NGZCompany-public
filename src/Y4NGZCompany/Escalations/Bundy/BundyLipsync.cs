@@ -3,6 +3,8 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
+using Y4NGZCompany.Bootstrap;
+
 namespace Y4NGZCompany.Escalations.Bundy
 {
     /// <summary>
@@ -217,7 +219,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             else if (!_missingBindingWarningLogged)
             {
                 _missingBindingWarningLogged = true;
-                Debug.LogWarning("[BundyLipsync] No Jaw_Open or Jaw_Follow blendshape was found under " + name);
+                LogFaceWarning("[BundyLipsync] No Jaw_Open or Jaw_Follow blendshape was found under " + name);
             }
         }
 
@@ -236,7 +238,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             if (logFirstBlinkDiagnostics && !_firstBlinkStartedLogged)
             {
                 _firstBlinkStartedLogged = true;
-                Debug.LogWarning(
+                LogFaceWarning(
                     "[BundyFace] First blink started on '" + name + "': resolved=" + _resolved +
                     ", targets=(L:" + GetBoundTargetCount("Eye_Blink_L") +
                     ",R:" + GetBoundTargetCount("Eye_Blink_R") +
@@ -270,7 +272,7 @@ namespace Y4NGZCompany.Escalations.Bundy
                 if (!_jawBoneResolveLogged)
                 {
                     _jawBoneResolveLogged = true;
-                    Debug.LogWarning(
+                    LogFaceWarning(
                         "[BundyFace] Jaw bone resolved on '" + name + "': '" + JawBoneName +
                         "', baseLocalEuler=" + found.localEulerAngles.ToString("F2") +
                         ", driveJawBone=" + driveJawBone +
@@ -417,7 +419,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             }
             catch (Exception e)
             {
-                Debug.LogWarning("[BundyFace] Envelope build failed for '" + clip.name + "': " + e.GetType().Name + ": " + e.Message);
+                LogFaceWarning("[BundyFace] Envelope build failed for '" + clip.name + "': " + e.GetType().Name + ": " + e.Message);
                 envelope = null;
             }
 
@@ -515,7 +517,7 @@ namespace Y4NGZCompany.Escalations.Bundy
 
             _speechProbeLogged = true;
             _speechProbeActive = false;
-            Debug.LogWarning(
+            LogFaceWarning(
                 "[BundyFace] First speech envelope on '" + name + "': " +
                 "duration=" + duration.ToString("F2") + "s, " +
                 "clipDriven=" + _speechProbeClipDriven + ", " +
@@ -627,7 +629,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             if (logFirstBlinkDiagnostics && !_firstBlinkPeakLogged && _blink >= 0.999f)
             {
                 _firstBlinkPeakLogged = true;
-                Debug.LogWarning(
+                LogFaceWarning(
                     "[BundyFace] First blink applied at peak on '" + name + "': " +
                     DescribeTargetWeights("Eye_Blink_L") + "; " +
                     DescribeTargetWeights("Eye_Blink_R") + "; " +
@@ -652,7 +654,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             {
                 if (!_targets.TryGetValue(channel, out List<ShapeTarget> values) || values.Count == 0)
                 {
-                    Debug.LogWarning("[BundyFace] Deformation proof skipped: no " + channel + " targets.");
+                    LogFaceWarning("[BundyFace] Deformation proof skipped: no " + channel + " targets.");
                     return;
                 }
 
@@ -667,7 +669,7 @@ namespace Y4NGZCompany.Escalations.Bundy
                 }
                 if (head == null)
                 {
-                    Debug.LogWarning("[BundyFace] Deformation proof skipped: no live " + channel + " renderer.");
+                    LogFaceWarning("[BundyFace] Deformation proof skipped: no live " + channel + " renderer.");
                     return;
                 }
 
@@ -702,7 +704,7 @@ namespace Y4NGZCompany.Escalations.Bundy
                     Destroy(neutral);
                 }
 
-                Debug.LogWarning(
+                LogFaceWarning(
                     "[BundyFace] " + channel + " deformation proof on '" + renderer.name + "': " +
                     "bakedDeltaAt100=" + maxDelta.ToString("F5") + " (scale-baked units, blink baseline ~0.02), " +
                     "mesh='" + shared.name + "', verts=" + shared.vertexCount +
@@ -720,7 +722,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             {
                 // BakeMesh needs CPU-readable mesh data in a player build; a
                 // failure here is itself diagnostic (bundle mesh not readable).
-                Debug.LogWarning("[BundyFace] " + channel + " deformation proof failed: " + e.GetType().Name + ": " + e.Message);
+                LogFaceWarning("[BundyFace] " + channel + " deformation proof failed: " + e.GetType().Name + ": " + e.Message);
             }
         }
 
@@ -731,7 +733,7 @@ namespace Y4NGZCompany.Escalations.Bundy
         private IEnumerator LogEndOfFrameBlinkWeights()
         {
             yield return new WaitForEndOfFrame();
-            Debug.LogWarning(
+            LogFaceWarning(
                 "[BundyFace] End-of-frame blink weights on '" + name + "' (as rendered): " +
                 DescribeTargetWeights("Eye_Blink_L") + "; " +
                 DescribeTargetWeights("Eye_Blink_R") + ".");
@@ -800,6 +802,18 @@ namespace Y4NGZCompany.Escalations.Bundy
             float min = Mathf.Max(0.1f, Mathf.Min(blinkIntervalMin, blinkIntervalMax));
             float max = Mathf.Max(min, Mathf.Max(blinkIntervalMin, blinkIntervalMax));
             _nextBlinkAt = now + UnityEngine.Random.Range(min, max);
+        }
+
+        // #716 F3: the face controller wrote straight to UnityEngine.Debug, so its lines landed
+        // under Unity's source instead of Bundy's BepInEx logger. Severity is unchanged (these are
+        // setup/proof failures, not per-frame chatter) and the "[BundyLipsync]"/"[BundyFace]"
+        // prefixes inside the messages are left alone for the repo-wide prefix pass.
+        private static void LogFaceWarning(string message)
+        {
+            if (BundyPlugin.Log != null)
+                BundyPlugin.Log.LogWarning(message);
+            else
+                Debug.LogWarning(message);
         }
     }
 }

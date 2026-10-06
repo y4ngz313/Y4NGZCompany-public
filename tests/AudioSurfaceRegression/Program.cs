@@ -40,8 +40,52 @@ namespace Y4NGZCompany.Tests.AudioSurfaceRegression
                 "CONFIGURATION_SURFACE.md"));
             AssertContains(configDoc, "retired 2026-08-09 (#350)");
 
+            ValidateBatonContactAudio(root);
+
             Console.WriteLine("Audio surface regression tests passed.");
             return 0;
+        }
+
+        /// <summary>
+        /// #929 round 2 (2026-09-15 playtest): the baton hit was inaudible for two independent
+        /// reasons, and this suite owns the source-surface half of both. Neither can be seen from
+        /// a Unity-free run, so what is pinned is the routing decision itself.
+        /// <para>
+        /// One: the cue source must take ContractSpatialAudio's NEAR-FIELD entry point. Custom
+        /// rolloff is evaluated over distance/maxDistance and ignores minDistance entirely, so the
+        /// facility profile had a 15 m cue at 0.50 gain by 1.5 m - the whole melee envelope on the
+        /// steepest part of the curve. The plateau must stay derived from the engagement geometry's
+        /// own widest reach rather than being a free number, and the LOOP must stay on the facility
+        /// profile, which is the difference between a contact sound and a room sound.
+        /// </para>
+        /// <para>
+        /// Two: a bundle that predates a clip resolved to null, cached the null permanently and
+        /// said nothing, so a silent cue was indistinguishable from a working one in the host log.
+        /// The warning must be per asset NAME, because Cue is reached on every contact.
+        /// </para>
+        /// </summary>
+        private static void ValidateBatonContactAudio(string root)
+        {
+            string blacksite = Path.Combine(root, "src", "Y4NGZCompany", "Escalations", "BlacksiteRetrieval");
+
+            string effects = File.ReadAllText(Path.Combine(blacksite, "BlacksiteBatonEffects.cs"));
+            AssertContains(effects, "_cuePropagation = ContractSpatialAudio.ApplyNearFieldCarryProfile(");
+            AssertContains(effects, "BlacksiteAudioPolicy.BatonCueNearFieldPlateau");
+            // The loop is deliberately NOT moved: an electric hum is heard across a room.
+            AssertContains(effects, "_loopPropagation = ContractSpatialAudio.ApplyFacilityCarryProfile(");
+
+            string policy = File.ReadAllText(Path.Combine(blacksite, "BlacksiteAudioPolicy.cs"));
+            AssertContains(policy, "internal const float BatonCueNearFieldPlateau = 3f;");
+            AssertContains(policy, "MaxReach 2.97 m");
+            AssertContains(policy, "3/15 = 0.20");
+            // The fix is the curve, not the gain: the engine ceiling must not have been raised past
+            // the derivation that produced it.
+            AssertContains(policy, "internal const float BatonCueVolume = 1f;");
+
+            string assets = File.ReadAllText(Path.Combine(blacksite, "BlacksiteEquipmentAssets.cs"));
+            AssertContains(assets, "ContractsBootstrap.Log?.LogWarning(");
+            AssertContains(assets, "Missing.Add(name)");
+            AssertContains(assets, "[Blacksite.Equipment] ");
         }
 
         private static void ValidateGroundAtmosContainers(string root)

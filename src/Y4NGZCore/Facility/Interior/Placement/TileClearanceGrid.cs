@@ -113,6 +113,29 @@ namespace Y4NGZCompany.Facility.Interior.Placement
         }
 
         /// <summary>
+        /// Yaw-only basis for a tile whose transform may carry pitch or roll. The returned
+        /// rotation, <paramref name="right"/> and <paramref name="forward"/> are always horizontal,
+        /// so every consumer that aligns a footprint to the grid inherits an upright fixture.
+        /// </summary>
+        internal static Quaternion ResolveHorizontalBasis(Quaternion tileRotation, out Vector3 right, out Vector3 forward, out float yaw)
+        {
+            Vector3 tileForward = tileRotation * Vector3.forward;
+            Vector3 tileUp = tileRotation * Vector3.up;
+            Vector3 tileRight = tileRotation * Vector3.right;
+            TileHorizontalBasisMath.TryResolveHorizontalForward(
+                tileForward.x, tileForward.y, tileForward.z,
+                tileUp.x, tileUp.y, tileUp.z,
+                tileRight.x, tileRight.y, tileRight.z,
+                out float forwardX,
+                out float forwardZ);
+
+            forward = new Vector3(forwardX, 0f, forwardZ);
+            right = Vector3.Cross(Vector3.up, forward);
+            yaw = TileHorizontalBasisMath.YawDegrees(forwardX, forwardZ);
+            return Quaternion.LookRotation(forward, Vector3.up);
+        }
+
+        /// <summary>
         /// Samples <paramref name="tile"/> into <paramref name="result"/>. Runs as an enumerator so a
         /// budgeted caller can time-slice the physics; an immediate caller simply drains it. When the
         /// tile produces no cells or no floor plane the grid is left with <see cref="CellCount"/> zero
@@ -126,18 +149,20 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             TileClearanceGrid result)
         {
             Bounds bounds = tile.Bounds;
-            Quaternion tileRotation = tile.transform.rotation;
-            Vector3 right = tileRotation * Vector3.right;
-            Vector3 forward = tileRotation * Vector3.forward;
+            // Tile transforms are not guaranteed yaw-only (mineshaft cave tiles carry pitch or
+            // roll, #750), and a grid axis pointing up would lay the cells along a vertical line
+            // and hand consumers a placement rotation that pitches their fixture onto its face.
+            // The grid therefore always works in a yaw-only basis derived from the tile.
+            Quaternion tileRotation = ResolveHorizontalBasis(tile.transform.rotation, out Vector3 right, out Vector3 forward, out float yaw);
 
             result.Tile = tile;
             result.TileRotation = tileRotation;
             result.Right = right;
             result.Forward = forward;
-            result.Yaw = tileRotation.eulerAngles.y;
+            result.Yaw = yaw;
 
             // The DunGen tile bounds are a world AABB. Projecting that AABB back onto the
-            // tile-local axes is exact for the 90-degree-multiple yaws DunGen actually
+            // horizontal tile axes is exact for the 90-degree-multiple yaws DunGen actually
             // produces and merely conservative (slightly oversized) otherwise; oversized
             // cells simply fail the floor probe.
             Vector3 size = bounds.size;

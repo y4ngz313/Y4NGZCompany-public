@@ -51,6 +51,13 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
     {
         private const float VibrationPositionAmplitude = 0.018f;
         private const float VibrationRotationAmplitude = 0.55f;
+
+        /// <summary>
+        /// #716 B9: the screen text and its manual camera render used to be rebuilt from every
+        /// frame's raw floats. Semantic changes still apply immediately; the running clock and
+        /// progress bar settle to 4 Hz.
+        /// </summary>
+        private const float ScreenUpdateIntervalSeconds = 0.25f;
         internal readonly Transform FeedDoor;
         internal readonly Transform CctvMarker;
         internal readonly InteractTrigger StartTrigger;
@@ -82,6 +89,19 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private bool _feedDoorInitialized;
         private bool _feedDoorTargetOpen;
         private float _feedDoorProgress;
+        private bool _tipsInitialized;
+        private WasteDisposalIncineratorController.IncineratorState _tipState;
+        private bool _tipDoorOpen;
+        private bool _tipDoorVisuallyClosed;
+        private int _tipStagedValue = int.MinValue;
+        private int _tipRequiredValue = int.MinValue;
+        private float _tipRepairHoldSeconds = float.NaN;
+        private bool _screenStateInitialized;
+        private WasteDisposalIncineratorController.IncineratorState _screenState;
+        private bool _screenDoorOpen;
+        private int _screenStagedValue = int.MinValue;
+        private int _screenRequiredValue = int.MinValue;
+        private float _nextScreenUpdateTime;
 
         internal WasteDisposalIncineratorRig(
             Transform visualRoot,
@@ -250,34 +270,49 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             bool doorVisuallyClosed = !_feedDoorTargetOpen && _feedDoorProgress <= 0.01f;
             bool ready = loading && !doorOpen && doorVisuallyClosed && requiredValue > 0 && stagedValue >= requiredValue;
 
+            // #716 B9: this ran from Tick every frame and interpolated a fresh load-progress
+            // string each time. Nothing here depends on time, so it only needs to re-run when
+            // one of its inputs actually moves.
+            if (_tipsInitialized
+                && state == _tipState
+                && doorOpen == _tipDoorOpen
+                && doorVisuallyClosed == _tipDoorVisuallyClosed
+                && stagedValue == _tipStagedValue
+                && requiredValue == _tipRequiredValue
+                && repairHoldSeconds.Equals(_tipRepairHoldSeconds))
+                return;
+
+            _tipsInitialized = true;
+            _tipState = state;
+            _tipDoorOpen = doorOpen;
+            _tipDoorVisuallyClosed = doorVisuallyClosed;
+            _tipStagedValue = stagedValue;
+            _tipRequiredValue = requiredValue;
+            _tipRepairHoldSeconds = repairHoldSeconds;
+
             if (StartTrigger != null)
             {
                 StartTrigger.interactable = ready || paused;
-                string tip = paused ? "Resume incinerator"
-                    : malfunctioned ? "Repair incinerator first"
-                    : !loading ? "Incinerator unavailable"
-                    : doorOpen ? "Close door before starting"
-                    : !doorVisuallyClosed ? "Feed door closing"
-                    : stagedValue < requiredValue ? $"Load more scrap ({stagedValue}/{requiredValue})"
-                    : "Start incinerator";
-                StartTrigger.hoverTip = tip;
-                StartTrigger.disabledHoverTip = tip;
+                StartTrigger.hoverTip = paused ? "Resume incinerator" : "Start incinerator";
+                StartTrigger.disabledHoverTip = malfunctioned ? "[ Repair incinerator first ]"
+                    : !loading ? "[ Incinerator unavailable ]"
+                    : doorOpen ? "[ Close door before starting ]"
+                    : !doorVisuallyClosed ? "[ Feed door closing ]"
+                    : stagedValue < requiredValue ? $"[ Load more scrap (${stagedValue}/${requiredValue}) ]"
+                    : "[ Incinerator unavailable ]";
             }
             if (StopTrigger != null)
             {
                 StopTrigger.interactable = burning;
-                string tip = burning ? "Pause incinerator"
-                    : malfunctioned ? "Repair incinerator first"
-                    : paused ? "Incinerator paused" : "Stop unavailable";
-                StopTrigger.hoverTip = tip;
-                StopTrigger.disabledHoverTip = tip;
+                StopTrigger.hoverTip = "Pause incinerator";
+                StopTrigger.disabledHoverTip = malfunctioned ? "[ Repair incinerator first ]"
+                    : paused ? "[ Incinerator paused ]" : "[ Stop unavailable ]";
             }
             if (DoorTrigger != null)
             {
                 DoorTrigger.interactable = loading;
-                string tip = loading ? (doorOpen ? "Close feed door" : "Open feed door") : "Feed door locked";
-                DoorTrigger.hoverTip = tip;
-                DoorTrigger.disabledHoverTip = tip;
+                DoorTrigger.hoverTip = doorOpen ? "Close feed door" : "Open feed door";
+                DoorTrigger.disabledHoverTip = "[ Feed door locked ]";
             }
             if (RepairTrigger != null)
             {
@@ -286,14 +321,16 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 RepairTrigger.holdInteraction = true;
                 RepairTrigger.timeToHold = Mathf.Max(0.5f, repairHoldSeconds);
                 RepairTrigger.timeToHoldSpeedMultiplier = 1f;
-                RepairTrigger.hoverTip = "Repair incinerator : Hold [E]";
+                // #716 E7: [LMB] is vanilla's interact-key token; PlayerControllerB rewrites it
+                // to the player's bound key, so a hard-coded [E] lies on a rebound control.
+                RepairTrigger.hoverTip = "Repair incinerator : Hold [LMB]";
                 RepairTrigger.holdTip = "Repairing incinerator";
-                RepairTrigger.disabledHoverTip = "Incinerator operational";
+                RepairTrigger.disabledHoverTip = "[ Incinerator operational ]";
             }
             if (PlaceTrigger != null && (!loading || !doorOpen))
             {
                 PlaceTrigger.interactable = false;
-                PlaceTrigger.disabledHoverTip = loading ? "Open feed door to place scrap" : "Chamber locked";
+                PlaceTrigger.disabledHoverTip = loading ? "[ Open feed door to place scrap ]" : "[ Chamber locked ]";
             }
         }
 
@@ -322,16 +359,16 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             {
                 PlaceTrigger.interactable = false;
                 PlaceTrigger.disabledHoverTip = state != WasteDisposalIncineratorController.IncineratorState.Loading
-                    ? "Chamber locked"
-                    : doorOpen ? "Wait for feed door" : "Open feed door to place scrap";
+                    ? "[ Chamber locked ]"
+                    : doorOpen ? "[ Wait for feed door ]" : "[ Open feed door to place scrap ]";
                 return;
             }
             PlayerControllerB player = GameNetworkManager.Instance?.localPlayerController;
             GrabbableObject held = player != null ? player.currentlyHeldObjectServer : null;
             bool eligible = WasteDisposalIncineratorController.IsEligibleHeldScrap(held);
             PlaceTrigger.interactable = eligible;
-            PlaceTrigger.hoverTip = eligible ? "Place item" : "Hold scrap to place";
-            PlaceTrigger.disabledHoverTip = PlaceTrigger.hoverTip;
+            PlaceTrigger.hoverTip = "Place item";
+            PlaceTrigger.disabledHoverTip = "[ Hold scrap to place ]";
         }
 
         private void TickVibration(bool burning)
@@ -407,6 +444,24 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         {
             if (_screen == null)
                 return;
+
+            // #716 B9: a semantic move (state, door, staged/required scrap) redraws at once;
+            // otherwise the clock and bar refresh on a fixed cadence instead of every frame,
+            // which also bounds the display's manual Camera.Render calls.
+            bool semanticChange = !_screenStateInitialized
+                                  || state != _screenState
+                                  || doorOpen != _screenDoorOpen
+                                  || stagedValue != _screenStagedValue
+                                  || requiredValue != _screenRequiredValue;
+            if (!semanticChange && Time.unscaledTime < _nextScreenUpdateTime)
+                return;
+            _screenStateInitialized = true;
+            _screenState = state;
+            _screenDoorOpen = doorOpen;
+            _screenStagedValue = stagedValue;
+            _screenRequiredValue = requiredValue;
+            _nextScreenUpdateTime = Time.unscaledTime + ScreenUpdateIntervalSeconds;
+
             string status;
             string detail;
             float progress;
@@ -424,7 +479,10 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                     break;
                 case WasteDisposalIncineratorController.IncineratorState.Malfunctioned:
                     status = "MALFUNCTION";
-                    detail = $"HOLD E TO REPAIR  |  {FormatTime(remainingSeconds)}";
+                    // #716 E12: this is drawn into the machine's own screen texture, not a
+                    // vanilla tip field, so no [LMB] key substitution runs on it. Keep it
+                    // key-neutral rather than naming a key the player may have rebound.
+                    detail = $"HOLD INTERACT TO REPAIR  |  {FormatTime(remainingSeconds)}";
                     progress = cycleDuration > 0.01f ? 1f - remainingSeconds / cycleDuration : 0f;
                     break;
                 case WasteDisposalIncineratorController.IncineratorState.Complete:
@@ -466,8 +524,17 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             private readonly Transform _transform;
             private readonly Vector3 _restPosition;
             private readonly Vector3 _pressedOffset;
+            private static readonly int EmissiveColorId = Shader.PropertyToID("_EmissiveColor");
+            private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+            private static readonly int EmissiveColorLdrId = Shader.PropertyToID("_EmissiveColorLDR");
+            private static readonly int EmissiveIntensityId = Shader.PropertyToID("_EmissiveIntensity");
+
             private readonly Color _color;
             private Material _material;
+            private bool _hasEmissiveColor;
+            private bool _hasEmissionColor;
+            private bool _hasEmissiveColorLdr;
+            private bool _hasEmissiveIntensity;
             private float _pressedUntil;
             private bool _lit;
 
@@ -479,13 +546,22 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 _color = color;
                 Renderer renderer = transform != null ? transform.GetComponent<Renderer>() ?? transform.GetComponentInChildren<Renderer>(true) : null;
                 if (renderer == null) return;
-                Material[] materials;
-                try { materials = renderer.materials; } catch { return; }
-                if (materials.Length == 0 || materials[0] == null) return;
-                _material = new Material(materials[0]) { name = materials[0].name + "_LGURuntime" };
+                // #716 A4: reading renderer.materials instantiates a private copy of every slot.
+                // Only slot 0 is replaced, so read the shared array and let the single assignment
+                // below do the instancing.
+                Material[] shared;
+                try { shared = renderer.sharedMaterials; } catch { return; }
+                if (shared.Length == 0 || shared[0] == null) return;
+                _material = new Material(shared[0]) { name = shared[0].name + "_LGURuntime" };
+                var materials = new Material[shared.Length];
+                Array.Copy(shared, materials, shared.Length);
                 materials[0] = _material;
                 try { renderer.materials = materials; } catch { }
                 _material.EnableKeyword("_EMISSION");
+                _hasEmissiveColor = _material.HasProperty(EmissiveColorId);
+                _hasEmissionColor = _material.HasProperty(EmissionColorId);
+                _hasEmissiveColorLdr = _material.HasProperty(EmissiveColorLdrId);
+                _hasEmissiveIntensity = _material.HasProperty(EmissiveIntensityId);
                 ApplyEmission();
             }
 
@@ -517,10 +593,10 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             {
                 if (_material == null) return;
                 Color emission = _color * (_lit ? 2.8f : 0.18f);
-                if (_material.HasProperty("_EmissiveColor")) _material.SetColor("_EmissiveColor", emission);
-                if (_material.HasProperty("_EmissionColor")) _material.SetColor("_EmissionColor", emission);
-                if (_material.HasProperty("_EmissiveColorLDR")) _material.SetColor("_EmissiveColorLDR", _color);
-                if (_material.HasProperty("_EmissiveIntensity")) _material.SetFloat("_EmissiveIntensity", _lit ? 2.8f : 0.18f);
+                if (_hasEmissiveColor) _material.SetColor(EmissiveColorId, emission);
+                if (_hasEmissionColor) _material.SetColor(EmissionColorId, emission);
+                if (_hasEmissiveColorLdr) _material.SetColor(EmissiveColorLdrId, _color);
+                if (_hasEmissiveIntensity) _material.SetFloat(EmissiveIntensityId, _lit ? 2.8f : 0.18f);
             }
         }
     }

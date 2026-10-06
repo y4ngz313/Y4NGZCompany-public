@@ -408,7 +408,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             {
                 if (!File.Exists(PlacementProfilePath)) return;
                 string json = File.ReadAllText(PlacementProfilePath);
-                TurretPlacementProfile loaded = JsonUtility.FromJson<TurretPlacementProfile>(json);
+                TurretPlacementProfile loaded = ReadPlacementProfile(json);
                 if (loaded != null && loaded.placements != null)
                     _profile = loaded;
             }
@@ -463,12 +463,63 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(PlacementProfilePath));
-                File.WriteAllText(PlacementProfilePath, JsonUtility.ToJson(_profile, prettyPrint: true));
+                File.WriteAllText(PlacementProfilePath, WritePlacementProfile(_profile));
             }
             catch (Exception ex)
             {
                 SurveillanceBootstrap.Log?.LogWarning($"[LethalCCTV.Turret] Failed writing placement profile: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// #591 — explicit mapping in place of JsonUtility, whose field discovery
+        /// depends on a preloader patcher that is not guaranteed to be running.
+        /// Field names and order match the previous output.
+        /// </summary>
+        private static TurretPlacementProfile ReadPlacementProfile(string json)
+        {
+            Core.Y4NGZJsonObject root = Core.Y4NGZJson.Parse(json);
+            if (root == null) return null;
+
+            TurretPlacementProfile profile = new TurretPlacementProfile();
+            Core.Y4NGZJsonArray placements = root.GetArray("placements");
+            if (placements == null) return profile;
+
+            for (int i = 0; i < placements.Count; i++)
+            {
+                Core.Y4NGZJsonObject entry = placements.GetObject(i);
+                if (entry == null) continue;
+
+                profile.placements.Add(new TurretPlacementRecord
+                {
+                    layout = entry.GetString("layout"),
+                    localPosition = entry.GetVector3("localPosition"),
+                    localEuler = entry.GetVector3("localEuler"),
+                });
+            }
+
+            return profile;
+        }
+
+        private static string WritePlacementProfile(TurretPlacementProfile profile)
+        {
+            Core.Y4NGZJsonObject root = new Core.Y4NGZJsonObject();
+            Core.Y4NGZJsonArray placements = root.SetArray("placements");
+            if (profile?.placements != null)
+            {
+                for (int i = 0; i < profile.placements.Count; i++)
+                {
+                    TurretPlacementRecord record = profile.placements[i];
+                    if (record == null) continue;
+
+                    Core.Y4NGZJsonObject entry = placements.AddObject();
+                    entry.SetString("layout", record.layout);
+                    entry.SetVector3("localPosition", record.localPosition);
+                    entry.SetVector3("localEuler", record.localEuler);
+                }
+            }
+
+            return Core.Y4NGZJson.Write(root);
         }
 
         private static string PlacementProfilePath =>

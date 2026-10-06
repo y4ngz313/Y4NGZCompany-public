@@ -5,7 +5,6 @@ using UnityEngine;
 using UnityEngine.AI;
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
-using Y4NGZCompany.Facility.Cameras.Placement;
 using Y4NGZCompany.Facility.Interior;
 using Y4NGZCompany.Facility.Interior.Placement;
 using Stopwatch = System.Diagnostics.Stopwatch;
@@ -69,7 +68,7 @@ namespace Y4NGZCompany.Contracts.Defuse
         /// <summary>Rooms shorter than this are too cramped to stand at an elevated bomb.</summary>
         private const float MinRoomCeilingMeters = 3.0f;
 
-        internal const string ReservationLabel = "defuse-bomb-elevated";
+        internal const string ReservationLabel = "defuse-bomb";
         internal const string ReservationSource = "defuse-elevated";
 
         // --- resumable scan state -------------------------------------------------
@@ -87,6 +86,16 @@ namespace Y4NGZCompany.Contracts.Defuse
         private static Stopwatch _scanFrame;
         private static Stopwatch _scanWallClock;
 
+        // #716 (WP-A4): the surface probe over a finished grid used to run unbudgeted after the
+        // budgeted build, so one 64x64 tile could spend five center down-casts plus four corner
+        // rays per candidate cell in a single frame. The probe now carries its own cursor and
+        // yields against the same per-call clock as the build.
+        private static TileClearanceGrid _placeGrid;
+        private static Tile _placeTile;
+        private static int _placeCellIndex;
+        private static List<DefuseElevatedSurfaceSample> _placeSamples;
+        private static List<SurfacePose> _placePoses;
+
         /// <summary>Drops any partially completed scan; a later search starts fresh.</summary>
         internal static void ResetScanState()
         {
@@ -98,6 +107,17 @@ namespace Y4NGZCompany.Contracts.Defuse
             _activeGrid = null;
             _scanFrame = null;
             _scanWallClock = null;
+            ClearPlacementState();
+        }
+
+        /// <summary>Drops the in-flight surface probe for one tile, keeping the outer scan.</summary>
+        private static void ClearPlacementState()
+        {
+            _placeGrid = null;
+            _placeTile = null;
+            _placeCellIndex = 0;
+            _placeSamples = null;
+            _placePoses = null;
         }
 
         /// <summary>
@@ -171,44 +191,81 @@ namespace Y4NGZCompany.Contracts.Defuse
             bool timedOut = _scanWallClock.Elapsed.TotalSeconds >= MaxScanWallClockSeconds;
             while (!timedOut)
             {
-                if (_activeBuild == null)
+                // Build phase, skipped entirely while a surface probe is still in flight for the
+                // tile whose grid finished on an earlier call.
+                if (_placeGrid == null)
                 {
-                    if (_nextCandidateIndex >= _scanCandidates.Count || _tilesExamined >= MaxTilesScanned)
-                        break;
-
-                    // A tile destroyed since the list was collected compares equal to null under
-                    // Unity's operator; feeding it to Build would throw every call and stall the
-                    // scan on the same index forever. Advance past it instead - it burned nothing,
-                    // so it does not count toward the scan cap.
-                    if (_scanCandidates[_nextCandidateIndex].Tile == null)
+                    if (_activeBuild == null)
                     {
-                        _nextCandidateIndex++;
+                        if (_nextCandidateIndex >= _scanCandidates.Count || _tilesExamined >= MaxTilesScanned)
+                            break;
+
+                        // A tile destroyed since the list was collected compares equal to null under
+                        // Unity's operator; feeding it to Build would throw every call and stall the
+                        // scan on the same index forever. Advance past it instead - it burned nothing,
+                        // so it does not count toward the scan cap.
+                        if (_scanCandidates[_nextCandidateIndex].Tile == null)
+                        {
+                            _nextCandidateIndex++;
+                            continue;
+                        }
+
+                        // Every examined tile counts toward the cap — a grid that dies on CellCount
+                        // or the floor-plane vote still burned its share of raycasts.
+                        _tilesExamined++;
+                        _activeGrid = new TileClearanceGrid();
+                        _activeBuild = TileClearanceGrid.Build(_scanCandidates[_nextCandidateIndex].Tile, gridSettings, true, _scanFrame, _activeGrid);
+                    }
+
+                    bool budgetSpent = false;
+                    while (true)
+                    {
+                        // The budgeted build hands back control every ~3ms of physics; the half-built
+                        // grid survives in _activeBuild/_activeGrid so no raycast is ever wasted.
+                        if (callClock.Elapsed.TotalMilliseconds >= MaxScanMillisecondsPerCall)
+                        {
+                            budgetSpent = true;
+                            break;
+                        }
+
+                        if (!_activeBuild.MoveNext())
+                            break;
+                    }
+
+                    if (budgetSpent)
+                    {
+                        if (_scanWallClock.Elapsed.TotalSeconds >= MaxScanWallClockSeconds)
+                        {
+                            timedOut = true;
+                            break;
+                        }
+
+                        Tile paused = _scanCandidates[_nextCandidateIndex].Tile;
+                        ContractsBootstrap.Log?.LogInfo(
+                            $"[MoonContracts.Defuse] Elevated bomb scan spent its {MaxScanMillisecondsPerCall:0}ms budget " +
+                            $"mid-grid in '{(paused != null ? paused.name : "<null>")}' after {_tilesExamined} room(s); resuming next tick.");
+                        scanComplete = false;
+                        return false;
+                    }
+
+                    Tile built = _scanCandidates[_nextCandidateIndex].Tile;
+                    TileClearanceGrid builtGrid = _activeGrid;
+                    _nextCandidateIndex++;
+                    _activeBuild = null;
+                    _activeGrid = null;
+
+                    if (builtGrid.CellCount <= 0 || !builtGrid.HasFloorPlane)
                         continue;
-                    }
 
-                    // Every examined tile counts toward the cap — a grid that dies on CellCount
-                    // or the floor-plane vote still burned its share of raycasts.
-                    _tilesExamined++;
-                    _activeGrid = new TileClearanceGrid();
-                    _activeBuild = TileClearanceGrid.Build(_scanCandidates[_nextCandidateIndex].Tile, gridSettings, true, _scanFrame, _activeGrid);
+                    _placeGrid = builtGrid;
+                    _placeTile = built;
+                    _placeCellIndex = 0;
+                    _placeSamples = new List<DefuseElevatedSurfaceSample>();
+                    _placePoses = new List<SurfacePose>();
                 }
 
-                bool budgetSpent = false;
-                while (true)
-                {
-                    // The budgeted build hands back control every ~3ms of physics; the half-built
-                    // grid survives in _activeBuild/_activeGrid so no raycast is ever wasted.
-                    if (callClock.Elapsed.TotalMilliseconds >= MaxScanMillisecondsPerCall)
-                    {
-                        budgetSpent = true;
-                        break;
-                    }
-
-                    if (!_activeBuild.MoveNext())
-                        break;
-                }
-
-                if (budgetSpent)
+                // Probe phase, charged against the same per-call clock as the build.
+                if (!ProbeSurfacesBudgeted(callClock, minHeight, maxHeight))
                 {
                     if (_scanWallClock.Elapsed.TotalSeconds >= MaxScanWallClockSeconds)
                     {
@@ -216,24 +273,18 @@ namespace Y4NGZCompany.Contracts.Defuse
                         break;
                     }
 
-                    Tile paused = _scanCandidates[_nextCandidateIndex].Tile;
                     ContractsBootstrap.Log?.LogInfo(
                         $"[MoonContracts.Defuse] Elevated bomb scan spent its {MaxScanMillisecondsPerCall:0}ms budget " +
-                        $"mid-grid in '{(paused != null ? paused.name : "<null>")}' after {_tilesExamined} room(s); resuming next tick.");
+                        $"mid-probe in '{(_placeTile != null ? _placeTile.name : "<null>")}' after {_tilesExamined} room(s); resuming next tick.");
                     scanComplete = false;
                     return false;
                 }
 
-                Tile tile = _scanCandidates[_nextCandidateIndex].Tile;
-                TileClearanceGrid grid = _activeGrid;
-                _nextCandidateIndex++;
-                _activeBuild = null;
-                _activeGrid = null;
-
-                if (grid.CellCount <= 0 || !grid.HasFloorPlane)
-                    continue;
-
-                if (!TryPlaceInTile(grid, minHeight, maxHeight, out position, out rotation))
+                Tile tile = _placeTile;
+                TileClearanceGrid grid = _placeGrid;
+                bool placed = TryClaimBestSurface(grid, minHeight, maxHeight, out position, out rotation);
+                ClearPlacementState();
+                if (!placed)
                     continue;
 
                 tileName = tile != null ? tile.name : "<null>";
@@ -276,24 +327,43 @@ namespace Y4NGZCompany.Contracts.Defuse
             for (int i = 0; i < dungeon.AllTiles.Count; i++)
             {
                 Tile tile = dungeon.AllTiles[i];
-                if (tile == null)
+                if (tile == null || InteriorPlacementService.IsTileExcludedFromPlacement(tile))
                     continue;
                 if (PlacementValidator.IsEntranceTile(tile, entrances))
                     continue;
 
-                // Shape first, reachability second: the shape test is arithmetic on bounds the
-                // tile already carries, while the reachability verdict can cost a NavMesh path
-                // query on a cold cache. Rejecting hallways before paying for them is free.
-                float area = InteriorAnchorService.GetTileArea(tile);
-                if (TileShapeClassifier.LooksHallwayLike(tile.Bounds, area, strict: true))
-                    continue;
+                // Identity first, reachability second: the room verdict is a cached read off
+                // the tile, while the reachability verdict can cost a NavMesh path query on a
+                // cold cache. #686: a corridor, junction, stair, or catwalk is never an elevated
+                // bomb room while the interior has a real room; it is kept only as the fallback
+                // list for a room-less interior.
+                bool isRoom = TileRoomClassifierRuntime.IsRoom(tile, strictShape: true);
                 if (!InteriorAnchorService.IsTileReachableFromEntrance(tile, entrances))
                     continue;
 
+                // Engine A's fixture-separation rule as a ring demotion: rooms whose center sits
+                // inside the shared separation radius of an existing registry claim (mainframe,
+                // stash, incinerator) sort after every uncrowded room, so the bomb prefers space
+                // of its own. The final surface position must also pass the 25 m gate.
+                float nearestFixture = FixtureReservationRegistry.GetNearestReservationCenterDistance(tile.Bounds.center);
+                bool crowdedByFixture = nearestFixture >= 0f
+                    && nearestFixture < InteriorPlacementRequest.DefaultMinSeparationFromOtherFixturesMeters;
+
                 candidates.Add(new TileCandidate(
                     tile,
-                    InteriorAnchorService.EstimateTileEntrancePathDistance(tile, entrances)));
+                    InteriorAnchorService.EstimateTileEntrancePathDistance(tile, entrances),
+                    crowdedByFixture,
+                    isRoom));
             }
+
+            bool anyRoom = false;
+            for (int i = 0; i < candidates.Count && !anyRoom; i++)
+                anyRoom = candidates[i].IsRoom;
+            if (anyRoom)
+                candidates.RemoveAll(candidate => !candidate.IsRoom);
+            else if (candidates.Count > 0)
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.Defuse] No room tile in this interior; the elevated bomb scan will consider {candidates.Count} transit tile(s).");
 
             candidates.Sort(CompareCandidates);
             return candidates;
@@ -311,10 +381,52 @@ namespace Y4NGZCompany.Contracts.Defuse
         }
 
         /// <summary>
-        /// Probes every prop-candidate cell of one tile, ranks the acceptable surfaces with
-        /// the pure math, and claims the best one that clears the reservation registry.
+        /// Probes the prop-candidate cells of the tile held in <see cref="_placeGrid"/>, resuming
+        /// from <see cref="_placeCellIndex"/> and pausing when the shared per-call budget is
+        /// spent. Returns true when the tile is fully probed, false when it paused mid-tile.
         /// </summary>
-        private static bool TryPlaceInTile(
+        private static bool ProbeSurfacesBudgeted(Stopwatch callClock, float minHeight, float maxHeight)
+        {
+            TileClearanceGrid grid = _placeGrid;
+            if (grid == null)
+                return true;
+
+            StartOfRound start = StartOfRound.Instance;
+            int mask = start != null ? start.collidersAndRoomMaskAndDefault : ~0;
+
+            int cellCount = grid.States != null
+                ? Mathf.Min(grid.CellsX * grid.CellsZ, grid.States.Length)
+                : 0;
+            while (_placeCellIndex < cellCount)
+            {
+                // Each probe is a center down-cast plus up to four corner rays, so the budget is
+                // checked per cell rather than per row; the cursor survives the pause.
+                if (callClock.Elapsed.TotalMilliseconds >= MaxScanMillisecondsPerCall)
+                    return false;
+
+                int index = _placeCellIndex++;
+                int i = index % grid.CellsX;
+                int j = index / grid.CellsX;
+
+                TileClearanceCellState state = grid.States[index];
+                if (state != TileClearanceCellState.FloorPlane && state != TileClearanceCellState.Clutter)
+                    continue;
+
+                if (!TryProbeCell(grid, i, j, mask, minHeight, maxHeight, out DefuseElevatedSurfaceSample sample, out SurfacePose pose))
+                    continue;
+
+                _placeSamples.Add(sample);
+                _placePoses.Add(pose);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Ranks the surfaces the budgeted probe collected for one tile and claims the best one
+        /// that clears the reservation registry. Pure arithmetic plus registry calls; no rays.
+        /// </summary>
+        private static bool TryClaimBestSurface(
             TileClearanceGrid grid,
             float minHeight,
             float maxHeight,
@@ -324,26 +436,10 @@ namespace Y4NGZCompany.Contracts.Defuse
             position = Vector3.zero;
             rotation = Quaternion.identity;
 
-            StartOfRound start = StartOfRound.Instance;
-            int mask = start != null ? start.collidersAndRoomMaskAndDefault : ~0;
-
-            var samples = new List<DefuseElevatedSurfaceSample>();
-            var poses = new List<SurfacePose>();
-            for (int j = 0; j < grid.CellsZ; j++)
-            {
-                for (int i = 0; i < grid.CellsX; i++)
-                {
-                    TileClearanceCellState state = grid.States[j * grid.CellsX + i];
-                    if (state != TileClearanceCellState.FloorPlane && state != TileClearanceCellState.Clutter)
-                        continue;
-
-                    if (!TryProbeCell(grid, i, j, mask, minHeight, maxHeight, out DefuseElevatedSurfaceSample sample, out SurfacePose pose))
-                        continue;
-
-                    samples.Add(sample);
-                    poses.Add(pose);
-                }
-            }
+            List<DefuseElevatedSurfaceSample> samples = _placeSamples;
+            List<SurfacePose> poses = _placePoses;
+            if (grid == null || samples == null || poses == null)
+                return false;
 
             // Rank with the pure selector, then walk down the ranking whenever a winning
             // surface loses to an existing reservation — the same burn-and-retry idea the
@@ -361,6 +457,12 @@ namespace Y4NGZCompany.Contracts.Defuse
                     return false;
 
                 SurfacePose winner = poses[best];
+                if (!DefusePlacementPolicy.IsSeparated(FixtureReservationRegistry.GetNearestReservationCenterDistance(winner.SurfacePoint)))
+                {
+                    samples.RemoveAt(best);
+                    poses.RemoveAt(best);
+                    continue;
+                }
                 if (!FixtureReservationRegistry.TryReserve(
                         ReservationLabel,
                         ReservationSource,
@@ -527,7 +629,7 @@ namespace Y4NGZCompany.Contracts.Defuse
         }
 
         /// <summary>Bottom-anchored bomb volume for the reservation registry; local +Z is the keypad face.</summary>
-        private static FixtureFootprint CreateBombFootprint()
+        internal static FixtureFootprint CreateBombFootprint()
         {
             return new FixtureFootprint(
                 Vector3.forward,
@@ -542,6 +644,9 @@ namespace Y4NGZCompany.Contracts.Defuse
 
         private static int CompareCandidates(TileCandidate a, TileCandidate b)
         {
+            if (a.CrowdedByFixture != b.CrowdedByFixture)
+                return a.CrowdedByFixture ? 1 : -1;
+
             int byDistance = a.EntranceDistance.CompareTo(b.EntranceDistance);
             if (byDistance != 0)
                 return byDistance;
@@ -553,11 +658,17 @@ namespace Y4NGZCompany.Contracts.Defuse
         {
             internal readonly Tile Tile;
             internal readonly float EntranceDistance;
+            internal readonly bool CrowdedByFixture;
 
-            internal TileCandidate(Tile tile, float entranceDistance)
+            /// <summary>#686: identity verdict from <see cref="TileRoomClassifierRuntime"/>; transit tiles are dropped whenever any room exists.</summary>
+            internal readonly bool IsRoom;
+
+            internal TileCandidate(Tile tile, float entranceDistance, bool crowdedByFixture, bool isRoom)
             {
                 Tile = tile;
                 EntranceDistance = entranceDistance;
+                CrowdedByFixture = crowdedByFixture;
+                IsRoom = isRoom;
             }
         }
 

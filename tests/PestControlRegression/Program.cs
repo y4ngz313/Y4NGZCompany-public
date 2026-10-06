@@ -23,6 +23,7 @@ namespace PestControlRegression
             Run("late CCTV placement fails closed", LateCctvPlacementFailsClosed);
             Run("four walls share one moving assembly", FourWallsShareOneMovingAssembly);
             Run("trap milestone requires a capture", TrapMilestoneRequiresACapture);
+            Run("locate milestone requires discovery", LocateMilestoneRequiresDiscovery);
             Run("first-person diagnostics default off", FirstPersonDiagnosticsDefaultOff);
             Run("cage winch travels continuously", CageWinchTravelsContinuously);
 
@@ -125,8 +126,8 @@ namespace PestControlRegression
 
         private static void LateCctvPlacementFailsClosed()
         {
-            string instantiation = ReadSource("src", "Y4NGZCompany", "Facility", "Cameras", "DungeonCameraSpawner.Instantiation.cs");
-            string pipeline = ReadSource("src", "Y4NGZCompany", "Facility", "Cameras", "DungeonCameraSpawner.Pipeline.cs");
+            string instantiation = ReadSource("src", "LethalCCTV", "Facility", "Cameras", "DungeonCameraSpawner.Instantiation.cs");
+            string pipeline = ReadSource("src", "LethalCCTV", "Facility", "Cameras", "DungeonCameraSpawner.Pipeline.cs");
             int rejection = instantiation.IndexOf("Camera rejected before construction", StringComparison.Ordinal);
             int construction = instantiation.IndexOf("new GameObject", StringComparison.Ordinal);
             Assert(rejection >= 0 && construction > rejection, "CCTV construction occurs before its reservation can reject overlap.");
@@ -196,12 +197,25 @@ namespace PestControlRegression
                 FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "PestControl", "PestControlContract.cs"));
             string objectives = Slice(contract, "internal static List<MoonContractObjective> GetObjectives()", "private static IEnumerator");
 
-            Assert(!objectives.Contains("SpecimenLured"),
-                "The objective set reads SpecimenLured again; presence on the platform is not a milestone.");
+            // #725: SpecimenLured is allowed back for exactly one line, the lure step, which
+            // is what presence on the platform means. The capture step must stay gated on an
+            // actual capture, which is the assertion that matters.
+            Assert(objectives.Contains("bool lured = _trapped || (rigged && trap.SpecimenLured)"),
+                "The lure step no longer reads the replicated SpecimenLured latch.");
             Assert(objectives.Contains("CapturedTotal > 0"),
                 "The trap milestone is no longer gated on a capture.");
-            Assert(objectives.Contains("shipIsLeaving"),
-                "The escape milestone is not gated on the ship departing.");
+            Assert(objectives.Contains("\"Drop the cage on the specimen\", _trapped ? 1 : 0"),
+                "The capture step is no longer gated on _trapped.");
+            // The departure line is the shared closing objective appended by
+            // MoonContractState.GetObjectives ("Return to Orbit"); the contract must not
+            // carry its own ship-leaving row on top of it.
+            Assert(!objectives.Contains("shipIsLeaving"),
+                "Pest Control carries its own departure row again; the shared Return to Orbit line covers it.");
+            string state = File.ReadAllText(Path.Combine(
+                FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared", "MoonContractState.cs"));
+            Assert(state.Contains("ReturnObjectiveText = \"Return to Orbit\"")
+                   && state.Contains("objectives.Add(new MoonContractObjective(ReturnObjectiveText"),
+                "MoonContractState no longer appends the shared Return to Orbit objective.");
 
             // The trap despawns at round end, so an unlatched card blanks exactly when the escape
             // step should tick. Same reason PayloadContract latches _delivered.
@@ -210,10 +224,11 @@ namespace PestControlRegression
 
             Assert(!objectives.Contains("\"RIG THE TRAP\"") && !objectives.Contains("\"CONTAINED\""),
                 "The all-caps objective labels are back; every other contract uses sentence case.");
-            Assert(objectives.Contains("\"Lure a specimen onto the platform and drop the cage\""),
-                "The capture objective no longer explains how to use the trap.");
-            Assert(objectives.Contains("\"Depart the moon with the specimen contained\""),
-                "The departure objective no longer tells the crew how to finish the contract.");
+            Assert(objectives.Contains("\"Lure a specimen onto the platform\"")
+                   && objectives.Contains("\"Drop the cage on the specimen\""),
+                "The lure and capture steps are no longer two plain-verb lines (#725).");
+            Assert(!objectives.Contains("\"Leave the moon\"") && !objectives.Contains("with the specimen"),
+                "The per-contract departure wording is back; the shared closing line replaced it (#725).");
             Assert(Count(objectives, "new MoonContractObjective(") == 3,
                 "Pest Control no longer publishes exactly three objectives.");
 
@@ -227,6 +242,33 @@ namespace PestControlRegression
             Assert(!controller.Contains("\"Release trap : [LMB]\"")
                    && !controller.Contains("\"Winch trap : [LMB]\""),
                 "The ambiguous legacy lever prompts are back.");
+        }
+
+        /// <summary>
+        /// The first objective must be gated on discovery, not existence. It used to read
+        /// <c>rigged || _trapped</c>, and the host assembles the rig during the placement barrier
+        /// with its footprint replicating the same frame — so "Locate the containment cage"
+        /// arrived on the card already ticked and the visible first objective was the capture
+        /// (#672, regression of #382's "no milestone on presence alone").
+        /// </summary>
+        private static void LocateMilestoneRequiresDiscovery()
+        {
+            string contract = File.ReadAllText(Path.Combine(
+                FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "PestControl", "PestControlContract.cs"));
+            string objectives = Slice(contract, "internal static List<MoonContractObjective> GetObjectives()", "private static bool LocalPlayerHasReachedTrap");
+
+            Assert(!objectives.Contains("rigged || _trapped ? 1 : 0"),
+                "The locate objective is gated on the rig existing again; it ticks pre-checked at contract start.");
+            Assert(objectives.Contains("_located ? 1 : 0"),
+                "The locate objective no longer reads the per-client discovery latch.");
+            Assert(objectives.Contains("_located |= _trapped ||"),
+                "The discovery latch no longer implies located-on-capture; a capture-first crew would stall the card.");
+            Assert(contract.Contains("_located = false;"),
+                "The discovery latch is not reset with the run state.");
+            Assert(contract.Contains("localPlayerController"),
+                "Discovery is no longer measured against the local player.");
+            Assert(contract.Contains("FootprintMeters * 0.5f + LocateMarginMeters"),
+                "Discovery is no longer footprint-edge-relative; a wide authored site would only count at its centre.");
         }
 
         /// <summary>

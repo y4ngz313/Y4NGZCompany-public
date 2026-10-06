@@ -21,8 +21,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private const int FallbackLowerLeftMaterialIndex = 1;
         private const int UiRenderLayer = 31;
         private const int MonitorWidth = 768;
-        private const int MonitorHeight = 432;
-        private const int MonitorRenderScale = 1;
+        // Match the 4:3 feed and vanilla monitor face; the old 16:9 canvas
+        // compressed the typography horizontally when mapped onto this screen.
+        private const int MonitorHeight = 576;
+        private const int MonitorRenderScale = 2;
         private const int MonitorRenderWidth = MonitorWidth * MonitorRenderScale;
         private const int MonitorRenderHeight = MonitorHeight * MonitorRenderScale;
         private const float RadarImageRotationDegrees = 0f;
@@ -61,10 +63,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         // as the DVR's own on-screen display sitting over the picture, which is what
         // a real security monitor looks like.
         private static TextMeshProUGUI _leftClockLabel;
-        private static Image _leftRecDot;
         private static TextMeshProUGUI _leftRecLabel;
         private static TextMeshProUGUI _leftStatusLabel;
-        private static Image[] _leftSignalBars;
         private static GameObject _leftSignalLostRoot;
         private static RawImage _leftSignalLostStatic;
         private static TextMeshProUGUI _leftSignalLostLabel;
@@ -73,14 +73,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static string _lastLeftClockText;
         private static string _lastLeftStatusText;
         private static string _lastLeftSignalLostText;
-        private static int _lastLeftSignalBars = -1;
         private static bool _lastLeftRecOn;
         private static bool _lastLeftSignalLost;
         // A 1 Hz cycle, lit for the first 55% of it. Sampled from Time.unscaledTime,
         // so it keeps the same phase across a pause and never accumulates drift.
         private const float RecBlinkPeriodSeconds = 1.0f;
         private const float RecBlinkOnFraction = 0.55f;
-        private const int SignalBarCount = 5;
 
         // Bind-once screen takeovers (see ScreenBinding). Both visible lower ship
         // monitors are material slots on Cube.001 in the current vanilla wall:
@@ -101,14 +99,15 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         private static bool _cctvModeActive;
         private static float _nextProbeAt;
-        // Per-frame Tick reduces to two time comparisons; everything heavy runs on
+        // Per-frame Tick reduces to cheap comparisons; everything heavy runs on
         // these cadences. Maintenance = scene lookups / binding / suppression;
         // compositor = the two rig camera renders + blit (a CCTV-monitor refresh
-        // rate, intentionally well below the game framerate).
+        // rate, intentionally well below the game framerate), paced and bounded by
+        // CctvRenderScheduler (#1219 G4).
         private const float BindMaintenanceIntervalSeconds = 1.0f;
         private const float DriverRediscoveryIntervalSeconds = 30f;
-        private const float FocusedCompositorPassiveIntervalSeconds = 1f / 10f;
-        private const float FocusedCompositorInteractiveIntervalSeconds = 1f / 18f;
+        private const float FocusedCompositorPassiveIntervalSeconds = 1f / 24f;
+        private const float FocusedCompositorInteractiveIntervalSeconds = 1f / 24f;
         private const float RightFocusedCompositorIntervalSeconds = 0.25f;
         private const float RightFocusedIdleCompositorIntervalSeconds = 0.5f;
         private const float VisibleAmbientCompositorIntervalSeconds = 0.5f;
@@ -121,8 +120,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private const float FullSuppressionIntervalSeconds = 0.20f;
         private const float FastMaterialVerifyIntervalSeconds = 0.20f;
         private static float _nextBindMaintenanceAt;
-        private static float _nextCompositorRenderAt;
-        private static float _nextRightCompositorRenderAt;
+        // Tick's view of the frame that last requested a compositor render; the render
+        // callbacks run later in the frame (CctvRenderScheduler.Pump) and read these.
+        private static bool _scheduledMonitorVisible;
+        private static bool _scheduledAllowRadarWork;
         private static float _nextReassertAt;
         private static float _nextFullSuppressionAt;
         private static float _nextFastMaterialVerifyAt;
@@ -136,7 +137,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static float _nextBindMaintenanceSuppressionReportAt;
         private static bool _bindMaintenanceGateLogged;
         private static bool _bindMaintenanceResumeLogged;
-        // Proof the observability gate in ShouldRenderCompositor actually fires. A fix in
+        // Proof the observability gate in ShouldRequestCompositor actually fires. A fix in
         // this area already shipped once as a silent no-op that looked correct in review,
         // so this one reports itself: a nonzero count is the repaints that used to run
         // where nobody could see them.
@@ -174,6 +175,18 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             private Material[] _ownedSharedMaterials;
             private readonly List<Material> _scratchSharedMaterials = new List<Material>(8);
             private float _nextDriverRediscoveryAt;
+            // #597 — set when this binding owns a screen on GeneralImprovements'
+            // replacement monitor wall instead of a slot on the vanilla Cube.001.
+            // Changes three things: the runtime material is synthesized rather than
+            // cloned from GI's blank-screen material, driver suppression also matches
+            // the specific ManualCameraRenderer GI pointed at the screen, and material
+            // reassertion stands down whenever GI reports its wall unpowered.
+            private bool _isGeneralImprovementsScreen;
+            // #600 — set when the GI screen this binding owns is GI's MAP screen
+            // (Monitors/BigMiddle/MScreen), which is not one of MonitorsAPI.AllMonitors and
+            // therefore has no GI adoption path. See StandDownForGeneralImprovementsPower.
+            private bool _isGeneralImprovementsMapScreen;
+            private ManualCameraRenderer _identityDriver;
 
             internal ScreenBinding(string label)
             {
@@ -183,6 +196,42 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             internal bool IsBound => _renderer != null && _materialIndex >= 0;
             internal MeshRenderer Renderer => _renderer;
             internal int MaterialIndex => _materialIndex;
+            internal bool IsGeneralImprovementsScreen => _isGeneralImprovementsScreen;
+            internal bool IsGeneralImprovementsMapScreen => _isGeneralImprovementsScreen && _isGeneralImprovementsMapScreen;
+
+            /// <summary>
+            /// True while GI owns this screen's power state and currently has it off. GI's
+            /// <c>Monitors.TogglePower(false)</c> writes its blank-screen material over every
+            /// screen on the wall; re-applying ours at the 0.2s verify cadence would fight
+            /// that toggle forever and leave one screen lit in a dark wall. Driver
+            /// suppression keeps running either way — it is not a material write.
+            ///
+            /// #600 — the MAP screen is explicitly excluded. <c>Monitors.TogglePower</c> walks
+            /// <c>MonitorsAPI.AllMonitors</c> only, and <c>_mapRenderer</c> is not in it, so
+            /// <c>MonitorsAPI.PoweredOn</c> says nothing about the map surface. GI repaints it
+            /// from a different place entirely — the <c>SwitchScreenOn</c> prefix calling
+            /// <c>Monitors.UpdateMapMaterial(on ? onScreenMat : offScreenMat)</c>, a bare
+            /// <c>sharedMaterial</c> write with no OverwrittenMaterial adoption behind it. So
+            /// standing down there would hand our feed's surface to GI's map material and
+            /// never take it back. While we own the map screen we always re-assert; the 0.2s
+            /// FastMaterialVerify pass (ReassertFast) sees slot 0 no longer holding our
+            /// runtime material and rewrites the owned array, and the 1s Reassert is the
+            /// backstop. The button prefix in CCTVMonitorModePatches keeps the common case
+            /// from happening at all.
+            /// </summary>
+            private bool StandDownForGeneralImprovementsPower =>
+                _isGeneralImprovementsScreen &&
+                !_isGeneralImprovementsMapScreen &&
+                !GeneralImprovementsMonitorCompat.MonitorsPoweredOn();
+
+            /// <summary>
+            /// Ship-wide Contracted presentations own every visible monitor
+            /// surface. CCTV keeps its producer cameras quiescent but performs
+            /// no material writes until the coordinated scope closes.
+            /// </summary>
+            private static bool StandDownForCoordinatedPresentation =>
+                CCTVShipSystemsBridge.IsExternalMonitorTakeoverActive() ||
+                CCTVShipSystemsBridge.IsQuotaPresentationActive();
 
             internal bool OwnsDriver(ManualCameraRenderer driver)
             {
@@ -195,15 +244,33 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                         return true;
                 }
 
+                if (_identityDriver != null && driver == _identityDriver)
+                    return true;
+
                 return IsBound && (driver.mesh == _renderer || driver.mesh2 == _renderer);
             }
 
-            internal bool Bind(MeshRenderer renderer, int materialIndex, Texture texture)
+            internal bool Bind(
+                MeshRenderer renderer,
+                int materialIndex,
+                Texture texture,
+                bool generalImprovementsScreen = false,
+                ManualCameraRenderer identityDriver = null,
+                bool generalImprovementsMapScreen = false)
             {
                 if (renderer == null || texture == null || materialIndex < 0)
                     return false;
                 if (_renderer == renderer && _materialIndex == materialIndex)
                 {
+                    _isGeneralImprovementsMapScreen = generalImprovementsScreen && generalImprovementsMapScreen;
+
+                    // GI rebuilds MonitorGroup on every StartOfRound.Start, so a screen's
+                    // driver can be repointed under a binding that is otherwise unchanged.
+                    if (identityDriver != null && _identityDriver != identityDriver)
+                    {
+                        _identityDriver = identityDriver;
+                        DisableDriver(identityDriver);
+                    }
                     return Reassert();
                 }
 
@@ -224,11 +291,16 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
                 _renderer = renderer;
                 _materialIndex = materialIndex;
+                _isGeneralImprovementsScreen = generalImprovementsScreen;
+                _isGeneralImprovementsMapScreen = generalImprovementsScreen && generalImprovementsMapScreen;
+                _identityDriver = identityDriver;
                 _savedSlotMaterial = materials[materialIndex];
-                _runtimeMaterial = new Material(_savedSlotMaterial)
-                {
-                    name = _savedSlotMaterial.name + "_LethalCCTV_" + _label
-                };
+                _runtimeMaterial = generalImprovementsScreen
+                    ? CreateGeneralImprovementsScreenMaterial(_label, _savedSlotMaterial)
+                    : new Material(_savedSlotMaterial)
+                    {
+                        name = _savedSlotMaterial.name + "_LethalCCTV_" + _label
+                    };
                 ApplyTextureToMaterial(_runtimeMaterial, texture);
                 materials[materialIndex] = _runtimeMaterial;
                 _ownedSharedMaterials = materials;
@@ -236,8 +308,52 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
                 DisableDrivers();
                 ScheduleNextDriverRediscovery(Time.unscaledTime);
-                SurveillanceBootstrap.Log?.LogInfo($"[LethalCCTV] CCTV {_label} monitor bound to {GetPath(renderer.transform)} materialIndex={materialIndex}; hydraulic door monitor untouched.");
+                SurveillanceBootstrap.Log?.LogInfo(
+                    $"[LethalCCTV] CCTV {_label} monitor bound to {GetPath(renderer.transform)} materialIndex={materialIndex}" +
+                    (generalImprovementsScreen
+                        ? _isGeneralImprovementsMapScreen
+                            ? " (GeneralImprovements MAP screen)"
+                            : " (GeneralImprovements screen)"
+                        : string.Empty) +
+                    "; hydraulic door monitor untouched.");
                 return true;
+            }
+
+            /// <summary>
+            /// Builds the material CCTV paints onto a GeneralImprovements screen.
+            ///
+            /// The vanilla path clones the slot material because the Cube.001 slots already
+            /// carry the ShipScreen unlit setup CCTV wants. GI's screens instead sit on its
+            /// own blank-screen / text-render materials, whose shader and keyword state are
+            /// an implementation detail of GI's asset bundle — cloning one and hoping
+            /// <c>_UnlitColorMap</c> exists is exactly the guess OpenBodyCams avoids. Build a
+            /// plain HDRP/Unlit emissive material instead, the same shape OpenBodyCams uses
+            /// for its own monitor output, and only fall back to cloning if HDRP/Unlit cannot
+            /// be resolved at all.
+            /// </summary>
+            private static Material CreateGeneralImprovementsScreenMaterial(string label, Material fallbackTemplate)
+            {
+                Shader unlit = null;
+                try { unlit = Shader.Find("HDRP/Unlit"); }
+                catch { }
+
+                if (unlit == null)
+                {
+                    SurveillanceBootstrap.Log?.LogWarning(
+                        "[LethalCCTV] HDRP/Unlit was not found; falling back to cloning the GeneralImprovements " +
+                        $"screen material for the {label} monitor.");
+                    return new Material(fallbackTemplate)
+                    {
+                        name = fallbackTemplate.name + "_LethalCCTV_" + label
+                    };
+                }
+
+                var material = new Material(unlit) { name = "LethalCCTV_" + label + "_GIScreen" };
+                if (material.HasProperty("_AlbedoAffectEmissive"))
+                    material.SetFloat("_AlbedoAffectEmissive", 1f);
+                if (material.HasProperty("_EmissiveColor"))
+                    material.SetColor("_EmissiveColor", Color.white);
+                return material;
             }
 
             // 1 Hz maintenance: put our material back if vanilla stole the slot, and
@@ -246,6 +362,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             {
                 if (!IsBound || _runtimeMaterial == null)
                     return false;
+
+                if (StandDownForCoordinatedPresentation || StandDownForGeneralImprovementsPower)
+                {
+                    DisableTrackedDriverCameras();
+                    return false;
+                }
 
                 Material[] materials;
                 try { materials = _renderer.sharedMaterials; }
@@ -283,6 +405,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             {
                 if (!IsBound || _runtimeMaterial == null)
                     return;
+
+                if (StandDownForCoordinatedPresentation || StandDownForGeneralImprovementsPower)
+                {
+                    DisableTrackedDriverCameras();
+                    return;
+                }
 
                 if (verifyMaterial && !IsRuntimeMaterialStillAssigned(out Material currentSlotMaterial))
                 {
@@ -379,6 +507,16 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             // MCR never matches our renderers.
             private bool DisableDrivers()
             {
+                // #597 — on GeneralImprovements' wall the mesh-identity sweep below is not
+                // enough on its own. GI repoints the ExternalCam/InternalCam driver's `mesh`
+                // at the new screen while building MonitorGroup, so whether the sweep sees it
+                // depends on winning a race with GI's rebuild. The compat bridge resolves the
+                // same driver from GI's assignment for this screen index instead, by scene
+                // identity ("Cameras/FrontDoorSecurityCam/SecurityCamera" /
+                // "Cameras/ShipCamera"). Tracking it here puts it through the same
+                // disable/restore bookkeeping as a mesh-matched driver.
+                bool changed = TrackIdentityDriver();
+
                 ManualCameraRenderer[] cameras;
                 try
                 {
@@ -386,9 +524,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                         FindObjectsInactive.Exclude,
                         FindObjectsSortMode.None);
                 }
-                catch { return false; }
+                catch { return changed; }
 
-                bool changed = false;
                 for (int i = 0; i < cameras.Length; i++)
                 {
                     ManualCameraRenderer camera = cameras[i];
@@ -418,6 +555,30 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 }
 
                 return changed;
+            }
+
+            /// <summary>
+            /// Adds the GI-resolved driver for this screen to the tracked set, if it is not
+            /// already there through a mesh match. Returns true if anything changed.
+            /// </summary>
+            private bool TrackIdentityDriver()
+            {
+                ManualCameraRenderer driver = _identityDriver;
+                if (driver == null)
+                    return false;
+
+                for (int i = 0; i < _disabledDrivers.Count; i++)
+                {
+                    if (_disabledDrivers[i].driver == driver)
+                        return DisableDriver(driver);
+                }
+
+                _disabledDrivers.Add((driver, driver.enabled));
+                DisableDriver(driver);
+                SurveillanceBootstrap.Log?.LogInfo(
+                    $"[LethalCCTV] Disabled ManualCameraRenderer on {GetPath(driver.transform)} by driver identity " +
+                    $"while CCTV owns the {_label} GeneralImprovements screen.");
+                return true;
             }
 
             private static bool DisableDriver(ManualCameraRenderer driver)
@@ -517,6 +678,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 _savedSlotMaterial = null;
                 _ownedSharedMaterials = null;
                 _nextDriverRediscoveryAt = 0f;
+                _isGeneralImprovementsScreen = false;
+                _isGeneralImprovementsMapScreen = false;
+                _identityDriver = null;
                 return changed;
             }
         }

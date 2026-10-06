@@ -4,6 +4,7 @@ using System.IO;
 using UnityEngine;
 
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Assets;
 
 namespace Y4NGZCompany.Escalations.Bundy
 {
@@ -870,6 +871,8 @@ namespace Y4NGZCompany.Escalations.Bundy
         private static void LoadLooseClips()
         {
             s_looseClips = new Dictionary<string, AudioClip>(StringComparer.OrdinalIgnoreCase);
+            foreach (AudioClip clip in CompressedContractAudio.LoadBundyClips())
+                s_looseClips[clip.name] = clip;
             try
             {
                 string assemblyDir = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
@@ -879,12 +882,13 @@ namespace Y4NGZCompany.Escalations.Bundy
                 string audioDir = Path.Combine(assemblyDir, "bundy-audio");
                 if (!Directory.Exists(audioDir))
                 {
-                    LogWarning($"Loose audio folder not found: {audioDir}");
+                    if (s_looseClips.Count == 0) LogWarning($"Loose audio folder not found: {audioDir}");
                     return;
                 }
 
                 foreach (string file in Directory.GetFiles(audioDir, "*.wav"))
                 {
+                    if (s_looseClips.ContainsKey(Path.GetFileNameWithoutExtension(file))) continue;
                     try
                     {
                         AudioClip clip = LoadWavFile(file);

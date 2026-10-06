@@ -5,7 +5,7 @@
     <AssemblyName>Y4NGZCore</AssemblyName>
     <RootNamespace>Y4NGZCore</RootNamespace>
     <Description>Shared Y4NGZ runtime services consumed by the other Y4NGZ plugin assemblies</Description>
-    <Version>1.0.0</Version>
+    <Version>1.0.10</Version>
   </PropertyGroup>
 
   <PropertyGroup>

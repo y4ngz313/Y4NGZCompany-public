@@ -80,12 +80,59 @@ namespace Y4NGZCompany.Contracts._Shared
         /// <paramref name="maxDistance"/>. Returns the per-source propagation driver, which
         /// the caller must Tick() each frame for air absorption and occlusion.
         /// </summary>
+        /// <remarks>
+        /// #984: the signature is fixed. The live weapon-audio fixture
+        /// (tests/BlacksiteLandingCombatChecks/WeaponAudioChecks.cs) reflects this method and
+        /// invokes it with exactly five arguments, which neither an appended optional
+        /// parameter nor an overload survives — so the near-field variant is its own named
+        /// entry point (<see cref="ApplyNearFieldCarryProfile"/>) over the same core.
+        /// </remarks>
         internal static ContractAudioPropagation ApplyFacilityCarryProfile(
             AudioSource source,
             float maxDistance,
             float minDistance = 2f,
             float spread = 25f,
             int priority = 110)
+        {
+            return ApplyCarryProfileCore(source, maxDistance, minDistance, spread, priority, 0f, null);
+        }
+
+        /// <summary>
+        /// #984: <see cref="ApplyFacilityCarryProfile"/> with a near-field plateau and an
+        /// optional air-absorption override, for a source that has to read as "right next to
+        /// you" rather than "somewhere in the facility" — footsteps.
+        /// </summary>
+        /// <param name="nearFieldPlateauMeters">
+        /// Metres of FULL gain before the carry fade starts. The shared shape is already at
+        /// half gain by 2.6 m from a 26 m source, because <c>AudioRolloffMode.Custom</c>
+        /// evaluates the curve over <c>distance / maxDistance</c> and ignores
+        /// <c>minDistance</c> entirely.
+        /// </param>
+        /// <param name="absorption">
+        /// The air-absorption shape; null keeps the broadband impacts/beeps profile every
+        /// other contract prop uses.
+        /// </param>
+        internal static ContractAudioPropagation ApplyNearFieldCarryProfile(
+            AudioSource source,
+            float maxDistance,
+            float minDistance,
+            float nearFieldPlateauMeters,
+            ContractAudioAbsorptionProfile absorption = null,
+            float spread = 25f,
+            int priority = 110)
+        {
+            return ApplyCarryProfileCore(
+                source, maxDistance, minDistance, spread, priority, nearFieldPlateauMeters, absorption);
+        }
+
+        private static ContractAudioPropagation ApplyCarryProfileCore(
+            AudioSource source,
+            float maxDistance,
+            float minDistance,
+            float spread,
+            int priority,
+            float nearFieldPlateauMeters,
+            ContractAudioAbsorptionProfile absorption)
         {
             if (source == null)
                 return null;
@@ -101,16 +148,24 @@ namespace Y4NGZCompany.Contracts._Shared
             source.spread = spread;
             source.priority = priority;
             source.rolloffMode = AudioRolloffMode.Custom;
-            source.SetCustomCurve(AudioSourceCurveType.CustomRolloff, BuildCarryFalloffCurve());
+            float plateau = maxDistance > 0.01f ? nearFieldPlateauMeters / maxDistance : 0f;
+            source.SetCustomCurve(
+                AudioSourceCurveType.CustomRolloff,
+                plateau > 0.001f ? BuildNearFieldCarryFalloffCurve(plateau) : BuildCarryFalloffCurve());
 
             OccludeAudio occlude = source.GetComponent<OccludeAudio>();
             if (occlude == null)
-            {
                 occlude = source.gameObject.AddComponent<OccludeAudio>();
-                occlude.useReverb = true;
-            }
 
-            return new ContractAudioPropagation(source, occlude);
+            // #929: the reverb send belongs to the profile, not to the moment the component is
+            // created. Vanilla's AudioReverbTrigger drives the diagetic group a player is standing
+            // in, and OccludeAudio.useReverb is what opts a source into it, so a source that already
+            // carried an OccludeAudio serialized with useReverb = false was silently outside the
+            // facility reverb even after being routed onto the group.
+            if (occlude != null)
+                occlude.useReverb = true;
+
+            return new ContractAudioPropagation(source, occlude, absorption);
         }
 
         // The saw's Job 4 carry shape (BuildSawCarryFalloffCurve): full presence up close,
@@ -118,16 +173,96 @@ namespace Y4NGZCompany.Contracts._Shared
         // to zero a third of the way out. The held tail is what makes a sound trackable from
         // across the facility; the air-absorption low-pass below is what stops it floating,
         // because distance then reads spectrally rather than only as low volume.
+        //
+        // Left parameterless on purpose (#984): it is reached by reflection with no argument
+        // array from the live weapon-audio fixture (tests/BlacksiteLandingCombatChecks/
+        // WeaponAudioChecks.cs), so neither an optional parameter nor an overload may be added
+        // here. The near-field variant is its own named method below.
         internal static AnimationCurve BuildCarryFalloffCurve()
         {
-            return new AnimationCurve(
+            return new AnimationCurve(CarryFalloffKeys());
+        }
+
+        private static Keyframe[] CarryFalloffKeys()
+        {
+            return new[]
+            {
                 new Keyframe(0f, 1f, 0f, -5.0f),
                 new Keyframe(0.1f, 0.5f, -2.6f, -2.6f),
                 new Keyframe(0.25f, 0.30f, -0.9f, -0.9f),
                 new Keyframe(0.42f, 0.15f, -0.35f, -0.35f),
                 new Keyframe(0.75f, 0.13f, -0.03f, -0.03f),
-                new Keyframe(1f, 0f, -0.65f, 0f));
+                new Keyframe(1f, 0f, -0.65f, 0f),
+            };
         }
+
+        // #984: the carry shape with a flat run of FULL gain in front of it.
+        // <paramref name="nearFieldPlateau"/> is that plateau as a fraction of maxDistance,
+        // because AudioRolloffMode.Custom evaluates the curve over distance/maxDistance and
+        // ignores minDistance entirely — which is why the plain shape above is already at half
+        // gain 2.6 m from a 26 m source. At 0 this returns the plain shape. Above 0 the whole
+        // shape is compressed into the remaining span, with every tangent divided by the span
+        // so the fade keeps the same steepness in metres rather than being stretched flatter.
+        internal static AnimationCurve BuildNearFieldCarryFalloffCurve(float nearFieldPlateau)
+        {
+            Keyframe[] keys = CarryFalloffKeys();
+            float plateau = Mathf.Clamp(nearFieldPlateau, 0f, 0.6f);
+            if (plateau <= 0.001f)
+                return new AnimationCurve(keys);
+
+            float span = 1f - plateau;
+            var held = new Keyframe[keys.Length + 1];
+            held[0] = new Keyframe(0f, 1f, 0f, 0f);
+            for (int i = 0; i < keys.Length; i++)
+            {
+                Keyframe key = keys[i];
+                held[i + 1] = new Keyframe(
+                    plateau + key.time * span,
+                    key.value,
+                    i == 0 ? 0f : key.inTangent / span,
+                    key.outTangent / span);
+            }
+
+            return new AnimationCurve(held);
+        }
+    }
+
+    /// <summary>
+    /// #984: the air-absorption shape a <see cref="ContractAudioPropagation"/> drives. It was
+    /// a block of consts tuned for machine beeps and body impacts; footsteps are 1-6 kHz
+    /// transients, and halving them onto a 4.5 kHz floor from 2 m out is exactly what made a
+    /// body walking three metres away read as "somewhere else in the facility".
+    /// </summary>
+    internal sealed class ContractAudioAbsorptionProfile
+    {
+        internal readonly float BaseCutoffHz;
+        internal readonly float HalvingMeters;
+        internal readonly float MinCutoffHz;
+        internal readonly float OnsetMeters;
+
+        internal ContractAudioAbsorptionProfile(
+            float baseCutoffHz,
+            float halvingMeters,
+            float minCutoffHz,
+            float onsetMeters)
+        {
+            BaseCutoffHz = baseCutoffHz;
+            HalvingMeters = halvingMeters;
+            MinCutoffHz = minCutoffHz;
+            OnsetMeters = onsetMeters;
+        }
+
+        /// <summary>The saw's gentle 8 m halving onto a 4.5 kHz floor. Every pre-#984 caller.</summary>
+        internal static readonly ContractAudioAbsorptionProfile Broadband =
+            new ContractAudioAbsorptionProfile(20000f, 8f, 4500f, 2f);
+
+        /// <summary>
+        /// Footsteps and other near-field transients: absorption starts only past the carry
+        /// curve's plateau and halves half as fast onto a 7 kHz floor, so the click of a heel
+        /// survives the first few metres and distance still reads spectrally further out.
+        /// </summary>
+        internal static readonly ContractAudioAbsorptionProfile NearFieldTransient =
+            new ContractAudioAbsorptionProfile(20000f, 14f, 7000f, 3.5f);
     }
 
     // Per-source distance realism. Neither stock Lethal Company nor Unity models air
@@ -138,10 +273,9 @@ namespace Y4NGZCompany.Contracts._Shared
     {
         // Broadband profile: these are impacts and machine beeps, not speech, so they want
         // the saw's gentle 8 m halving onto a 4.5 kHz floor rather than the steeper
-        // intelligibility-driven pair used for voice.
-        private const float BaseCutoffHz = 20000f;
-        private const float HalvingMeters = 8f;
-        private const float MinCutoffHz = 4500f;
+        // intelligibility-driven pair used for voice. #984 moved the three distance-dependent
+        // numbers onto ContractAudioAbsorptionProfile so a near-field source can opt out of
+        // this shape; the occluded pair below is shared by every profile.
         private const float OccludedFloorHz = 900f;
         private const float OccludedCeilingHz = 4000f;
         private const float OcclusionRecheckSeconds = 0.25f;
@@ -151,13 +285,18 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private readonly AudioSource _source;
         private readonly OccludeAudio _occlude;
+        private readonly ContractAudioAbsorptionProfile _absorption;
         private float _nextOcclusionCheckAt;
         private bool _pathOccluded;
 
-        internal ContractAudioPropagation(AudioSource source, OccludeAudio occlude)
+        internal ContractAudioPropagation(
+            AudioSource source,
+            OccludeAudio occlude,
+            ContractAudioAbsorptionProfile absorption = null)
         {
             _source = source;
             _occlude = occlude;
+            _absorption = absorption ?? ContractAudioAbsorptionProfile.Broadband;
         }
 
         internal void Tick()
@@ -204,9 +343,11 @@ namespace Y4NGZCompany.Contracts._Shared
             else
             {
                 cutoff = Mathf.Clamp(
-                    BaseCutoffHz * Mathf.Pow(0.5f, Mathf.Max(0f, distance - 2f) / HalvingMeters),
-                    MinCutoffHz,
-                    BaseCutoffHz);
+                    _absorption.BaseCutoffHz * Mathf.Pow(
+                        0.5f,
+                        Mathf.Max(0f, distance - _absorption.OnsetMeters) / _absorption.HalvingMeters),
+                    _absorption.MinCutoffHz,
+                    _absorption.BaseCutoffHz);
             }
 
             _occlude.overridingLowPass = true;

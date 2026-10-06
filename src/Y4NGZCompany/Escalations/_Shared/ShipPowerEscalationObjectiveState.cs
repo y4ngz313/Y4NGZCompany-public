@@ -1,9 +1,7 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using GameNetcodeStuff;
-using UnityEngine;
+using Y4NGZCore.Modules.ShipSystems;
 
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
@@ -11,15 +9,12 @@ namespace Y4NGZCompany.Escalations._Shared
 {
     internal static class ShipPowerEscalationObjectiveState
     {
-        private const string ApiTypeName = "Y4NGZCompany.ShipSystems.Layout.ShipSystemsApi, Y4NGZCompany";
-
-        private static Type _apiType;
-        private static MethodInfo _isRestoreObjectiveActiveMethod;
-        private static MethodInfo _isBatteryBrokenMethod;
-        private static MethodInfo _getRestoreRecoveryObjectiveTextMethod;
-        private static MethodInfo _isAnyPlayerHoldingRestoreItemMethod;
-        private static bool _lookupAttempted;
-
+        // #611 task 1.3: the ship-power reads below used to come through
+        // Type.GetType("…ShipSystemsApi, Y4NGZCompany") and four cached MethodInfo handles. That
+        // string names the monolith; post-split it resolves to null, the lookup latches its
+        // failure, and this escalation reports "no power emergency" for the rest of the session
+        // with nothing in the log to say why. They are Y4NGZCore capability reads now, with the
+        // absent case defined by the contract (no emergency) rather than by a failed lookup.
         private static bool _active;
         private static bool _restoreInProgress;
         private static bool _apparatusRecovered;
@@ -38,16 +33,16 @@ namespace Y4NGZCompany.Escalations._Shared
 
         internal static void UpdateRuntime()
         {
-            if (!TryResolveApi())
-                return;
-
-            bool restoreObjectiveActive = InvokeBool(_isRestoreObjectiveActiveMethod);
-            bool batteryBroken = InvokeBool(_isBatteryBrokenMethod);
+            // No early-out on provider presence any more: absent reads false, which drives the
+            // same "emergency resolved" path a real recovery does, so a mid-session teardown of
+            // the ship-power system closes an open escalation instead of stranding it.
+            bool restoreObjectiveActive = ShipSystemsServices.IsRestoreObjectiveActive;
+            bool batteryBroken = ShipSystemsServices.IsBatteryBroken;
             bool emergencyActive = restoreObjectiveActive || batteryBroken;
 
             if (emergencyActive)
             {
-                if (!_active)
+                if (!_active || !_restoreInProgress)
                 {
                     _active = true;
                     _apparatusRecovered = false;
@@ -65,6 +60,7 @@ namespace Y4NGZCompany.Escalations._Shared
             {
                 _restoreInProgress = false;
                 _restored = true;
+                _active = false;
                 ContractsBootstrap.Log?.LogInfo("[MoonContracts.ShipPower] Ship power emergency escalation resolved.");
             }
         }
@@ -97,78 +93,25 @@ namespace Y4NGZCompany.Escalations._Shared
             return objectives;
         }
 
-        private static bool TryResolveApi()
-        {
-            if (_apiType != null && _isRestoreObjectiveActiveMethod != null && _isBatteryBrokenMethod != null)
-                return true;
-            if (_lookupAttempted)
-                return false;
-
-            _lookupAttempted = true;
-            try
-            {
-                _apiType = Type.GetType(ApiTypeName, throwOnError: false);
-                if (_apiType == null)
-                    return false;
-
-                _isRestoreObjectiveActiveMethod = _apiType.GetMethod("IsRestoreObjectiveActive", BindingFlags.Public | BindingFlags.Static);
-                _isBatteryBrokenMethod = _apiType.GetMethod("IsBatteryBroken", BindingFlags.Public | BindingFlags.Static);
-                _getRestoreRecoveryObjectiveTextMethod = _apiType.GetMethod("GetRestoreRecoveryObjectiveText", BindingFlags.Public | BindingFlags.Static);
-                _isAnyPlayerHoldingRestoreItemMethod = _apiType.GetMethod("IsAnyPlayerHoldingRestoreItem", BindingFlags.Public | BindingFlags.Static);
-                return _isRestoreObjectiveActiveMethod != null && _isBatteryBrokenMethod != null;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static bool InvokeBool(MethodInfo method)
-        {
-            if (method == null)
-                return false;
-
-            try
-            {
-                return method.Invoke(null, null) is bool value && value;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
+        /// <summary>
+        /// The owner's wording for the recovery step, or this escalation's own when the owner
+        /// has none — unchanged behaviour, one read instead of a reflected call.
+        /// </summary>
         private static string GetRestoreRecoveryObjectiveText()
         {
-            if (_getRestoreRecoveryObjectiveTextMethod != null)
-            {
-                try
-                {
-                    if (_getRestoreRecoveryObjectiveTextMethod.Invoke(null, null) is string text &&
-                        !string.IsNullOrWhiteSpace(text))
-                        return text;
-                }
-                catch
-                {
-                }
-            }
-
-            return "Recover the apparatus";
+            string text = ShipSystemsServices.RestoreRecoveryObjectiveText;
+            return string.IsNullOrWhiteSpace(text) ? "Recover the apparatus" : text;
         }
 
+        /// <summary>
+        /// Whether anyone is carrying the part that restores power. The local fallback below is
+        /// kept deliberately: it is what answers when no ship-power provider is registered, and
+        /// the apparatus is a vanilla object this side can see for itself.
+        /// </summary>
         private static bool IsAnyPlayerHoldingRestoreItem()
         {
-            if (_isAnyPlayerHoldingRestoreItemMethod != null)
-            {
-                try
-                {
-                    if (_isAnyPlayerHoldingRestoreItemMethod.Invoke(null, null) is bool value)
-                        return value;
-                }
-                catch
-                {
-                }
-            }
+            if (ShipSystemsServices.HasPowerStatus)
+                return ShipSystemsServices.IsAnyPlayerHoldingRestoreItem;
 
             PlayerControllerB[] players = StartOfRound.Instance?.allPlayerScripts;
             if (players == null)

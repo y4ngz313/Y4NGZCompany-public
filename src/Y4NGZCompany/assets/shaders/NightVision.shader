@@ -1,57 +1,11 @@
-// LethalCCTV — Phase 1.7b night-vision shader (RT-writer-side bake).
-//
-// 0.0.7 rename: texture property is now _MainTex (was _UnlitColorMap in 0.0.6).
-// Reason: this shader runs under Graphics.Blit(src, dst, material, pass) from
-// the endCameraRendering hook. Graphics.Blit auto-binds source to the material's
-// _MainTex and drives blit UVs assuming the fragment samples _MainTex. With the
-// previous _UnlitColorMap name, manual SetTexture attached the texture but the
-// fragment's sampler returned zero at blit time (verified in 0.0.6 probe:
-// src.RGB had content, dst.RGB was zeroed, NOT a default copy — the material
-// pass executed but sampled black). _MainTex matches what Blit expects.
-//
-// Processing (order is load-bearing — see the notes on each step):
-//   1.  Curvature      — barrel-warp uv about the frame center BEFORE anything
-//                        samples, and build an out-of-bounds mask from the
-//                        warped uv. The mask is multiplied in at the very end
-//                        so warped corners go black instead of clamp-smearing.
-//   2.  FlipY          — applied to the warped uv (symmetric in y, so warp and
-//                        flip commute; this ordering keeps the mask valid).
-//   3.  Chromatic aberration — three taps at uv+off / uv / uv-off, where off
-//                        grows radially from the center.
-//   4.  Grayscale      — desaturate EACH TAP INDEPENDENTLY, then compose
-//                        float3(tapR.r, tapG.g, tapB.b). Doing it in this order
-//                        is what makes the aberration survive the mod's default
-//                        grayscale mode: each tap collapses to (y,y,y) with its
-//                        OWN luminance, so composing yields three different
-//                        luminances in the three channels — a visible fringe on
-//                        edges. Desaturating AFTER composing would average the
-//                        split back out and the aberration would do nothing.
-//   5.  Gain           — multiply, saturate to [0, 1].
-//   6.  Scanlines      — fine sine + coarse bands.
-//   7.  Interlace      — alternating row-pair field, dimmed field toggles ~12 Hz.
-//   8.  Roll bar       — soft additive bright band drifting through the frame.
-//   9.  Vignette       — radial falloff.
-//   10. Noise          — per-pixel hash, re-rolled 24x/s; plus sparse dropout
-//                        specks (blown/dead pixels) re-rolled 8x/s.
-//   11. Tint + out-of-bounds mask, opaque alpha (1.0).
-//
-// Every analog knob is a no-op at 0: with _CurvatureStrength, _ChromaAberration,
-// _RollBarStrength, _InterlaceStrength and _DropoutStrength all zero the fragment
-// reproduces the pre-0.0.11 output bit-for-bit.
-//
-// _VhsPhase is driven from NightVisionBaker with Time.unscaledTime and is the
-// sole animation clock for scanline crawl, interlace, roll bar, noise and dropout.
-//
-// Compile via a Unity Editor with HDRP installed, pack as
-// "lethalcctv-nightvision.shaderbundle" (asset name: "LethalCCTV/NightVision"),
-// drop next to LethalCCTV.dll. See NightVisionShader.cs for loader contract.
-
+// Linear HDR surveillance bake: automatic low-light blend, shadow detail and highlight rolloff.
 Shader "LethalCCTV/NightVision"
 {
     Properties
     {
         [MainTexture] _MainTex ("Texture", 2D) = "white" {}
-        _Gain ("Brightness Gain", Float) = 2.0
+        _Gain ("Brightness Gain", Float) = 4.0
+        _NightVisionBlend ("Night Vision Blend", Range(0, 1)) = 0.0
         _GrayscaleEnabled ("Grayscale Enabled (1=on, 0=off)", Float) = 1.0
         _FlipY ("Flip Y (1=on, 0=off)", Float) = 1.0
         _ColorRetention ("Color Retention", Range(0, 1)) = 0.35
@@ -115,6 +69,8 @@ Shader "LethalCCTV/NightVision"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
+                float4 _MainTex_TexelSize;
+                float _NightVisionBlend;
                 float  _Gain;
                 float  _GrayscaleEnabled;
                 float  _FlipY;
@@ -134,8 +90,8 @@ Shader "LethalCCTV/NightVision"
 
             // The display RTs are 768x432 (QuadMonitor). Both constants below are
             // expressed against that so the pixel math in the comments is real.
-            #define NV_RT_WIDTH   768.0
-            #define NV_RT_HEIGHT  432.0
+            #define NV_RT_WIDTH   _MainTex_TexelSize.z
+            #define NV_RT_HEIGHT  _MainTex_TexelSize.w
 
             // Chromatic-aberration uv scale. off = (uv - 0.5) * _ChromaAberration * this,
             // so at the frame corner (|uv - 0.5| = 0.5) with the default 0.25 the split is
@@ -218,7 +174,16 @@ Shader "LethalCCTV/NightVision"
                 float3 rgb = float3(desatR.r, desatG.g, desatB.b);
 
                 // --- 5. Gain ------------------------------------------------------
-                rgb = saturate(rgb * _Gain);
+                rgb = max(0, rgb * _Gain);
+                float luminance = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+                // Continuous shoulder; preserve distinct HDR lights instead of clipping.
+                float natural = luminance / (1.0 + luminance);
+                // Lift existing shadow detail without an additive grey black level.
+                float intensified = pow(luminance, 0.60);
+                float night = intensified / (1.0 + intensified);
+                float mode = saturate(_NightVisionBlend);
+                rgb *= lerp(natural, night, mode) / max(luminance, 0.000001);
+                rgb *= lerp(float3(1, 1, 1), float3(0.91, 0.98, 1.0), mode);
 
                 // --- 6. Scanlines -------------------------------------------------
                 float scanFine = 0.5 + 0.5 * sin(uv.y * 1250.0 + _VhsPhase * 7.0);

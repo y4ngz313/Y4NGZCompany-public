@@ -1,0 +1,122 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Shared settings (TargetFramework, LangVersion, GameManagedDir, TestProfileRoot,
+       BepInEx paths, CompanyRepoRoot, restore sources) live in ..\Directory.Build.props. -->
+  <PropertyGroup>
+    <AssemblyName>Y4NGZTerminalUpgrades</AssemblyName>
+    <!-- Deliberately NOT Y4NGZTerminalUpgrades, for the same reason Y4NGZShipSystems.csproj
+         gives: the namespaces this assembly vends are frozen (Y4NGZCompany.ShipSystems.*,
+         Y4NGZCompany.Bootstrap.*) because external mods resolve them by string. The #666
+         split moved these sources out of Y4NGZShipSystems; only the assembly changed. -->
+    <RootNamespace>Y4NGZCompany</RootNamespace>
+    <Description>Y4NGZ terminal and upgrades: the custom terminal, the store and its purchase networking, ship layout/refits/upgrades and requisition votes, and the monitor row</Description>
+    <Version>1.0.0</Version>
+    <!-- Same symbol the sibling feature projects define; moved sources gate the
+         Dawn/LethalContent catalogue integration and the quota unlock checks on it. -->
+    <DefineConstants>$(DefineConstants);Y4NGZCOMPANY_CUSTOMPASS_PUBLIC</DefineConstants>
+    <!-- No NoWarn, and no BepInEx.PluginInfoProps, for the reasons Y4NGZShipSystems.csproj
+         documents: the generator would emit a second public Y4NGZCompany.MyPluginInfo and a
+         type-conflict warning is exactly the signal that catches an accidental duplicate
+         Y4NGZCompany.* type across the split assemblies. -->
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- Two-layout hazard, same as the sibling projects: prefer whichever directory a
+         profile already has, newest (mod-manager-imported) layout first. -->
+    <DeployTarget Condition="'$(DeployTarget)' == '' and Exists('$(BepInExPlugins)\Y4NGZTerminalUpgrades')">$(BepInExPlugins)\Y4NGZTerminalUpgrades</DeployTarget>
+    <DeployTarget Condition="'$(DeployTarget)' == ''">$(BepInExPlugins)\y4ngz-Y4NGZTerminalUpgrades</DeployTarget>
+    <InteractiveTerminalApiReferencePath Condition="'$(InteractiveTerminalApiReferencePath)' == '' and Exists('$(BepInExPlugins)\WhiteSpike-Interactive_Terminal_API\InteractiveTerminalAPI\InteractiveTerminalAPI.dll')">$(BepInExPlugins)\WhiteSpike-Interactive_Terminal_API\InteractiveTerminalAPI\InteractiveTerminalAPI.dll</InteractiveTerminalApiReferencePath>
+    <InteractiveTerminalApiReferencePath Condition="'$(InteractiveTerminalApiReferencePath)' == '' and Exists('..\..\libs\InteractiveTerminalAPI.dll')">..\..\libs\InteractiveTerminalAPI.dll</InteractiveTerminalApiReferencePath>
+    <DawnLibReferencePath Condition="'$(DawnLibReferencePath)' == '' and Exists('$(BepInExPlugins)\TeamXiaolan-DawnLib\DawnLib\com.github.teamxiaolan.dawnlib.dll')">$(BepInExPlugins)\TeamXiaolan-DawnLib\DawnLib\com.github.teamxiaolan.dawnlib.dll</DawnLibReferencePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BepInEx.Analyzers" Version="1.*" PrivateAssets="all" />
+    <PackageReference Include="BepInEx.AssemblyPublicizer.MSBuild" Version="0.4.2" PrivateAssets="all" />
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" PrivateAssets="all" />
+    <PackageReference Include="HarmonyX" Version="2.10.2" PrivateAssets="all" />
+    <PackageReference Include="LethalCompany.GameLibs.Steam" Version="81.0.5-ngd.0" Publicize="true" PrivateAssets="all" />
+    <PackageReference Include="UnityEngine.Modules" Version="2022.3.62" IncludeAssets="compile" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="DunGen">
+      <HintPath>$(GameManagedDir)\DunGen.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.AI.Navigation">
+      <HintPath>$(GameManagedDir)\Unity.AI.Navigation.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.InputSystem">
+      <HintPath>$(GameManagedDir)\Unity.InputSystem.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.Netcode.Components">
+      <HintPath>$(GameManagedDir)\Unity.Netcode.Components.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.Netcode.Runtime">
+      <HintPath>$(GameManagedDir)\Unity.Netcode.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(GameManagedDir)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AssetBundleModule">
+      <HintPath>$(GameManagedDir)\UnityEngine.AssetBundleModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AIModule">
+      <HintPath>$(GameManagedDir)\UnityEngine.AIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(GameManagedDir)\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ParticleSystemModule">
+      <HintPath>$(GameManagedDir)\UnityEngine.ParticleSystemModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(GameManagedDir)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="InteractiveTerminalAPI" Condition="'$(InteractiveTerminalApiReferencePath)' != ''">
+      <HintPath>$(InteractiveTerminalApiReferencePath)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="com.github.teamxiaolan.dawnlib" Condition="'$(DawnLibReferencePath)' != ''">
+      <HintPath>$(DawnLibReferencePath)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Private=false: Y4NGZCore deploys its own DLL from its own project.
+
+       Y4NGZCore is the ONLY project reference, the same architectural commitment
+       Y4NGZShipSystems.csproj documents: this plugin must load with Core and nothing else.
+       Neither Y4NGZShipSystems nor Y4NGZCompany may be referenced here, and neither may
+       reference this project — the split assemblies talk only through Y4NGZCore contracts. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Y4NGZCore\Y4NGZCore.csproj" Private="false" />
+  </ItemGroup>
+
+  <Target Name="ValidateY4NGZTerminalUpgradesReferencePaths" BeforeTargets="ResolveReferences">
+    <Error Text="Missing InteractiveTerminalAPI reference. Install WhiteSpike-Interactive_Terminal_API 1.3.3 in TestProfileRoot, set InteractiveTerminalApiReferencePath, or place InteractiveTerminalAPI.dll in libs\ at the repo root." Condition="'$(InteractiveTerminalApiReferencePath)' == ''" />
+    <Error Text="Missing DawnLib reference. Install TeamXiaolan-DawnLib 0.9.25 in TestProfileRoot or set DawnLibReferencePath." Condition="'$(DawnLibReferencePath)' == ''" />
+  </Target>
+
+  <!-- No netcode-patch: this assembly declares no NetworkBehaviour subclasses, no
+       [ServerRpc]/[ClientRpc] members and no NetworkVariable fields. Its whole wire
+       surface is CustomMessagingManager named messages (the eight LGUShipSystems.*
+       vote/upgrade/refit names and the two Y4NGZCompany.StorePurchase* names), which the
+       patcher does not touch. Release only, same as the sibling projects: a Debug build
+       deploys nothing. -->
+  <Target Name="DeployY4NGZTerminalUpgrades" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <CallTarget Targets="DeployY4NGZAssemblyWithStamp" />
+  </Target>
+
+</Project>

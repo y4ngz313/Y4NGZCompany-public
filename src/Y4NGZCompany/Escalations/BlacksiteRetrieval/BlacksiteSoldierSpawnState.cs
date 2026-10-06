@@ -26,6 +26,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
         internal NetworkObjectReference MissionReference;
         internal byte RoleValue;
         internal byte TacticalRoleValue;
+        internal byte Equipment; // 0 legacy/fixture, 1 baton raider, 2 rifle guard; stable for the entire life.
         internal int Health;
         internal bool IsDead;
         internal bool IsStunned;
@@ -48,7 +49,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             Vector3 formationOffset,
             int animationSeed,
             NetworkObjectReference missionReference,
-            int health)
+            int health, byte equipment = 0)
         {
             return new BlacksiteSoldierSpawnState
             {
@@ -61,6 +62,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 MissionReference = missionReference,
                 RoleValue = (byte)role,
                 TacticalRoleValue = (byte)tacticalRole,
+                Equipment = equipment,
                 Health = Mathf.Max(0, health),
                 IsDead = false,
                 IsStunned = false,
@@ -83,6 +85,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             serializer.SerializeValue(ref MissionReference);
             serializer.SerializeValue(ref RoleValue);
             serializer.SerializeValue(ref TacticalRoleValue);
+            serializer.SerializeValue(ref Equipment);
             serializer.SerializeValue(ref Health);
             serializer.SerializeValue(ref IsDead);
             serializer.SerializeValue(ref IsStunned);
@@ -104,6 +107,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 && MissionReference.Equals(other.MissionReference)
                 && RoleValue == other.RoleValue
                 && TacticalRoleValue == other.TacticalRoleValue
+                && Equipment == other.Equipment
                 && Health == other.Health
                 && IsDead == other.IsDead
                 && IsStunned == other.IsStunned

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvExposure.cs" Link="CctvExposure.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvRevealPolicy.cs" Link="CctvRevealPolicy.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvIntroTiming.cs" Link="CctvIntroTiming.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvDeviceCommandPolicy.cs" Link="CctvDeviceCommandPolicy.cs" />
+    <!-- Pure (UnityEngine-free) focus input-lock stash/self-heal decision (#1082). -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvFocusInputLockPolicy.cs" Link="CctvFocusInputLockPolicy.cs" />
+    <!-- Pure (UnityEngine-free) placement logic, compiled directly so
+         the harness exercises the exact production code (#645, #1313). -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\Placement\MountDepthLogic.cs" Link="MountDepthLogic.cs" />
+    <!-- Unity-free alarm socket-top rule, compiled from production (#1313). -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\AlarmPose.cs" Link="AlarmPose.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\Placement\PlacementMaskLayers.cs" Link="PlacementMaskLayers.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\Placement\StructuralPatchLogic.cs" Link="StructuralPatchLogic.cs" />
+    <!-- #1367: exercise real camera rotation/detection policy and host-only stash-code gating. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSecurityConfig.cs" Link="CctvSecurityConfig.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSecurityDirector.cs" Link="CctvSecurityDirector.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSecurityCameraState.cs" Link="CctvSecurityCameraState.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSupportState.cs" Link="CctvSupportState.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Core\CctvNetworkRole.cs" Link="CctvNetworkRole.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Mainframe\MainframeSupport.cs" Link="MainframeSupport.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvCommandTargets.cs" Link="CctvCommandTargets.cs" />
+  </ItemGroup>
+</Project>

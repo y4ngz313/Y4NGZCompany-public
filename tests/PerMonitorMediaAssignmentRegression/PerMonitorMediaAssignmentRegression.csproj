@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #662. The real assignment source, compiled and executed here rather
+         than paraphrased: what has to be proven is that host and clients deal
+         the same video to the same face, and a copy of the arithmetic cannot
+         prove that about the arithmetic that ships. TakeoverMediaPlan.cs is
+         kept free of UnityEngine types precisely so this can compile it with no
+         engine stubs at all. -->
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\TakeoverMediaPlan.cs" Link="TakeoverMediaPlan.cs" />
+  </ItemGroup>
+</Project>

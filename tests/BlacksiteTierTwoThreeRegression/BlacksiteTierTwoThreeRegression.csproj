@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><!-- BlacksiteMotionSample is filled by the live navigator; this project compiles it only because BlacksiteArrivalPolicy reads BlacksiteMotionPolicy.ArrivalMargin. Same suppression ModuleDecouplingRegression already carries. --><NoWarn>CS0649</NoWarn></PropertyGroup><ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteDeploymentPolicy.cs" Link="Deployment.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectivePolicy.cs" Link="Objectives.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRaidPolicy.cs" Link="Raid.cs"/>
+<!-- #1271 S2: the objective policy's stand and counter predicates read the route reach and the close cause (both Unity-free). -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteReachability.Verdict.cs" Link="ReachabilityVerdict.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectiveCloseCause.cs" Link="ObjectiveCloseCause.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteContractMode.cs" Link="ContractMode.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRetrievalRules.cs" Link="Rules.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteElevatorGeometry.cs" Link="ElevatorGeometry.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteArrivalPolicy.cs" Link="ArrivalPolicy.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionPolicy.cs" Link="MotionPolicy.cs"/>
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionResult.cs" Link="MotionResult.cs" />
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePassageQueue.cs" Link="Passage.cs"/>
+<!-- #874 (2026-09-23, P-S1): BlacksiteDeploymentPolicy.LeashesDuty reads BlacksiteJobKind, which lives in the Unity-free BlacksiteRaidJob.cs. -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRaidJob.cs" Link="RaidJob.cs"/>
+<!-- #874 Q6: BlacksiteDeploymentPolicy.GuardLeash forwards to the Unity-free patrol policy. -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePatrolPolicy.cs" Link="PatrolPolicy.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePatrolPolicy.Duty.cs" Link="PatrolPolicy.Duty.cs"/>
+<!-- #874 S5: the patrol pace reads the stroll from the Unity-free locomotion speed table. -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteLocomotionSpeedTable.cs" Link="LocomotionSpeedTable.cs"/>
+<!-- #874 Q4 / #1219 A1: the extraction sequence - its steps, the hover station rule, the departure verdict and the deadlines - and the wait record every extraction wait opens with. -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteExtractionSequence.cs" Link="ExtractionSequence.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWait.cs" Link="Wait.cs"/>
+<!-- #1219 A5: BlacksiteWaits.MaxSeconds bounds the Boarding wait by the landing gear's longest crossing (Unity-free). -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteLandingGearPolicy.cs" Link="LandingGearPolicy.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEntranceColumn.cs" Link="EntranceColumn.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWorldLadderColumn.cs" Link="WorldLadderColumn.cs"/>
+<!-- #874 Q11: the touchdown bake gate, the deploy slice's frame rule and the hitch tracer's ledger (all Unity-free). -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteTouchdownPolicy.cs" Link="TouchdownPolicy.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteHitchLedger.cs" Link="HitchLedger.cs"/>
+<!-- #874 Q5: the plan half of the cargo layout - the station lanes and the one footprint rule the rope-foot deployment and the rope-foot places read - and the door use range it reserves. -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCargoLayout.Lanes.cs" Link="CargoLayoutLanes.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEntrancePolicy.cs" Link="EntrancePolicy.cs"/>
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractType.cs" Link="ContractType.cs"/>
+<!-- #951 S11H U3 (c): the rule the RoundManager.Update postfix consults before it runs the
+     contract chain. A Harmony postfix cannot be pinned without an editor; the ordering can, and
+     the gate is plain BCL for exactly that reason. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractRunGate.cs" Link="RunGate.cs"/><!-- #990 S16 D2: BlacksiteMotionPolicy derives the witness pursuit floor from the recovery ladder own definition of moved, so the (Unity-free) ladder compiles beside it. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="RecoveryLadder.cs"/><!-- #1016 S2: the Unity-free resource vocabulary, the one FIFO lane behind the three queue types, and the mission broker that sweeps them. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLease.cs" Link="ResourceLease.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLane.cs" Link="ResourceLane.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceBroker.cs" Link="ResourceBroker.cs" /></ItemGroup></Project>

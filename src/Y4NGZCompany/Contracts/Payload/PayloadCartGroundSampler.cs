@@ -13,6 +13,24 @@ namespace Y4NGZCompany.Contracts.Payload
         private const float MinWheelBase = 0.35f;
         private const float MinTrackWidth = 0.25f;
 
+        // Reuse query buffers and the immutable wheel footprint. Physical contact is always fresh:
+        // even two fixed ticks within a render frame can observe different terrain/platform poses.
+        private const int GroundHitBufferSize = 32;
+        private static readonly RaycastHit[] s_groundHits = new RaycastHit[GroundHitBufferSize];
+        private static readonly Vector3[] s_boundsCorners = new Vector3[8];
+
+        // Cached wheel-child footprint. The cart hierarchy is authored on the prefab and never changes
+        // during a round, so the scan runs once per cart; a failed scan retries at most once a second so
+        // a cart whose visual child spawns late still resolves.
+        private const float FootprintRetrySeconds = 1f;
+        private static int s_footprintRootId;
+        private static bool s_footprintCached;
+        private static bool s_footprintResolved;
+        private static Vector3 s_footprintLocalCenter;
+        private static float s_footprintHalfWidth;
+        private static float s_footprintHalfLength;
+        private static float s_footprintRetryAt;
+
         internal static bool TrySampleCartGround(Transform cartRoot, SampleState state, out GroundSample sample)
         {
             if (cartRoot == null)
@@ -35,7 +53,31 @@ namespace Y4NGZCompany.Contracts.Payload
             if (cartRoot == null)
                 return false;
 
-            state = state ?? new SampleState();
+            // Fixed ticks and moving platforms may change contacts within one render frame.
+            return SampleCartGroundUncached(cartRoot, rootPosition, rootRotation, state, out sample);
+        }
+
+        /// <summary>
+        /// #1219 D1: the same four-wheel probe for a pose the cart may never have stood in - the
+        /// route proof's strides and a spawn candidate before any cart exists. A live cart passes
+        /// its root, so its real wheel footprint is sampled and its own colliders are ignored; a
+        /// null root samples the authored default footprint.
+        /// </summary>
+        internal static bool TrySampleFootprintGround(
+            Transform cartRoot,
+            Vector3 rootPosition,
+            Quaternion rootRotation,
+            out GroundSample sample)
+            => SampleCartGroundUncached(cartRoot, rootPosition, rootRotation, null, out sample);
+
+        private static bool SampleCartGroundUncached(
+            Transform cartRoot,
+            Vector3 rootPosition,
+            Quaternion rootRotation,
+            SampleState state,
+            out GroundSample sample)
+        {
+            sample = default;
             CartFootprint footprint = ResolveFootprint(cartRoot, rootPosition, rootRotation);
 
             CornerHeight frontLeft = SampleCorner(footprint.FrontLeft, cartRoot);
@@ -43,41 +85,18 @@ namespace Y4NGZCompany.Contracts.Payload
             CornerHeight rearLeft = SampleCorner(footprint.RearLeft, cartRoot);
             CornerHeight rearRight = SampleCorner(footprint.RearRight, cartRoot);
 
-            ResolveCornerHeight(ref frontLeft, state.HasFrontLeftY, state.FrontLeftY, frontRight, rearLeft, rearRight, rootPosition.y);
-            ResolveCornerHeight(ref frontRight, state.HasFrontRightY, state.FrontRightY, frontLeft, rearRight, rearLeft, rootPosition.y);
-            ResolveCornerHeight(ref rearLeft, state.HasRearLeftY, state.RearLeftY, rearRight, frontLeft, frontRight, rootPosition.y);
-            ResolveCornerHeight(ref rearRight, state.HasRearRightY, state.RearRightY, rearLeft, frontRight, frontLeft, rootPosition.y);
-
-            if (frontLeft.Fresh)
-            {
-                state.FrontLeftY = frontLeft.Y;
-                state.HasFrontLeftY = true;
-            }
-            if (frontRight.Fresh)
-            {
-                state.FrontRightY = frontRight.Y;
-                state.HasFrontRightY = true;
-            }
-            if (rearLeft.Fresh)
-            {
-                state.RearLeftY = rearLeft.Y;
-                state.HasRearLeftY = true;
-            }
-            if (rearRight.Fresh)
-            {
-                state.RearRightY = rearRight.Y;
-                state.HasRearRightY = true;
-            }
-
             int freshHits = FreshCount(frontLeft, frontRight, rearLeft, rearRight);
-            if (freshHits == 0
-                && !state.HasFrontLeftY
-                && !state.HasFrontRightY
-                && !state.HasRearLeftY
-                && !state.HasRearRightY)
-            {
+            if (freshHits == 0)
                 return false;
-            }
+            int freshMask = (frontLeft.Fresh ? 1 : 0) | (frontRight.Fresh ? 2 : 0)
+                | (rearLeft.Fresh ? 4 : 0) | (rearRight.Fresh ? 8 : 0);
+            float freshAverage = ((frontLeft.Fresh ? frontLeft.Y : 0f) + (frontRight.Fresh ? frontRight.Y : 0f)
+                + (rearLeft.Fresh ? rearLeft.Y : 0f) + (rearRight.Fresh ? rearRight.Y : 0f)) / freshHits;
+            // Only current contacts may fill a missing corner for visual tilt; never historical heights.
+            ResolveCornerHeight(ref frontLeft, frontRight, rearLeft, rearRight, freshAverage);
+            ResolveCornerHeight(ref frontRight, frontLeft, rearRight, rearLeft, freshAverage);
+            ResolveCornerHeight(ref rearLeft, rearRight, frontLeft, frontRight, freshAverage);
+            ResolveCornerHeight(ref rearRight, rearLeft, frontRight, frontLeft, freshAverage);
 
             sample = new GroundSample(
                 rootPosition.y,
@@ -89,7 +108,11 @@ namespace Y4NGZCompany.Contracts.Payload
                 frontRight.Y,
                 rearLeft.Y,
                 rearRight.Y,
-                freshHits);
+                freshHits, freshMask,
+                // On a three-wheel plane the diagonal passes through the centre; the three-height
+                // average would bias the root toward the remaining axle on a slope.
+                freshMask == 15 ? freshAverage : (freshMask & 9) == 9 ? (frontLeft.Y + rearRight.Y) * .5f
+                    : (freshMask & 6) == 6 ? (frontRight.Y + rearLeft.Y) * .5f : freshAverage);
             return true;
         }
 
@@ -108,25 +131,39 @@ namespace Y4NGZCompany.Contracts.Payload
                 ? StartOfRound.Instance.collidersAndRoomMaskAndDefault
                 : Physics.DefaultRaycastLayers;
             Vector3 origin = position + Vector3.up * GroundProbeOriginHeight;
-            RaycastHit[] hits = Physics.RaycastAll(
+            float distance = GroundProbeOriginHeight + GroundProbeDistance;
+            int hitCount = Physics.RaycastNonAlloc(
                 origin,
                 Vector3.down,
-                GroundProbeOriginHeight + GroundProbeDistance,
+                s_groundHits,
+                distance,
                 mask,
                 QueryTriggerInteraction.Ignore);
 
+            // #874/#1054: a saturated query is not a reading, and "no floor" is the most dangerous
+            // answer it could give. A corner with no fresh hit drops its bit out of the support
+            // mask, and PayloadCartMotionMath.IsLedgeAhead turns a lost bit into a ledge, so a
+            // wheel over a crowded column - a stairwell with railings, treads and room colliders
+            // all crossing one 3 m ray - refuses the step as a drop that is not there. Fall back to
+            // the engine's own first-hit ray, which cannot saturate, rather than inventing floor or
+            // growing the buffer until some other geometry overruns it too. Not the cause of the
+            // 2026-09-21 Corrosion refusals, which were measured at turns: this is the wrong-probe
+            // path beside them, closed so a real edge stays the only thing that reads as one.
+            if (hitCount >= s_groundHits.Length)
+                return Physics.Raycast(origin, Vector3.down, out hit, distance, mask, QueryTriggerInteraction.Ignore)
+                    && hit.normal.y >= 0.5f && !IsIgnoredPayloadGroundCollider(hit.collider, ignoreRoot);
             float bestDistance = float.MaxValue;
             bool found = false;
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < hitCount; i++)
             {
-                Collider collider = hits[i].collider;
-                if (IsIgnoredPayloadGroundCollider(collider, ignoreRoot))
+                Collider collider = s_groundHits[i].collider;
+                if (IsIgnoredPayloadGroundCollider(collider, ignoreRoot) || s_groundHits[i].normal.y < 0.5f)
                     continue;
 
-                if (hits[i].distance < bestDistance)
+                if (s_groundHits[i].distance < bestDistance)
                 {
-                    bestDistance = hits[i].distance;
-                    hit = hits[i];
+                    bestDistance = s_groundHits[i].distance;
+                    hit = s_groundHits[i];
                     found = true;
                 }
             }
@@ -143,13 +180,11 @@ namespace Y4NGZCompany.Contracts.Payload
             if (ignoreRoot != null && (colliderTransform == ignoreRoot || colliderTransform.IsChildOf(ignoreRoot)))
                 return true;
 
-            return collider.GetComponentInParent<PlayerControllerB>() != null;
+            return collider.GetComponentInParent<PlayerControllerB>() != null || collider.GetComponentInParent<EnemyAI>() != null;
         }
 
         private static void ResolveCornerHeight(
             ref CornerHeight corner,
-            bool hasLast,
-            float lastY,
             CornerHeight mirror,
             CornerHeight adjacent,
             CornerHeight diagonal,
@@ -157,12 +192,6 @@ namespace Y4NGZCompany.Contracts.Payload
         {
             if (corner.HasHeight)
                 return;
-
-            if (hasLast)
-            {
-                corner = new CornerHeight(lastY, fresh: false, hasHeight: true);
-                return;
-            }
 
             if (mirror.HasHeight)
             {
@@ -198,22 +227,87 @@ namespace Y4NGZCompany.Contracts.Payload
 
         private static CartFootprint ResolveFootprint(Transform root, Vector3 rootPosition, Quaternion rootRotation)
         {
-            if (TryResolveWheelChildFootprint(root, rootPosition, rootRotation, out CartFootprint wheelFootprint))
+            if (root != null && TryResolveCachedWheelChildFootprint(root, rootPosition, rootRotation, out CartFootprint wheelFootprint))
                 return wheelFootprint;
 
-            if (TryResolveColliderFootprint(root, rootPosition, rootRotation, out CartFootprint colliderFootprint))
+            if (root != null && TryResolveColliderFootprint(root, rootPosition, rootRotation, out CartFootprint colliderFootprint))
                 return colliderFootprint;
 
             return CartFootprint.FromLocalExtents(rootPosition, rootRotation, Vector3.zero, DefaultWheelHalfWidth, DefaultWheelHalfLength);
         }
 
-        private static bool TryResolveWheelChildFootprint(
+        /// <summary>
+        /// Wheel scan, cached per cart root (#716 B7). The wheel children are authored on the prefab, so
+        /// the hierarchy walk and the per-child name compare only need to run once; a scan that finds no
+        /// wheels is retried at most once a second in case the visual child had not spawned yet.
+        /// </summary>
+        private static bool TryResolveCachedWheelChildFootprint(
             Transform root,
             Vector3 rootPosition,
             Quaternion rootRotation,
             out CartFootprint footprint)
         {
             footprint = default;
+            int rootId = root.GetInstanceID();
+            bool cacheUsable = s_footprintCached
+                && s_footprintRootId == rootId
+                && (s_footprintResolved || Time.unscaledTime < s_footprintRetryAt);
+
+            if (!cacheUsable)
+            {
+                s_footprintRootId = rootId;
+                s_footprintCached = true;
+                s_footprintResolved = TryResolveWheelChildLocalFootprint(
+                    root,
+                    out s_footprintLocalCenter,
+                    out s_footprintHalfWidth,
+                    out s_footprintHalfLength);
+                if (!s_footprintResolved)
+                    s_footprintRetryAt = Time.unscaledTime + FootprintRetrySeconds;
+            }
+
+            if (!s_footprintResolved)
+                return false;
+
+            footprint = CartFootprint.FromLocalExtents(
+                rootPosition,
+                rootRotation,
+                s_footprintLocalCenter,
+                s_footprintHalfWidth,
+                s_footprintHalfLength);
+            return true;
+        }
+
+        /// <summary>Invalidate the cached wheel footprint (call when a cart's visual hierarchy is rebuilt).</summary>
+        internal static void InvalidateFootprintCache()
+        {
+            s_footprintCached = false;
+            s_footprintResolved = false;
+            s_footprintRetryAt = 0f;
+        }
+
+        /// <summary>
+        /// Drop the footprint identity and collider references between rounds.
+        /// </summary>
+        internal static void ResetSessionCaches()
+        {
+            InvalidateFootprintCache();
+            s_footprintRootId = 0;
+            s_footprintLocalCenter = Vector3.zero;
+            s_footprintHalfWidth = 0f;
+            s_footprintHalfLength = 0f;
+            System.Array.Clear(s_groundHits, 0, s_groundHits.Length);
+        }
+
+        private static bool TryResolveWheelChildLocalFootprint(
+            Transform root,
+            out Vector3 localCenter,
+            out float halfWidth,
+            out float halfLength)
+        {
+            localCenter = Vector3.zero;
+            halfWidth = 0f;
+            halfLength = 0f;
             Transform[] children = root.GetComponentsInChildren<Transform>(includeInactive: true);
             bool initialized = false;
             float minX = 0f;
@@ -252,13 +346,12 @@ namespace Y4NGZCompany.Contracts.Payload
             if (count < 4)
                 return false;
 
-            float halfWidth = (maxX - minX) * 0.5f;
-            float halfLength = (maxZ - minZ) * 0.5f;
+            halfWidth = (maxX - minX) * 0.5f;
+            halfLength = (maxZ - minZ) * 0.5f;
             if (halfWidth < MinTrackWidth * 0.5f || halfLength < MinWheelBase * 0.5f)
                 return false;
 
-            Vector3 localCenter = new Vector3((minX + maxX) * 0.5f, 0f, (minZ + maxZ) * 0.5f);
-            footprint = CartFootprint.FromLocalExtents(rootPosition, rootRotation, localCenter, halfWidth, halfLength);
+            localCenter = new Vector3((minX + maxX) * 0.5f, 0f, (minZ + maxZ) * 0.5f);
             return true;
         }
 
@@ -287,17 +380,15 @@ namespace Y4NGZCompany.Contracts.Payload
             Bounds bounds = collider.bounds;
             Vector3 min = bounds.min;
             Vector3 max = bounds.max;
-            Vector3[] corners =
-            {
-                new Vector3(min.x, min.y, min.z),
-                new Vector3(min.x, min.y, max.z),
-                new Vector3(max.x, min.y, min.z),
-                new Vector3(max.x, min.y, max.z),
-                new Vector3(min.x, max.y, min.z),
-                new Vector3(min.x, max.y, max.z),
-                new Vector3(max.x, max.y, min.z),
-                new Vector3(max.x, max.y, max.z),
-            };
+            Vector3[] corners = s_boundsCorners;
+            corners[0] = new Vector3(min.x, min.y, min.z);
+            corners[1] = new Vector3(min.x, min.y, max.z);
+            corners[2] = new Vector3(max.x, min.y, min.z);
+            corners[3] = new Vector3(max.x, min.y, max.z);
+            corners[4] = new Vector3(min.x, max.y, min.z);
+            corners[5] = new Vector3(min.x, max.y, max.z);
+            corners[6] = new Vector3(max.x, max.y, min.z);
+            corners[7] = new Vector3(max.x, max.y, max.z);
 
             bool initialized = false;
             float minX = 0f;
@@ -330,17 +421,7 @@ namespace Y4NGZCompany.Contracts.Payload
             return true;
         }
 
-        internal sealed class SampleState
-        {
-            internal bool HasFrontLeftY;
-            internal bool HasFrontRightY;
-            internal bool HasRearLeftY;
-            internal bool HasRearRightY;
-            internal float FrontLeftY;
-            internal float FrontRightY;
-            internal float RearLeftY;
-            internal float RearRightY;
-        }
+        internal sealed class SampleState { }
 
         internal readonly struct GroundSample
         {
@@ -362,6 +443,9 @@ namespace Y4NGZCompany.Contracts.Payload
             internal readonly float SignedPitchDegrees;
             internal readonly float SignedRollDegrees;
             internal readonly int FreshHitCount;
+            internal readonly int FreshMask;
+            internal readonly float SupportY;
+            internal bool HasStableSupport => PayloadCartMotionMath.HasStableSupport(FreshMask);
 
             internal GroundSample(
                 float rootY,
@@ -373,7 +457,7 @@ namespace Y4NGZCompany.Contracts.Payload
                 float frontRightY,
                 float rearLeftY,
                 float rearRightY,
-                int freshHitCount)
+                int freshHitCount, int freshMask, float supportY)
             {
                 RootY = rootY;
                 Forward = FlattenNormalized(forward, Vector3.forward);
@@ -393,6 +477,8 @@ namespace Y4NGZCompany.Contracts.Payload
                 SignedPitchDegrees = Mathf.Atan2(FrontY - RearY, WheelBase) * Mathf.Rad2Deg;
                 SignedRollDegrees = Mathf.Atan2(RightY - LeftY, TrackWidth) * Mathf.Rad2Deg;
                 FreshHitCount = freshHitCount;
+                FreshMask = freshMask;
+                SupportY = supportY;
             }
 
             internal float ForwardGrade => (FrontY - RearY) / Mathf.Max(MinWheelBase, WheelBase);

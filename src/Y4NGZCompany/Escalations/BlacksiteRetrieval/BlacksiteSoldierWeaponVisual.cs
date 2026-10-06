@@ -38,6 +38,13 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
 
         internal bool HasModel => _model != null;
 
+        /// <summary>
+        /// True once there is nothing left to try: a model is attached, or the bridge has settled
+        /// permanently inert. Until then the owner keeps re-offering the rig, because a miss while
+        /// the bridge is still resolving is not an answer.
+        /// </summary>
+        internal bool IsSettled => _attachAttempted || _model != null;
+
         /// <summary>True once the weapon's own fire audio is available, which is what lets the
         /// soldier stop routing its networked gunshot cue.</summary>
         internal bool HasFireAudio => _model != null && _fireClips != null && _fireClips.Length > 0;
@@ -83,6 +90,12 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
 
             ReseatMuzzle(rig, modelTransform);
             BlacksiteUpgradesWeaponBridge.TryGetFireClips(out _fireClips);
+            // #929: the hosted pack's own fire clips are what a peer carrying an MX16A4 actually
+            // hears, so they get the same measured scaling to the -1 dBFS ceiling the built-in
+            // gunshot cues do - once, here, rather than per shot.
+            if (_fireClips != null)
+                for (int i = 0; i < _fireClips.Length; i++)
+                    _fireClips[i] = BlacksiteAudioPolicy.NormalizedShot(_fireClips[i]);
 
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Blacksite] Soldier {_soldier?.MemberIndex ?? -1} is carrying a hosted MX16A4"

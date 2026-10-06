@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Shared/OptionalUnderPauseMenuSignal.cs" Link="OptionalUnderPauseMenuSignal.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Hud/GameplayUiVisibilitySignal.cs" Link="GameplayUiVisibilitySignal.cs" />
+  </ItemGroup>
+</Project>

@@ -18,6 +18,20 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             if (sor == null)
                 return;
 
+            // #597 — with GeneralImprovements' better monitors the vanilla lower monitors are
+            // already hidden (MeshRenderer/Collider disabled, objects kept), and
+            // StartOfRound.mapScreen now drives GI's VISIBLE map surface,
+            // MonitorGroup/Monitors/BigMiddle/MScreen. Disabling that MCR and its cameras —
+            // or the level description and video reel feeding GI's screens — would blank
+            // surfaces the player can see and that CCTV does not own. CCTV takes its own GI
+            // screens instead, so there is nothing on the vanilla wall left to suppress.
+            if (IsGeneralImprovementsMonitorWallActive())
+            {
+                if (_suppressionCaptured)
+                    RestoreVanillaLowerMonitorFeeds();
+                return;
+            }
+
             if (!_suppressionCaptured)
             {
                 _suppressionCaptured = true;
@@ -301,8 +315,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _rightCompositorDirty = true;
             _forceFastMaterialVerify = true;
             _lastCompositorRenderAt = 0f;
-            _nextCompositorRenderAt = 0f;
-            _nextRightCompositorRenderAt = 0f;
             _nextBindMaintenanceAt = 0f;
             SurveillanceBootstrap.Log?.LogInfo(
                 "[LethalCCTV] Ship power restored; CCTV feed and radar monitors resumed.");
@@ -355,7 +367,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 _lowerRightBinding.Restore();
                 _lowerLeftBinding.Restore();
                 _nextBindMaintenanceAt = 0f;
-                _nextCompositorRenderAt = 0f;
                 _nextReassertAt = 0f;
                 _nextFullSuppressionAt = 0f;
                 _nextFastMaterialVerifyAt = 0f;

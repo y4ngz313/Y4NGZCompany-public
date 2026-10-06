@@ -1572,61 +1572,111 @@ public abstract partial class BundyAIBase
     private void ClearBlockedPursuitTarget(PlayerControllerB target)
     {
         if (_blockedPursuitTarget != null && (_blockedPursuitTarget == target || !IsLivingPlayer(_blockedPursuitTarget)))
+        {
             _blockedPursuitTarget = null;
+            // The sliced cover search only restarts when the target changes, so leaving a half-swept
+            // cursor behind would let a later block on the SAME player resume a sweep whose "away"
+            // direction and running best were computed from where Bundy stood minutes ago.
+            AbandonBlockedTargetHideSearch();
+        }
     }
+
+    private void AbandonBlockedTargetHideSearch()
+    {
+        _hideSearchCursor = -1;
+        _hideSearchTarget = null;
+        _hideSearchBest = transform.position;
+        _hideSearchBestCost = float.PositiveInfinity;
+        _hideSearchFound = false;
+    }
+
+    // WP-A5: the cover search evaluated all 32 candidates in one frame, each one a
+    // NavMesh.SamplePosition, a full NavMesh.CalculatePath and a Physics raycast. The consumer
+    // (TryHandleBlockedPursuitTarget) treats a false result as "hold position and face the target",
+    // which is what Bundy does anyway while a target is unreachable, so the search can take a few
+    // frames: it now evaluates HideSearchCandidatesPerFrame candidates per call and returns false
+    // until the sweep is finished. The candidate set, the cost function and the winner are unchanged.
+    private const int HideSearchCandidatesPerFrame = 8;
+    private static readonly float[] HideSearchDistances = { 3.5f, 5.5f, 7.5f, 10f };
+    private static readonly float[] HideSearchAngles = { 0f, 45f, -45f, 90f, -90f, 135f, -135f, 180f };
+    private PlayerControllerB _hideSearchTarget;
+    private int _hideSearchCursor = -1;
+    private Vector3 _hideSearchAway;
+    private Vector3 _hideSearchBest;
+    private float _hideSearchBestCost;
+    private bool _hideSearchFound;
 
     private bool TryFindBlockedTargetHideDestination(PlayerControllerB target, out Vector3 destination)
     {
         destination = transform.position;
         if (!IsLivingPlayer(target) || agent == null || !agent.enabled || !agent.isOnNavMesh)
-            return false;
-
-        Vector3 away = transform.position - target.transform.position;
-        away.y = 0f;
-        if (away.sqrMagnitude < 0.001f)
-            away = -target.transform.forward;
-        away.y = 0f;
-        if (away.sqrMagnitude < 0.001f)
-            away = -transform.forward;
-        away.y = 0f;
-        if (away.sqrMagnitude < 0.001f)
-            away = Vector3.back;
-        away.Normalize();
-
-        float[] distances = { 3.5f, 5.5f, 7.5f, 10f };
-        float[] angles = { 0f, 45f, -45f, 90f, -90f, 135f, -135f, 180f };
-        Vector3 playerEye = target.transform.position + Vector3.up * 1.45f;
-        float bestCost = float.PositiveInfinity;
-        bool found = false;
-
-        for (int d = 0; d < distances.Length; d++)
         {
-            for (int a = 0; a < angles.Length; a++)
-            {
-                Vector3 direction = Quaternion.Euler(0f, angles[a], 0f) * away;
-                Vector3 candidate = transform.position + direction * distances[d];
-                if (!NavMesh.SamplePosition(candidate, out NavMeshHit sample, NavigationObstacleMaxSampleDistance, NavMesh.AllAreas))
-                    continue;
-
-                if (!TryCalculateCompletePath(sample.position, out NavMeshPath path))
-                    continue;
-
-                float pathLength = EstimatePathLength(path);
-                if (pathLength < 0.5f)
-                    continue;
-
-                bool visibleFromPlayer = HasClearWorldLine(playerEye, sample.position + Vector3.up * 1.15f, target);
-                float distanceFromTarget = Vector3.Distance(sample.position, target.transform.position);
-                float cost = pathLength * 0.35f - distanceFromTarget * 0.12f + (visibleFromPlayer ? 20f : 0f);
-                if (cost >= bestCost)
-                    continue;
-
-                bestCost = cost;
-                destination = sample.position;
-                found = true;
-            }
+            AbandonBlockedTargetHideSearch();
+            return false;
         }
 
+        int candidateTotal = HideSearchDistances.Length * HideSearchAngles.Length;
+        if (_hideSearchCursor < 0 || _hideSearchTarget != target)
+        {
+            Vector3 away = transform.position - target.transform.position;
+            away.y = 0f;
+            if (away.sqrMagnitude < 0.001f)
+                away = -target.transform.forward;
+            away.y = 0f;
+            if (away.sqrMagnitude < 0.001f)
+                away = -transform.forward;
+            away.y = 0f;
+            if (away.sqrMagnitude < 0.001f)
+                away = Vector3.back;
+            away.Normalize();
+
+            _hideSearchTarget = target;
+            _hideSearchAway = away;
+            _hideSearchCursor = 0;
+            _hideSearchBest = transform.position;
+            _hideSearchBestCost = float.PositiveInfinity;
+            _hideSearchFound = false;
+        }
+
+        Vector3 playerEye = target.transform.position + Vector3.up * 1.45f;
+        int evaluated = 0;
+        while (_hideSearchCursor < candidateTotal && evaluated < HideSearchCandidatesPerFrame)
+        {
+            int index = _hideSearchCursor++;
+            evaluated++;
+            int d = index / HideSearchAngles.Length;
+            int a = index % HideSearchAngles.Length;
+
+            Vector3 direction = Quaternion.Euler(0f, HideSearchAngles[a], 0f) * _hideSearchAway;
+            Vector3 candidate = transform.position + direction * HideSearchDistances[d];
+            if (!NavMesh.SamplePosition(candidate, out NavMeshHit sample, NavigationObstacleMaxSampleDistance, NavMesh.AllAreas))
+                continue;
+
+            if (!TryCalculateCompletePath(sample.position, out NavMeshPath path))
+                continue;
+
+            float pathLength = EstimatePathLength(path);
+            if (pathLength < 0.5f)
+                continue;
+
+            bool visibleFromPlayer = HasClearWorldLine(playerEye, sample.position + Vector3.up * 1.15f, target);
+            float distanceFromTarget = Vector3.Distance(sample.position, target.transform.position);
+            float cost = pathLength * 0.35f - distanceFromTarget * 0.12f + (visibleFromPlayer ? 20f : 0f);
+            if (cost >= _hideSearchBestCost)
+                continue;
+
+            _hideSearchBestCost = cost;
+            _hideSearchBest = sample.position;
+            _hideSearchFound = true;
+        }
+
+        if (_hideSearchCursor < candidateTotal)
+            return false;
+
+        Vector3 result = _hideSearchBest;
+        bool found = _hideSearchFound;
+        AbandonBlockedTargetHideSearch();
+        destination = result;
         return found;
     }
 
@@ -1660,6 +1710,9 @@ public abstract partial class BundyAIBase
             $"destination={FormatVector(destination)}, distance={distance:F1}m.");
     }
 
+    private static readonly RaycastHit[] WorldLineHitBuffer = new RaycastHit[64];
+    private static bool s_worldLineOverflowLogged;
+
     private bool HasClearWorldLine(Vector3 from, Vector3 to, PlayerControllerB ignoredPlayer)
     {
         Vector3 delta = to - from;
@@ -1667,19 +1720,36 @@ public abstract partial class BundyAIBase
         if (distance <= 0.05f)
             return true;
 
-        RaycastHit[] hits = Physics.RaycastAll(
+        // WP-A5: the result is "does ANY hit block", so the distance sort never affected it - it only
+        // allocated a comparison delegate and reordered an array that is thrown away. RaycastNonAlloc
+        // into a shared buffer drops the per-call RaycastHit[] as well.
+        int hitCount = Physics.RaycastNonAlloc(
             from,
             delta / distance,
+            WorldLineHitBuffer,
             distance,
             GetWorldCollisionMask(),
             QueryTriggerInteraction.Ignore);
-        if (hits == null || hits.Length == 0)
+        if (hitCount <= 0)
             return true;
 
-        Array.Sort(hits, (left, right) => left.distance.CompareTo(right.distance));
-        for (int i = 0; i < hits.Length; i++)
+        // A full buffer means the cast was truncated and a blocking collider may be among the hits
+        // that were dropped, so the line reports as blocked rather than clear on partial evidence.
+        if (hitCount >= WorldLineHitBuffer.Length)
         {
-            Collider collider = hits[i].collider;
+            if (!s_worldLineOverflowLogged)
+            {
+                s_worldLineOverflowLogged = true;
+                BundyPlugin.Log?.LogDebug(
+                    $"[{VariantName}] World-line raycast filled its {WorldLineHitBuffer.Length}-hit buffer; treating the line as blocked.");
+            }
+
+            return false;
+        }
+
+        for (int i = 0; i < hitCount; i++)
+        {
+            Collider collider = WorldLineHitBuffer[i].collider;
             if (collider == null)
                 continue;
 

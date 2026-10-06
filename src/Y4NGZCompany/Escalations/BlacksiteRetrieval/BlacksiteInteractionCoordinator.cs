@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -7,31 +8,51 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
 {
     internal sealed class BlacksiteInteractionCoordinator : IDisposable
     {
-        private const float ReservationLifetimeSeconds = 2f;
-        private const float DestinationClaimLifetimeSeconds = 1.5f;
-        private const float SharedDestinationThreshold = 1.1f;
-        private const float ObjectiveApproachDistance = 3.4f;
+        // #1016 S2 (design note A.5, block L): ReservationLifetimeSeconds,
+        // DestinationClaimLifetimeSeconds and SharedDestinationThreshold are DELETED. They were
+        // four stale copies of the director's own reservation model - declared here, referenced
+        // nowhere, and three of them duplicating BlacksiteSquadDirector.cs:16-18, which is where
+        // the live values are and where ClaimChecks.cs:34 reflects for them. A grep across src/ and
+        // tests/ found zero references to any of the three outside this file.
+        // #874 S6.2: ObjectiveApproachDistance (3.4 m) is gone. It was the coordinator's own guess at
+        // when an override could start, measured to a substituted destination rather than to the lock,
+        // and it was the reason the container override could not start until the operator had already
+        // walked to the point behind its door. The gate is now the interaction's own use range,
+        // BlacksiteObjectiveInteraction.CanBeginOverride, and it has no other caller.
 
         private static RoundManager _reservationRound;
         private static int _reservationRoundKey = int.MinValue;
 
         private readonly BlacksiteSoldierAI _soldier;
         private readonly NavMeshAgent _agent;
-        private readonly BlacksiteSmartPathingBridge _smartPathing;
         private readonly BlacksiteDoorInteraction _doorInteraction;
         private readonly BlacksiteEntranceInteraction _entranceInteraction;
         private readonly BlacksiteElevatorInteraction _elevatorInteraction;
         private readonly BlacksiteObjectiveInteraction _objectiveInteraction;
-        private readonly BlacksiteNavigationWatchdog _watchdog;
 
         private BlacksiteInteractionTask _activeTask;
         private Vector3 _desiredDestination;
         private bool _hasDesiredDestination;
-        private Vector3 _navigationHoldGoal;
-        private bool _hasNavigationHoldGoal;
         private Vector3 _lastIssuedDestination;
         private int _lastInteractionTickFrame = -1;
         private bool _disposed;
+        // #1293 R4 F2: the last finish printed for a survivor's link. A miss refuses his goal only until
+        // the car's state changes (BlacksiteElevatorInteraction.TickMissedLink), so a car that fails him
+        // the same way is taken again on each change. Default when the last finish was anything else.
+        // The car is the round's own controller, so a new round never matches.
+        private (object Car, string Reason) _survivorLinkFailure;
+        // #1305 G1 (R15, R2): the destination's own-world route and, only when that is not Reachable,
+        // its cross-world route, kept while they answer the same question. No clock: the exit events are
+        // a different goal, a different world, the body 0.5 m or more from where they were asked, any
+        // task ending (AdvanceActiveTask, Interrupt; the door hand's task included) and a world
+        // transfer (NoteWorldTransferred). Each exit asks again on the next destination.
+        private const float RouteMemoMetres = .5f;
+        private BlacksiteRouteVerdict _ownRoute, _acrossRoute;
+        private bool _routesAsked, _acrossAsked, _routesOutside;
+        private Vector3 _routesGoal, _routesFrom;
+        // #1305 G2 (R16): the leg's owner refused it here; the next memo ask or 0.5 m lifts it.
+        private bool _legRefused;
+        private Vector3 _legRefusedAt;
 
         internal BlacksiteInteractionCoordinator(
             BlacksiteSoldierAI soldier,
@@ -40,43 +61,78 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             _soldier = soldier;
             _agent = agent;
             EnsureRoundRegistry();
-            _smartPathing = new BlacksiteSmartPathingBridge();
-            _watchdog = new BlacksiteNavigationWatchdog();
-            _doorInteraction = new BlacksiteDoorInteraction(this, soldier, agent);
+            _doorInteraction = new BlacksiteDoorInteraction(soldier, agent);
             _entranceInteraction = new BlacksiteEntranceInteraction(this, soldier, agent);
             _elevatorInteraction = new BlacksiteElevatorInteraction(this, soldier, agent);
             _objectiveInteraction = new BlacksiteObjectiveInteraction(this, soldier, agent);
         }
 
+        internal bool HasDesiredDestination => _hasDesiredDestination;
+        internal Vector3 DesiredDestination => _desiredDestination;
+
+        internal bool IsRequesting(BlacksiteInteractionTask task) => HasActiveTask && task != null
+            && _activeTask.Kind == task.Kind && ReferenceEquals(_activeTask.Target, task.Target);
         internal bool HasActiveTask => _activeTask != null && !_activeTask.IsTerminal;
         internal BlacksiteInteractionKind ActiveKind => _activeTask?.Kind ?? BlacksiteInteractionKind.None;
         internal BlacksiteInteractionPhase ActivePhase => _activeTask?.Phase ?? BlacksiteInteractionPhase.None;
         internal string ActiveLabel => _activeTask?.Label ?? string.Empty;
         internal bool IsEntranceTraversalActive => HasActiveTask
-            && (ActiveKind == BlacksiteInteractionKind.Entrance
-                || ActiveKind == BlacksiteInteractionKind.InternalTeleport);
-        // #312 P0.1: the boarding/riding half of an elevator task carries the soldier by hand, so it
-        // must tick at frame rate rather than through the destination throttle.
+            && ActiveKind == BlacksiteInteractionKind.Entrance;
+        // #1293 R4: the whole elevator link ticks at frame rate from the soldier's update - its lane
+        // forgets a holder or waiter that has not asked for 2 s, and the cabin carries a rider frame
+        // by frame.
         internal bool IsElevatorRideActive => HasActiveTask
-            && ActiveKind == BlacksiteInteractionKind.Elevator
-            && BlacksiteElevatorInteraction.IsRideOrBoardActive(_activeTask);
+            && ActiveKind == BlacksiteInteractionKind.Elevator;
         internal bool IsTraversalActive => IsEntranceTraversalActive || IsElevatorRideActive;
-        // #312 P0.4:: committed means the soldier is physically in the cabin (or the car is already
-        // moving with him). Nothing outside the elevator task may re-destination him from here.
+        // #1293 R3: once a frame from the navigator's maintenance tick (host only): the link's same-goal
+        // refusal ends when the car's state changes.
+        internal void TickMissedLink() => _elevatorInteraction.TickMissedLink();
+        // #312 P0.4 / #1293 R4: committed means the link holds the body (a hand step or the ride) or
+        // the body is in the cabin. Nothing outside the link - a re-destination, a stun, an
+        // extraction order - may take him from here.
         internal bool IsCommittedTraversal => HasActiveTask
             && ActiveKind == BlacksiteInteractionKind.Elevator
-            && _elevatorInteraction.IsCommittedRide(_activeTask);
-        internal bool RideInProgress => IsElevatorRideActive
-            || _elevatorInteraction.IsAnimatedFallbackActive;
+            && _elevatorInteraction.IsCommitted(_activeTask);
+        // #874 S7.4: whether a MOTOR owns this member's body right now, so a stop is not the
+        // member's to make. This is the gate hazard avoidance is withheld behind; the gate it used
+        // to be withheld behind was "is a traversal committed", which the 2026-09-09 mineshaft run
+        // exercised as "walk into a slime and keep walking" (findings-reactivity.md M6).
+        //
+        // TRUE while something other than the member's own steering is moving the body:
+        //   - IsCommittedTraversal: the elevator link holds the body or the body is in the cabin.
+        //   - a world-ladder climb and a ship link crossing: both write the transform directly,
+        //     with the agent stood down.
+        //   - the entrance teleport frame itself, Perform and Confirm, where the member is being
+        //     moved between two worlds and has no position to stop at.
+        // FALSE while a committed task is still WALKING and the agent is steering: the walk to an
+        // elevator landing or queue place, the walk to a ladder foot, an entrance Approach or Align. Those are
+        // ordinary walking, and a member walking into a hazard has to be allowed to stop.
+        internal bool TraversalForbidsStop
+        {
+            get
+            {
+                if (IsCommittedTraversal) return true;
+                var navigator = _soldier?.Navigator;
+                if (navigator != null && (navigator.IsWorldClimbing || navigator.IsCrossingShipLink)) return true;
+                return IsEntranceTraversalActive
+                    && (ActivePhase == BlacksiteInteractionPhase.Perform
+                        || ActivePhase == BlacksiteInteractionPhase.Confirm);
+            }
+        }
         internal ulong OwnerToken => _soldier != null && _soldier.NetworkObject != null
             && _soldier.NetworkObject.IsSpawned
                 ? _soldier.NetworkObject.NetworkObjectId
                 : (ulong)(_soldier != null ? (uint)_soldier.GetInstanceID() : 0U);
         internal ulong SquadId => _soldier != null ? _soldier.SquadId : 0UL;
 
+        /// <summary>
+        /// B1: <paramref name="issuer"/> is the requesting caller's <c>issuer:</c> tag. Optional, and null
+        /// everywhere it is not known.
+        /// </summary>
         internal bool TryHandleDestination(
             Vector3 finalDestination,
-            out Vector3 issuedDestination)
+            out Vector3 issuedDestination,
+            string issuer = null)
         {
             issuedDestination = Vector3.zero;
             if (_disposed || _soldier == null || _agent == null || !_agent.enabled || !_agent.isOnNavMesh)
@@ -87,109 +143,149 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             _hasDesiredDestination = true;
 
             if (HasActiveTask)
-            {
-                // #312: a boarding/riding elevator task already ticked at frame rate from the
-                // soldier's update, so ticking it again here would advance it twice on think frames.
-                if (IsElevatorRideActive && _lastInteractionTickFrame == Time.frameCount)
-                {
-                    issuedDestination = _lastIssuedDestination;
-                    return true;
-                }
                 return TickActiveTask(out issuedDestination);
-            }
 
-            if (_smartPathing.TryGetNextStep(
-                    _agent,
-                    finalDestination,
-                    out BlacksiteSmartPathStep smartStep))
+            // #1305 G1 (R15, Q2): a goal this member's own world does not reach may be the other world's,
+            // and the route service names the doorway: its cross-world route's first transition, taken
+            // only when that route is Better than the own-world one - and, against an own route that
+            // cannot start (a flooded goal outside), only when it is Reachable. #874 A4: a goal the
+            // member's world reaches is never an entrance's - the bridge's main-out, fire-in loop of 99
+            // crossings in 70 s.
+            Vector3 body = _soldier.transform.position;
+            AskRoutes(finalDestination, body);
+            BlacksiteRouteVerdict own = _ownRoute;
+            if (own.Reachable)
+                // #1305 G2 (R16): an own-world route that rides the mineshaft car is the car's (its gates
+                // unchanged), asked only when the route rides it.
+                return own.Next.Kind == BlacksiteRouteLegKind.ElevatorCar
+                    && _elevatorInteraction.TryCreateNativeMineshaftTask(finalDestination, out _activeTask)
+                    && TickActiveTask(out issuedDestination);
+            if (!_acrossAsked)
             {
-                switch (smartStep.Kind)
-                {
-                    case BlacksiteSmartPathStepKind.Entrance:
-                        if (_entranceInteraction.TryCreateEntranceTask(
-                                smartStep.Entrance,
-                                finalDestination,
-                                "authored smart-path entrance",
-                                out _activeTask))
-                        {
-                            return TickActiveTask(out issuedDestination);
-                        }
-                        break;
-                    case BlacksiteSmartPathStepKind.InternalTeleport:
-                        if (_entranceInteraction.TryCreateInternalTeleportTask(
-                                smartStep.Position,
-                                smartStep.InternalDestination,
-                                finalDestination,
-                                out _activeTask))
-                        {
-                            return TickActiveTask(out issuedDestination);
-                        }
-                        break;
-                    case BlacksiteSmartPathStepKind.Elevator:
-                        if (_elevatorInteraction.TryCreateSmartElevatorTask(
-                                smartStep.ElevatorFloor,
-                                smartStep.Position,
-                                smartStep.CanActivate,
-                                finalDestination,
-                                out _activeTask))
-                        {
-                            return TickActiveTask(out issuedDestination);
-                        }
-                        break;
-                    case BlacksiteSmartPathStepKind.Position:
-                        if (HorizontalDistance(
-                                _soldier.transform.position,
-                                smartStep.Position) <= 1.1f)
-                        {
-                            _smartPathing.Restart(_agent, finalDestination);
-                            break;
-                        }
-                        issuedDestination = ClaimDestination(smartStep.Position);
-                        _soldier.IssueRawAgentDestination(issuedDestination);
-                        return true;
-                }
+                _acrossRoute = BlacksiteReachability.Route(BlacksiteTraveller.Soldier(_soldier), body, finalDestination,
+                    goalOutside: !_soldier.isOutside);
+                _acrossAsked = true;
             }
-
-            if (_elevatorInteraction.TryCreateNativeMineshaftTask(
-                    finalDestination,
-                    out _activeTask))
+            BlacksiteRouteVerdict across = _acrossRoute;
+            if (!across.Next.Exists || !BlacksiteRouteVerdict.Better(across, own)
+                || (!own.Planned && !across.Reachable))
+                return false;
+            // #1305 G2 (R16): the duty's world admission is the route's input, asked only for a
+            // cross-world transition to hand - a world the duty refuses is never routed to
+            // (BlacksiteSquadPlanner.AdmitsWorldCrossing).
+            if (!_entranceInteraction.AdmitsWorld(!_soldier.isOutside))
+                return false;
+            // #1305 G2 (R16): the route's first transition goes to its owner. A door is walked through
+            // to its far side: the closed leaf ends the walk where the hand opens it (TickLeg). An
+            // entrance is handed only inside the hand-off (CanBeginEntrance): short of it the member
+            // walks to the doorway with no task, so his weapon, combat and the door's column are not
+            // taken from afar; TickLeg hands it at the band. A stranded member has no squad director,
+            // so an entrance reservation can never be granted (the task would stay queued and disable
+            // its weapon): he walks to the doorway instead.
+            BlacksiteRouteTransition next = across.Next;
+            if (next.Kind == BlacksiteRouteLegKind.OperableDoor
+                || (next.Kind == BlacksiteRouteLegKind.Entrance && (_soldier.HasLostTransport || !AtEntry(next, body))))
             {
-                return TickActiveTask(out issuedDestination);
-            }
-
-            if (_elevatorInteraction.TryHandleAnimatedFallback(
-                    finalDestination,
-                    out issuedDestination,
-                    out bool animatedHandled))
-            {
-                return animatedHandled;
-            }
-
-            if (_doorInteraction.TryCreatePathTask(
-                    finalDestination,
-                    out _activeTask,
-                    out bool blockedByLockedDoor,
-                    out Vector3 blockedRouteDestination))
-            {
-                return TickActiveTask(out issuedDestination);
-            }
-
-            if (blockedByLockedDoor)
-            {
-                if (blockedRouteDestination != Vector3.zero)
-                {
-                    issuedDestination = ClaimDestination(blockedRouteDestination);
-                    _soldier.IssueRawAgentDestination(issuedDestination);
-                }
-                else
-                {
-                    _soldier.StopForWorldInteraction(0.35f);
-                    issuedDestination = _soldier.transform.position;
-                }
+                Vector3 leg = next.Kind == BlacksiteRouteLegKind.OperableDoor
+                    ? new Vector3(next.ExitX, next.ExitY, next.ExitZ)
+                    : new Vector3(next.EntryX, next.EntryY, next.EntryZ);
+                if (!TryClaimDestination(leg, out issuedDestination,
+                        acceptanceRadius: _soldier.Navigator.ClaimAllowance(leg)))
+                    return false;
+                _soldier.IssueRawAgentDestination(issuedDestination);
                 return true;
             }
+            bool created = next.Kind == BlacksiteRouteLegKind.Entrance
+                ? _entranceInteraction.TryCreateEntranceTask((EntranceTeleport)next.Handle, finalDestination,
+                    "route entrance", out _activeTask)
+                : _elevatorInteraction.TryCreateNativeMineshaftLeg(finalDestination,
+                    new Vector3(next.ExitX, next.ExitY, next.ExitZ), out _activeTask);
+            return created && TickActiveTask(out issuedDestination);
+        }
 
-            return false;
+        // #1305 G1 (R15): the route memo, asked again only on one of its exit events.
+        private void AskRoutes(Vector3 goal, Vector3 body)
+        {
+            if (_routesAsked && _routesGoal == goal && _routesOutside == _soldier.isOutside
+                && (body - _routesFrom).sqrMagnitude < RouteMemoMetres * RouteMemoMetres)
+                return;
+            _ownRoute = BlacksiteReachability.Route(BlacksiteTraveller.Soldier(_soldier), body, goal);
+            _routesAsked = true;
+            _acrossAsked = false;
+            _legRefused = false;
+            _routesGoal = goal;
+            _routesOutside = _soldier.isOutside;
+            _routesFrom = body;
+        }
+
+        /// <summary>
+        /// #1305 G2 (R16): the transition belongs to the leg, whatever the order. Once a frame from the
+        /// navigator's maintenance tick (host only): when the body has reached the memoised route's
+        /// next transition (<see cref="BlacksiteCombatPolicy.CanBeginEntrance"/>, the hand-off), that
+        /// leg goes to its owner - an entrance or the car through <see cref="TryHandleDestination"/>, a
+        /// door to the door hand. True with <paramref name="issued"/> when a task issued a step. The memo
+        /// is not re-gated: the hand-off re-asks it. A refusal stands until the memo is asked again or the
+        /// body moves 0.5 m from where it was refused.
+        /// </summary>
+        internal bool TickLeg(out Vector3 issued)
+        {
+            issued = default;
+            if (_disposed || _soldier == null || _agent == null || HasActiveTask || !_hasDesiredDestination || !_routesAsked)
+                return false;
+            Vector3 body = _soldier.transform.position;
+            if (_legRefused && (body - _legRefusedAt).sqrMagnitude < RouteMemoMetres * RouteMemoMetres)
+                return false;
+            if (!AtNextEntry(body))
+                return false;
+            bool door = NextLeg.Kind == BlacksiteRouteLegKind.OperableDoor;
+            bool handed;
+            if (door)
+            {
+                handed = _doorInteraction.TryCreatePathTask(_desiredDestination, out _activeTask);
+                if (handed) TickActiveTask(out _);
+            }
+            else
+                handed = TryHandleDestination(_desiredDestination, out issued) && HasActiveTask;
+            _legRefused = !handed;
+            _legRefusedAt = body;
+            return handed && !door;
+        }
+
+        // The memo's next transition: the own-world route's when it is Reachable, else the cross-world one's.
+        private BlacksiteRouteTransition NextLeg
+            => _ownRoute.Reachable || !_acrossAsked ? _ownRoute.Next : _acrossRoute.Next;
+
+        private bool AtNextEntry(Vector3 body) => AtEntry(NextLeg, body);
+
+        // The hand-off band at a transition's entry (BlacksiteCombatPolicy.CanBeginEntrance).
+        private static bool AtEntry(in BlacksiteRouteTransition next, Vector3 body)
+        {
+            if (!next.Exists) return false;
+            float dx = body.x - next.EntryX, dz = body.z - next.EntryZ;
+            return BlacksiteCombatPolicy.CanBeginEntrance(Mathf.Sqrt(dx * dx + dz * dz), body.y - next.EntryY);
+        }
+
+        /// <summary>
+        /// #1233 S5 (rule 6): the hand, once per frame from the navigator's maintenance tick.
+        /// <paramref name="held"/> is <see cref="BlacksiteSoldierAI.BlacksiteNavigator.BodyHeldOnRoute"/>:
+        /// the agent is the writer, it has an unreached route in force and the body is not moving
+        /// along it. Only then is the route ahead probed for an operable gate within reach, and a
+        /// gate found is operated on this same tick through the ordinary task tail, so the
+        /// [UAT][Interaction] line and the navigation restore are the ones
+        /// every other kind gets. A body that is not held forgets the gate it last operated, so a
+        /// door closed behind it is a door again on its next approach.
+        /// </summary>
+        internal void TickGateInReach(bool held, Vector3 goal)
+        {
+            if (_disposed || _soldier == null || _agent == null)
+                return;
+            if (!held || HasActiveTask)
+            {
+                _doorInteraction.ReleaseHand();
+                return;
+            }
+            if (_doorInteraction.TryCreatePathTask(goal, out _activeTask))
+                TickActiveTask(out _);
         }
 
         internal bool TryGetMissionObjectiveDestination(
@@ -204,7 +300,8 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                     mission,
                     out object target,
                     out BlacksiteInteractionKind kind,
-                    out destination))
+                    out destination,
+                    out Vector3 alignAnchor))
             {
                 return false;
             }
@@ -213,7 +310,11 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 return _activeTask.Kind == BlacksiteInteractionKind.ContainerOverride
                     || _activeTask.Kind == BlacksiteInteractionKind.CacheOverride;
 
-            if (HorizontalDistance(_soldier.transform.position, destination) <= ObjectiveApproachDistance
+            // #874 S6.2: the override is the first step of the drive job, so it starts when the
+            // operator is inside the interaction's OWN use range of the lock. It used to start only
+            // inside 3.4 m of a substituted destination, which the operator only ever reached after
+            // walking to the wrong point - the point behind the container door - first.
+            if (BlacksiteObjectiveInteraction.CanBeginOverride(_soldier.transform.position, alignAnchor)
                 && _objectiveInteraction.TryCreateTask(
                     mission,
                     target,
@@ -233,8 +334,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             if (_disposed || !HasActiveTask)
                 return;
 
-            TickActiveTask(out _lastIssuedDestination);
-            _lastInteractionTickFrame = Time.frameCount;
+            TickActiveTask(out _);
         }
 
         internal bool TryBeginEntrance(
@@ -242,7 +342,8 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             Vector3 finalDestination,
             string reason)
         {
-            if (_disposed || HasActiveTask)
+            // Stranded members never queue an entrance reservation; see TryHandleDestination.
+            if (_disposed || HasActiveTask || (_soldier != null && _soldier.HasLostTransport))
                 return false;
 
             if (!_entranceInteraction.TryCreateEntranceTask(
@@ -259,115 +360,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             return true;
         }
 
-        internal void TickNavigation(bool combatActive)
-        {
-            if (_disposed || !_hasDesiredDestination || _soldier == null || _agent == null)
-                return;
-
-            // #312 P1.6: a ride owns the agent -- the carry moves the transform by hand and the path
-            // stays reset, so "no path" is the expected state, not a failure. A vertical route also
-            // legitimately walks AWAY from the goal (to the lobby, the shaft, the car), so the
-            // straight-line progress metric below is meaningless for its whole duration.
-            if (RideInProgress)
-            {
-                _watchdog.Reset(_desiredDestination);
-                return;
-            }
-
-            // #312 P1.5: structural hold, mirroring BundyAIBase.Navigation.cs:1195-1199. A soldier
-            // queued behind the elevator operator or waiting on the car is parked on purpose; the
-            // watchdog used to fire LocalRepath/ReconsiderRoute/Interrupt on him every few seconds
-            // and destroy the very task he was queued for.
-            Vector3 watchdogGoal = _hasNavigationHoldGoal
-                ? _navigationHoldGoal
-                : _desiredDestination;
-            if (_soldier.IsWorldInteractionHoldActive)
-            {
-                _watchdog.Reset(watchdogGoal);
-                return;
-            }
-
-            bool animatedFallbackActive = _elevatorInteraction.IsAnimatedFallbackActive;
-            bool interactionActive = HasActiveTask || animatedFallbackActive;
-            bool intentionalInteractionHold = animatedFallbackActive
-                || ActivePhase == BlacksiteInteractionPhase.Queued
-                || ActivePhase == BlacksiteInteractionPhase.Align
-                || ActivePhase == BlacksiteInteractionPhase.Perform
-                || ActivePhase == BlacksiteInteractionPhase.Confirm;
-            bool expectedTraversalDisplacement = animatedFallbackActive
-                || ActiveKind == BlacksiteInteractionKind.Entrance
-                || ActiveKind == BlacksiteInteractionKind.InternalTeleport
-                || ActiveKind == BlacksiteInteractionKind.Elevator;
-            BlacksiteNavigationWatchdogResult result = _watchdog.Tick(
-                _soldier,
-                _agent,
-                watchdogGoal,
-                interactionActive,
-                intentionalInteractionHold,
-                expectedTraversalDisplacement,
-                combatActive);
-            switch (result.Action)
-            {
-                case BlacksiteNavigationWatchdogAction.None:
-                    return;
-                case BlacksiteNavigationWatchdogAction.LocalRepath:
-                    ResetAgentPath();
-                    _smartPathing.Restart(_agent, _desiredDestination);
-                    break;
-                case BlacksiteNavigationWatchdogAction.ReconsiderRoute:
-                    Interrupt("navigation watchdog requested route reconsideration");
-                    ResetAgentPath();
-                    _smartPathing.Restart(_agent, _desiredDestination);
-                    break;
-                case BlacksiteNavigationWatchdogAction.ForcedDisplacement:
-                    Interrupt(result.Reason);
-                    ResetAgentPath();
-                    _smartPathing.Restart(_agent, _desiredDestination);
-                    break;
-                case BlacksiteNavigationWatchdogAction.Recovered:
-                    Interrupt(result.Reason);
-                    TryWarpToRecovery(result.RecoveryPosition);
-                    _smartPathing.Restart(_agent, _desiredDestination);
-                    break;
-                case BlacksiteNavigationWatchdogAction.Failed:
-                    ContractsBootstrap.Log?.LogWarning(
-                        $"[MoonContracts.Blacksite] Soldier {_soldier.MemberIndex} navigation task failed in bounded time. " +
-                        $"goal={_desiredDestination}, interaction={ActiveLabel}, reason={result.Reason}.");
-                    break;
-            }
-
-            if (result.Action != BlacksiteNavigationWatchdogAction.None)
-            {
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Blacksite] Soldier {_soldier.MemberIndex} navigation watchdog: " +
-                    $"action={result.Action}, failures={_watchdog.FailedLocalRepaths}, reason={result.Reason}.");
-                if (BlacksiteDiagnostics.Enabled)
-                {
-                    BlacksiteDiagnostics.Log(
-                        "Route",
-                        $"member={_soldier.MemberIndex}, action={result.Action}, failedRepaths={_watchdog.FailedLocalRepaths}, goal={_desiredDestination}, interaction={ActiveKind}/{ActivePhase}, reason={result.Reason}.");
-                }
-            }
-        }
-
-        // #312 P1.5: an interaction declares both that it is parking the soldier and what he is
-        // actually walking to right now (his queue slot, his boarding slot) -- the far-floor final
-        // destination is not a goal he can make progress toward while he is waiting for a car.
-        internal void NotifyInteractionHold(Vector3 holdGoal, float seconds)
-        {
-            _navigationHoldGoal = holdGoal;
-            _hasNavigationHoldGoal = true;
-            if (seconds > 0f)
-                _soldier?.HoldWorldInteractionNavigation(seconds);
-        }
-
-        private void ClearInteractionHold()
-        {
-            _hasNavigationHoldGoal = false;
-            _navigationHoldGoal = Vector3.zero;
-            _soldier?.ReleaseWorldInteractionHold();
-        }
-
         internal void Interrupt(string reason)
         {
             if (_activeTask != null)
@@ -381,7 +373,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 {
                     _elevatorInteraction.Interrupt(_activeTask, reason);
                 }
-
                 ReleaseReservation(_activeTask);
                 ContractsBootstrap.Log?.LogInfo(
                     $"[MoonContracts.Blacksite] Soldier {_soldier.MemberIndex} interrupted " +
@@ -392,14 +383,13 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                         "Interaction",
                         $"member={_soldier.MemberIndex}, kind={_activeTask.Kind}, phase={_activeTask.Phase}, target={_activeTask.Label}, result=interrupted, reason={reason}.");
                 }
+                _survivorLinkFailure = default; // #1293 R4 F2: an interrupt is a finish of another result.
                 _activeTask = null;
+                _routesAsked = false;
+                // An interrupted task leaves no stamp: a task begun later on this frame takes its first tick.
+                _lastInteractionTickFrame = -1;
             }
-
-            _elevatorInteraction.InterruptAnimatedFallback(reason);
-            ClearInteractionHold();
             _soldier.RestoreWorldInteractionNavigation();
-            if (_hasDesiredDestination)
-                _smartPathing.Restart(_agent, _desiredDestination);
         }
 
         internal bool TryAcquireReservation(
@@ -412,13 +402,11 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
 
             if (_soldier.TryGetSquadDirector(out BlacksiteSquadDirector director))
             {
-                bool acquired = director.TryAcquireInteraction(
+                return director.TryAcquireInteraction(
                     _soldier,
                     task,
                     OwnerToken,
                     out queuePosition);
-                _soldier.ApplyWorldInteractionNavigationPriority(isOperator: acquired);
-                return acquired;
             }
 
             return false;
@@ -433,6 +421,41 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 director.RenewInteraction(task, OwnerToken);
         }
 
+        // #874 S5.4 (#873): a member has transferred and the threshold is physically free. The
+        // director owns the column, so it owns the cleared-group measurement and its line.
+        internal void NoteEntranceCleared(BlacksiteInteractionTask task)
+        {
+            if (task == null || task.Target == null)
+                return;
+
+            _soldier.NoteTraversalMilestone("entrance:cleared"); // #874 S6.1 wait milestone.
+            if (_soldier.TryGetSquadDirector(out BlacksiteSquadDirector director))
+                director.NoteEntranceCleared(_soldier, task, OwnerToken);
+        }
+
+        /// <summary>
+        /// #874 F05: this member has just changed WORLD, and the standing destination this
+        /// coordinator holds was resolved for the world it left.
+        ///
+        /// <c>TryHandleDestination</c> records <c>_desiredDestination</c> on EVERY call, task
+        /// active or not. On 2026-09-21 round 3 member 2 crossed into the facility at t=903.39
+        /// while the last request it had taken was the outside main entrance, and the smart path
+        /// then restarted toward that point and reserved the same doorway outward 0.96 s later
+        /// (t=904.35), which is the exit half of the exit/re-entry loop that cost 5.4 s and three
+        /// more crossings.
+        ///
+        /// So the request is DROPPED rather than re-pointed: this type does not own goals and must
+        /// not invent one for the new world. The next decision issues its own.
+        /// </summary>
+        internal void NoteWorldTransferred()
+        {
+            if (_disposed)
+                return;
+            _hasDesiredDestination = false;
+            _desiredDestination = Vector3.zero;
+            _routesAsked = false;
+        }
+
         internal void ReleaseReservation(BlacksiteInteractionTask task)
         {
             if (task == null || task.Target == null)
@@ -443,11 +466,33 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             _soldier.RestoreWorldInteractionNavigation();
         }
 
+        /// <summary>
+        /// #874 Q1: an interaction's own queue or staging point, claimed within the table's widest
+        /// crowd ring (<see cref="BlacksiteArrivalPolicy.MaxClaimOffset"/>).
+        /// </summary>
         internal Vector3 ClaimDestination(Vector3 destination)
         {
+            // The landing corridor already has physical clearance. Native avoidance supplies
+            // spacing; a formation offset would move its waypoints outside that proof.
+            if (_soldier.Navigator.FollowingGroundRoute) return destination;
             if (_soldier.TryGetSquadDirector(out BlacksiteSquadDirector director))
                 return director.ClaimDestination(_soldier, OwnerToken, destination);
             return destination;
+        }
+
+        /// <summary>
+        /// #874 Q2: <see cref="ClaimDestination"/> for a leg of the member's own request, which
+        /// can refuse: false when the point sits in an objective holder's keep-out and cannot be
+        /// moved out within <paramref name="acceptanceRadius"/>. Nothing is issued then.
+        /// </summary>
+        internal bool TryClaimDestination(Vector3 destination, out Vector3 claimed, bool exact = false,
+            float acceptanceRadius = BlacksiteArrivalPolicy.MaxClaimOffset)
+        {
+            claimed = destination;
+            if (_soldier.Navigator.FollowingGroundRoute) return true;
+            if (_soldier.TryGetSquadDirector(out BlacksiteSquadDirector director))
+                return director.TryClaimDestination(_soldier, OwnerToken, destination, exact, acceptanceRadius, out claimed);
+            return true;
         }
 
         public void Dispose()
@@ -457,12 +502,27 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
 
             Interrupt("coordinator disposed");
             _disposed = true;
-            _smartPathing.Dispose();
-            _elevatorInteraction.Dispose();
-            _watchdog.Clear();
+            _survivorLinkFailure = default;
         }
 
+        // #312, #1293 R3: a task advances at most once per frame whoever asks; a later ask on that
+        // frame answers with the destination that tick issued.
         private bool TickActiveTask(out Vector3 issuedDestination)
+        {
+            if (_activeTask != null && _lastInteractionTickFrame == Time.frameCount)
+            {
+                issuedDestination = _lastIssuedDestination;
+                return true;
+            }
+            _lastInteractionTickFrame = Time.frameCount;
+            bool handled = AdvanceActiveTask(out issuedDestination);
+            _lastIssuedDestination = issuedDestination;
+            // A finished task leaves no stamp: a task begun later on this frame takes its first tick.
+            if (_activeTask == null) _lastInteractionTickFrame = -1;
+            return handled;
+        }
+
+        private bool AdvanceActiveTask(out Vector3 issuedDestination)
         {
             issuedDestination = _soldier.transform.position;
             if (_activeTask == null)
@@ -475,7 +535,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                     result = _doorInteraction.Tick(_activeTask, out issuedDestination);
                     break;
                 case BlacksiteInteractionKind.Entrance:
-                case BlacksiteInteractionKind.InternalTeleport:
                     result = _entranceInteraction.Tick(_activeTask, out issuedDestination);
                     break;
                 case BlacksiteInteractionKind.Elevator:
@@ -494,82 +553,60 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 return true;
 
             BlacksiteInteractionTask finished = _activeTask;
+            if (result == BlacksiteInteractionTickResult.Failed && finished.Kind == BlacksiteInteractionKind.Elevator)
+                _elevatorInteraction.Interrupt(finished, finished.FailureReason ?? "elevator task failed");
             ReleaseReservation(finished);
             _activeTask = null;
-            ClearInteractionHold();
+            _routesAsked = false;
             _soldier.RestoreWorldInteractionNavigation();
-            if (_hasDesiredDestination)
-                _smartPathing.Restart(_agent, _desiredDestination);
 
-            ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts.Blacksite] Soldier {_soldier.MemberIndex} interaction " +
-                $"'{finished.Label}' finished with {result}.");
-            if (BlacksiteDiagnostics.Enabled)
+            if (!RepeatsSurvivorLinkFailure(finished, result))
             {
-                BlacksiteDiagnostics.Log(
-                    "Interaction",
-                    $"member={_soldier.MemberIndex}, kind={finished.Kind}, phase={finished.Phase}, target={finished.Label}, result={result}.");
+                ContractsBootstrap.Log?.LogInfo(
+                    $"[MoonContracts.Blacksite] Soldier {_soldier.MemberIndex} interaction " +
+                    $"'{finished.Label}' finished with {result}{(finished.FailureReason != null ? ": " + finished.FailureReason : string.Empty)}.");
+                if (BlacksiteDiagnostics.Enabled)
+                {
+                    BlacksiteDiagnostics.Log(
+                        "Interaction",
+                        $"member={_soldier.MemberIndex}, kind={finished.Kind}, phase={finished.Phase}, target={finished.Label}, result={result}, reason={finished.FailureReason ?? "none"}.");
+                }
             }
             issuedDestination = _soldier.transform.position;
+            // #1293 R3: a finished task ends the commitment the member's decision carried out.
+            _soldier.RequestDecision(BlacksiteDecisionCause.Outcome);
             return true;
         }
 
-        private Vector3 BuildQueuePosition(
-            BlacksiteInteractionTask task,
-            ulong reservationOwner)
+        /// <summary>
+        /// #1293 R4 F2: whether this finish repeats the survivor link failure printed last - a
+        /// member with no mission whose link on the same car failed again for the same reason. Only
+        /// the finish lines are withheld; the link's own [UAT][Elevator] lines are not. Any other
+        /// finish (a mission member, another reason, another car, a Complete, another kind) is
+        /// printed and forgets the key, so the next failure of a cause prints once again.
+        /// </summary>
+        private bool RepeatsSurvivorLinkFailure(BlacksiteInteractionTask finished, BlacksiteInteractionTickResult result)
         {
-            Vector3 anchor = task.ApproachPosition;
-            Vector3 away = _soldier.transform.position - anchor;
-            away.y = 0f;
-            if (away.sqrMagnitude < 0.01f)
-                away = -_soldier.transform.forward;
-            away.Normalize();
-            Vector3 side = Vector3.Cross(Vector3.up, away);
-            int slot = Mathf.Max(0, _soldier.FormationSlot);
-            float sideSign = ((slot + _soldier.MemberIndex) & 1) == 0 ? 1f : -1f;
-            float back = 2.2f + (slot % 3) * 1.15f;
-            float lateral = sideSign * (1.1f + (slot / 3) * 0.65f);
-            Vector3 candidate = anchor + away * back + side * lateral;
-            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 4f, NavMesh.AllAreas))
-                return hit.position;
-            return candidate;
-        }
-
-        private void ResetAgentPath()
-        {
-            if (_agent == null || !_agent.enabled || !_agent.isOnNavMesh)
-                return;
-
-            _agent.ResetPath();
-            _agent.isStopped = false;
-            _soldier.SyncMotionHeldFromAgent(false);
-            _soldier.RequestImmediateDestinationRefresh();
-        }
-
-        private void TryWarpToRecovery(Vector3 position)
-        {
-            if (position == Vector3.zero || _agent == null || !_agent.enabled)
-                return;
-
-            try
+            if (finished.Kind != BlacksiteInteractionKind.Elevator
+                || result != BlacksiteInteractionTickResult.Failed
+                || finished.Target == null
+                || !_elevatorInteraction.HasNoMission)
             {
-                if (_agent.isOnNavMesh)
-                    _agent.ResetPath();
-                if (!_agent.Warp(position))
-                    return;
-
-                _soldier.transform.position = position;
-                _soldier.serverPosition = position;
-                _soldier.NotifyTeleported();
-                _soldier.RequestImmediateDestinationRefresh();
+                _survivorLinkFailure = default;
+                return false;
             }
-            catch (Exception e)
-            {
-                ContractsBootstrap.Log?.LogDebug(
-                    $"[MoonContracts.Blacksite] Nearby NavMesh recovery skipped: {e.Message}");
-            }
+            bool repeat = ReferenceEquals(_survivorLinkFailure.Car, finished.Target)
+                && _survivorLinkFailure.Reason == finished.FailureReason;
+            _survivorLinkFailure = (finished.Target, finished.FailureReason);
+            return repeat;
         }
 
+        // #1016 S2 (design note A.5, block L): BuildQueuePosition is DELETED. It was the
+        // coordinator's own two-abreast fan for a queue position, superseded by
+        // BlacksiteSquadDirector.BuildInteractionQueuePosition and its entrance column in #874
+        // S5.4, and referenced nowhere since. Nothing replaces it: the column that took over its
+        // job is now a BlacksiteResourceLane, and BlacksiteEntranceColumn.BackMetres is the
+        // standing place.
         private static void EnsureRoundRegistry()
         {
             RoundManager round = RoundManager.Instance;
@@ -600,13 +637,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                     : 0;
                 return ((seed * 397) ^ scene) * 397 ^ level;
             }
-        }
-
-        private static float HorizontalDistance(Vector3 a, Vector3 b)
-        {
-            float dx = a.x - b.x;
-            float dz = a.z - b.z;
-            return Mathf.Sqrt(dx * dx + dz * dz);
         }
     }
 }

@@ -22,7 +22,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private const float MinimumPickupHeight = 0.24f;
         private const float MinimumPickupDepth = 0.38f;
 
+        /// <summary>Gap between the resting mesh's bottom face and the floor.</summary>
+        private const float RestingFloorClearance = 0.015f;
+
         private static bool _registrationAttempted;
+
+        /// <summary>Half the centred mesh height plus clearance: what Item.verticalOffset lifts the root by at rest (#789).</summary>
+        internal static float GroundVerticalOffset { get; private set; } = 0.12f;
 
         internal const int ScrapValue = 200;
         internal static GameObject Prefab { get; private set; }
@@ -105,6 +111,15 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             body.drag = 0.15f;
             body.angularDrag = 4f;
 
+            // Vanilla PocketItem always dereferences an AudioSource on the item root.
+            // Missing it aborts the drive-to-drill inventory switch halfway through.
+            AudioSource audio = root.AddComponent<AudioSource>();
+            audio.playOnAwake = false;
+            audio.spatialBlend = 1f;
+            audio.rolloffMode = AudioRolloffMode.Linear;
+            audio.minDistance = 1f;
+            audio.maxDistance = 12f;
+
             PhysicsProp prop = root.AddComponent<PhysicsProp>();
             prop.grabbable = true;
             prop.grabbableToEnemies = false;
@@ -138,6 +153,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             Item item = ScriptableObject.CreateInstance<Item>();
             item.name = "LGU Blacksite Hard Drive Item";
             item.itemName = ItemName;
+            item.itemIcon = ShadowRaidItemIcons.HardDrive;
             item.spawnPositionTypes = new List<ItemGroup>();
             item.twoHanded = false;
             item.twoHandedAnimation = false;
@@ -157,7 +173,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             item.syncUseFunction = true;
             item.syncDiscardFunction = true;
             item.toolTips = Array.Empty<string>();
-            item.verticalOffset = 0.12f;
+            item.verticalOffset = GroundVerticalOffset;
             item.floorYOffset = 0;
             item.allowDroppingAheadOfPlayer = true;
             item.restingRotation = Vector3.zero;
@@ -168,6 +184,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return item;
         }
 
+        // #789: the mesh is centred on the pickup root, the way vanilla scrap is, and
+        // Item.verticalOffset lifts the root off the floor at rest. It used to sit entirely above
+        // the root (bottom face at +0.015 m), which put the whole drive a half-height above the
+        // hand anchor while held — the "floated" read — and the same offset above a soldier's
+        // carry anchor.
         private static void NormalizeVisual(Transform root, GameObject visual)
         {
             if (root == null || visual == null || !TryGetLocalRendererBounds(root, visual, out Bounds bounds))
@@ -182,7 +203,10 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (!TryGetLocalRendererBounds(root, visual, out bounds))
                 return;
 
-            visual.transform.localPosition += Vector3.up * (bounds.extents.y + 0.015f);
+            GroundVerticalOffset = Mathf.Max(0.02f, bounds.extents.y + RestingFloorClearance);
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.Blacksite] Hard drive visual centred on pickup root: size={bounds.size.x:0.00},{bounds.size.y:0.00},{bounds.size.z:0.00}, " +
+                $"center={bounds.center.x:0.00},{bounds.center.y:0.00},{bounds.center.z:0.00}, verticalOffset={GroundVerticalOffset:0.00}.");
         }
 
         private static BoxCollider CreatePickupCollider(GameObject root, GameObject visual)

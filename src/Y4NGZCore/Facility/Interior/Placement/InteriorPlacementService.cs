@@ -24,6 +24,50 @@ namespace Y4NGZCompany.Facility.Interior.Placement
         private const float ImportantRoomMismatchRelaxedPenalty = 600f;
 
         /// <summary>
+        /// Depth weight in the shared candidate score. At the old 260 the depth term dominated
+        /// every other signal, so every role ranked the same deepest tile first and first-fit
+        /// put the mainframe, stashes, and incinerator side by side. 130 keeps "deeper is
+        /// better" while letting the side-room bonus, the doorway penalty, and the per-role
+        /// terms reorder tiles of comparable depth.
+        /// </summary>
+        private const float DepthScoreWeight = 130f;
+
+        /// <summary>
+        /// Per-used-doorway penalty. The old 14 was noise next to the depth term; 30 makes a
+        /// 3-4 door junction lose 60-90 against a comparable 1-2 door room — the signal that
+        /// actually separates a corridor junction from a room once both pass the AABB test.
+        /// </summary>
+        private const float DoorwayScorePenalty = 30f;
+
+        /// <summary>
+        /// Demotion for candidates whose tile the doorway-aware relaxed classifier still reads
+        /// as hallway-like. Carried in the score rather than the gate so roles that allow
+        /// hallways — and the relaxed tier of roles that do not — prefer a genuine room
+        /// whenever one validates, without losing the corridor as a last resort.
+        /// </summary>
+        private const float HallwayLikeScorePenalty = 110f;
+
+        /// <summary>
+        /// Relaxed-tier demotion for a tile <see cref="TileRoomClassifierRuntime"/> does not read
+        /// as a room when the request disallows hallways (#686). The strict tier rejects such
+        /// tiles outright; here they stay selectable so a room-less interior still places its
+        /// fixture, but at a cost larger than the whole span of the depth term
+        /// (<see cref="DepthScoreWeight"/>) plus any realistic path-distance spread, so a
+        /// validating room always outranks a corridor, junction, stair, or catwalk.
+        /// </summary>
+        private const float NonRoomRelaxedScorePenalty = 450f;
+
+        /// <summary>
+        /// Relaxed-tier cost per meter a candidate sits inside another fixture's separation
+        /// radius. At the default 25 m radius a fully co-located candidate loses 1125 — more
+        /// than any depth advantage under <see cref="DepthScoreWeight"/> — while a candidate
+        /// just inside the radius loses almost nothing, so a cramped dungeon degrades to
+        /// "as far apart as geometry allows" instead of failing the plan. The strict tier
+        /// keeps the hard reject.
+        /// </summary>
+        private const float SeparationShortfallPenaltyPerMeter = 45f;
+
+        /// <summary>
         /// Recovery passes a failed plan may spend on the entrance-reachability gate: one to
         /// re-scan on refreshed anchors with the gate still on, one to re-scan with the gate
         /// suppressed. The ladder cannot advance further because
@@ -35,6 +79,17 @@ namespace Y4NGZCompany.Facility.Interior.Placement
         {
             FixtureReservationRegistry.ResetRunState();
             InteriorProbeExporter.ResetRunState();
+            TileRoomClassifierRuntime.ResetRunState();
+        }
+
+        /// <summary>
+        /// Whether the current interior forbids every Y4NGZ placement in this tile (the Rubber
+        /// Rooms padded cells, #874). Every plan this service builds already skips such tiles;
+        /// a placer that walks <c>Dungeon.AllTiles</c> itself must skip them too.
+        /// </summary>
+        public static bool IsTileExcludedFromPlacement(Tile tile)
+        {
+            return InteriorAnchorService.IsTileExcludedFromPlacement(tile);
         }
 
         public static bool TryBuildPlan(InteriorPlacementRequest request, out InteriorPlacementPlan plan)
@@ -45,9 +100,10 @@ namespace Y4NGZCompany.Facility.Interior.Placement
 
             var rejectSummary = new RejectSummary();
             Candidate best;
-            bool selected =
-                TryBuildPlanForTier(request, dungeon, entrances, hasReviewedImportantRooms, strict: true, "strict", rejectSummary, out best) ||
-                TryBuildPlanForTier(request, dungeon, entrances, hasReviewedImportantRooms, strict: false, "relaxed", rejectSummary, out best);
+            bool selected = UsesMainframeLadder(request)
+                ? RunMainframeTiers(request, dungeon, entrances, hasReviewedImportantRooms, rejectSummary, string.Empty, out best)
+                : TryBuildPlanForTier(request, dungeon, entrances, hasReviewedImportantRooms, strict: true, "strict", rejectSummary, out best) ||
+                  TryBuildPlanForTier(request, dungeon, entrances, hasReviewedImportantRooms, strict: false, "relaxed", rejectSummary, out best);
 
             // Losing every tile to the reachability gate is evidence about the gate, not the
             // dungeon. Each recovery pass reports its own rejects, because the previous pass's
@@ -67,9 +123,17 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                     LogUnvalidatedAnchorScanNotice(request);
 
                 rejectSummary = new RejectSummary();
-                selected =
-                    TryBuildPlanForTier(request, dungeon, entrances, hasReviewedImportantRooms, strict: true, "strict" + suffix, rejectSummary, out best) ||
-                    TryBuildPlanForTier(request, dungeon, entrances, hasReviewedImportantRooms, strict: false, "relaxed" + suffix, rejectSummary, out best);
+                selected = UsesMainframeLadder(request)
+                    ? RunMainframeTiers(request, dungeon, entrances, hasReviewedImportantRooms, rejectSummary, suffix, out best)
+                    : TryBuildPlanForTier(request, dungeon, entrances, hasReviewedImportantRooms, strict: true, "strict" + suffix, rejectSummary, out best) ||
+                      TryBuildPlanForTier(request, dungeon, entrances, hasReviewedImportantRooms, strict: false, "relaxed" + suffix, rejectSummary, out best);
+            }
+
+            if (!selected && UsesMainframeLadder(request))
+            {
+                InteriorPlacementRequest unsafeRequest = MainframeScoredRequest(request, unsafeFallback: true);
+                selected = TryBuildPlanForTier(unsafeRequest, dungeon, entrances, hasReviewedImportantRooms,
+                    strict: false, MainframePlacementPolicy.LastResort, rejectSummary, out best);
             }
 
             if (!selected)
@@ -81,6 +145,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             IReadOnlyList<string> planReasons = MergeReasons(best.Validation.Reasons, best.ExpensiveValidation.Reasons);
             plan = new InteriorPlacementPlan(request.Role, profile, best.Pose, best.FallbackTier, planReasons);
             LogPlanOk(request, profile, best, planReasons);
+            LogMainframeSafety(request, best, rejectSummary);
             return true;
         }
 
@@ -145,6 +210,15 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                     yield return recoveryTiers.Current;
             }
 
+            if (!selected && UsesMainframeLadder(request))
+            {
+                InteriorPlacementRequest unsafeRequest = MainframeScoredRequest(request, unsafeFallback: true);
+                IEnumerator fallback = RunSingleTierBudgeted(unsafeRequest, dungeon, entrances, hasReviewedImportantRooms,
+                    false, MainframePlacementPolicy.LastResort, rejectSummary, accept, shouldYield);
+                while (fallback.MoveNext())
+                    yield return fallback.Current;
+            }
+
             if (!selected)
             {
                 LogPlanFail(request, profile, rejectSummary);
@@ -155,6 +229,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             IReadOnlyList<string> planReasons = MergeReasons(best.Validation.Reasons, best.ExpensiveValidation.Reasons);
             var plan = new InteriorPlacementPlan(request.Role, profile, best.Pose, best.FallbackTier, planReasons);
             LogPlanOk(request, profile, best, planReasons);
+            LogMainframeSafety(request, best, rejectSummary);
             onComplete?.Invoke(true, plan);
         }
 
@@ -195,6 +270,53 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 $"[Y4NGZ.InteriorPlacement] REACHABILITY_FAIL_OPEN_SCAN role={request.Role} anchorsValidated=false minEntranceDistance={request.MinEntranceDistance:0.0} allowEntranceRoom={request.AllowEntranceRoom}. Entrance-distance and entrance-room rules are advisory for this scan; the fixture may land closer to a facility entrance than the request asked for.");
         }
 
+        private static bool UsesMainframeLadder(InteriorPlacementRequest request)
+        {
+            return request.Role == InteriorPlacementRole.MainframeStandingBackToWall && request.PreferDeadEndRoom;
+        }
+
+        private static InteriorPlacementRequest MainframeScoredRequest(InteriorPlacementRequest request, bool unsafeFallback)
+        {
+            InteriorPlacementRequest copy = request.Copy();
+            copy.ForcePreferredTile = false;
+            copy.RequireStructuralWallPatch = !unsafeFallback;
+            copy.RequireDoorwayApproachPath = !unsafeFallback;
+            return copy;
+        }
+
+        // Both runners consume the same tier schedule. The garage is an existing
+        // eligibility override, not an exception to wall or approach safety.
+        private static string MainframeTierName(int index)
+        {
+            switch (index)
+            {
+                case 0: return MainframePlacementPolicy.Garage;
+                case 1: return MainframePlacementPolicy.GarageRelaxed;
+                case 2: return MainframePlacementPolicy.Strict;
+                case 3: return MainframePlacementPolicy.RelaxedRoom;
+                default: return MainframePlacementPolicy.RelaxedSmallRoom;
+            }
+        }
+
+        private static bool RunMainframeTiers(
+            InteriorPlacementRequest request, Dungeon dungeon, IReadOnlyList<Vector3> entrances,
+            bool hasReviewedImportantRooms, RejectSummary rejectSummary, string suffix, out Candidate best)
+        {
+            InteriorPlacementRequest scored = MainframeScoredRequest(request, unsafeFallback: false);
+            best = default;
+            for (int i = 0; i < 5; i++)
+            {
+                if (i < 2 && (!request.ForcePreferredTile || request.PreferredTile == null))
+                    continue;
+                InteriorPlacementRequest tierRequest = i < 2 ? request : scored;
+                bool strict = i == 0 || i == 2;
+                if (TryBuildPlanForTier(tierRequest, dungeon, entrances, hasReviewedImportantRooms, strict,
+                    MainframeTierName(i) + suffix, rejectSummary, out best))
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// The strict-then-relaxed pair as one budgeted unit. <paramref name="tierSuffix"/> only
         /// tags the tier names in the reject/diagnostic logs, so a fail-open retry is
@@ -210,6 +332,15 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             Action<Candidate> onSelected,
             Func<bool> shouldYield)
         {
+            if (UsesMainframeLadder(request))
+            {
+                IEnumerator mainframeTiers = RunMainframeTiersBudgeted(request, dungeon, entrances,
+                    hasReviewedImportantRooms, rejectSummary, tierSuffix, onSelected, shouldYield);
+                while (mainframeTiers.MoveNext())
+                    yield return mainframeTiers.Current;
+                yield break;
+            }
+
             bool selected = false;
             Action<Candidate> accept = candidate =>
             {
@@ -273,6 +404,49 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 shouldYield);
             while (selectRelaxed.MoveNext())
                 yield return selectRelaxed.Current;
+        }
+
+        private static IEnumerator RunMainframeTiersBudgeted(
+            InteriorPlacementRequest request, Dungeon dungeon, IReadOnlyList<Vector3> entrances,
+            bool hasReviewedImportantRooms, RejectSummary rejectSummary, string tierSuffix,
+            Action<Candidate> onSelected, Func<bool> shouldYield)
+        {
+            InteriorPlacementRequest scored = MainframeScoredRequest(request, unsafeFallback: false);
+            bool selected = false;
+            Action<Candidate> accept = candidate =>
+            {
+                selected = true;
+                onSelected?.Invoke(candidate);
+            };
+            for (int i = 0; i < 5; i++)
+            {
+                if (i < 2 && (!request.ForcePreferredTile || request.PreferredTile == null))
+                    continue;
+                InteriorPlacementRequest tierRequest = i < 2 ? request : scored;
+                bool strict = i == 0 || i == 2;
+                IEnumerator run = RunSingleTierBudgeted(tierRequest, dungeon, entrances, hasReviewedImportantRooms,
+                    strict, MainframeTierName(i) + tierSuffix, rejectSummary, accept, shouldYield);
+                while (run.MoveNext())
+                    yield return run.Current;
+                if (selected) yield break;
+            }
+        }
+
+        private static IEnumerator RunSingleTierBudgeted(
+            InteriorPlacementRequest request, Dungeon dungeon, IReadOnlyList<Vector3> entrances,
+            bool hasReviewedImportantRooms, bool strict, string tier, RejectSummary rejectSummary,
+            Action<Candidate> accept, Func<bool> shouldYield)
+        {
+            var candidates = new List<Candidate>(32);
+            IEnumerator build = BuildCandidatesBudgeted(request, dungeon, entrances, hasReviewedImportantRooms,
+                strict, tier, rejectSummary, candidates, shouldYield);
+            while (build.MoveNext())
+                yield return build.Current;
+            if (candidates.Count == 0) yield break;
+            candidates.Sort(CompareCandidates);
+            IEnumerator select = TrySelectFinalCandidateBudgeted(request, candidates, entrances, rejectSummary, accept, shouldYield);
+            while (select.MoveNext())
+                yield return select.Current;
         }
 
         private static bool TryPreparePlan(
@@ -363,16 +537,47 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             if (request.ForcePreferredTile && request.PreferredTile != null && !ReferenceEquals(tile, request.PreferredTile)) return;
             if (IsExcludedTile(request, tile)) return;
 
-            Bounds bounds = tile.Bounds;
             float area = InteriorAnchorService.GetTileArea(tile);
             bool forcedPreferred = request.ForcePreferredTile
                 && request.PreferredTile != null
                 && ReferenceEquals(tile, request.PreferredTile);
+            if (UsesMainframeLadder(request))
+            {
+                string roomRejection = MainframePlacementPolicy.RoomRejection(area,
+                    !MainframePlacementPolicy.IsMainframeTier(tier) || TileRoomClassifierRuntime.IsRoom(tile, strictShape: strict),
+                    tile.UsedDoorways != null ? tile.UsedDoorways.Count : 0, tier);
+                if (roomRejection != null)
+                {
+                    RecordMainframeReject(request, tile, "tile", tier, roomRejection, rejectSummary);
+                    return;
+                }
+            }
             if (!forcedPreferred)
             {
-                if (area < MinAreaForRole(request.Role, strict)) return;
-                if (request.DisallowHallway && LooksHallwayLike(bounds, area, strict)) return;
-                if (!request.AllowEntranceRoom && PlacementValidator.IsEntranceTile(tile, entrances)) return;
+                if (area < MinAreaForRole(request.Role, strict))
+                {
+                    RecordMainframeReject(request, tile, "tile", tier, "tile-area", rejectSummary);
+                    return;
+                }
+
+                // #686: room identity is a hard gate in the strict tier only. The relaxed tier
+                // keeps transit tiles as a last resort under NonRoomRelaxedScorePenalty, so an
+                // interior with no usable room (the mineshaft) still places its fixtures instead
+                // of failing the plan, while any validating room outranks every corridor.
+                if (request.DisallowHallway && strict && !TileRoomClassifierRuntime.IsRoom(tile, strictShape: true))
+                {
+                    rejectSummary.Record("tile", tier, "tile-not-room");
+                    if (DetailedRejectLogging)
+                        LogDetailedReject(
+                            $"[Y4NGZ.InteriorPlacement] PLAN_REJECT role={request.Role} tile='{tile.name}' source=tile tier={tier} reasons=tile-not-room:{TileRoomClassifierRuntime.Classify(tile)}");
+                    return;
+                }
+
+                if (!request.AllowEntranceRoom && PlacementValidator.IsEntranceTile(tile, entrances))
+                {
+                    RecordMainframeReject(request, tile, "tile", tier, "entrance-room", rejectSummary);
+                    return;
+                }
 
                 // A sealed tile carries its own NavMesh island, so every per-cell probe inside it
                 // passes and the entrance distance only ever grows. The verdict is cached per tile
@@ -409,6 +614,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 {
                     if (countsTowardReviewReport)
                         PlacementReviewRoundReport.NoteEngineAVeto(PlacementReviewRoundReport.VetoImportantRoomMismatch);
+                    RecordMainframeReject(request, tile, "review", tier, "review-important-room-mismatch", rejectSummary);
                     return;
                 }
 
@@ -423,7 +629,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
 
             if (hasReviewHint && UsesImportantRoomHints(request) && HasObjectiveSafetyReject(request, hint))
             {
-                if (!strict)
+                if (!strict || (UsesMainframeLadder(request) && MainframePlacementPolicy.IsMainframeTier(tier)))
                 {
                     if (countsTowardReviewReport)
                         PlacementReviewRoundReport.NoteEngineAVeto(PlacementReviewRoundReport.VetoHardReject);
@@ -475,7 +681,9 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             List<Candidate> result)
         {
             Bounds bounds = tile.Bounds;
-            Vector3 floor = InteriorAnchorService.ResolveFloorPosition(bounds.center);
+            // #766: the tile's voted floor plane, not the lid of whatever prop sits at the
+            // bounds centre. Every wall candidate below inherits this height.
+            Vector3 floor = TileFloorPlane.ResolveFloorPoint(tile, bounds.center);
             float mountHeight = MountHeightForRole(request.Role);
             Vector3 origin = new Vector3(bounds.center.x, floor.y + mountHeight, bounds.center.z);
             Vector3[] dirs = WallDirections(tile, request.VariantIndex);
@@ -518,6 +726,12 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 }
             }
 
+            if (request.RequireStructuralWallPatch)
+            {
+                if (!anyRaycast)
+                    RecordMainframeReject(request, tile, "raycast-wall", tier, "no-wall-surface", rejectSummary);
+                return;
+            }
             if (anyRaycast && strict) return;
 
             Vector3[] fallbackDirs = WallDirections(tile, request.VariantIndex + 2);
@@ -529,7 +743,8 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 Quaternion rotation = BuildFixtureRotation(request, normal);
                 Vector3 fixtureFront = GetFixtureWorldFront(request, rotation, normal);
                 Vector3 interactionPoint = position + fixtureFront * Mathf.Max(0.65f, request.Footprint.FrontClearance * 0.55f) + Vector3.up * request.Footprint.InteractionHeight;
-                TryAddCandidate(request, tile, entrances, hasReviewHint, reviewHint, importantRoomMismatch, position, rotation, normal, interactionPoint, "bounds-wall", strict ? "strict-bounds" : "relaxed-bounds", strict, rejectSummary, result);
+                string fallbackTier = UsesMainframeLadder(request) && MainframePlacementPolicy.IsMainframeTier(tier) ? tier : strict ? "strict-bounds" : "relaxed-bounds";
+                TryAddCandidate(request, tile, entrances, hasReviewHint, reviewHint, importantRoomMismatch, position, rotation, normal, interactionPoint, "bounds-wall", fallbackTier, strict, rejectSummary, result);
             }
         }
 
@@ -546,7 +761,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             List<Candidate> result)
         {
             Bounds bounds = tile.Bounds;
-            Vector3 center = InteriorAnchorService.ResolveFloorPosition(bounds.center);
+            Vector3 center = TileFloorPlane.ResolveFloorPoint(tile, bounds.center);
             Vector3 nearestEntrance = InteriorAnchorService.GetNearestEntrancePoint(entrances, center);
             Vector3 forward = center - nearestEntrance;
             forward.y = 0f;
@@ -556,7 +771,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             float side = request.VariantIndex % 2 == 0 ? -1f : 1f;
             Vector3 tangent = Vector3.Cross(Vector3.up, forward).normalized * side;
             Vector3 position = ClampToBounds(bounds, center + tangent * Mathf.Clamp(Mathf.Min(bounds.extents.x, bounds.extents.z) * 0.35f, 0.8f, 2.2f), 0.65f);
-            position = InteriorAnchorService.ResolveFloorPosition(position + Vector3.up * 1.0f);
+            position = TileFloorPlane.ResolveFloorPoint(tile, position + Vector3.up * 1.0f);
             Quaternion rotation = BuildFixtureRotation(request, forward);
             Vector3 fixtureFront = GetFixtureWorldFront(request, rotation, forward);
             Vector3 interactionPoint = position + fixtureFront * Mathf.Max(0.75f, request.Footprint.FrontClearance) + Vector3.up * request.Footprint.InteractionHeight;
@@ -615,10 +830,38 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             RejectSummary rejectSummary,
             List<Candidate> result)
         {
-            float path = InteriorAnchorService.EstimateTileEntrancePathDistance(tile, entrances);
-            if (!PlacementValidator.ValidateCheap(request, tile, position, rotation, wallNormal, interactionPoint, entrances, path, out PlacementValidationResult validation))
+            // The mainframe, stashes, and incinerator all claim through
+            // FixtureReservationRegistry, so a per-candidate distance to the nearest live claim
+            // is what breaks first-fit convergence — no cross-module tile lists needed. Strict
+            // tier: hard reject inside the requested radius. Relaxed tier: a
+            // shortfall-proportional penalty instead, so a dungeon too small to honor the
+            // radius still places every fixture as spread out as its geometry allows.
+            float separationShortfall = 0f;
+            if (request.MinSeparationFromOtherFixturesMeters > 0f)
             {
-                if (!strict)
+                float nearestFixture = FixtureReservationRegistry.GetNearestReservationCenterDistance(position);
+                if (nearestFixture >= 0f && nearestFixture < request.MinSeparationFromOtherFixturesMeters)
+                {
+                    if (strict || request.RequireFixtureSeparation)
+                    {
+                        rejectSummary.Record(source, tier, "fixture-separation");
+                        if (DetailedRejectLogging)
+                            LogDetailedReject(
+                                $"[Y4NGZ.InteriorPlacement] PLAN_REJECT role={request.Role} tile='{tile.name}' source={source} tier={tier} reasons=fixture-separation nearest={nearestFixture:0.0} min={request.MinSeparationFromOtherFixturesMeters:0.0}");
+                        return;
+                    }
+
+                    separationShortfall = request.MinSeparationFromOtherFixturesMeters - nearestFixture;
+                    if (DetailedRejectLogging)
+                        LogDetailedReject(
+                            $"[Y4NGZ.InteriorPlacement] PLAN_DEMOTE role={request.Role} tile='{tile.name}' source={source} tier={tier} reasons=fixture-separation nearest={nearestFixture:0.0} penalty={separationShortfall * SeparationShortfallPenaltyPerMeter:0}");
+                }
+            }
+
+            float path = InteriorAnchorService.EstimateTileEntrancePathDistance(tile, entrances);
+            if (!PlacementValidator.ValidateCheap(request, tile, position, rotation, wallNormal, interactionPoint, entrances, path, out PlacementValidationResult validation, out Collider wallCollider))
+            {
+                if (!strict || (UsesMainframeLadder(request) && MainframePlacementPolicy.IsMainframeTier(tier)))
                 {
                     rejectSummary.Record(source, tier, validation.PrimaryFailureName());
                     if (DetailedRejectLogging)
@@ -628,10 +871,11 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 return;
             }
 
-            float score = ScoreCandidate(request, tile, hasReviewHint, reviewHint, importantRoomMismatch, position, rotation, path, source, strict);
+            float score = ScoreCandidate(request, tile, hasReviewHint, reviewHint, importantRoomMismatch, position, rotation, path, source, strict)
+                          - separationShortfall * SeparationShortfallPenaltyPerMeter;
             Vector3 logicalForward = GetFixtureWorldFront(request, rotation, wallNormal);
             var pose = new PlacementPose(position, rotation, wallNormal, interactionPoint, tile, source, score, path, logicalForward);
-            result.Add(new Candidate(pose, score, tier, validation));
+            result.Add(new Candidate(pose, score, tier, validation, UsesMainframeLadder(request) ? wallCollider : null));
         }
 
         private static bool TrySelectFinalCandidate(
@@ -642,9 +886,10 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             out Candidate best)
         {
             best = default;
+            var scratch = request.RequireDoorwayApproachPath ? new PlacementValidator.ApproachScratch() : null;
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (TryPromoteCandidate(request, candidates[i], entrances, rejectSummary, out best))
+                if (TryPromoteCandidate(request, candidates[i], entrances, rejectSummary, scratch, out best))
                     return true;
             }
             return false;
@@ -658,9 +903,10 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             Action<Candidate> onSelected,
             Func<bool> shouldYield)
         {
+            var scratch = request.RequireDoorwayApproachPath ? new PlacementValidator.ApproachScratch() : null;
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (TryPromoteCandidate(request, candidates[i], entrances, rejectSummary, out Candidate promoted))
+                if (TryPromoteCandidate(request, candidates[i], entrances, rejectSummary, scratch, out Candidate promoted))
                 {
                     onSelected?.Invoke(promoted);
                     yield break;
@@ -676,6 +922,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             Candidate candidate,
             IReadOnlyList<Vector3> entrances,
             RejectSummary rejectSummary,
+            PlacementValidator.ApproachScratch scratch,
             out Candidate promoted)
         {
             promoted = default;
@@ -688,7 +935,9 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                     pose.InteractionPoint,
                     entrances,
                     out float exactPath,
-                    out PlacementValidationResult expensiveValidation))
+                    out PlacementValidationResult expensiveValidation,
+                    scratch,
+                    out PlacementValidator.DoorwayApproachResult approach))
             {
                 rejectSummary.Record(pose.Source, candidate.FallbackTier, expensiveValidation.PrimaryFailureName());
                 if (DetailedRejectLogging)
@@ -708,7 +957,8 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 finalScore,
                 exactPath,
                 pose.Forward);
-            promoted = new Candidate(finalPose, finalScore, candidate.FallbackTier, candidate.Validation, expensiveValidation);
+            promoted = new Candidate(finalPose, finalScore, candidate.FallbackTier, candidate.Validation,
+                candidate.WallCollider, expensiveValidation, UsesMainframeLadder(request) ? approach : default);
             return true;
         }
 
@@ -736,12 +986,19 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             string source,
             bool strict)
         {
-            Bounds bounds = tile.Bounds;
             float area = InteriorAnchorService.GetTileArea(tile);
             float depth = InteriorAnchorService.GetTileDepth(tile);
             int doorways = tile.UsedDoorways != null ? tile.UsedDoorways.Count : 0;
             bool sideRoom = tile.Placement != null && !tile.Placement.IsOnMainPath;
-            float score = path + depth * 260f + (sideRoom ? 95f : 0f) - doorways * 14f;
+            float score = path + depth * DepthScoreWeight + (sideRoom ? 95f : 0f) - doorways * DoorwayScorePenalty;
+
+            // The strict tier already removed non-room tiles for roles that disallow hallways;
+            // this demotes what remains. A hallway-disallowing role in the relaxed tier pays
+            // NonRoomRelaxedScorePenalty, more than any depth or path advantage can recover, so a
+            // corridor only wins when no room validates at all. Hallway-allowing roles (alarms,
+            // cameras) keep the mild HallwayLikeScorePenalty nudge toward rooms.
+            if (!TileRoomClassifierRuntime.IsRoom(tile, strictShape: false))
+                score -= request.DisallowHallway ? NonRoomRelaxedScorePenalty : HallwayLikeScorePenalty;
 
             switch (request.Role)
             {
@@ -780,11 +1037,50 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             for (int i = 0; i < dungeon.AllTiles.Count; i++)
             {
                 Tile tile = dungeon.AllTiles[i];
-                if (tile == null) continue;
+                if (tile == null || InteriorAnchorService.IsTileExcludedFromPlacement(tile)) continue;
                 if (!InteriorPlacementReviewHints.TryGet(tile, out InteriorPlacementReviewHint hint)) continue;
                 if (IsAppropriateImportantRoomHint(request, hint)) return true;
             }
             return false;
+        }
+
+        private static void RecordMainframeReject(InteriorPlacementRequest request, Tile tile, string source,
+            string tier, string reason, RejectSummary rejectSummary)
+        {
+            if (!UsesMainframeLadder(request) || !MainframePlacementPolicy.IsMainframeTier(tier)) return;
+            rejectSummary.Record(source, tier, reason);
+            if (DetailedRejectLogging)
+                LogDetailedReject($"[Y4NGZ.InteriorPlacement] PLAN_REJECT role={request.Role} tile='{tile.name}' source={source} tier={tier} reasons={reason}");
+        }
+
+        private static void LogMainframeSafety(InteriorPlacementRequest request, Candidate best, RejectSummary rejects)
+        {
+            if (!UsesMainframeLadder(request)) return;
+            Tile tile = best.Pose.Tile;
+            Collider wall = best.WallCollider;
+            Doorway doorway = best.Approach.Doorway;
+            Vector3 doorwayStart = default;
+            float inwardDot = 0f;
+            if (doorway != null)
+            {
+                Vector3 inward = -doorway.transform.forward;
+                inward.y = 0f;
+                inward.Normalize();
+                doorwayStart = doorway.transform.position + inward * PlacementValidator.DoorwayApproachInwardMeters;
+                if (tile != null)
+                {
+                    Vector3 towardCenter = tile.Bounds.center - doorway.transform.position;
+                    towardCenter.y = 0f;
+                    inwardDot = Vector3.Dot(inward, towardCenter.normalized);
+                }
+            }
+            string evidence = $"tile='{best.Pose.TileName}' usedDoorways={(tile != null && tile.UsedDoorways != null ? tile.UsedDoorways.Count : 0)} wall='{(wall != null ? wall.name : "none")}' wallBounds={(wall != null ? wall.bounds : default)} doorway='{(doorway != null ? doorway.name : "none")}' pathStatus={best.Approach.Status} pathLength={best.Approach.Length:0.00} straightLineDistance={best.Approach.StraightLineDistance:0.00} pathCorners={best.Approach.CornerCount} tier={best.FallbackTier} " +
+                $"inwardDot={inwardDot:0.000} doorwayInward={PlacementValidator.DoorwayApproachInwardMeters:0.00} doorwaySampleRadius={PlacementValidator.DoorwayApproachSampleRadiusMeters:0.00} doorwayStart=({doorwayStart.x:0.000},{doorwayStart.y:0.000},{doorwayStart.z:0.000}) " +
+                $"pathStart=({best.Approach.StartOnNavMesh.x:0.000},{best.Approach.StartOnNavMesh.y:0.000},{best.Approach.StartOnNavMesh.z:0.000}) pathTarget=({best.Approach.TargetOnNavMesh.x:0.000},{best.Approach.TargetOnNavMesh.y:0.000},{best.Approach.TargetOnNavMesh.z:0.000})";
+            if (MainframePlacementPolicy.IsUnsafeTier(best.FallbackTier))
+                CoreDiagnostics.Log?.LogWarning($"[Y4NGZ.InteriorPlacement] PLAN_UNSAFE {evidence} safety=unverified {rejects.Format()}");
+            else
+                CoreDiagnostics.Log?.LogInfo($"[Y4NGZ.InteriorPlacement] PLAN_SAFE {evidence}");
         }
 
         private static void LogPlanOk(
@@ -876,6 +1172,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
         private static bool IsExcludedTile(InteriorPlacementRequest request, Tile tile)
         {
             if (request == null || tile == null) return false;
+            if (InteriorAnchorService.IsTileExcludedFromPlacement(tile)) return true;
             if (request.ExcludedTile != null && ReferenceEquals(tile, request.ExcludedTile))
                 return true;
 
@@ -983,10 +1280,6 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                    role == InteriorPlacementRole.GenericWallFixture;
         }
 
-        private static bool LooksHallwayLike(Bounds bounds, float area, bool strict)
-        {
-            return Y4NGZCompany.Facility.Cameras.Placement.TileShapeClassifier.LooksHallwayLike(bounds, area, strict);
-        }
 
         private static int ResolveCollisionMask()
         {
@@ -1031,19 +1324,25 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             // reason strings are materialized in LogPlanOk, not per candidate.
             public readonly PlacementValidationResult Validation;
             public readonly PlacementValidationResult ExpensiveValidation;
+            public readonly Collider WallCollider;
+            public readonly PlacementValidator.DoorwayApproachResult Approach;
 
             public Candidate(
                 PlacementPose pose,
                 float score,
                 string fallbackTier,
                 PlacementValidationResult validation,
-                PlacementValidationResult expensiveValidation = default)
+                Collider wallCollider,
+                PlacementValidationResult expensiveValidation = default,
+                PlacementValidator.DoorwayApproachResult approach = default)
             {
                 Pose = pose;
                 Score = score;
                 FallbackTier = fallbackTier;
                 Validation = validation;
                 ExpensiveValidation = expensiveValidation;
+                WallCollider = wallCollider;
+                Approach = approach;
             }
         }
 

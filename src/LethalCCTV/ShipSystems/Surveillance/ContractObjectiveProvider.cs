@@ -4,17 +4,18 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Core.Compat;
 
 namespace Y4NGZCompany.ShipSystems.Surveillance
 {
     internal static class ContractObjectiveProvider
     {
-        private const string API_TYPE_NAME = "Y4NGZCompany.Contracts._Shared.MoonContractObjectiveMarkerApi, Y4NGZCompany";
+        private const string API_TYPE_NAME = "Y4NGZCompany.Contracts._Shared.MoonContractObjectiveMarkerApi";
         private const float REFRESH_INTERVAL = 0.25f;
 
         private static Type _apiType;
         private static MethodInfo _getMarkersMethod;
-        private static float _nextResolveTime;
+        private static bool _resolveAttempted;
         private static float _nextRefreshTime;
         private static IReadOnlyList<MarkerSnapshot> _cachedMarkers = Array.Empty<MarkerSnapshot>();
 
@@ -91,11 +92,14 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             if (_getMarkersMethod != null)
                 return true;
 
-            if (Time.unscaledTime < _nextResolveTime)
+            // One attempt, memoized: Contracted is a soft BepInEx dependency of this
+            // plugin, so its absence is already final here. Re-probing on a timer cost a
+            // Mono assembly-load probe every retry on a standalone install (#592).
+            if (_resolveAttempted)
                 return false;
-            _nextResolveTime = Time.unscaledTime + 2f;
+            _resolveAttempted = true;
 
-            _apiType = Type.GetType(API_TYPE_NAME, throwOnError: false);
+            _apiType = CompanyAssemblyBridge.ResolveContractedType(API_TYPE_NAME);
             _getMarkersMethod = _apiType?.GetMethod("GetActiveMarkers", BindingFlags.Public | BindingFlags.Static);
 
             if (_getMarkersMethod != null)

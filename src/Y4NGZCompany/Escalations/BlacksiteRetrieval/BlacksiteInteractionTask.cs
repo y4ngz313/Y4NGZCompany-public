@@ -7,7 +7,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
         None = 0,
         Door = 1,
         Entrance = 2,
-        InternalTeleport = 3,
         Elevator = 4,
         ContainerOverride = 5,
         CacheOverride = 6
@@ -22,7 +21,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
         Align = 4,
         Perform = 5,
         Confirm = 6,
-        Repath = 7,
         Complete = 8,
         Failed = 9
     }
@@ -32,17 +30,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
         Inactive = 0,
         Running = 1,
         Complete = 2,
-        Repath = 3,
         Failed = 4
-    }
-
-    internal enum BlacksiteSmartPathStepKind
-    {
-        None = 0,
-        Position = 1,
-        InternalTeleport = 2,
-        Entrance = 3,
-        Elevator = 4
     }
 
     internal sealed class BlacksiteInteractionTask
@@ -60,9 +48,9 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
         internal float Deadline { get; set; }
         internal float ProgressSeconds { get; set; }
         internal float RequiredSeconds { get; set; }
-        internal int FailureCount { get; set; }
         internal bool GesturePlayed { get; set; }
         internal bool OperationIssued { get; set; }
+        internal string FailureReason { get; set; }
         internal string Label { get; }
 
         internal bool IsTerminal => Phase == BlacksiteInteractionPhase.Complete
@@ -94,85 +82,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
 
             Phase = phase;
             PhaseStartedAt = Time.time;
-        }
-    }
-
-    internal readonly struct BlacksiteSmartPathStep
-    {
-        internal BlacksiteSmartPathStepKind Kind { get; }
-        internal Vector3 Position { get; }
-        internal EntranceTeleport Entrance { get; }
-        internal Transform InternalDestination { get; }
-        internal object ElevatorFloor { get; }
-        internal bool CanActivate { get; }
-
-        private BlacksiteSmartPathStep(
-            BlacksiteSmartPathStepKind kind,
-            Vector3 position,
-            EntranceTeleport entrance,
-            Transform internalDestination,
-            object elevatorFloor,
-            bool canActivate)
-        {
-            Kind = kind;
-            Position = position;
-            Entrance = entrance;
-            InternalDestination = internalDestination;
-            ElevatorFloor = elevatorFloor;
-            CanActivate = canActivate;
-        }
-
-        internal static BlacksiteSmartPathStep PositionStep(Vector3 position)
-        {
-            return new BlacksiteSmartPathStep(
-                BlacksiteSmartPathStepKind.Position,
-                position,
-                null,
-                null,
-                null,
-                false);
-        }
-
-        internal static BlacksiteSmartPathStep EntranceStep(
-            Vector3 position,
-            EntranceTeleport entrance,
-            bool canActivate)
-        {
-            return new BlacksiteSmartPathStep(
-                BlacksiteSmartPathStepKind.Entrance,
-                position,
-                entrance,
-                null,
-                null,
-                canActivate);
-        }
-
-        internal static BlacksiteSmartPathStep InternalTeleportStep(
-            Vector3 position,
-            Transform destination,
-            bool canActivate)
-        {
-            return new BlacksiteSmartPathStep(
-                BlacksiteSmartPathStepKind.InternalTeleport,
-                position,
-                null,
-                destination,
-                null,
-                canActivate);
-        }
-
-        internal static BlacksiteSmartPathStep ElevatorStep(
-            Vector3 position,
-            object floor,
-            bool canActivate)
-        {
-            return new BlacksiteSmartPathStep(
-                BlacksiteSmartPathStepKind.Elevator,
-                position,
-                null,
-                null,
-                floor,
-                canActivate);
         }
     }
 }

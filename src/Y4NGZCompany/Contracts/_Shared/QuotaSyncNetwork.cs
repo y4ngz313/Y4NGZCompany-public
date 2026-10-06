@@ -37,6 +37,10 @@ namespace Y4NGZCompany.Contracts._Shared
         internal int CrewLossPlayerCount;
         internal float CrewLossPenaltyFraction;
         internal int CrewLossPenaltyAmount;
+        // #748: appended to the wire format as a trailing byte. A report from a host that
+        // predates it simply ends early and the reader defaults this to true, so a mixed
+        // session degrades to the old behaviour rather than dropping the whole report.
+        internal bool QuotaOverhaulEnabled;
     }
 
     /// <summary>
@@ -141,6 +145,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 writer.WriteValueSafe(report.CrewLossPlayerCount);
                 writer.WriteValueSafe(report.CrewLossPenaltyFraction);
                 writer.WriteValueSafe(report.CrewLossPenaltyAmount);
+                writer.WriteValueSafe(report.QuotaOverhaulEnabled ? (byte)1 : (byte)0);
                 manager.SendNamedMessageToAll(RoundEndMessage, writer);
                 ContractsBootstrap.Log?.LogInfo(
                     "[MoonContracts.Quota] Broadcast host round-end quota report: " +
@@ -268,6 +273,13 @@ namespace Y4NGZCompany.Contracts._Shared
                 report.CrewLossPenaltyFraction = crewFraction;
                 reader.ReadValueSafe(out int crewPenalty);
                 report.CrewLossPenaltyAmount = crewPenalty;
+                // #748: trailing field; absent from a pre-#748 host's report.
+                report.QuotaOverhaulEnabled = true;
+                if (reader.TryBeginRead(1))
+                {
+                    reader.ReadByte(out byte quotaOverhaulEnabled);
+                    report.QuotaOverhaulEnabled = quotaOverhaulEnabled != 0;
+                }
 
                 MoonContractRoundEndState.ApplyServerRoundEndReport(report);
             }

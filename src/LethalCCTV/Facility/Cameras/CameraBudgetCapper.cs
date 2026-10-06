@@ -56,8 +56,7 @@ namespace Y4NGZCompany.Facility.Cameras
                 return new List<CameraPick>(0);
             }
 
-            int cap = config.CameraBudgetCap.Value;
-            if (cap < 0) cap = 0;
+            int cap = config.NormalizedMaximumCameraCount;
 
             if (picks.Count <= cap)
             {

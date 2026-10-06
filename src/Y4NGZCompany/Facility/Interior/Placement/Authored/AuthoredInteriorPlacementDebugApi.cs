@@ -163,18 +163,15 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
         {
             GameObject proxy = GameObject.CreatePrimitive(PrimitiveType.Cube);
             proxy.name = "Y4NGZDebug_BlacksiteContainerProxy";
-            switch (AuthoredInteriorPlacementMetadata.NormalizeContainerSize(containerSize))
-            {
-                case "small":
-                    proxy.transform.localScale = new Vector3(2.6f, 2.58f, 3.05f);
-                    break;
-                case "large":
-                    proxy.transform.localScale = new Vector3(2.6f, 2.58f, 12.2f);
-                    break;
-                default:
-                    proxy.transform.localScale = new Vector3(2.6f, 2.58f, 6.1f);
-                    break;
-            }
+            // #1143: read the container's own dimensions instead of restating them, so a change to
+            // the shell height cannot leave this preview a different box than the one
+            // BreachContainerController actually spawns.
+            BreachContainerController.ResolveContainerDimensions(
+                AuthoredInteriorPlacementMetadata.NormalizeContainerSize(containerSize),
+                out float width,
+                out float height,
+                out float length);
+            proxy.transform.localScale = new Vector3(width, height, length);
 
             TintPrimitive(proxy, new Color(0.42f, 0.08f, 0.045f, 1f));
             StripPlacementPreview(proxy);

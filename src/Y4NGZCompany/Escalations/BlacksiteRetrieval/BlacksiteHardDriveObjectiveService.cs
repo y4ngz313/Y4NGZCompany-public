@@ -113,7 +113,14 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 return;
 
             MoonContractType current = MoonContractState.GetCurrentContract();
-            if (current != mission.Contract || !BlacksiteRetrievalRules.IsContractEligible(current))
+            // #1075: "the contract changed" is only a fact when the reading is a real contract. A
+            // None read can now also mean the assignment table is momentarily unresolved (no current
+            // level mid-transition), and tearing a live mission down over that would be a
+            // false abort, so an unresolved tick simply skips the comparison and re-asks next tick.
+            // Host-side: the guard above already returned off the server, so this is not the client
+            // sync case - it is the host's own transient.
+            if (MoonContractState.IsCurrentContractResolved()
+                && (current != mission.Contract || !BlacksiteRetrievalRules.IsContractEligible(current)))
             {
                 CleanupMissionServer(mission, "contract changed");
                 mission.ResolveServer(BlacksiteRetrievalOutcome.Aborted);
@@ -137,6 +144,12 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             }
 
             BlacksiteHardDriveState state = drive.GetPhysicalState(out ulong carrierId);
+            // #1219 B3: a soldier-held drive the manifest owns is reported by the manifest's
+            // ReconcileDriveCarriers alone (the record is the custody truth); every other state keeps
+            // this owner.
+            if (state == BlacksiteHardDriveState.SoldierHeld && mission.Objectives != null
+                && mission.Objectives.ContainsObject(drive.NetworkObjectId))
+                return;
             if (state == BlacksiteHardDriveState.Loose
                 && !drive.HasPlayerTouched
                 && !drive.HasBeenSoldierCarriedServer)
@@ -322,8 +335,10 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                     return PayloadContract.TryGetBlacksiteRetrievalTarget(out target);
                 case MoonContractType.ShadowRaid:
                     return ShadowRaidContract.TryGetBlacksiteRetrievalTarget(out target);
-                case MoonContractType.Defuse:
-                    return DefuseContract.TryGetBlacksiteRetrievalTarget(out target);
+                // #941 S11 U3: the Defuse arm is gone with the Defuse adapter. It only supplied a
+                // first-approach pose; UsesEmbeddedHardDrive already rejected Defuse above, and
+                // Defuse now runs the default raid, whose apparatus comes from the filtered
+                // fallback in BlacksiteObjectiveManifestController.Raid.cs.
                 default:
                     target = default;
                     return false;

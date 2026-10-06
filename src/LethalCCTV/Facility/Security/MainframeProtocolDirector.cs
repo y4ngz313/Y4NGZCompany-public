@@ -42,6 +42,7 @@ namespace Y4NGZCompany.Facility.Security
             _nextLockdownAt = 0f;
             _alarmLockdownEngaged = false;
             _wavePulseVisualUntil = 0f;
+            CctvLockdownGateService.ResetRound();
             CctvSecurityLightPulse.Restore();
         }
 
@@ -93,7 +94,8 @@ namespace Y4NGZCompany.Facility.Security
         // Breach contract; never release while another holder is live.
         private static void UpdateAlarmLockdown()
         {
-            bool alarmActive = CctvSecurityDirector.IsTimedAlarmActive;
+            bool alarmGatesEnabled = SurveillanceBootstrap.Config?.AlarmLockdownGates?.Value ?? true;
+            bool alarmActive = alarmGatesEnabled && CctvSecurityDirector.IsTimedAlarmActive;
             if (alarmActive)
             {
                 bool firstEdge = !_alarmLockdownEngaged;
@@ -101,11 +103,11 @@ namespace Y4NGZCompany.Facility.Security
                 // Also covers a mid-alarm re-close: if another holder (contract
                 // completion) opened the shared gates while the alarm still
                 // runs, the doors come back down.
-                if (!ContractsBridge.LockdownActive)
+                if (!CctvLockdownGateService.LockdownActive)
                 {
-                    ContractsBridge.PrepareLockdownGates();
-                    ContractsBridge.BeginLockdown();
-                    ContractsBridge.PlayLockdownSlam();
+                    CctvLockdownGateService.PrepareLockdownGates();
+                    CctvLockdownGateService.BeginLockdown();
+                    CctvLockdownGateService.PlayLockdownSlam();
                     CctvModuleConfig.Log?.LogInfo(
                         $"[MoonContracts.CctvSecurity] ALARM_LOCKDOWN {(firstEdge ? "engaged" : "re-engaged")} (security alarm).");
                 }
@@ -115,7 +117,7 @@ namespace Y4NGZCompany.Facility.Security
                 _alarmLockdownEngaged = false;
                 if (_activeEvent != MainframeProtocolEvent.LockdownDrill && CanReleaseSharedGates())
                 {
-                    ContractsBridge.EndLockdown();
+                    CctvLockdownGateService.EndLockdown();
                     CctvModuleConfig.Log?.LogInfo("[MoonContracts.CctvSecurity] ALARM_LOCKDOWN released (alarm ended).");
                 }
             }
@@ -127,7 +129,7 @@ namespace Y4NGZCompany.Facility.Security
             _alarmLockdownEngaged = false;
             _wavePulseVisualUntil = 0f;
             if (holdingGates && CanReleaseSharedGates())
-                ContractsBridge.EndLockdown();
+                CctvLockdownGateService.EndLockdown();
 
             _activeEvent = MainframeProtocolEvent.None;
             _activeUntil = 0f;
@@ -150,7 +152,7 @@ namespace Y4NGZCompany.Facility.Security
         internal static bool EndManualEvent(MainframeProtocolEvent evt)
         {
             if (evt == MainframeProtocolEvent.LockdownDrill && CanReleaseSharedGates())
-                ContractsBridge.EndLockdown();
+                CctvLockdownGateService.EndLockdown();
 
             if (_activeEvent == evt || evt == MainframeProtocolEvent.None)
             {
@@ -173,9 +175,9 @@ namespace Y4NGZCompany.Facility.Security
             {
                 case MainframeProtocolEvent.LockdownDrill:
                     _nextLockdownAt = NextOccurrence(cooldown);
-                    ContractsBridge.PrepareLockdownGates();
-                    ContractsBridge.BeginLockdown();
-                    ContractsBridge.PlayLockdownSlam();
+                    CctvLockdownGateService.PrepareLockdownGates();
+                    CctvLockdownGateService.BeginLockdown();
+                    CctvLockdownGateService.PlayLockdownSlam();
                     break;
             }
         }
@@ -189,7 +191,7 @@ namespace Y4NGZCompany.Facility.Security
         private static void EndActiveEvent()
         {
             if (_activeEvent == MainframeProtocolEvent.LockdownDrill && CanReleaseSharedGates())
-                ContractsBridge.EndLockdown();
+                CctvLockdownGateService.EndLockdown();
 
             _activeEvent = MainframeProtocolEvent.None;
             _activeUntil = 0f;

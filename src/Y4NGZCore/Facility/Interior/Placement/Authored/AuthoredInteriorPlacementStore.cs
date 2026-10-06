@@ -296,6 +296,17 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
                     continue;
                 }
 
+                // #874: nothing Y4NGZ places lands in an excluded tile (the Rubber Rooms padded
+                // cells), authored records included. Callers fall through to their procedural path.
+                if (InteriorAnchorService.IsTileExcludedFromPlacement(tile))
+                {
+                    AuthoredPlacementRoundReport.RecordSuppressed(record, "padded-cell");
+                    if (firstResolutionForKind)
+                        CoreDiagnostics.Log?.LogInfo(
+                            $"[Y4NGZ.AuthoredPlacement] RESOLVE_SKIP kind={kind} id='{record?.objectId}' tile='{tile?.name}' reason=padded-cell (authored record skipped: padded cell).");
+                    continue;
+                }
+
                 AuthoredPlacementRoundReport.RecordMatched(
                     record,
                     source,
@@ -397,7 +408,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
                         placements = exportedRecords,
                         legacyLocalImportKeys = new List<string>(),
                     };
-                    File.WriteAllText(exportPath, JsonUtility.ToJson(exportProfile, prettyPrint: true));
+                    File.WriteAllText(exportPath, WriteProfile(exportProfile));
                     recordCount = exportedRecords.Count;
                     message = $"exported {recordCount} local placement(s) to '{exportPath}'";
                     return true;
@@ -889,7 +900,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
                 Directory.CreateDirectory(Path.GetDirectoryName(LocalProfilePath));
                 _localProfile.schemaVersion = 1;
                 EnsureProfileCollections(_localProfile);
-                File.WriteAllText(LocalProfilePath, JsonUtility.ToJson(_localProfile, prettyPrint: true));
+                File.WriteAllText(LocalProfilePath, WriteProfile(_localProfile));
                 _localWriteUtc = GetLastWriteUtc(LocalProfilePath);
             }
             catch (Exception ex)
@@ -939,7 +950,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
             try
             {
                 string json = File.ReadAllText(path);
-                profile = JsonUtility.FromJson<AuthoredInteriorPlacementProfile>(json) ?? new AuthoredInteriorPlacementProfile();
+                profile = ReadProfile(json) ?? new AuthoredInteriorPlacementProfile();
                 EnsureProfileCollections(profile);
                 return true;
             }
@@ -948,6 +959,103 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
                 CoreDiagnostics.Log?.LogWarning($"[Y4NGZ.AuthoredPlacement] Failed loading profile '{path}' source={source}: {ex.Message}");
                 return false;
             }
+        }
+
+        /// <summary>
+        /// #591 — explicit mapping in place of JsonUtility. The shipped authored
+        /// placement table and every community pack are read through this, and
+        /// JsonUtility returns an empty record for all of them when the
+        /// FixPluginTypesSerialization preloader patcher is not active. Field
+        /// names and order match the previous output, so packs already on disk
+        /// keep loading. Note <c>metadataJson</c> holds a nested JSON document as
+        /// a string; it stays an opaque string here, escaped on write and
+        /// unescaped on read, exactly as before.
+        /// </summary>
+        internal static AuthoredInteriorPlacementProfile ReadProfile(string json)
+        {
+            Core.Y4NGZJsonObject root = Core.Y4NGZJson.Parse(json);
+            if (root == null)
+                return null;
+
+            AuthoredInteriorPlacementProfile profile = new AuthoredInteriorPlacementProfile
+            {
+                schemaVersion = root.GetInt("schemaVersion", 1),
+                legacyLocalImportKeys = root.GetStringList("legacyLocalImportKeys"),
+            };
+
+            Core.Y4NGZJsonArray placements = root.GetArray("placements");
+            if (placements == null)
+                return profile;
+
+            for (int i = 0; i < placements.Count; i++)
+            {
+                Core.Y4NGZJsonObject entry = placements.GetObject(i);
+                if (entry == null)
+                    continue;
+
+                profile.placements.Add(new AuthoredInteriorPlacementRecord
+                {
+                    objectKind = entry.GetString("objectKind"),
+                    objectId = entry.GetString("objectId"),
+                    timestampUtc = entry.GetString("timestampUtc"),
+                    flowName = entry.GetString("flowName"),
+                    dungeonName = entry.GetString("dungeonName"),
+                    dungeonFingerprint = entry.GetString("dungeonFingerprint"),
+                    tileName = entry.GetString("tileName"),
+                    tileSourceIndex = entry.GetInt("tileSourceIndex", -1),
+                    tileWorldCenter = entry.GetVector3("tileWorldCenter"),
+                    tileBoundsSize = entry.GetVector3("tileBoundsSize"),
+                    tileDoorwayCount = entry.GetInt("tileDoorwayCount"),
+                    normalizedPathDepth = entry.GetFloat("normalizedPathDepth"),
+                    normalizedBranchDepth = entry.GetFloat("normalizedBranchDepth"),
+                    isOnMainPath = entry.GetBool("isOnMainPath"),
+                    containerSize = entry.GetString("containerSize"),
+                    tileLocalPosition = entry.GetVector3("tileLocalPosition"),
+                    tileLocalEuler = entry.GetVector3("tileLocalEuler"),
+                    metadataJson = entry.GetString("metadataJson"),
+                });
+            }
+
+            return profile;
+        }
+
+        private static string WriteProfile(AuthoredInteriorPlacementProfile profile)
+        {
+            Core.Y4NGZJsonObject root = new Core.Y4NGZJsonObject();
+            root.SetInt("schemaVersion", profile?.schemaVersion ?? 1);
+            Core.Y4NGZJsonArray placements = root.SetArray("placements");
+            if (profile?.placements != null)
+            {
+                for (int i = 0; i < profile.placements.Count; i++)
+                {
+                    AuthoredInteriorPlacementRecord record = profile.placements[i];
+                    if (record == null)
+                        continue;
+
+                    Core.Y4NGZJsonObject entry = placements.AddObject();
+                    entry.SetString("objectKind", record.objectKind);
+                    entry.SetString("objectId", record.objectId);
+                    entry.SetString("timestampUtc", record.timestampUtc);
+                    entry.SetString("flowName", record.flowName);
+                    entry.SetString("dungeonName", record.dungeonName);
+                    entry.SetString("dungeonFingerprint", record.dungeonFingerprint);
+                    entry.SetString("tileName", record.tileName);
+                    entry.SetInt("tileSourceIndex", record.tileSourceIndex);
+                    entry.SetVector3("tileWorldCenter", record.tileWorldCenter);
+                    entry.SetVector3("tileBoundsSize", record.tileBoundsSize);
+                    entry.SetInt("tileDoorwayCount", record.tileDoorwayCount);
+                    entry.SetFloat("normalizedPathDepth", record.normalizedPathDepth);
+                    entry.SetFloat("normalizedBranchDepth", record.normalizedBranchDepth);
+                    entry.SetBool("isOnMainPath", record.isOnMainPath);
+                    entry.SetString("containerSize", record.containerSize);
+                    entry.SetVector3("tileLocalPosition", record.tileLocalPosition);
+                    entry.SetVector3("tileLocalEuler", record.tileLocalEuler);
+                    entry.SetString("metadataJson", record.metadataJson);
+                }
+            }
+
+            root.SetStringList("legacyLocalImportKeys", profile?.legacyLocalImportKeys);
+            return Core.Y4NGZJson.Write(root);
         }
 
         private static void EnsureProfileCollections(AuthoredInteriorPlacementProfile profile)

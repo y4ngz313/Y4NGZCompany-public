@@ -162,13 +162,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 if (player.isTypingChat) return;
             }
 
-            bool enabled = SurveillanceBootstrap.Config?.LocalAuthoredOperatorAnimationsEnabled != null &&
-                           SurveillanceBootstrap.Config.LocalAuthoredOperatorAnimationsEnabled.Value;
+            bool enabled = Y4NGZPlayerAnimationBridge.UseLocalAuthoredOperatorAnimations;
             bool nextEnabled = !enabled;
-            if (SurveillanceBootstrap.Config?.LocalAuthoredOperatorAnimationsEnabled != null)
-                SurveillanceBootstrap.Config.LocalAuthoredOperatorAnimationsEnabled.Value = nextEnabled;
-
-            Y4NGZPlayerAnimationBridge.RefreshLocalAuthoredOperatorAnimationSetting(
+            Y4NGZPlayerAnimationBridge.SetLocalAuthoredOperatorAnimationsEnabled(
+                nextEnabled,
                 nextEnabled ? "first-person-operator-hotkey-enabled" : "first-person-operator-hotkey-disabled");
             RefreshLocalOperatorFirstPersonVisibility();
             SurveillanceBootstrap.Log?.LogInfo($"[LethalCCTV] First-person/local authored operator animations {(nextEnabled ? "enabled" : "disabled")} from F8.");
@@ -426,11 +423,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             if (Y4NGZPlayerAnimationBridge.UseLocalAuthoredOperatorAnimations)
                 return;
 
-            if (SurveillanceBootstrap.Config?.LocalAuthoredOperatorAnimationsEnabled == null)
-                return;
-
-            SurveillanceBootstrap.Config.LocalAuthoredOperatorAnimationsEnabled.Value = true;
-            Y4NGZPlayerAnimationBridge.RefreshLocalAuthoredOperatorAnimationSetting("station-edit-menu-enabled-first-person-arms");
+            Y4NGZPlayerAnimationBridge.SetLocalAuthoredOperatorAnimationsEnabled(
+                true,
+                "station-edit-menu-enabled-first-person-arms");
             RefreshLocalOperatorFirstPersonVisibility();
         }
 
@@ -640,6 +635,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         private static bool IsStationRadarLookHeld()
         {
+            if (CctvDeviceCommandLine.ConsumesInput) return false;
+            if (SurveillanceBootstrap.Config != null && !SurveillanceBootstrap.Config.AllowRadarView.Value)
+                return false;
+
             Keyboard keyboard = Keyboard.current;
             if (keyboard != null && keyboard.spaceKey.isPressed)
                 return true;

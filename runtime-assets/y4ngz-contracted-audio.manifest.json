@@ -1,0 +1,813 @@
+{
+  "bundleSha256": "bd0242e7f5a300ba9287aca22a895ed9e3bcaa5e2f062941b4c83300438f2645",
+  "clips": [
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/attack_box_dirt.wav",
+      "sourceSha256": "bff70286758bbda2f5c40c852a83d7853c57a825ccc27a24fb0c956266edbb9c",
+      "address": "bundy/attack_box_dirt.wav",
+      "samples": 87907,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/attack_he_knows.wav",
+      "sourceSha256": "7c7579912e47be0d954a2d9f80ee060d256925a2f23709c82ca7ca679dcb1659",
+      "address": "bundy/attack_he_knows.wav",
+      "samples": 120838,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/attack_with_me_against_me.wav",
+      "sourceSha256": "157f8298158bdb1a296efd1916e9b471ccb47ec0a05b8bde0b85b5cb740ae887",
+      "address": "bundy/attack_with_me_against_me.wav",
+      "samples": 203317,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/blood_01.wav",
+      "sourceSha256": "6fe83c292c89d018198946be09ae68a5e00fbe893eb02605564048b7fa7aa911",
+      "address": "bundy/blood_01.wav",
+      "samples": 61715,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/blood_02.wav",
+      "sourceSha256": "1922aafd6e0759d118641a9194dfdd5827b391473359d70bc6ddc9730723e3be",
+      "address": "bundy/blood_02.wav",
+      "samples": 84010,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/boots_linoleum_01.wav",
+      "sourceSha256": "3f72ae249c865aaa4f1dc81cf28a43f5f512035fc1c07cbd8cc2f2c021c7c45c",
+      "address": "bundy/boots_linoleum_01.wav",
+      "samples": 36000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/boots_linoleum_02.wav",
+      "sourceSha256": "0467d547a56802d80bcb293aed5458d3e9bf8eef335b632143eefebc16fd216c",
+      "address": "bundy/boots_linoleum_02.wav",
+      "samples": 36000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/boots_linoleum_03.wav",
+      "sourceSha256": "04ca74c90d1805782ccc618a0796385a7198ebe7417d4e669f84784f5559a18c",
+      "address": "bundy/boots_linoleum_03.wav",
+      "samples": 36000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/boots_linoleum_04.wav",
+      "sourceSha256": "ee20bcdca3f0f7f164cb6faf05b276892959b79a9da24abebee0d332bdc481b7",
+      "address": "bundy/boots_linoleum_04.wav",
+      "samples": 36000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/boots_linoleum_05.wav",
+      "sourceSha256": "7123ced9fabac865428c8ffdc93d8b125257e11b16be08549d11358ba83cf7f2",
+      "address": "bundy/boots_linoleum_05.wav",
+      "samples": 36000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/chainsaw_idle_loop.wav",
+      "sourceSha256": "0972e20f36f831f4062d78ee85b6669fe7b44e0a46ffbc784c2e3ad502e45d98",
+      "address": "bundy/chainsaw_idle_loop.wav",
+      "samples": 412800,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/chainsaw_rev.wav",
+      "sourceSha256": "6951dce2eccc5e956503c477672b9a0549c6b187e49507ed6f34219a571ac360",
+      "address": "bundy/chainsaw_rev.wav",
+      "samples": 34560,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/chainsaw_running_loop.wav",
+      "sourceSha256": "b4054d6a5961f0cb2de4e9620fbd6650b58cc567c4480e5435e174aad8896402",
+      "address": "bundy/chainsaw_running_loop.wav",
+      "samples": 412800,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/cut_resistance.wav",
+      "sourceSha256": "c4c15c59619db8165ec61d0e0ed162892950b5772369cf36400a59d489856e0b",
+      "address": "bundy/cut_resistance.wav",
+      "samples": 118080,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_asleep_you_go.wav",
+      "sourceSha256": "935305d45ba2d4ad9a8022aa41f9612b909f38eeb3d410adfeb61c80d999ae6f",
+      "address": "bundy/finisher_asleep_you_go.wav",
+      "samples": 131889,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_deserved_it.wav",
+      "sourceSha256": "246285770ec7cbedac86af3ae51e45b15cc53c66181d852ae08fbeab17dfba1b",
+      "address": "bundy/finisher_deserved_it.wav",
+      "samples": 71830,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_evil_laugh.wav",
+      "sourceSha256": "60c9dc3e75233dc3222f49f86785ef32b521beaacb2c9f30e765917e731bf369",
+      "address": "bundy/finisher_evil_laugh.wav",
+      "samples": 128175,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_gonna_wanna_see_this.wav",
+      "sourceSha256": "c20a9a0475d5107a1b5159f05c4a7ea0857243065967e42dfa0f09200f2cb31f",
+      "address": "bundy/finisher_gonna_wanna_see_this.wav",
+      "samples": 107400,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_gore_duration_01.wav",
+      "sourceSha256": "46aa545232d740a04853b75ac3323c3b260ce569760617bbffbc8e241b9b5387",
+      "address": "bundy/finisher_gore_duration_01.wav",
+      "samples": 246000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_gore_duration_02.wav",
+      "sourceSha256": "334fc44978b77efb70721120a40263c314727840e36fa5fe7a778ab3c6e79636",
+      "address": "bundy/finisher_gore_duration_02.wav",
+      "samples": 117000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_gore_duration_03.wav",
+      "sourceSha256": "9952915ad434f8634f24bbb538126b421450bf4951b1b65736b281d1bf03ba39",
+      "address": "bundy/finisher_gore_duration_03.wav",
+      "samples": 258000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_gore_impact_01.wav",
+      "sourceSha256": "94c22305f264e34d390b0f46a1bd7384f41f6d791abc1cdf2629c2afaa21077b",
+      "address": "bundy/finisher_gore_impact_01.wav",
+      "samples": 96000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_gore_impact_02.wav",
+      "sourceSha256": "a0db1fda85eab9f5a480d07b688b1c766b8888b7890427a6b1368ffd828d07e5",
+      "address": "bundy/finisher_gore_impact_02.wav",
+      "samples": 69000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_gore_remove_01.wav",
+      "sourceSha256": "1e212060d2c7cb57b43a74a6f18a940de095541bcf4e69a05d271a6a83e67199",
+      "address": "bundy/finisher_gore_remove_01.wav",
+      "samples": 126000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_gore_remove_02.wav",
+      "sourceSha256": "c28a06173c689cbee2f4318fcdb5e280641c0bc7f54a5de072fb8b6e4f1b6aec",
+      "address": "bundy/finisher_gore_remove_02.wav",
+      "samples": 132000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_impact_01.wav",
+      "sourceSha256": "abc343719da6cd2f933d49da190c8743bc3e533a52c80a5d368751bcb901fd8c",
+      "address": "bundy/finisher_impact_01.wav",
+      "samples": 19822,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/finisher_impact_02.wav",
+      "sourceSha256": "f6c3d0df2a7441a19561621381f51ac62c2778b7aafdebaa393e780d98829f0e",
+      "address": "bundy/finisher_impact_02.wav",
+      "samples": 30784,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_concrete_01.wav",
+      "sourceSha256": "5f8d2ca819fd779297807ef1ece3f74ff6101d20a46746eaedecf84b313a2670",
+      "address": "bundy/footstep_concrete_01.wav",
+      "samples": 22155,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_concrete_02.wav",
+      "sourceSha256": "ce686c2064612c9bae2744c90a6299fec4df07b6835787daf1cabe181daab919",
+      "address": "bundy/footstep_concrete_02.wav",
+      "samples": 22155,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_grass_01.wav",
+      "sourceSha256": "1dc0d5133819d8908b6dd4950112ac9a93c15e7d8ce5558dcfab28c560971705",
+      "address": "bundy/footstep_grass_01.wav",
+      "samples": 33232,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_grass_02.wav",
+      "sourceSha256": "cd69ae3b8579858500391f180e6fb5a991259d9559bb4a0c6541c4b03f74c45f",
+      "address": "bundy/footstep_grass_02.wav",
+      "samples": 27692,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_grass_03.wav",
+      "sourceSha256": "7272450916eb69309137e451d9816d1a1d9dd3687f49510ed9ec2cf7d474e91b",
+      "address": "bundy/footstep_grass_03.wav",
+      "samples": 27692,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_grass_04.wav",
+      "sourceSha256": "1799642be2e13b681a0db509f48313463f8e1a5a822235d8cf17ea0a0cac7548",
+      "address": "bundy/footstep_grass_04.wav",
+      "samples": 22155,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_grass_05.wav",
+      "sourceSha256": "bdbe27b2b6d13475c0e005f4755598b9eae251f8c1e44cb265a80c633d2c84c9",
+      "address": "bundy/footstep_grass_05.wav",
+      "samples": 27692,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_metal_01.wav",
+      "sourceSha256": "8210836f142b72606014ebc5192bc2b4d2aabfa543b3121f5341959ca55ecd6e",
+      "address": "bundy/footstep_metal_01.wav",
+      "samples": 22155,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_metal_02.wav",
+      "sourceSha256": "4651461ba9142fc3cd3b5a8dac4c4718d1cc5507a0e9a89b12d6c1501d981a5b",
+      "address": "bundy/footstep_metal_02.wav",
+      "samples": 22155,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/footstep_metal_03.wav",
+      "sourceSha256": "6f8e9f99496a6e3407fc6b15be93a4f7979c1deb8fadf3f7bc731ec56983e612",
+      "address": "bundy/footstep_metal_03.wav",
+      "samples": 22155,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/grunt_01.wav",
+      "sourceSha256": "877cab6dc851c438bb2caa6a0bc98b457b5e34b5472813f820d3f82fc36a872d",
+      "address": "bundy/grunt_01.wav",
+      "samples": 60187,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/grunt_02.wav",
+      "sourceSha256": "bb8106e6237aafdccda3043b78cbcced3aba2d27df5b130222e66ae975ddb5b9",
+      "address": "bundy/grunt_02.wav",
+      "samples": 31347,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/hurt_01.wav",
+      "sourceSha256": "356f495656e1d7793820fd8712189a1165729986deead68bd0485dfc47c73537",
+      "address": "bundy/hurt_01.wav",
+      "samples": 192730,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/hurt_02.wav",
+      "sourceSha256": "b97f6c5cb684170d681e773dc23c187ca9bdada9bcc84088b94d97e46eedca73",
+      "address": "bundy/hurt_02.wav",
+      "samples": 169190,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/hurt_03.wav",
+      "sourceSha256": "181de9c4bca269bf9c99bd91f6c40e6a5e4449ca4c58f67aa363ece393ecc9ab",
+      "address": "bundy/hurt_03.wav",
+      "samples": 198615,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/knockdown_recover.wav",
+      "sourceSha256": "63c9460081b7aabad6e7346f285d2bb61b5dfd3fdc603301bfa97a8cba82dabf",
+      "address": "bundy/knockdown_recover.wav",
+      "samples": 214798,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/knockdown_scream_01.wav",
+      "sourceSha256": "b4213202cb849caeb9de41b6f17a894e1cd04d91bf0d1b80f2c8c2b9b951b05a",
+      "address": "bundy/knockdown_scream_01.wav",
+      "samples": 150466,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/knockdown_scream_02.wav",
+      "sourceSha256": "b0abf09008a7adc3583cc1e5f128289659ab247ca378ee65b21e4812dd84ad8a",
+      "address": "bundy/knockdown_scream_02.wav",
+      "samples": 334786,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/player_hit_01.wav",
+      "sourceSha256": "e3b892650b2fbbfef6eb8f0c7f35b6c8a39d250bc532d48e839d357a40f12561",
+      "address": "bundy/player_hit_01.wav",
+      "samples": 31479,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/player_hit_02.wav",
+      "sourceSha256": "1fed825ae8108cfcfbfc81a413f9554b6cab46929344cc378c0c350747f6c8f7",
+      "address": "bundy/player_hit_02.wav",
+      "samples": 40371,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/player_hit_03.wav",
+      "sourceSha256": "d926f608bb037bfb2897a976496b03286ecfc3b20c7d642d03b9312fd72a0d89",
+      "address": "bundy/player_hit_03.wav",
+      "samples": 80000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/player_hit_04.wav",
+      "sourceSha256": "c6bf4357e55f4db7dc7b8cde58a38b3532da7f01a8d259493d0aa4592d670f9b",
+      "address": "bundy/player_hit_04.wav",
+      "samples": 72000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/pullstart_catch.wav",
+      "sourceSha256": "f26a371c4ed1f9ef811cc2b8717819074b353981e4977de1f18cd778236863ec",
+      "address": "bundy/pullstart_catch.wav",
+      "samples": 147840,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/pullstart_fail.wav",
+      "sourceSha256": "713e8215f6f9f23d4fcf879d571ec0cec8888b05bef248f27350ba543f618091",
+      "address": "bundy/pullstart_fail.wav",
+      "samples": 147840,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_bad_grade.wav",
+      "sourceSha256": "41d632d0503818fca05dce98e2132fc881b3c43029fc2cd24d5a9d4035ae09ec",
+      "address": "bundy/rant_bad_grade.wav",
+      "samples": 605623,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_circle_no_cube.wav",
+      "sourceSha256": "b54f46ce22cd423e09e1b914dbb89f7ecf198cbff60414ce9a541449c4030721",
+      "address": "bundy/rant_circle_no_cube.wav",
+      "samples": 261814,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_coins.wav",
+      "sourceSha256": "bc7325cf1a5cf67566231759b30dbab3ef1bdf56c537ae3960838d1e0783ba8b",
+      "address": "bundy/rant_coins.wav",
+      "samples": 53917,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_griefed_server.wav",
+      "sourceSha256": "4be2543ae27055c21b9daa944147d125620032618dc7aab0e16347f4a7cbfab5",
+      "address": "bundy/rant_griefed_server.wav",
+      "samples": 411272,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_ladies.wav",
+      "sourceSha256": "3462d33762337c8936916461d5e8b3a767c312b3cb98a8dc63a561d31a147601",
+      "address": "bundy/rant_ladies.wav",
+      "samples": 363625,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_social_media_star.wav",
+      "sourceSha256": "4b6bb72dd5c39c8068606f3b4a098ebc76f2d2f41811ed4ac402b44c029746fa",
+      "address": "bundy/rant_social_media_star.wav",
+      "samples": 1148552,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_tone_1.wav",
+      "sourceSha256": "fa2dc4ba3d47a11cf91d1490a59a5d3cb17d82e8e383b0293687307c7a9aba08",
+      "address": "bundy/rant_tone_1.wav",
+      "samples": 53917,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_tone_2.wav",
+      "sourceSha256": "bcad919c847855b698141c30ff8e022cb2808f32fb020eb6ad6e08140c4b6756",
+      "address": "bundy/rant_tone_2.wav",
+      "samples": 62694,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/rant_y4ngz_rapper.wav",
+      "sourceSha256": "31b53ee2e39ad1548a7a5fd005ac44c33610e7715838a0f44ba76fa715337ac8",
+      "address": "bundy/rant_y4ngz_rapper.wav",
+      "samples": 209398,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/reaction_masked_01.wav",
+      "sourceSha256": "6b5420d12708b0701c65b008d574d191977c573f1d89e2690b2b97671b8b16ec",
+      "address": "bundy/reaction_masked_01.wav",
+      "samples": 322197,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/reaction_masked_02.wav",
+      "sourceSha256": "58bccd30cd9c7807a11cbd16f1650972ed5da031f86378451a99ed96308fa4ce",
+      "address": "bundy/reaction_masked_02.wav",
+      "samples": 201557,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/reaction_wtf.wav",
+      "sourceSha256": "1c855aceac0efbf98f60107defadbb2d6f141213a05f102403894efb60c0a8d0",
+      "address": "bundy/reaction_wtf.wav",
+      "samples": 85331,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_layer_chain.wav",
+      "sourceSha256": "1d1a7cfa841b6956caa7585114696dd35d8f94698ef7d5b80ee4fa575cc95381",
+      "address": "bundy/saw_layer_chain.wav",
+      "samples": 470400,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_layer_high.wav",
+      "sourceSha256": "260c2d1d6f2bccbd87c40ce0fed42befb75759aeb8542babc4b7b8dde219a2f6",
+      "address": "bundy/saw_layer_high.wav",
+      "samples": 819840,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_layer_low.wav",
+      "sourceSha256": "06cff53717089f3efcfa61587005f1412eefdaa3505998ee694dcb7cea5f2af5",
+      "address": "bundy/saw_layer_low.wav",
+      "samples": 819840,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_whoosh_01.wav",
+      "sourceSha256": "743d6441c02ffc389d4a4ee15afe1ed106f4798d51a22a39f106c30d2ee99d55",
+      "address": "bundy/saw_whoosh_01.wav",
+      "samples": 48000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_whoosh_02.wav",
+      "sourceSha256": "a8945da89353b084ea68350876e695ed85b695a0bbe1ebfbd6c28ac10c45892b",
+      "address": "bundy/saw_whoosh_02.wav",
+      "samples": 48000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_whoosh_03.wav",
+      "sourceSha256": "46ce270742bbdce0dbd2c96a39f389dbd4b6a18700c4f0d029b54c6cf14765e8",
+      "address": "bundy/saw_whoosh_03.wav",
+      "samples": 48000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_big_strong_man.wav",
+      "sourceSha256": "9739d6708062c8e2de5da30b483866388e0495d50fd52d9768fe05b39d9a3648",
+      "address": "bundy/search_big_strong_man.wav",
+      "samples": 273923,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_bigfoot_coming.wav",
+      "sourceSha256": "3d20825967a3a9361dba08e2050a09632452a0a15fea4bde7691de412cc4a62b",
+      "address": "bundy/search_bigfoot_coming.wav",
+      "samples": 153263,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_heavy_breath.wav",
+      "sourceSha256": "f595d3a16967825319befa92578e8d0e7ebf11808ef003fd06303e714f3b7ff0",
+      "address": "bundy/search_heavy_breath.wav",
+      "samples": 84010,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_hello.wav",
+      "sourceSha256": "d0a5a2a422b932e93308f36fbfaa3afdea2e0dbdab56b2f79b5f5090ea5f4b8c",
+      "address": "bundy/search_hello.wav",
+      "samples": 37617,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_lost_squad.wav",
+      "sourceSha256": "75eb8f1ce72479238fd7272ec1c78588cfca8f2f790945f03e1c589b662c479d",
+      "address": "bundy/search_lost_squad.wav",
+      "samples": 63948,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_mystery_mr_e.wav",
+      "sourceSha256": "1dabb57a7e0747825e30df9a131821779e8943dc6c1f9467bf6933f5eb6b8a75",
+      "address": "bundy/search_mystery_mr_e.wav",
+      "samples": 122097,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_where_am_i.wav",
+      "sourceSha256": "9972298a3d88082d67edc5c6ba3b0a8e844a19663b68ea3795ae8197626588cd",
+      "address": "bundy/search_where_am_i.wav",
+      "samples": 154823,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_where_dave.wav",
+      "sourceSha256": "60715fac96b9383a586fa4a72f9043d1d12be0535e0327b82f2d0093c41132d1",
+      "address": "bundy/search_where_dave.wav",
+      "samples": 85264,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/search_where_is_he.wav",
+      "sourceSha256": "041e304f1c52e0be206b0b52026168bd8323a5fa2464d3211e75b1f984eff173",
+      "address": "bundy/search_where_is_he.wav",
+      "samples": 38871,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_good_in_the_hood.wav",
+      "sourceSha256": "b33c0b5a2e3be248622a22b4f51355ed409f8e0bafa612dcae1870311fa5f8e8",
+      "address": "bundy/spot_good_in_the_hood.wav",
+      "samples": 71472,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_help_you.wav",
+      "sourceSha256": "283adbd8bf9feff415dc78b05d839bc215b66963f19e67672c683a8866ead297",
+      "address": "bundy/spot_help_you.wav",
+      "samples": 74292,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_hey_guys.wav",
+      "sourceSha256": "f56c5b7ce4b7977409d2d31f9f39acc30fb2236671718e3dbf8b21cced95fc3b",
+      "address": "bundy/spot_hey_guys.wav",
+      "samples": 47648,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_one_interesting_thing.wav",
+      "sourceSha256": "cf351ef74a0dfe7ed950ba784af2a971cb0aa45d725d6c59cf35ab8468c7895b",
+      "address": "bundy/spot_one_interesting_thing.wav",
+      "samples": 127896,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_real_work.wav",
+      "sourceSha256": "0759a0267e3e9158d16cc7a5c061fb229c807d49b5968b26d1cbe187152a3bcb",
+      "address": "bundy/spot_real_work.wav",
+      "samples": 124134,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_star_spot.wav",
+      "sourceSha256": "0c2002c10aa7c793f995891427ba2b8d3e971ae90d1785e94a42d365f742f881",
+      "address": "bundy/spot_star_spot.wav",
+      "samples": 106580,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_whats_going_on.wav",
+      "sourceSha256": "56801368b3c823bfc383e0bc97e67f11bf97ee5f3cf100b82d12c0d13b3a3dda",
+      "address": "bundy/spot_whats_going_on.wav",
+      "samples": 51409,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_whats_going_on_2.wav",
+      "sourceSha256": "82ce358bc179f788d16d70d2ca3acabb3ae2946d56b0fbc2bdaa2046f885bccb",
+      "address": "bundy/spot_whats_going_on_2.wav",
+      "samples": 60187,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/spot_who_are_you.wav",
+      "sourceSha256": "d25fb6b0bcba3f3c81f2e98e24c6671d0cb23fa2515c2ec38160b625176c4083",
+      "address": "bundy/spot_who_are_you.wav",
+      "samples": 117865,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/wall_hit_01.wav",
+      "sourceSha256": "02ad9cd35f0fbd0926e86d86bfb0216535d35a91df48cbcb39e091b2fca0a1ce",
+      "address": "bundy/wall_hit_01.wav",
+      "samples": 66463,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/wall_hit_02.wav",
+      "sourceSha256": "9a05a23428b8c1ae3f7a76284b97516244592f3c76bbfa26f6869c9267006738",
+      "address": "bundy/wall_hit_02.wav",
+      "samples": 88615,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/wall_hit_03.wav",
+      "sourceSha256": "08d57feef93648238c3094c7c36afead20fe00a37c18fe0bbd3db8f12470529d",
+      "address": "bundy/wall_hit_03.wav",
+      "samples": 66463,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/wall_hit_04.wav",
+      "sourceSha256": "22f0bd32a1c5ba22aeba8f3b6fad0e9b97a4bc69454fd5e4b828d47c3d876a3f",
+      "address": "bundy/wall_hit_04.wav",
+      "samples": 63948,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/wall_hit_05.wav",
+      "sourceSha256": "07cedadc10fe143846ee63096d58a2cd97168dac13e96c32844f12bab559d874",
+      "address": "bundy/wall_hit_05.wav",
+      "samples": 42493,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/burn_loop.wav",
+      "sourceSha256": "40e0adc518d2f493afa8ca1c7b471fced07b0a8c6c5531343e25dcb36d774420",
+      "address": "contracts/wastedisposal/burn_loop.wav",
+      "samples": 1213440,
+      "frequency": 48000,
+      "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/burn_start.wav",
+      "sourceSha256": "002230bcdc8ee89ec79fa356585b4ac6ebb1b6c5dcfe13a4a9758bb11aded4b7",
+      "address": "contracts/wastedisposal/burn_start.wav",
+      "samples": 115200,
+      "frequency": 48000,
+      "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/door_close.wav",
+      "sourceSha256": "b366fd6bfda129383782690931c2f4f0dbe355b7967e655675167a2cf1ab343f",
+      "address": "contracts/wastedisposal/door_close.wav",
+      "samples": 80640,
+      "frequency": 48000,
+      "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/ember_01.wav",
+      "sourceSha256": "38ce491b16a99b8849bb481301c48f92784d8cb9f8fc4f78af0e678ca9e23da7",
+      "address": "contracts/wastedisposal/ember_01.wav",
+      "samples": 48000,
+      "frequency": 48000,
+      "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/ember_02.wav",
+      "sourceSha256": "7ebc396f07531a6c9f810e4d407630a077524bf990aa448329d70d00d5514529",
+      "address": "contracts/wastedisposal/ember_02.wav",
+      "samples": 48000,
+      "frequency": 48000,
+      "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/idle_loop.wav",
+      "sourceSha256": "6f990c43cf24ff3a89051c0ff45661bad9903bfefc7292e2151443ff060c0021",
+      "address": "contracts/wastedisposal/idle_loop.wav",
+      "samples": 1213440,
+      "frequency": 48000,
+      "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/item_place_02.wav",
+      "sourceSha256": "3f5f71e6fac55dcf70712769108e533986fd9af0ad74257f87116bcc1b05c234",
+      "address": "contracts/wastedisposal/item_place_02.wav",
+      "samples": 164571,
+      "frequency": 192000,
+      "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/Payload/CartRolling_01.wav",
+      "sourceSha256": "42dcabe96f6dee6feaae0f0bf9e3ee62f73c78f4542b2d60f5e34c3296dce867",
+      "address": "contracts/payload/cartrolling_01.wav",
+      "samples": 551472,
+      "frequency": 24000,
+      "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/Payload/CartRolling_02.wav",
+      "sourceSha256": "d3d7d8eda7ae01f61c78bf99b4671c53a76c30eae6443012b4a104142000c672",
+      "address": "contracts/payload/cartrolling_02.wav",
+      "samples": 550153,
+      "frequency": 24000,
+      "channels": 2
+    }
+  ]
+}

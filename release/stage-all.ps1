@@ -1,14 +1,18 @@
 <#
 .SYNOPSIS
-    Stage every Y4NGZ Thunderstore package produced by the #393 assembly split.
+    Stage every Y4NGZ Thunderstore package produced by this repository.
 .DESCRIPTION
-    Since #393 the old single Y4NGZCompany package is five packages:
+    The old single Y4NGZCompany package is now nine independently versioned packages:
 
-      Contracted        contracts, escalations, ship systems, terminal/shop, quota
+      Contracted        contracts, escalations, contract UI and performance reports
+      Y4NGZShipSystems  fuel, power and the ship battery
+      Y4NGZTerminalUpgrades custom terminal, store, ship upgrades/refits and monitor row
+      MonitorTakeover quota milestones, rewards and takeover presentation
       LethalCCTV        cameras, alarms, mainframe, stashes, ship CCTV terminal
       Y4NGZCore         shared placement/runtime core (library, no gameplay of its own)
-      Y4NGZBloodFX      HDRP decal blood and gore
+      BloodVFX          HDRP decal blood and gore
       Y4NGZAtmosphere   ambience, stings, escalation music
+      Y4NGZUI           shared theme, player HUD, prompts, danger feedback and reticles
 
     For each selected package this script builds its project in Release (unless
     -SkipBuild), copies the DLL and that package's own payload out of the project's
@@ -18,24 +22,33 @@
     Release builds are redirected to release\build-deploy-sink\<Package> with
     /p:DeployTarget so packaging never writes into the live Gale profile.
 
-    Package layout matches the pre-split script: manifest.json / README.md / icon.png
-    and every loose payload file sit at the package root, and whole directories go
-    under plugins\. Mod managers flatten the root into the package's plugin directory
-    and route plugins\ contents with their relative paths intact, so both halves land
-    beside the DLL at runtime - which is what the asset loaders expect.
+    Package layout matches the pre-split script: manifest.json / README.md / icon.png,
+    an optional authored CHANGELOG.md, and every loose payload file sit at the package
+    root, and whole directories go under plugins\. Mod managers flatten the root into
+    the package's plugin directory and route plugins\ contents with their relative paths
+    intact, so both halves land beside the DLL at runtime - which is what the asset
+    loaders expect.
+ .PARAMETER Version
+    Optional version override for every selected package. Normally omit this and use
+    each package definition's independently audited version.
 .PARAMETER Package
-    One or more package names to stage. Defaults to all five.
+    One or more package names to stage. Defaults to all nine.
+.PARAMETER AllowContractsBundleMismatch
+    Stage an lgucontracts.bundle whose SHA-256 differs from the tracked
+    runtime-assets\lgucontracts.bundle.sha256 record. The hash gate then warns instead
+    of refusing. The switch also passes /p:AllowContractsBundleMismatch=true to the
+    Contracted Release build, whose own deploy gate on the bin copy then warns too.
+    Only for deliberate experiments; a shipped package must match.
 .EXAMPLE
-    .\stage-all.ps1 -Version 1.0.0
+    .\stage-all.ps1
 .EXAMPLE
-    .\stage-all.ps1 -Version 1.0.0 -Package LethalCCTV -SkipBuild -NoZip -Verify
+    .\stage-all.ps1 -Package Y4NGZShipSystems,MonitorTakeover -SkipBuild -NoZip -Verify
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
     [string]$Version,
 
-    [ValidateSet("Contracted", "LethalCCTV", "Y4NGZCore", "Y4NGZBloodFX", "Y4NGZAtmosphere")]
+    [ValidateSet("Contracted", "Y4NGZShipSystems", "Y4NGZTerminalUpgrades", "MonitorTakeover", "LethalCCTV", "Y4NGZCore", "Y4NGZUI", "BloodVFX", "Y4NGZAtmosphere")]
     [string[]]$Package,
 
     [switch]$SkipBuild,
@@ -50,7 +63,15 @@ param(
 
     [string]$BundleSourceDir,
     [string]$BundyBundleSourcePath,
-    [string]$WebsiteUrl = "https://github.com/y4ngz313"
+    [string]$WebsiteUrl = "https://github.com/y4ngz313",
+
+    # Zip output directory. Defaults to <workspace-root>\artifacts\releases\,
+    # resolved through git rev-parse (not script-relative). Each package's zip
+    # lands in its own subdirectory: <OutputDir>\<PackageName>\.
+    [string]$OutputDir,
+
+    # #1262 P6: the hash gate on lgucontracts.bundle warns instead of refusing.
+    [switch]$AllowContractsBundleMismatch
 )
 
 $ErrorActionPreference = "Stop"
@@ -63,8 +84,26 @@ Set-StrictMode -Version Latest
 $PackageNamespace = "Y4NGZ313"
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 $StagingRoot = Join-Path $PSScriptRoot "staging"
-$DistDir = Join-Path $PSScriptRoot "dist"
+
+# Resolve OutputDir default through git (honours Y4NGZ_ARTIFACTS_ROOT).
+if (-not $OutputDir) {
+    $ArtifactsBase = [Environment]::GetEnvironmentVariable('Y4NGZ_ARTIFACTS_ROOT')
+    if ($ArtifactsBase) {
+        $ArtifactsBase = [IO.Path]::GetFullPath($ArtifactsBase)
+    }
+    else {
+        $commonDir = (& git -C $RepoRoot rev-parse --path-format=absolute --git-common-dir 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $commonDir) {
+            throw "Not a Git checkout: $RepoRoot"
+        }
+        $canonicalRepo = Split-Path -Parent $commonDir
+        $ArtifactsBase = Join-Path ([IO.Path]::GetFullPath((Join-Path $canonicalRepo '../..'))) 'artifacts'
+    }
+    $OutputDir = Join-Path $ArtifactsBase 'releases'
+}
+$OutputDir = [IO.Path]::GetFullPath($OutputDir)
 $ReadmeDir = Join-Path $PSScriptRoot "readmes"
+$ChangelogDir = Join-Path $PSScriptRoot "changelogs"
 $DefaultIconSource = Join-Path $PSScriptRoot "icon.png"
 $BuildDeploySinkRoot = Join-Path $PSScriptRoot "build-deploy-sink"
 
@@ -77,56 +116,129 @@ $BuildDeploySinkRoot = Join-Path $PSScriptRoot "build-deploy-sink"
 # Thunderstore package ids. Soft dependencies are deliberately absent; hard
 # sibling dependencies are listed so a mod manager installs the complete runtime.
 # ---------------------------------------------------------------------------
-$CoreDependency = "$PackageNamespace-Y4NGZCore-1.0.0"
-$InteractionsDependency = "$PackageNamespace-Y4NGZInteractions-1.0.0"
+$CoreDependency = "$PackageNamespace-Y4NGZCore-1.0.6"
+$CoreDependencyShipPresentation = "$PackageNamespace-Y4NGZCore-1.0.10"
+$ContractedCoreDependency = "$PackageNamespace-Y4NGZCore-1.0.10"
+$CctvCoreDependency = "$PackageNamespace-Y4NGZCore-1.0.10"
+# Y4NGZUI is deliberately not a variable here (#731): it is an optional companion of
+# every package, Contracted included, so no manifest may list it.
+$InteractionsDependency = "$PackageNamespace-Y4NGZInteractions-1.0.2"
 
 $PackageDefinitions = [ordered]@{
     "Contracted" = @{
+        Version     = "1.0.0"
         ProjectDir  = "src\Y4NGZCompany"
         Project     = "src\Y4NGZCompany\Y4NGZCompany.csproj"
         Assembly    = "Y4NGZCompany.dll"
-        Description = "Contracts, escalations including Bundy, ship systems, a custom terminal and shop, the monitor takeover, and quota progression for Lethal Company."
+        Description = "Contracts on every moon, with rewards, penalties and mid-round escalations."
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",
             "Evaisa-LethalLib-1.2.0",
             "TeamXiaolan-DawnLib-0.9.25",
-            "WhiteSpike-Interactive_Terminal_API-1.3.3",
             "Sigurd-CSync-5.0.1",
             "xilophor-LethalNetworkAPI-3.4.2",
             "Rune580-LethalCompany_InputUtils-0.7.13",
-            $CoreDependency
+            $ContractedCoreDependency
         )
+        Icon = "release\icons\Contracted.png"
         RootFiles = @(
             "lgucontracts.bundle",
+            "blacksite-ship.bundle",
+            "blacksite-equipment.bundle",
+            "y4ngz-contracted-audio.bundle",
             "bundy.bundle",
             "bundy_paired_actions.json",
             "y4ngz-bundy-victim-finishers.animationbundle",
             "y4ngz-bundy-victim-finishers.manifest.json",
+            "y4ngz-bundy-sack.bundle",
+            "y4ngz-stranger-employee.bundle",
+            "y4ngz-congregants.bundle",
+            "y4ngz-congregation-props.bundle",
+            "y4ngz-seraphim.bundle",
+            "y4ngz-whistleblower.bundle",
+            "y4ngz-shadow-raid-surfaces.bundle",
             "y4ngz-pestlever.animationbundle",
             "y4ngz-pestlever.manifest.json",
+            "contracted-outlineeffect.bundle"
+        )
+        Directories = @("ContractAudio", "ContractImages")
+    }
+
+    "Y4NGZShipSystems" = @{
+        PackageName = "ShipSystems"
+        Version     = "1.0.1"
+        ProjectDir  = "src\Y4NGZShipSystems"
+        Project     = "src\Y4NGZShipSystems\Y4NGZShipSystems.csproj"
+        Assembly    = "Y4NGZShipSystems.dll"
+        Description = "Ship fuel and a battery that can break."
+        Dependencies = @(
+            "BepInEx-BepInExPack-5.4.2305",
+            "TeamXiaolan-DawnLib-0.9.25",
+            $CoreDependencyShipPresentation
+        )
+        Icon = "release\icons\Y4NGZShipSystems.png"
+        RootFiles = @(
             "y4ngz-fuel-chute.bundle",
             "y4ngz-fuel-items.bundle",
-            "y4ngz-oil-refinery.bundle",
-            "monitortakeover.lethalbundle"
+            "y4ngz-oil-refinery.bundle"
         )
-        Directories = @("Audio", "bundy-audio", "ContractAudio", "ContractImages", "Assets")
-        # Assets\Audio moved to Y4NGZAtmosphere in #393. This project's Release output can
-        # still carry the folder as an empty shell left over from a pre-split build, and
-        # Copy-Item -Recurse would faithfully ship the empty shell. Drop it after the copy
-        # so Contracted never publishes a directory it does not own - and so a stale build
-        # tree cannot smuggle real clips into two packages at once.
-        #
-        # The two endgame files are the same hazard with far more weight: #416 de-shipped
-        # the stadium map, but a build tree from before that still holds ~362 MB of it
-        # under Assets\, which is most of the package.
-        DirectoryExcludes = @("Assets\Audio", "Assets\y4ngz_endgame_definition", "Assets\y4ngz_endgame_scene")
+        Directories = @("Audio", "Assets")
+        DirectoryExcludes = @("Assets\Battery\textures\Battery_initialShadingGroup_BaseColor.orig.png")
+    }
+
+    # #666: the custom terminal, the store and its purchase networking, ship
+    # layouts/refits/upgrades with the requisition vote, and the monitor row —
+    # split out of Y4NGZShipSystems so fuel/power and the command surfaces
+    # install independently.
+    "Y4NGZTerminalUpgrades" = @{
+        Version     = "1.0.0"
+        ProjectDir  = "src\Y4NGZTerminalUpgrades"
+        Project     = "src\Y4NGZTerminalUpgrades\Y4NGZTerminalUpgrades.csproj"
+        Assembly    = "Y4NGZTerminalUpgrades.dll"
+        Description = "A custom ship terminal with moons/constellations, a configurable store, purchasable ship upgrades, layout refits, and the monitor-row flight ribbon for Lethal Company."
+        Dependencies = @(
+            "BepInEx-BepInExPack-5.4.2305",
+            "TeamXiaolan-DawnLib-0.9.25",
+            "WhiteSpike-Interactive_Terminal_API-1.3.3",
+            $CoreDependencyShipPresentation
+        )
+        Icon = "release\icons\Y4NGZTerminalUpgrades.png"
+        RootFiles = @()
+        Directories = @()
+    }
+
+    "MonitorTakeover" = @{
+        Version     = "1.1.0"
+        ProjectDir  = "src\Y4NGZMonitorTakeover"
+        Project     = "src\Y4NGZMonitorTakeover\Y4NGZMonitorTakeover.csproj"
+        Assembly    = "Y4NGZMonitorTakeover.dll"
+        Description = "Quota milestone rewards and monitor takeover broadcasts on the ship."
+        Dependencies = @(
+            "BepInEx-BepInExPack-5.4.2305",
+            "TeamXiaolan-DawnLib-0.9.25",
+            $CoreDependencyShipPresentation
+        )
+        Icon = "release\icons\MonitorTakeover.png"
+        RootFiles = @(
+            "monitortakeover.lethalbundle",
+            # #668. The takeover video ships as a loose mp4 beside the DLL and is
+            # played through VideoPlayer.url. The clip inside the bundle was built
+            # with transcoding off, so it stores the authoring machine's source
+            # path rather than any media and cannot decode on a player's machine.
+            # Package root, not plugins\, because TakeoverBootstrap resolves it
+            # relative to the executing assembly - the same place
+            # monitortakeover.lethalbundle lands.
+            "y4ngz_monitor_takeover.mp4"
+        )
+        Directories = @("Audio")
     }
 
     "LethalCCTV" = @{
+        Version     = "1.2.0"
         ProjectDir  = "src\LethalCCTV"
         Project     = "src\LethalCCTV\LethalCCTV.csproj"
         Assembly    = "LethalCCTV.dll"
-        Description = "Facility CCTV cameras, security alarms, a hackable mainframe, code-locked company stashes, and a ship CCTV terminal for Lethal Company."
+        Description = "Security cameras, alarms, a hackable mainframe and locked stashes in the facility."
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",
             "Evaisa-LethalLib-1.2.0",
@@ -135,7 +247,7 @@ $PackageDefinitions = [ordered]@{
             "xilophor-LethalNetworkAPI-3.4.2",
             "Rune580-LethalCompany_InputUtils-0.7.13",
             $InteractionsDependency,
-            $CoreDependency
+            $CctvCoreDependency
         )
         Icon = "release\icons\LethalCCTV.png"
         RootFiles = @(
@@ -158,10 +270,11 @@ $PackageDefinitions = [ordered]@{
     }
 
     "Y4NGZCore" = @{
+        Version     = "1.0.10"
         ProjectDir  = "src\Y4NGZCore"
         Project     = "src\Y4NGZCore\Y4NGZCore.csproj"
         Assembly    = "Y4NGZCore.dll"
-        Description = "Shared placement and runtime core for Y4NGZ mods: interior fixture placement, authored placement tables, and common runtime services. A library - it adds no gameplay on its own."
+        Description = "Shared library for Y4NGZ mods. Adds nothing on its own."
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",
             # Y4NGZCore.dll hard-references com.github.teamxiaolan.dawnlib
@@ -174,18 +287,35 @@ $PackageDefinitions = [ordered]@{
         Directories = @()
     }
 
-    "Y4NGZBloodFX" = @{
+    "Y4NGZUI" = @{
+        Version     = "1.0.0"
+        ProjectDir  = "src\Y4NGZUI"
+        Project     = "src\Y4NGZUI\Y4NGZUI.csproj"
+        Assembly    = "Y4NGZUI.dll"
+        Description = "Centralized Y4NGZ presentation for Lethal Company: shared themes, native player HUD, prompt stack, danger feedback, and provider-driven reticles."
+        Dependencies = @(
+            "BepInEx-BepInExPack-5.4.2305",
+            $CoreDependency
+        )
+        Icon = "release\icons\Y4NGZUI.png"
+        RootFiles = @()
+        Directories = @()
+    }
+
+    "BloodVFX" = @{
+        Version     = "1.0.0"
         ProjectDir  = "src\Y4NGZBloodFX"
         Project     = "src\Y4NGZBloodFX\Y4NGZBloodFX.csproj"
         Assembly    = "Y4NGZBloodFX.dll"
-        Description = "HDRP decal-based blood and gore for Lethal Company. Persistent wound decals, pooling, and splatter, driven by a small public API so other mods can use it too."
+        Description = "Blood and gore that stays on bodies and walls."
         Dependencies = @("BepInEx-BepInExPack-5.4.2305")
-        Icon = "release\icons\Y4NGZBloodFX.png"
+        Icon = "release\icons\BloodVFX.png"
         RootFiles = @("y4ngz-bloodfx.bundle", "y4ngz-bloodfx.manifest.json")
         Directories = @()
     }
 
     "Y4NGZAtmosphere" = @{
+        Version     = "1.0.0"
         ProjectDir  = "src\Y4NGZAtmosphere"
         Project     = "src\Y4NGZAtmosphere\Y4NGZAtmosphere.csproj"
         Assembly    = "Y4NGZAtmosphere.dll"
@@ -195,6 +325,13 @@ $PackageDefinitions = [ordered]@{
         Directories = @("Assets")
     }
 }
+
+# ShipSystems has an authored manifest so hand-edited listing metadata survives staging.
+$ShipSystemsManifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot "manifests\Y4NGZShipSystems.json") -Raw | ConvertFrom-Json
+$PackageDefinitions["Y4NGZShipSystems"].PackageName = [string]$ShipSystemsManifest.name
+$PackageDefinitions["Y4NGZShipSystems"].Version = [string]$ShipSystemsManifest.version_number
+$PackageDefinitions["Y4NGZShipSystems"].Description = [string]$ShipSystemsManifest.description
+$PackageDefinitions["Y4NGZShipSystems"].Dependencies = @($ShipSystemsManifest.dependencies)
 
 function Write-Step([string]$Message) {
     Write-Host ""
@@ -222,9 +359,37 @@ function Get-PayloadSearchDirs([hashtable]$Definition) {
     return @($dirs | Where-Object { $_ -and $_.Trim() -ne "" } | Select-Object -Unique)
 }
 
+# #1262 P6: the DLL expects the controller states of one specific bundle. A deploy
+# that took a profile's own stale bundle shipped without it (991d75d4 vs 914abf09),
+# so every Contracted bundle source is compared with the tracked record first.
+function Assert-ContractsBundleHash([string]$BundlePath) {
+    $recordPath = Join-Path $RepoRoot "runtime-assets\lgucontracts.bundle.sha256"
+    if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) {
+        throw "Missing contracts bundle hash record: $recordPath"
+    }
+    $record = (Get-Content -LiteralPath $recordPath -Raw).Trim()
+    if ($record -notmatch '^([0-9a-fA-F]{64})\b') {
+        throw "Malformed contracts bundle hash record (expected 64 hex chars first): $recordPath"
+    }
+    $expected = $Matches[1].ToLowerInvariant()
+    $actual = (Get-FileHash -LiteralPath $BundlePath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+    if ($actual -eq $expected) {
+        Write-Host ("lgucontracts.bundle {0} matches runtime-assets/lgucontracts.bundle.sha256" -f $actual.Substring(0, 16))
+        return
+    }
+
+    $message = "lgucontracts.bundle hash mismatch: {0} is {1}, but {2} records {3} (expected {4}). Stage the promoted bundle, or pass -AllowContractsBundleMismatch for a deliberate experiment." -f `
+        $BundlePath, $actual.Substring(0, 16), $recordPath, $expected.Substring(0, 16), $expected
+    if ($AllowContractsBundleMismatch) {
+        Write-Warning $message
+        return
+    }
+    throw $message
+}
+
 function Initialize-Stage([string]$Name) {
     New-Item -ItemType Directory -Path $StagingRoot -Force | Out-Null
-    New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
 
     $stagePath = Join-Path $StagingRoot $Name
     $resolvedRoot = [System.IO.Path]::GetFullPath($StagingRoot)
@@ -259,8 +424,13 @@ function Invoke-ReleaseBuild([string]$Name, [hashtable]$Definition) {
     # Every project's Release deploy target writes into the live Gale profile by
     # default. Redirect it per package so a packaging run can never clobber the
     # profile a play session is using.
+    #
+    # Contracted builds three project references. They inherit this same sink, and
+    # parallel MSBuild nodes can otherwise read/write deploy-stamp.txt at the same
+    # time. One node keeps those isolated deploys deterministic; compilation remains
+    # incremental and package builds are already sequenced by the outer loop.
     $sink = Join-Path $BuildDeploySinkRoot $Name
-    $buildArgs = @("build", $projectPath, "-c", "Release", "/p:DeployTarget=$sink")
+    $buildArgs = @("build", $projectPath, "-c", "Release", "-m:1", "/p:DeployTarget=$sink")
 
     if ($Name -eq "Contracted") {
         $assetRoot = if ($BundleSourceDir) {
@@ -283,9 +453,11 @@ function Invoke-ReleaseBuild([string]$Name, [hashtable]$Definition) {
                 throw "Missing required local Release asset: $requiredAsset"
             }
         }
+        Assert-ContractsBundleHash -BundlePath $contractsBundle
 
         $buildArgs += "/p:ContractsBundleSourcePath=$contractsBundle"
         $buildArgs += "/p:BundyBundleSourcePath=$bundyBundle"
+        if ($AllowContractsBundleMismatch) { $buildArgs += "/p:AllowContractsBundleMismatch=true" }
     }
 
     $output = & dotnet @buildArgs 2>&1
@@ -309,13 +481,16 @@ function Find-PayloadFile([hashtable]$Definition, [string]$FileName) {
 
         $direct = Join-Path $dir $FileName
         if (Test-Path -LiteralPath $direct -PathType Leaf) {
-            return (Resolve-Path -LiteralPath $direct).Path
+            $found = (Resolve-Path -LiteralPath $direct).Path
+            if ($FileName -ieq "lgucontracts.bundle") { Assert-ContractsBundleHash -BundlePath $found }
+            return $found
         }
 
         $nested = Get-ChildItem -Path $dir -Recurse -Filter $FileName -File -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
         if ($null -ne $nested) {
+            if ($FileName -ieq "lgucontracts.bundle") { Assert-ContractsBundleHash -BundlePath $nested.FullName }
             return $nested.FullName
         }
     }
@@ -420,6 +595,16 @@ function Assert-PublicReadmeMedia([string]$Name, [string]$ReadmeText) {
     if ($ReadmeText.IndexOf($privateRepoPrefix, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
         throw "Thunderstore README for $Name references private raw GitHub media. Use a public HTTPS media host."
     }
+    # Private development repositories must never be linked from a public listing.
+    # Public mirrors carry a -public suffix or their own package name (docs/WORKFLOW_THUNDERSTORE_RELEASE.md).
+    $privateRepoPattern = '(?i)https?://(?:www\.)?github\.com/y4ngz313/(?:Y4NGZCompany|Y4NGZUpgrades|Y4NGZMonsters|Y4NGZContent|Y4NGZMoonDirector|Y4NGZPerformance|BetterCompany)(?![A-Za-z0-9-])'
+    $privateLink = [regex]::Match($ReadmeText, $privateRepoPattern)
+    if ($privateLink.Success) {
+        throw "Thunderstore README for $Name links a private repository ($($privateLink.Value)). Use https://github.com/y4ngz313 or a public mirror."
+    }
+    if ($ReadmeText -match '(?i)github\.com/y4ngz313/[^/\s)]+/issues/\d+') {
+        throw "Thunderstore README for $Name links a private issue. Reference the public issue tracker or the author profile instead."
+    }
 
     $imagePattern = '!\[[^\]]*\]\((?<url>[^)\s]+)'
     foreach ($match in [regex]::Matches($ReadmeText, $imagePattern)) {
@@ -430,15 +615,19 @@ function Assert-PublicReadmeMedia([string]$Name, [string]$ReadmeText) {
     }
 }
 
-function Write-Metadata([string]$Name, [hashtable]$Definition, [string]$StagePath) {
+function Write-Metadata([string]$Name, [hashtable]$Definition, [string]$StagePath, [string]$PackageVersion) {
     Write-Step "Writing $Name Thunderstore metadata"
 
     $manifest = [ordered]@{
-        name = $Name
-        version_number = $Version
+        name = $(if ($Definition.ContainsKey("PackageName")) { $Definition.PackageName } else { $Name })
+        version_number = $PackageVersion
         description = $Definition.Description
         website_url = $WebsiteUrl
         dependencies = @($Definition.Dependencies)
+    }
+    if ($Name -eq "Y4NGZShipSystems") {
+        $manifest = $ShipSystemsManifest.PSObject.Copy()
+        $manifest.version_number = $PackageVersion
     }
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $StagePath "manifest.json") -Encoding UTF8
     Write-Host "  manifest.json"
@@ -450,6 +639,12 @@ function Write-Metadata([string]$Name, [hashtable]$Definition, [string]$StagePat
     Copy-Item -LiteralPath $authoredReadme -Destination (Join-Path $StagePath "README.md") -Force
     Write-Host "  README.md (authored: release/readmes/$Name.md)"
 
+    $authoredChangelog = Join-Path $ChangelogDir "$Name.md"
+    if (Test-Path -LiteralPath $authoredChangelog -PathType Leaf) {
+        Copy-Item -LiteralPath $authoredChangelog -Destination (Join-Path $StagePath "CHANGELOG.md") -Force
+        Write-Host "  CHANGELOG.md (authored: release/changelogs/$Name.md)"
+    }
+
     $iconSource = Get-PackageIconSource -Name $Name -Definition $Definition
     Copy-Item -LiteralPath $iconSource -Destination (Join-Path $StagePath "icon.png") -Force
     $iconLabel = if ($Definition.ContainsKey("Icon")) { [string]$Definition.Icon } else { "release\icon.png" }
@@ -459,7 +654,7 @@ function Write-Metadata([string]$Name, [hashtable]$Definition, [string]$StagePat
     }
 }
 
-function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath) {
+function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath, [string]$PackageVersion) {
     Write-Step "Verifying $Name"
 
     foreach ($required in @("manifest.json", "icon.png", "README.md", $Definition.Assembly)) {
@@ -470,8 +665,8 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath)
 
     $stagedDll = Join-Path $StagePath $Definition.Assembly
     $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($stagedDll).FileVersion
-    if (-not ($fileVersion -eq $Version -or $fileVersion.StartsWith($Version + "."))) {
-        throw "Staged DLL version '$fileVersion' does not match package version '$Version' for $Name."
+    if (-not ($fileVersion -eq $PackageVersion -or $fileVersion.StartsWith($PackageVersion + "."))) {
+        throw "Staged DLL version '$fileVersion' does not match package version '$PackageVersion' for $Name."
     }
 
     $iconSource = Get-PackageIconSource -Name $Name -Definition $Definition
@@ -483,14 +678,15 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath)
     Assert-ThunderstoreIcon -Name $Name -Path $stagedIcon
 
     $manifest = Get-Content -LiteralPath (Join-Path $StagePath "manifest.json") -Raw | ConvertFrom-Json
-    if ([string]$manifest.name -cne $Name) {
+    $publicName = if ($Definition.ContainsKey("PackageName")) { [string]$Definition.PackageName } else { $Name }
+    if ([string]$manifest.name -cne $publicName) {
         throw "Manifest name '$($manifest.name)' does not match '$Name'."
     }
     if ($Name -notmatch '^[A-Za-z0-9_]+$') {
         throw "Thunderstore package names may only contain letters, digits and underscores: $Name"
     }
-    if ([string]$manifest.version_number -cne $Version) {
-        throw "Manifest version '$($manifest.version_number)' does not match '$Version'."
+    if ([string]$manifest.version_number -cne $PackageVersion) {
+        throw "Manifest version '$($manifest.version_number)' does not match '$PackageVersion'."
     }
     if ([string]$manifest.description -cne [string]$Definition.Description) {
         throw "Manifest description is stale for $Name."
@@ -498,7 +694,8 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath)
     if ($Definition.Description.Length -gt 250) {
         throw "Manifest description for $Name is $($Definition.Description.Length) chars; Thunderstore's limit is 250."
     }
-    if ([string]$manifest.website_url -cne $WebsiteUrl -or $WebsiteUrl -notmatch '^https://') {
+    $expectedWebsite = if ($Name -eq "Y4NGZShipSystems") { [string]$ShipSystemsManifest.website_url } else { $WebsiteUrl }
+    if ([string]$manifest.website_url -cne $expectedWebsite -or $expectedWebsite -notmatch '^https://') {
         throw "Manifest website_url must match the public HTTPS package website."
     }
 
@@ -513,7 +710,7 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath)
         if ($dependency -notmatch '^[A-Za-z0-9_]+-[A-Za-z0-9_]+-\d+\.\d+\.\d+$') {
             throw "Invalid Thunderstore dependency string: $dependency"
         }
-        if ($dependency -ieq "$PackageNamespace-$Name-$Version" -or
+        if ($dependency -ieq "$PackageNamespace-$Name-$PackageVersion" -or
             $dependency.StartsWith("$PackageNamespace-$Name-", [System.StringComparison]::OrdinalIgnoreCase)) {
             throw "A package cannot depend on itself: $dependency"
         }
@@ -528,6 +725,29 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath)
     }
     Assert-PublicReadmeMedia -Name $Name -ReadmeText $readmeText
 
+    $authoredChangelog = Join-Path $ChangelogDir "$Name.md"
+    $stagedChangelog = Join-Path $StagePath "CHANGELOG.md"
+    if (Test-Path -LiteralPath $authoredChangelog -PathType Leaf) {
+        if (-not (Test-Path -LiteralPath $stagedChangelog -PathType Leaf)) {
+            throw "Missing staged CHANGELOG.md for $Name."
+        }
+        if ((Get-FileHash -LiteralPath $authoredChangelog -Algorithm SHA256).Hash -cne
+            (Get-FileHash -LiteralPath $stagedChangelog -Algorithm SHA256).Hash) {
+            throw "Staged CHANGELOG.md does not match the authored changelog for $Name."
+        }
+
+        $changelogText = Get-Content -LiteralPath $stagedChangelog -Raw
+        if ($changelogText -notmatch '(?m)^#\s+\S') {
+            throw "Thunderstore changelog for $Name has no top-level heading."
+        }
+        if ($changelogText -match '(?i)\b[A-Z]:\\|file://') {
+            throw "Thunderstore changelog for $Name contains a machine-local path."
+        }
+    }
+    elseif (Test-Path -LiteralPath $stagedChangelog) {
+        throw "Staged CHANGELOG.md has no authored source for $Name."
+    }
+
     foreach ($fileName in $Definition.RootFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $StagePath $fileName) -PathType Leaf)) {
             throw "Missing staged payload: $fileName"
@@ -541,6 +761,47 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath)
         if (@(Get-ChildItem -Path $dir -Recurse -File).Count -eq 0) {
             throw "Staged folder is empty: $dirName"
         }
+    }
+
+    # Treat the package definition as an allowlist, not merely a list of required
+    # files. This prevents a stale build tree or future broad copy from smuggling a
+    # moved module payload into a different package.
+    $allowedRootFiles = [System.Collections.Generic.HashSet[string]]::new(
+        [System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($rootFile in @("manifest.json", "icon.png", "README.md", $Definition.Assembly) + @($Definition.RootFiles)) {
+        [void]$allowedRootFiles.Add([string]$rootFile)
+    }
+    if (Test-Path -LiteralPath $stagedChangelog -PathType Leaf) {
+        [void]$allowedRootFiles.Add("CHANGELOG.md")
+    }
+
+    $allowedPluginPrefixes = @(
+        foreach ($dirName in $Definition.Directories) {
+            "plugins\$dirName\"
+        }
+    )
+    $unexpectedStageFiles = [System.Collections.Generic.List[string]]::new()
+    $stagePrefix = "$StagePath\"
+    foreach ($stagedFile in (Get-ChildItem -LiteralPath $StagePath -Recurse -File)) {
+        $relative = $stagedFile.FullName.Substring($stagePrefix.Length).Replace('/', '\')
+        if ($relative.IndexOf('\') -lt 0) {
+            if (-not $allowedRootFiles.Contains($relative)) {
+                $unexpectedStageFiles.Add($relative)
+            }
+            continue
+        }
+
+        $allowed = $false
+        foreach ($prefix in $allowedPluginPrefixes) {
+            if ($relative.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $allowed = $true
+                break
+            }
+        }
+        if (-not $allowed) { $unexpectedStageFiles.Add($relative) }
+    }
+    if ($unexpectedStageFiles.Count -gt 0) {
+        throw "Package allowlist rejected unexpected files in ${Name}: $($unexpectedStageFiles -join ', ')"
     }
 
     # BepInEx mod managers flatten unrecognized package folders, so a nested file
@@ -575,17 +836,47 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath)
         throw "Netcode backup DLL should not be staged: $backupName"
     }
 
+    if ($Name -eq "Contracted") {
+        Assert-BlacksiteStrollCapability -BundlePath (Join-Path $StagePath "lgucontracts.bundle")
+    }
+
     Write-Host "Verification passed for $Name." -ForegroundColor Green
 }
 
-function New-PackageZip([string]$Name, [string]$StagePath) {
+# #1219 E4: the soldier's patrol stroll lands on a walk child the bound StandingPatrol tree
+# really carries, chosen from BlacksiteLocomotionSpeedTable.StrollProfiles. The runtime probe
+# degrades to the authored blend (and may mix in the run) when no row matches, so a staged
+# contracts bundle whose controller lacks every row's children, or a table row naming a child
+# the tree does not carry at that point, fails here instead of in a playtest. The controller
+# read is the UnityPy mode of the Blacksite controller tool; it needs `py -3.12` with UnityPy.
+function Assert-BlacksiteStrollCapability([string]$BundlePath) {
+    $tool = Join-Path $RepoRoot "asset-pipeline\patch-blacksite-controller.py"
+    $table = Join-Path $RepoRoot "src\Y4NGZCompany\Escalations\BlacksiteRetrieval\BlacksiteLocomotionSpeedTable.cs"
+    if (-not (Get-Command py -ErrorAction SilentlyContinue)) {
+        throw "Blacksite stroll guard needs the Python launcher (py -3.12 with UnityPy) to read the staged controller."
+    }
+    # Stop would turn the tool's stderr (its FAIL line, or a UnityPy warning) into a terminating
+    # NativeCommandError before the exit code is read; this function's scope reads it instead.
+    $ErrorActionPreference = "Continue"
+    # Each stderr line arrives as an ErrorRecord; "$_" is its bare text.
+    $output = (& py -3.12 $tool stroll $BundlePath --table $table 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Blacksite stroll guard rejected the staged lgucontracts.bundle: $output"
+    }
+    Write-Host "  Blacksite stroll: $output"
+}
+
+function New-PackageZip([string]$Name, [string]$StagePath, [string]$PackageVersion) {
     if ($NoZip -or $Verify) {
         Write-Host "Zip skipped for $Name. Staged files are in $StagePath" -ForegroundColor Cyan
         return
     }
 
     Write-Step "Creating $Name zip"
-    $zipPath = Join-Path $DistDir "$PackageNamespace-$Name-$Version.zip"
+    $zipName = if ($PackageDefinitions[$Name].ContainsKey("PackageName")) { $PackageDefinitions[$Name].PackageName } else { $Name }
+    $packageOutDir = Join-Path $OutputDir $Name
+    [IO.Directory]::CreateDirectory($packageOutDir) | Out-Null
+    $zipPath = Join-Path $packageOutDir "$PackageNamespace-$zipName-$PackageVersion.zip"
     if (Test-Path -LiteralPath $zipPath) {
         Remove-Item -LiteralPath $zipPath -Force
     }
@@ -596,7 +887,7 @@ function New-PackageZip([string]$Name, [string]$StagePath) {
 
 # ---------------------------------------------------------------------------
 
-if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+$') {
     throw "Version '$Version' must use Thunderstore's numeric x.y.z format, such as 1.0.0."
 }
 
@@ -605,21 +896,33 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') {
 # $selected a bare string and .Count would fail under StrictMode.
 $selected = @(if ($Package) { $Package } else { $PackageDefinitions.Keys })
 
-Write-Step "Staging $($selected.Count) package(s) at $Version from $Configuration output"
+Write-Step "Staging $($selected.Count) independently versioned package(s) from $Configuration output"
 Write-Host ("Packages: {0}" -f ($selected -join ", "))
+$selectedVersions = @(
+    foreach ($name in $selected) {
+        $definitionVersion = [string]$PackageDefinitions[$name].Version
+        $effectiveVersion = if ($Version) { $Version } else { $definitionVersion }
+        "${name}=${effectiveVersion}"
+    }
+)
+Write-Host ("Versions: {0}" -f ($selectedVersions -join ", "))
 
 $failures = [System.Collections.Generic.List[string]]::new()
 $staged = [System.Collections.Generic.List[string]]::new()
 
 foreach ($name in $selected) {
     $definition = $PackageDefinitions[$name]
+    $packageVersion = if ($Version) { $Version } else { [string]$definition.Version }
     try {
+        if ($packageVersion -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Configured version '$packageVersion' for $name must use Thunderstore's numeric x.y.z format."
+        }
         $stagePath = Initialize-Stage -Name $name
         Invoke-ReleaseBuild -Name $name -Definition $definition
         Copy-RuntimeFiles -Name $name -Definition $definition -StagePath $stagePath
-        Write-Metadata -Name $name -Definition $definition -StagePath $stagePath
-        Test-Package -Name $name -Definition $definition -StagePath $stagePath
-        New-PackageZip -Name $name -StagePath $stagePath
+        Write-Metadata -Name $name -Definition $definition -StagePath $stagePath -PackageVersion $packageVersion
+        Test-Package -Name $name -Definition $definition -StagePath $stagePath -PackageVersion $packageVersion
+        New-PackageZip -Name $name -StagePath $stagePath -PackageVersion $packageVersion
         $staged.Add($name)
     }
     catch {

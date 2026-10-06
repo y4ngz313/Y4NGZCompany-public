@@ -1,144 +1,54 @@
-using System;
-using System.Reflection;
+// BundyShipSystemsBridge.cs — #611 task 1.3.
+//
+// Battery-sabotage direction, asked of Y4NGZCore instead of reflected out of the monolith.
+//
+// This file used to hold `"Y4NGZCompany.ShipSystems.Layout.ShipSystemsApi, Y4NGZCompany"`, six
+// cached MethodInfo handles, a two-second retry cadence and six try/catch blocks — all of it to
+// call methods in the same DLL it was compiled into. The string names the monolith, so after
+// the split it resolves to null forever and Bundy quietly stops besieging the battery, with no
+// error anywhere. Every one of those concerns now lives in the contract layer:
+// ShipSystemsServices supplies the absence defaults (no target, and release a held interrupt),
+// isolates a throwing provider, and de-duplicates the warning.
+
 using GameNetcodeStuff;
 using UnityEngine;
+using Y4NGZCore.Modules.ShipSystems;
 
 namespace Y4NGZCompany.Escalations.Bundy
 {
     internal static class BundyShipSystemsBridge
     {
-        private const string ApiTypeName = "Y4NGZCompany.ShipSystems.Layout.ShipSystemsApi, Y4NGZCompany";
+        internal static bool TryForceBatterySabotageTarget(EnemyAI enemy) =>
+            ShipSystemsServices.TryForceBatterySabotageTarget(enemy);
 
-        private static Type _apiType;
-        private static MethodInfo _tryForceMethod;
-        private static MethodInfo _isActiveMethod;
-        private static MethodInfo _tryGetDestinationMethod;
-        private static MethodInfo _tryGetInterruptTargetMethod;
-        private static MethodInfo _shouldReleaseInterruptMethod;
-        private static MethodInfo _clearInterruptMethod;
-        private static float _nextResolveAttemptAt;
-
-        internal static bool TryForceBatterySabotageTarget(EnemyAI enemy)
-        {
-            if (!Resolve() || _tryForceMethod == null || enemy == null)
-                return false;
-
-            try
-            {
-                return (bool)_tryForceMethod.Invoke(null, new object[] { enemy });
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        internal static bool IsBatterySabotageTargetActive(EnemyAI enemy)
-        {
-            if (!Resolve() || _isActiveMethod == null || enemy == null)
-                return false;
-
-            try
-            {
-                return (bool)_isActiveMethod.Invoke(null, new object[] { enemy });
-            }
-            catch
-            {
-                return false;
-            }
-        }
+        internal static bool IsBatterySabotageTargetActive(EnemyAI enemy) =>
+            ShipSystemsServices.IsBatterySabotageTargetActive(enemy);
 
         internal static bool TryGetBatterySabotageDestination(EnemyAI enemy, out Vector3 destination)
         {
-            destination = Vector3.zero;
-            if (!Resolve() || _tryGetDestinationMethod == null || enemy == null)
-                return false;
-
-            try
-            {
-                object[] args = { enemy, destination };
-                bool result = (bool)_tryGetDestinationMethod.Invoke(null, args);
-                if (result && args[1] is Vector3 value)
-                    destination = value;
-                return result;
-            }
-            catch
-            {
-                return false;
-            }
+            bool found = ShipSystemsServices.TryGetBatterySabotageDestination(
+                enemy, out float x, out float y, out float z);
+            destination = found ? new Vector3(x, y, z) : Vector3.zero;
+            return found;
         }
 
-        internal static bool TryGetBatterySabotageInterruptTarget(EnemyAI enemy, out PlayerControllerB player)
+        internal static bool TryGetBatterySabotageInterruptTarget(
+            EnemyAI enemy, out PlayerControllerB player)
         {
-            player = null;
-            if (!Resolve() || _tryGetInterruptTargetMethod == null || enemy == null)
-                return false;
-
-            try
-            {
-                object[] args = { enemy, player };
-                bool result = (bool)_tryGetInterruptTargetMethod.Invoke(null, args);
-                if (result)
-                    player = args[1] as PlayerControllerB;
-                return result && player != null;
-            }
-            catch
-            {
-                return false;
-            }
+            player = ShipSystemsServices.TryGetBatterySabotageInterruptTarget(enemy)
+                as PlayerControllerB;
+            return player != null;
         }
 
-        internal static bool ShouldReleaseBatterySabotageInterrupt(EnemyAI enemy, PlayerControllerB player)
-        {
-            if (!Resolve() || _shouldReleaseInterruptMethod == null || enemy == null || player == null)
-                return true;
+        /// <summary>
+        /// True when the interrupt should be dropped. <b>True with no provider registered</b> —
+        /// an AI must not hold an interrupt for a system nothing in the profile can ever end.
+        /// </summary>
+        internal static bool ShouldReleaseBatterySabotageInterrupt(
+            EnemyAI enemy, PlayerControllerB player) =>
+            ShipSystemsServices.ShouldReleaseBatterySabotageInterrupt(enemy, player);
 
-            try
-            {
-                return (bool)_shouldReleaseInterruptMethod.Invoke(null, new object[] { enemy, player });
-            }
-            catch
-            {
-                return true;
-            }
-        }
-
-        internal static void ClearBatterySabotageInterrupt(EnemyAI enemy)
-        {
-            if (!Resolve() || _clearInterruptMethod == null || enemy == null)
-                return;
-
-            try
-            {
-                _clearInterruptMethod.Invoke(null, new object[] { enemy });
-            }
-            catch
-            {
-                // ShipSystems is optional from Bundy's perspective.
-            }
-        }
-
-        private static bool Resolve()
-        {
-            if (_apiType != null)
-                return true;
-
-            if (Time.realtimeSinceStartup < _nextResolveAttemptAt)
-                return false;
-
-            _nextResolveAttemptAt = Time.realtimeSinceStartup + 2f;
-            _apiType = Type.GetType(ApiTypeName, throwOnError: false);
-            if (_apiType == null)
-                return false;
-
-            BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
-            _tryForceMethod = _apiType.GetMethod("TryForceBatterySabotageTarget", flags);
-            _isActiveMethod = _apiType.GetMethod("IsBatterySabotageTargetActive", flags);
-            _tryGetDestinationMethod = _apiType.GetMethod("TryGetBatterySabotageDestination", flags);
-            _tryGetInterruptTargetMethod = _apiType.GetMethod("TryGetBatterySabotageInterruptTarget", flags);
-            _shouldReleaseInterruptMethod = _apiType.GetMethod("ShouldReleaseBatterySabotageInterrupt", flags);
-            _clearInterruptMethod = _apiType.GetMethod("ClearBatterySabotageInterrupt", flags);
-            return true;
-        }
+        internal static void ClearBatterySabotageInterrupt(EnemyAI enemy) =>
+            ShipSystemsServices.ClearBatterySabotageInterrupt(enemy);
     }
 }

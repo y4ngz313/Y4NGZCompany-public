@@ -60,6 +60,26 @@ namespace Y4NGZCompany.Experience.UITheme
         }
 
         /// <summary>
+        /// #747: gives <paramref name="target"/> the same effect <paramref name="source"/>
+        /// carries, if any. The ledger row clones the vanilla panel graphic for its own fill,
+        /// and under a colored preset that source is retinted through this effect; without
+        /// the mirror the clone would stay vanilla red beside a retinted panel. Returns
+        /// false when the source has no effect, which is the Default preset's normal state.
+        /// </summary>
+        internal static bool TryMirror(Graphic source, Graphic target)
+        {
+            if (source == null || target == null)
+                return false;
+
+            PerformanceReportThemeMeshEffect effect = source.GetComponent<PerformanceReportThemeMeshEffect>();
+            if (effect == null)
+                return false;
+
+            Ensure(target, effect._role, effect._neutralizeSprite);
+            return true;
+        }
+
+        /// <summary>
         /// The grayscale copy of a vanilla sprite, cached process-wide. Exposed for #556: the
         /// contract ledger reuses vanilla art (the box outline, the scanline wash) on objects
         /// it owns and tints itself, and the source art is authored red - tinting red by an

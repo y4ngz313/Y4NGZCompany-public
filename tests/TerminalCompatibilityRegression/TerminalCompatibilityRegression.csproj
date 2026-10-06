@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- HarmonyX 2.10.2 matches the game runtime and predates .NET 8 detour support. -->
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="HarmonyX" Version="2.10.2" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelPresentation.cs" Link="FuelPresentation.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/Economy/MoonFuelCatalogueTagFormatter.cs" Link="MoonFuelCatalogueTagFormatter.cs" />
+    <Compile Include="../../src/Shared/MoonCatalogueDetailRow.cs" Link="MoonCatalogueDetailRow.cs" />
+    <Compile Include="../../src/Shared/MoonCatalogueColumns.cs" Link="MoonCatalogueColumns.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractCatalogueFormatter.cs" Link="MoonContractCatalogueFormatter.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractsTerminalCommand.cs" Link="MoonContractsTerminalCommand.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractLguTerminalTakeover.cs" Link="MoonContractLguTerminalTakeover.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Core\Compatibility\LategameUpgradesShopSuppression.cs" Link="LategameUpgradesShopSuppression.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Core\Compatibility\LategameUpgradesMembers.cs" Link="LategameUpgradesMembers.cs" />
+  </ItemGroup>
+</Project>

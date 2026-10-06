@@ -77,7 +77,6 @@ $Dependencies = @(
     "BepInEx-BepInExPack-5.4.2305",
     "Evaisa-LethalLib-1.2.0",
     "TeamXiaolan-DawnLib-0.9.25",
-    "WhiteSpike-Interactive_Terminal_API-1.3.3",
     "Sigurd-CSync-5.0.1",
     "xilophor-LethalNetworkAPI-3.4.2",
     "Rune580-LethalCompany_InputUtils-0.7.13"
@@ -110,6 +109,8 @@ $RequiredPayloadFiles = @(
     "y4ngz-bloodfx.manifest.json",
     "y4ngz-bundy-victim-finishers.animationbundle",
     "y4ngz-bundy-victim-finishers.manifest.json",
+    "y4ngz-bundy-sack.bundle",
+    "y4ngz-shadow-raid-surfaces.bundle",
     "y4ngz-fuel-chute.bundle",
     "y4ngz-fuel-items.bundle",
     "y4ngz-oil-refinery.bundle",

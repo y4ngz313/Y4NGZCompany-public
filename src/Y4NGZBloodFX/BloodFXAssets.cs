@@ -360,10 +360,14 @@ namespace Y4NGZCompany.Experience.BloodFX
             // layout differs from the DLL's own location - Gale names an imported package's
             // directory after the package, hand-made profiles use the `y4ngz-` prefixed form, and
             // the two Y4NGZCompany names remain because the bundle shipped inside that package
-            // before this system became its own plugin.
+            // before this system became its own plugin. The Y4NGZBloodFX names remain for the
+            // same reason: that was the Thunderstore package name before it was renamed BloodVFX,
+            // so an existing profile still has a directory under the old name.
             string[] candidates =
             {
                 !string.IsNullOrWhiteSpace(dllDir) ? Path.Combine(dllDir, fileName) : null,
+                Path.Combine(Paths.PluginPath, "y4ngz-BloodVFX", fileName),
+                Path.Combine(Paths.PluginPath, "BloodVFX", fileName),
                 Path.Combine(Paths.PluginPath, "y4ngz-Y4NGZBloodFX", fileName),
                 Path.Combine(Paths.PluginPath, "Y4NGZBloodFX", fileName),
                 Path.Combine(Paths.PluginPath, "y4ngz-Y4NGZCompany", fileName),

@@ -70,6 +70,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 MonitorFocus.ForceExit("player-death");
                 return;
             }
+            if (CctvDeviceCommandLine.ConsumesInput) return;
 
             // F1/F2 station viewpoint tuning uses WASD/arrows and mouse hand motion.
             // While that editor is active, the active CCTV camera must stay still so
@@ -95,14 +96,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 return;
             }
 
-            // 3. Resolve active pane. Empty slots are legitimate (page with
-            //    fewer than 4 cameras); arrows still work for cycling.
-            if (OpenBodyCamsCompat.IsFocusSlot(MonitorFocus.ActiveSlot) && OpenBodyCamsCompat.ShouldShowFocusSlot()) return;
+            // 3. Only facility feeds accept mounted-camera mouselook.
+            if (MonitorFocus.IsBodycamFeedActive) return;
 
             CCTVCamera holder = QuadCameraAssignment.GetBoundCamera(MonitorFocus.ActiveSlot);
             if (holder == null || holder.Cam == null) return;
             if (!holder.AllowsOperatorRotation) return;
-            if (!Y4NGZCompany.Facility.Security.CctvSupportApi.IsMainframeHacked && holder.IsSecurityActive) return;
 
             // 4. Read mouse delta from the vanilla "Look" action. One-shot
             //    resolve (cached _lookAction) — if it failed at Initialize
@@ -125,6 +124,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             //    the CCTV pan feel matches the player look feel. flipCamera
             //    and invertYAxis are honored for the same reason.
             MonitorFocus.NotifyCameraRotated(d.magnitude);
+            CctvCameraSweepMotor.NotifyManualControl(holder);
 
             // 6. Update absolute offsets (NOT cumulative quaternion mul — see
             //    CCTVCamera.ApplyOffsets for the world-axes composition).
@@ -137,7 +137,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             // Every spawned camera is a mounted interior camera, so the yaw arc
             // is always clamped to the mount (the free-spin branch only ever
             // applied to the deleted exterior page).
-            float yawClamp = SurveillanceBootstrap.Config.YawClampDeg.Value;
+            float yawClamp = SurveillanceBootstrap.Config.YawClampDeg;
             holder.YawOffsetDeg = Mathf.Clamp(holder.YawOffsetDeg, -yawClamp, +yawClamp);
 
             // 7. Apply to transform. Cheap quaternion product; one writer.

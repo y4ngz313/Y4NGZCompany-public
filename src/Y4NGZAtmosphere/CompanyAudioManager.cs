@@ -436,7 +436,7 @@ namespace Y4NGZCompany.Experience.Audio
         // ---------------------------------------------------------------- catalog
 
         /// <summary>
-        /// Folder name is the contract, per ASSET_PIPELINE.md. Ground and Atmos are
+        /// Folder name is the contract, per docs/assets/README.md. Ground and Atmos are
         /// keyed by pool subfolder; machines, spots and stings are flat folders;
         /// escalation music is split into approach gestures and sustained loops by
         /// filename stem.

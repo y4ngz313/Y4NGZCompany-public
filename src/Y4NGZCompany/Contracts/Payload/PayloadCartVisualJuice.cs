@@ -6,7 +6,6 @@ namespace Y4NGZCompany.Contracts.Payload
     internal sealed class PayloadCartVisualJuice : MonoBehaviour
     {
         private const string VisualChildName = "PayloadCart_Visual";
-        private const float GroundTiltSmoothingSpeed = 8f;
         private const float SpeedSmooth = 14f;
         private const float MovingSpeedThreshold = 0.08f;
         private const float SpeedJoltThreshold = 1.1f;
@@ -14,9 +13,6 @@ namespace Y4NGZCompany.Contracts.Payload
         private const float StopRockDegrees = 6.5f;
         private const float RockSmoothTime = 0.24f;
         private const float VerticalSmoothTime = 0.12f;
-        private const float MaxGroundPitchDegrees = 40f;
-        private const float MaxGroundRollDegrees = 25f;
-        private const float MaxVisualVerticalOffset = 0.18f;
         private const float StepJoltLogThreshold = 0.12f;
         internal const float JoltSfxCooldownSeconds = 0.25f;
         private const float JoltIntensityReference = 0.36f;
@@ -32,8 +28,6 @@ namespace Y4NGZCompany.Contracts.Payload
         private float _smoothedSpeed;
         private float _lastSmoothedSpeed;
         private readonly PayloadCartGroundSampler.SampleState _groundSampleState = new PayloadCartGroundSampler.SampleState();
-        private float _groundPitch;
-        private float _groundRoll;
         private float _rockPitch;
         private float _rockPitchVelocity;
         private float _verticalOffset;
@@ -41,7 +35,6 @@ namespace Y4NGZCompany.Contracts.Payload
         private float _lastFrontBackHeightDelta;
         private bool _stepLogged;
         private bool _joltLogged;
-        private bool _groundTiltLogged;
         private float _noiseSeed;
         private float _nextJoltSfxAt;
 
@@ -72,6 +65,8 @@ namespace Y4NGZCompany.Contracts.Payload
             _baseLocalPosition = _visual.localPosition;
             _baseLocalRotation = _visual.localRotation;
             _baseCaptured = true;
+            // The wheel footprint the ground sampler caches is read off this hierarchy (#716 B7).
+            PayloadCartGroundSampler.InvalidateFootprintCache();
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Payload.Juice] Visual root resolved: '{_visual.name}', " +
                 $"baseLocalPos={_baseLocalPosition}, baseLocalRot={_baseLocalRotation.eulerAngles}.");
@@ -102,12 +97,13 @@ namespace Y4NGZCompany.Contracts.Payload
             _smoothedSpeed = Mathf.Lerp(_smoothedSpeed, instantSpeed, blend);
             ApplyStopStartRock(_smoothedSpeed - _lastSmoothedSpeed);
 
-            float groundPitch = _groundPitch;
-            float groundRoll = _groundRoll;
-            float verticalTarget = _verticalOffset;
+            float groundPitch = 0f;
+            float groundRoll = 0f;
+            float verticalTarget = 0f;
             if (PayloadCartGroundSampler.TrySampleCartGround(transform, _groundSampleState, out PayloadCartGroundSampler.GroundSample sample))
             {
-                SetBaseGroundTilt(sample, dt, out groundPitch, out groundRoll, out verticalTarget);
+                // The server now tilts and grounds the root collider. Only cosmetic rock/noise belongs here.
+                groundPitch = groundRoll = verticalTarget = 0f;
                 float heightDelta = sample.FrontY - sample.RearY;
                 float stepDelta = Mathf.Abs(heightDelta - _lastFrontBackHeightDelta);
                 if (stepDelta >= StepJoltLogThreshold)
@@ -139,34 +135,6 @@ namespace Y4NGZCompany.Contracts.Payload
             Quaternion groundBaseRotation = Quaternion.Euler(-groundPitch, 0f, groundRoll);
             Quaternion offsetRotation = Quaternion.Euler(_rockPitch + noisePitch, noiseYaw, noiseRoll);
             _visual.localRotation = _baseLocalRotation * groundBaseRotation * offsetRotation;
-        }
-
-        private void SetBaseGroundTilt(
-            PayloadCartGroundSampler.GroundSample sample,
-            float dt,
-            out float groundPitch,
-            out float groundRoll,
-            out float verticalTarget)
-        {
-            float pitchTarget = Mathf.Clamp(sample.SignedPitchDegrees, -MaxGroundPitchDegrees, MaxGroundPitchDegrees);
-            float rollTarget = Mathf.Clamp(sample.SignedRollDegrees, -MaxGroundRollDegrees, MaxGroundRollDegrees);
-            float blend = 1f - Mathf.Exp(-GroundTiltSmoothingSpeed * Mathf.Max(0.0001f, dt));
-            _groundPitch = Mathf.LerpAngle(_groundPitch, pitchTarget, blend);
-            _groundRoll = Mathf.LerpAngle(_groundRoll, rollTarget, blend);
-            verticalTarget = Mathf.Clamp(sample.AverageHeightOffset, -MaxVisualVerticalOffset, MaxVisualVerticalOffset);
-
-            groundPitch = _groundPitch;
-            groundRoll = _groundRoll;
-
-            if (!_groundTiltLogged)
-            {
-                _groundTiltLogged = true;
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Payload.Slope] Ground-conforming visual tilt engaged: sampler=cart-footprint, sampleRate=LateUpdate, " +
-                    $"smoothing={GroundTiltSmoothingSpeed:0.#}/s, maxPitch={MaxGroundPitchDegrees:0.#}deg, " +
-                    $"maxRoll={MaxGroundRollDegrees:0.#}deg, heightClamp={MaxVisualVerticalOffset:0.###}m, " +
-                    $"wheelbase={sample.WheelBase:0.###}m, track={sample.TrackWidth:0.###}m, freshHits={sample.FreshHitCount}.");
-            }
         }
 
         private void PlayStepJoltAudio(float stepDelta)

@@ -24,8 +24,11 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
     /// </summary>
     internal static class CCTVVanillaMonitorButtons
     {
-        private const string RedHoverTip = "View cameras : [E]";
-        private const string GreyHoverTip = "Switch monitor feed : [E]";
+        // #716 E7: "[LMB]" is the vanilla interact placeholder the game rewrites to the
+        // player's bound interact key when it renders a hover tip. A hard-coded "[E]" told
+        // rebound players the wrong key.
+        private const string RedHoverTip = "View cameras : [LMB]";
+        private const string GreyHoverTip = "Switch monitor feed : [LMB]";
         // #501 — the probe used to be a 1 Hz scene-wide FindObjectsOfType
         // (18.94 ms/pass) that never stopped retrying when a button failed to
         // resolve. It is now scoped to the ship subtree and backs off
@@ -53,6 +56,11 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static bool _loggedProbeExhausted;
         private static float _nextTipRefreshAt;
         private static bool _loggedTakeover;
+        // #597 — true while the red bezel button has been handed back to vanilla so it can
+        // act as GeneralImprovements' monitor-group power switch. See
+        // SetRedButtonVanillaPowerMode.
+        private static bool _redButtonVanillaPowerMode;
+        private static bool _loggedRedButtonVanillaPowerMode;
 
         internal static Transform RedButtonTransform =>
             _redButton != null && _redButton.Trigger != null ? _redButton.Trigger.transform : null;
@@ -74,6 +82,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         {
             Release(ref _redButton);
             Release(ref _greyButton);
+            _redButtonVanillaPowerMode = false;
+            _loggedRedButtonVanillaPowerMode = false;
             _loggedTakeover = false;
             _probeScopeOwner = null;
             _probeScopeMapScreen = null;
@@ -88,7 +98,11 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 return true;
 
             // Scene reload destroyed the triggers; drop stale wrappers.
-            if (_redButton != null && !redAlive) _redButton = null;
+            if (_redButton != null && !redAlive)
+            {
+                _redButton = null;
+                _redButtonVanillaPowerMode = false;
+            }
             if (_greyButton != null && !greyAlive) _greyButton = null;
 
             // Don't even arm the backoff before the ship exists: a null
@@ -129,6 +143,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 if (_redButton == null && HasPersistentCall(trigger.onInteract, mapScreen, "SwitchScreenButton"))
                 {
                     _redButton = TakeOver(trigger, OnRedPressed, "red/power");
+                    _redButtonVanillaPowerMode = false;
                     continue;
                 }
                 if (_greyButton == null && HasPersistentCall(trigger.onInteract, mapScreen, "SwitchRadarTargetForward"))
@@ -270,6 +285,35 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 return;
 
             InteractTrigger trigger = _redButton.Trigger;
+
+            // #597 — with GeneralImprovements' better monitors the red bezel button is no
+            // longer "the lower-left map monitor's power": GI turns it into the power switch
+            // for its entire replacement monitor group. Give it back to vanilla whenever the
+            // physical CCTV access button is alive to own entry, which is the normal state
+            // once the upgrade is purchased. If that clone is missing the bezel button stays
+            // the CCTV entry fallback, so entry can never become unreachable.
+            //
+            // #600 — except while CCTV owns GI's MAP screen, which is now the default feed
+            // target. GI's power switch repaints exactly that surface
+            // (SwitchScreenOn -> Monitors.UpdateMapMaterial), so handing the button back
+            // there would wire a press straight into blanking the live feed. The
+            // SwitchScreenButton prefix already swallows that press; keeping the button out
+            // of vanilla power mode as well means the two mechanisms agree instead of one
+            // relying on the other, and the bezel button behaves exactly as it does on the
+            // vanilla wall for as long as CCTV owns the map. GI gets the switch back the
+            // moment the feed returns to vanilla and the binding releases.
+            SetRedButtonVanillaPowerMode(
+                CCTVVanillaMonitorDisplay.IsGeneralImprovementsMonitorWallActive() &&
+                !CCTVVanillaMonitorDisplay.OwnsGeneralImprovementsMapScreen() &&
+                CCTVAccessButton.IsAvailable);
+            if (_redButtonVanillaPowerMode)
+            {
+                trigger.interactable = _redButton.OriginalInteractable;
+                trigger.hoverTip = _redButton.OriginalHoverTip;
+                trigger.disabledHoverTip = _redButton.OriginalDisabledHoverTip;
+                return;
+            }
+
             if (CCTVAccessButton.IsAvailable)
             {
                 // The external access button owns entry; the bezel button goes
@@ -287,6 +331,49 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             {
                 trigger.interactable = false;
                 trigger.disabledHoverTip = reason ?? string.Empty;
+            }
+        }
+
+        /// <summary>
+        /// Flips the red bezel button between the CCTV entry takeover and its serialized
+        /// vanilla behaviour (<c>mapScreen.SwitchScreenButton</c>, which under
+        /// GeneralImprovements powers the whole replacement monitor group). Idempotent, and
+        /// deliberately symmetric with <see cref="TakeOver"/>/<see cref="Release"/>: exactly
+        /// one of the persistent call and our runtime listener is ever live, so a press can
+        /// never both toggle monitor power and open CCTV.
+        /// </summary>
+        private static void SetRedButtonVanillaPowerMode(bool vanillaPower)
+        {
+            TakenOverButton button = _redButton;
+            if (button == null || button.Trigger == null || button.Trigger.onInteract == null)
+                return;
+            if (_redButtonVanillaPowerMode == vanillaPower)
+                return;
+
+            _redButtonVanillaPowerMode = vanillaPower;
+
+            var onInteract = button.Trigger.onInteract;
+            int count = onInteract.GetPersistentEventCount();
+            for (int i = 0; i < count; i++)
+            {
+                onInteract.SetPersistentListenerState(
+                    i,
+                    vanillaPower ? UnityEventCallState.RuntimeOnly : UnityEventCallState.Off);
+            }
+
+            if (button.Listener != null)
+            {
+                onInteract.RemoveListener(button.Listener);
+                if (!vanillaPower)
+                    onInteract.AddListener(button.Listener);
+            }
+
+            if (vanillaPower && !_loggedRedButtonVanillaPowerMode)
+            {
+                _loggedRedButtonVanillaPowerMode = true;
+                SurveillanceBootstrap.Log?.LogInfo(
+                    "[LethalCCTV] GeneralImprovements better monitors are active; the red bezel button keeps its " +
+                    "vanilla monitor-power behaviour and the physical CCTV access button owns entry.");
             }
         }
 

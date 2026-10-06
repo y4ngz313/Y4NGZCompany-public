@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Y4NGZCompany.Core.Compat;
 using Y4NGZCompany.ShipSystems.Layout;
 using Y4NGZCompany.ShipSystems.MonitorRow;
 using Y4NGZCompany.ShipSystems.Rendering;
@@ -12,8 +13,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
         private const int RingWidth = 2112;
         private const int VisibleWidth = 832;
 
-        /// <summary>Mirrors MonitorRowDirector.ScrambleCycleWrap.</summary>
-        private const int ScrambleCycleWrap = 3600;
 
         private static int Main()
         {
@@ -32,21 +31,14 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
             TestWipeBeltTilesTheRingWithoutASeam();
             TestWipeBeltLoopsContinuouslyAcrossTheSeam();
             TestBeltPrecedenceOrdersEveryAdjacentPair();
+            TestRowPrecedenceNeverContradictsCorePriorities();
+            TestQuotaPresentationOutranksEveryShipSystemsBannerOnTheRow();
             TestSuppressedBeltResumesWhereItLeftOff();
             TestBeltCacheKeysDistinguishColour();
             TestBeltsDoNotSurviveTheReturnToSpace();
             TestHazardBandDividesTheBeltTile();
             TestBeltPassIsOneWholeComposition();
-            TestObjectiveSelectionSkipsCompleteAndFailed();
-            TestObjectiveChimePrimesBeforeItCanFire();
-            TestObjectiveChimeReprimesWhenTheSetChanges();
-            TestEscalationBeltStartsOnTheEdgeAndRemindsOnCadence();
             TestDangerSuppressesAndRestoresALowerBelt();
-            TestScrambleNeverFormsAWord();
-            TestScramblePoolCyclesWithoutSliding();
-            TestScrambleAlphabetNarrowsToWhatTheFontHas();
-            TestCrewPagesListOnlyThePlayersAboard();
-            TestCrewPagesBatchAcrossTheMeasuredRow();
             TestMoonsVisitedCountsDistinctMoons();
             TestMoonsVisitedSurvivesAReloadAndStartsFreshAtZero();
             TestCeremonyScheduleStretchesWithContent();
@@ -64,6 +56,9 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
             TestProjectionDuplicateDoesNotDisplaceAnchoredLattice();
             TestAmbiguousVerticalPartnerFailsClosed();
             TestOversizedSeventhComponentFailsClosed();
+            TestGeneralImprovementsNineMonitorRibbonTopology();
+            TestGeneralImprovementsFourteenMonitorRibbonTopology();
+            TestGeneralImprovementsRibbonGeometryFallback();
             TestSourceContracts();
             Console.WriteLine("Monitor row regression tests passed.");
             return 0;
@@ -748,6 +743,82 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
         /// reorder fails on the specific boundary it broke rather than as one
         /// opaque list comparison.
         /// </summary>
+        /// <summary>
+        /// #610: the row resolves nine claimants; Core resolves six priorities. The row's order
+        /// is allowed to be finer-grained, and is not allowed to contradict Core — a claimant
+        /// must never sit ahead of one Core ranks stronger.
+        ///
+        /// <para>The failure this catches is silent: a row that disagrees with the table shows
+        /// different content depending on which code path reached the surface, which is exactly
+        /// how #335 presented.</para>
+        /// </summary>
+        private static void TestRowPrecedenceNeverContradictsCorePriorities()
+        {
+            Assert(
+                MonitorRowClaims.AgreesWithCorePriorities(),
+                "the row's local precedence must never contradict Core's priority table.");
+
+            Assert(
+                MonitorRowClaims.PriorityOf(MonitorRowClaimant.ExternalTakeover)
+                    == Y4NGZCore.Modules.Monitor.MonitorPriority.QuotaTakeover,
+                "an external takeover is a quota takeover in Core's table.");
+            Assert(
+                MonitorRowClaims.PriorityOf(MonitorRowClaimant.QuotaPresentation)
+                    == Y4NGZCore.Modules.Monitor.MonitorPriority.QuotaAnnouncement,
+                "the quota presentation is the quota announcement in Core's table.");
+            Assert(
+                MonitorRowClaims.PriorityOf(MonitorRowClaimant.Pages)
+                    == Y4NGZCore.Modules.Monitor.MonitorPriority.Ambient,
+                "the idle pages are ambient content.");
+        }
+
+        /// <summary>
+        /// The ordering #335 needs, as row arithmetic. Every Ship Systems banner maps to Core's
+        /// Banner priority, the quota presentation to QuotaAnnouncement, and 4 beats 5 — so the
+        /// reward screen wins the row against every one of them, and each loser is suppressed
+        /// rather than cancelled so it is still there when the ceremony ends.
+        ///
+        /// <para>This covers the row only. #335's evidence was the Ship Fuel overlay covering
+        /// the reward screen on the LARGE monitor, whose surfaces are registered with the
+        /// arbiter ownership-only — the arbiter knows who owns them and decides nothing about
+        /// what is drawn there yet. #335 closes when task 1.3 converts those bindings and the
+        /// result is verified in game, not when this passes.</para>
+        /// </summary>
+        private static void TestQuotaPresentationOutranksEveryShipSystemsBannerOnTheRow()
+        {
+            MonitorRowClaimant[] banners =
+            {
+                MonitorRowClaimant.BatteryBanner,
+                MonitorRowClaimant.Danger,
+                MonitorRowClaimant.Seraphim,
+                MonitorRowClaimant.Escalation,
+                MonitorRowClaimant.FlightWipe,
+                MonitorRowClaimant.Objective
+            };
+
+            for (int i = 0; i < banners.Length; i++)
+            {
+                MonitorRowClaimant banner = banners[i];
+
+                Assert(
+                    MonitorRowClaims.PriorityOf(banner)
+                        == Y4NGZCore.Modules.Monitor.MonitorPriority.Banner,
+                    banner + " is a temporary Ship Systems banner in Core's table.");
+
+                MonitorRowClaimant contested = MonitorRowClaimant.QuotaPresentation | banner;
+
+                Assert(
+                    MonitorRowClaims.Resolve(contested) == MonitorRowClaimant.QuotaPresentation,
+                    "the quota reward screen must win the row against " + banner + " (#335).");
+                Assert(
+                    MonitorRowClaims.Suppressed(contested) == banner,
+                    banner + " must be suppressed, not cancelled, so it resumes afterwards.");
+                Assert(
+                    MonitorRowClaims.Resolve(banner) == banner,
+                    banner + " must own the row again once the reward screen releases it.");
+            }
+        }
+
         private static void TestBeltPrecedenceOrdersEveryAdjacentPair()
         {
             MonitorRowClaimant everything = MonitorRowClaimant.None;
@@ -981,24 +1052,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "A degenerate band still has both a stripe and a gap.");
         }
 
-        private static MonitorRowCrewMember Crew(
-            string name,
-            bool inShipRoom = false,
-            bool inElevator = false,
-            bool dead = false,
-            bool controlled = true,
-            int health = 100)
-        {
-            return new MonitorRowCrewMember(
-                name,
-                name.ToLowerInvariant(),
-                health,
-                controlled,
-                dead,
-                inShipRoom,
-                inElevator);
-        }
-
         /// <summary>
         /// A belt is handed the row for whole periods of its own composition.
         /// Cutting it anywhere else would leave from pixels the entry sweep
@@ -1049,234 +1102,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 0,
                 MonitorRowRingMath.WrapIndex((int)Math.Round(position), RingWidth) % tile,
                 "One pass must return the composition to a tile boundary.");
-        }
-
-        /// <summary>
-        /// The belt says what to do next, which is the first objective that is
-        /// neither done nor lost. A failed objective is skipped rather than
-        /// shown: there is nothing left to do about it.
-        /// </summary>
-        private static void TestObjectiveSelectionSkipsCompleteAndFailed()
-        {
-            List<MonitorRowObjective> mixed = new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Locate the defuse case", 1, 1, false),
-                new MonitorRowObjective("Run the incineration cycle", 0, 1, true),
-                new MonitorRowObjective("Restore breaker boxes", 2, 5, false),
-                new MonitorRowObjective("Return to the ship", 0, 1, false)
-            };
-            AssertEqual(
-                2,
-                MonitorRowObjectives.SelectCurrentIndex(mixed),
-                "The belt must skip both a completed objective and a failed one.");
-            Assert(
-                MonitorRowObjectives.SelectHeadline(mixed) == "RESTORE BREAKER BOXES",
-                "The belt headline is the current objective, uppercased.");
-            AssertEqual(
-                1,
-                MonitorRowObjectives.CountComplete(mixed),
-                "A failed objective is not a completed one.");
-
-            List<MonitorRowObjective> finished = new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Locate the defuse case", 1, 1, false)
-            };
-            AssertEqual(
-                -1,
-                MonitorRowObjectives.SelectCurrentIndex(finished),
-                "A finished contract leaves the belt nothing to say.");
-            Assert(
-                MonitorRowObjectives.SelectHeadline(finished).Length == 0,
-                "An empty headline is what stops the belt holding the row on a blank ribbon.");
-
-            AssertEqual(
-                -1,
-                MonitorRowObjectives.SelectCurrentIndex(new List<MonitorRowObjective>()),
-                "An empty objective set selects nothing.");
-            AssertEqual(
-                -1,
-                MonitorRowObjectives.SelectCurrentIndex(null),
-                "A missing objective set selects nothing rather than throwing.");
-            AssertEqual(
-                0,
-                MonitorRowObjectives.CountComplete(null),
-                "A missing objective set counts nothing.");
-
-            // Completeness follows MoonContractObjective.IsComplete rather than
-            // a second rule that could drift from it: nothing to count is done.
-            List<MonitorRowObjective> marker = new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Survive", 0, 0, false),
-                new MonitorRowObjective("Restore breaker boxes", 0, 5, false)
-            };
-            AssertEqual(
-                1,
-                MonitorRowObjectives.SelectCurrentIndex(marker),
-                "An objective with nothing to count is not what the belt should show.");
-
-            List<MonitorRowObjective> unnamed = new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("   ", 0, 1, false),
-                new MonitorRowObjective("Restore breaker boxes", 0, 5, false)
-            };
-            AssertEqual(
-                1,
-                MonitorRowObjectives.SelectCurrentIndex(unnamed),
-                "An objective with no text cannot be a headline.");
-        }
-
-        /// <summary>
-        /// The chime is an edge on a primed baseline. Priming is what stops a
-        /// client joining mid-round, or a ship landing on a moon whose
-        /// objectives are already done, ringing for work somebody else finished.
-        /// </summary>
-        private static void TestObjectiveChimePrimesBeforeItCanFire()
-        {
-            MonitorRowObjectiveWatch watch = new MonitorRowObjectiveWatch();
-            Assert(!watch.IsPrimed, "A fresh watch has no baseline.");
-
-            List<MonitorRowObjective> landed = new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Locate the defuse case", 1, 1, false),
-                new MonitorRowObjective("Restore breaker boxes", 0, 5, false)
-            };
-            MonitorRowObjectiveChange first = watch.Observe(landed);
-            Assert(watch.IsPrimed, "The first observation establishes the baseline.");
-            Assert(
-                !first.Completed,
-                "Landing with an objective already complete must not ring the chime.");
-            Assert(
-                !first.HeadlineChanged,
-                "Priming is not a change, so the belt is not owed a pass for it.");
-            Assert(
-                first.Headline == "RESTORE BREAKER BOXES",
-                "The watch carries the belt's headline as well as the edge.");
-
-            MonitorRowObjectiveChange partial = watch.Observe(new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Locate the defuse case", 1, 1, false),
-                new MonitorRowObjective("Restore breaker boxes", 3, 5, false)
-            });
-            Assert(!partial.Completed, "A counter ticking up is not an objective completing.");
-            Assert(!partial.HeadlineChanged, "The belt is still showing the right objective.");
-
-            List<MonitorRowObjective> completed = new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Locate the defuse case", 1, 1, false),
-                new MonitorRowObjective("Restore breaker boxes", 5, 5, false)
-            };
-            MonitorRowObjectiveChange edge = watch.Observe(completed);
-            Assert(edge.Completed, "Completing an objective rings the chime.");
-            Assert(edge.HeadlineChanged, "A completion changes what the belt should be saying.");
-            Assert(
-                edge.Headline.Length == 0,
-                "With every objective done the belt has nothing left to say.");
-
-            MonitorRowObjectiveChange unchanged = watch.Observe(completed);
-            Assert(!unchanged.Completed, "An unchanged set must not ring the chime again.");
-            Assert(!unchanged.HeadlineChanged, "An unchanged set does not owe the belt a pass.");
-
-            MonitorRowObjectiveChange failure = watch.Observe(new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Locate the defuse case", 1, 1, false),
-                new MonitorRowObjective("Restore breaker boxes", 5, 5, true)
-            });
-            Assert(!failure.Completed, "An objective being lost must never ring the chime.");
-        }
-
-        /// <summary>
-        /// A new objective set is not comparable with the old one. An escalation
-        /// starting mid-run replaces the whole list, and comparing completion
-        /// counts across that boundary is how a contract change would ring.
-        /// </summary>
-        private static void TestObjectiveChimeReprimesWhenTheSetChanges()
-        {
-            MonitorRowObjectiveWatch watch = new MonitorRowObjectiveWatch();
-            watch.Observe(new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Restore breaker boxes", 0, 5, false),
-                new MonitorRowObjective("Return to the ship", 0, 1, false)
-            });
-
-            MonitorRowObjectiveChange escalated = watch.Observe(new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("HUNT ACTIVE - EVADE UNTIL IT ENDS", 1, 1, false)
-            });
-            Assert(
-                !escalated.Completed,
-                "Swapping the objective set is not a completion, however many of the new set are done.");
-            Assert(escalated.HeadlineChanged, "The belt owes a pass when the objective changes.");
-
-            // Leaving the surface drops the baseline so the next moon primes
-            // rather than being measured against the last one.
-            watch.Reset();
-            Assert(!watch.IsPrimed, "Leaving the surface drops the baseline.");
-            MonitorRowObjectiveChange nextMoon = watch.Observe(new List<MonitorRowObjective>
-            {
-                new MonitorRowObjective("Locate the defuse case", 1, 1, false)
-            });
-            Assert(
-                !nextMoon.Completed,
-                "The first observation on a new moon primes rather than rings.");
-        }
-
-        /// <summary>
-        /// Nothing raises an event when an escalation starts, so the belt reads
-        /// the edge off a poll. The cadence matters as much as the edge: a
-        /// reminder that fired on every poll would take the row over, and that
-        /// is not a mistake a short session would surface.
-        /// </summary>
-        private static void TestEscalationBeltStartsOnTheEdgeAndRemindsOnCadence()
-        {
-            MonitorRowEscalationWatch watch = new MonitorRowEscalationWatch();
-            const float cadence = 60f;
-
-            Assert(!watch.Observe(string.Empty, 0f, cadence), "No escalation owes no pass.");
-            Assert(!watch.IsActive, "No escalation is not an active one.");
-
-            Assert(
-                watch.Observe("THE CONGREGATION", 10f, cadence),
-                "An escalation starting owes the belt one pass.");
-            Assert(watch.IsActive, "The watch holds the escalation it announced.");
-            Assert(watch.Title == "THE CONGREGATION", "The belt carries the escalation title.");
-
-            Assert(
-                !watch.Observe("THE CONGREGATION", 11f, cadence),
-                "A still-running escalation does not owe a pass on every poll.");
-            Assert(
-                !watch.Observe("THE CONGREGATION", 69.9f, cadence),
-                "The reminder is not due before its cadence has elapsed.");
-            Assert(
-                watch.Observe("THE CONGREGATION", 70f, cadence),
-                "The reminder is due exactly one cadence after the last pass.");
-            Assert(
-                !watch.Observe("THE CONGREGATION", 129f, cadence),
-                "The next reminder is measured from the last pass, not from the start.");
-            Assert(
-                watch.Observe("THE CONGREGATION", 130f, cadence),
-                "Reminders keep coming for as long as the escalation lasts.");
-
-            // The caller only polls while somebody can see the wall, so a crew
-            // that spent ten minutes underground comes back to one reminder
-            // rather than to ten of them queued behind each other.
-            Assert(
-                watch.Observe("THE CONGREGATION", 700f, cadence),
-                "A long gap in polling owes one reminder.");
-            Assert(
-                !watch.Observe("THE CONGREGATION", 701f, cadence),
-                "A long gap must not leave a backlog of reminders behind it.");
-
-            Assert(
-                watch.Observe("POWER FAILURE", 702f, cadence),
-                "A different escalation is a start, not a reminder, and owes its pass at once.");
-            Assert(watch.Title == "POWER FAILURE", "The belt follows the escalation that is running.");
-
-            Assert(!watch.Observe(string.Empty, 703f, cadence), "An escalation ending owes no pass.");
-            Assert(!watch.IsActive, "An escalation ending clears the watch.");
-            Assert(watch.Title.Length == 0, "A cleared watch leaves the belt nothing to carry.");
-            Assert(
-                watch.Observe("POWER FAILURE", 703.5f, cadence),
-                "The same escalation starting again is a start, not a resumed reminder.");
         }
 
         /// <summary>
@@ -1363,260 +1188,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                     restored[i],
                     "A restored belt must land on its own tile grid, not on DANGER's.");
             }
-        }
-
-        /// <summary>
-        /// The scramble has to be unreadable, not nearly unreadable. Three
-        /// letters together is where words start, so the composer never allows
-        /// a third. Checked across the whole pool rather than one sample,
-        /// because the pool is rendered once and then shown for as long as
-        /// Seraphim is alive: a word in variant four would be on screen for the
-        /// rest of the round.
-        /// </summary>
-        private static void TestScrambleNeverFormsAWord()
-        {
-            const int lines = 3;
-            const int columns = 24;
-            for (int variant = 0; variant < 6; variant++)
-            {
-                string block = MonitorRowScramble.Compose(
-                    MonitorRowScramble.CandidateAlphabet,
-                    0x5E7A9411u + (uint)variant * 2654435761u,
-                    lines,
-                    columns);
-
-                string[] rows = block.Split('\n');
-                AssertEqual(lines, rows.Length, "A scramble variant must fill the row's full height.");
-                for (int r = 0; r < rows.Length; r++)
-                {
-                    AssertEqual(columns, rows[r].Length, "Every scramble line is the same width.");
-
-                    int run = 0;
-                    for (int c = 0; c < rows[r].Length; c++)
-                    {
-                        char glyph = rows[r][c];
-                        Assert(
-                            MonitorRowScramble.CandidateAlphabet.IndexOf(glyph) >= 0,
-                            "A scramble may only draw characters from its own alphabet.");
-                        run = char.IsLetter(glyph) ? run + 1 : 0;
-                        Assert(run <= 2, "Three letters together is a word waiting to happen.");
-                    }
-                }
-            }
-
-            string first = MonitorRowScramble.Compose(
-                MonitorRowScramble.CandidateAlphabet, 1u, lines, columns);
-            string second = MonitorRowScramble.Compose(
-                MonitorRowScramble.CandidateAlphabet, 2u, lines, columns);
-            Assert(
-                first != second,
-                "Two seeds must give two compositions, or the pool is one variant six times " +
-                "and cycling it would change nothing on screen.");
-            Assert(
-                first == MonitorRowScramble.Compose(
-                    MonitorRowScramble.CandidateAlphabet, 1u, lines, columns),
-                "The same seed must give the same composition in the game and in this suite.");
-
-            // A zero seed would leave xorshift stuck on zero forever.
-            string zeroSeed = MonitorRowScramble.Compose(
-                MonitorRowScramble.CandidateAlphabet, 0u, lines, columns);
-            AssertEqual(lines, zeroSeed.Split('\n').Length, "A zero seed must still compose a block.");
-            HashSet<char> distinct = new HashSet<char>(zeroSeed.Replace("\n", string.Empty));
-            Assert(
-                distinct.Count > 4,
-                "A zero seed must not collapse the composition onto one repeated character.");
-        }
-
-        /// <summary>
-        /// The ring's slots must not advance together. Advancing them together
-        /// slides the whole composition sideways, and sliding sideways is what
-        /// the belt's own travel already does — the effect would read as the
-        /// belt speeding up rather than as the glyphs churning.
-        /// </summary>
-        private static void TestScramblePoolCyclesWithoutSliding()
-        {
-            const int pool = 6;
-            const int slots = 3;
-
-            bool sawSlotsDisagree = false;
-            bool sawArrangementChange = false;
-            int[] previous = new int[slots];
-            for (int cycle = 0; cycle < 24; cycle++)
-            {
-                int[] current = new int[slots];
-                for (int slot = 0; slot < slots; slot++)
-                {
-                    current[slot] = MonitorRowScramble.SelectPoolIndex(cycle, slot, pool);
-                    Assert(
-                        current[slot] >= 0 && current[slot] < pool,
-                        "A pool index must address a variant that exists.");
-                }
-
-                if (current[0] != current[1] || current[1] != current[2])
-                    sawSlotsDisagree = true;
-
-                if (cycle > 0)
-                {
-                    int shifted = 0;
-                    for (int slot = 0; slot < slots; slot++)
-                    {
-                        if (current[slot] != previous[slot]) sawArrangementChange = true;
-                        if (current[slot] == (previous[slot] + 1) % pool) shifted++;
-                    }
-                    Assert(
-                        shifted < slots,
-                        "Every slot advancing by one is the composition sliding, not churning.");
-                }
-                Array.Copy(current, previous, slots);
-            }
-
-            Assert(sawSlotsDisagree, "The slots must hold different variants at least some of the time.");
-            Assert(sawArrangementChange, "The arrangement must actually change between cycles.");
-
-            AssertEqual(
-                0,
-                MonitorRowScramble.SelectPoolIndex(5, 2, 0),
-                "An empty pool must resolve to a safe index rather than dividing by zero.");
-            AssertEqual(
-                MonitorRowScramble.SelectPoolIndex(3, 1, pool),
-                MonitorRowScramble.SelectPoolIndex(3, 1, pool),
-                "Pool selection is a pure function of the cycle and the slot.");
-            AssertEqual(
-                MonitorRowScramble.SelectPoolIndex(ScrambleCycleWrap, 0, pool),
-                MonitorRowScramble.SelectPoolIndex(0, 0, pool),
-                "The director wraps its cycle counter, so the wrap point must land back " +
-                "on a valid arrangement rather than jumping.");
-        }
-
-        /// <summary>
-        /// A glyph the font cannot draw renders as a box, and a row of boxes is
-        /// a bug report rather than an effect. The alphabet is narrowed to what
-        /// the row's font reports it has rather than asserted to be safe.
-        /// </summary>
-        private static void TestScrambleAlphabetNarrowsToWhatTheFontHas()
-        {
-            string lettersOnly = MonitorRowScramble.RestrictTo(
-                MonitorRowScramble.CandidateAlphabet,
-                character => char.IsLetter(character));
-            Assert(lettersOnly.Length > 0, "Narrowing must leave something to draw.");
-            Assert(
-                lettersOnly.Length < MonitorRowScramble.CandidateAlphabet.Length,
-                "This case is only meaningful if something was actually dropped.");
-            for (int i = 0; i < lettersOnly.Length; i++)
-            {
-                Assert(
-                    char.IsLetter(lettersOnly[i]),
-                    "Narrowing must drop every character the font cannot draw.");
-            }
-
-            // A font reporting that it cannot draw a capital A is answering
-            // wrongly, and an empty alphabet would compose an empty belt.
-            Assert(
-                MonitorRowScramble.RestrictTo(
-                    MonitorRowScramble.CandidateAlphabet,
-                    character => false) == MonitorRowScramble.CandidateAlphabet,
-                "Narrowing to nothing must keep the candidate set rather than empty it.");
-            Assert(
-                MonitorRowScramble.RestrictTo(MonitorRowScramble.CandidateAlphabet, null) ==
-                    MonitorRowScramble.CandidateAlphabet,
-                "No font to ask means no narrowing.");
-
-            // With no non-letters left the run cap cannot be enforced. The
-            // composer has to keep composing rather than loop looking for a
-            // character the alphabet does not contain.
-            string block = MonitorRowScramble.Compose(lettersOnly, 7u, 2, 12);
-            AssertEqual(
-                2,
-                block.Split('\n').Length,
-                "A letters-only alphabet must still compose a block rather than hang.");
-        }
-
-        private static void TestCrewPagesListOnlyThePlayersAboard()
-        {
-            List<MonitorRowCrewMember> roster = new List<MonitorRowCrewMember>
-            {
-                Crew("ABOARD-ROOM", inShipRoom: true),
-                Crew("ON-THE-SURFACE"),
-                Crew("ABOARD-ELEVATOR", inElevator: true),
-                Crew("BODY-IN-THE-SHIP", inShipRoom: true, dead: true),
-                Crew("NOT-CONTROLLED", inShipRoom: true, controlled: false)
-            };
-
-            List<MonitorRowCrewMember> aboard = MonitorRowCrewRoster.SelectAboard(roster);
-            AssertEqual(2, aboard.Count, "Only living, controlled players aboard are listed.");
-            Assert(aboard[0].Name == "ABOARD-ROOM", "A player in the hangar ship room is aboard.");
-            Assert(aboard[1].Name == "ABOARD-ELEVATOR", "A player riding the elevator is aboard.");
-
-            Assert(
-                !MonitorRowCrewRoster.IsAboard(Crew("X", inShipRoom: true, dead: true)),
-                "A body in the ship is not crew.");
-            Assert(
-                !MonitorRowCrewRoster.IsAboard(Crew("X")),
-                "A player on the surface is not aboard.");
-            Assert(
-                !MonitorRowCrewRoster.IsAboard(Crew("X", inShipRoom: true, controlled: false)),
-                "An unoccupied player slot is not crew.");
-            Assert(
-                MonitorRowCrewRoster.IsAboard(Crew("X", inShipRoom: true, health: 12)),
-                "A wounded player aboard is still listed.");
-            AssertEqual(
-                0,
-                MonitorRowCrewRoster.SelectAboard(null).Count,
-                "A missing roster lists nobody rather than throwing.");
-        }
-
-        private static void TestCrewPagesBatchAcrossTheMeasuredRow()
-        {
-            const int faces = 4;
-
-            AssertEqual(
-                0,
-                MonitorRowCrewRoster.PageCount(0, faces),
-                "Nobody aboard emits no crew page at all, so the row falls through to the belt.");
-            AssertEqual(1, MonitorRowCrewRoster.PageCount(1, faces), "One aboard is one page.");
-            AssertEqual(1, MonitorRowCrewRoster.PageCount(4, faces), "A full row is one page.");
-            AssertEqual(2, MonitorRowCrewRoster.PageCount(5, faces), "Five aboard sweeps onto a second page.");
-            AssertEqual(2, MonitorRowCrewRoster.PageCount(8, faces), "Eight aboard is exactly two full pages.");
-            AssertEqual(3, MonitorRowCrewRoster.PageCount(9, faces), "Nine aboard needs a third page.");
-
-            // Five aboard: one full page, then a single tile with the rest of
-            // the row left blank rather than one name stretched across it.
-            Assert(
-                MonitorRowCrewRoster.TryGetPageRange(5, faces, 0, out int firstStart, out int firstCount),
-                "Five aboard has a first page.");
-            AssertEqual(0, firstStart, "The first crew page starts at the first player aboard.");
-            AssertEqual(4, firstCount, "The first crew page fills the row.");
-            Assert(
-                MonitorRowCrewRoster.TryGetPageRange(5, faces, 1, out int spillStart, out int spillCount),
-                "Five aboard has a second page.");
-            AssertEqual(4, spillStart, "The second page continues where the first stopped.");
-            AssertEqual(
-                1,
-                spillCount,
-                "The fifth player takes one screen and leaves the other three blank.");
-            Assert(
-                !MonitorRowCrewRoster.TryGetPageRange(5, faces, 2, out _, out _),
-                "Five aboard has no third page.");
-
-            Assert(
-                MonitorRowCrewRoster.TryGetPageRange(8, faces, 1, out int lastStart, out int lastCount),
-                "Eight aboard has a second page.");
-            AssertEqual(4, lastStart, "The second full page starts halfway through the roster.");
-            AssertEqual(4, lastCount, "The second page of eight aboard is full.");
-            Assert(
-                !MonitorRowCrewRoster.TryGetPageRange(8, faces, 2, out _, out _),
-                "Eight aboard produces no trailing empty page.");
-
-            Assert(
-                !MonitorRowCrewRoster.TryGetPageRange(0, faces, 0, out _, out _),
-                "Nobody aboard has no page to range over.");
-            Assert(
-                !MonitorRowCrewRoster.TryGetPageRange(5, faces, -1, out _, out _),
-                "A negative page index is not a page.");
-
-            // The batch follows the measured wall, not a hard-coded four.
-            AssertEqual(2, MonitorRowCrewRoster.PageCount(5, 3), "A three-screen wall batches three to a page.");
-            AssertEqual(0, MonitorRowCrewRoster.PageCount(5, 0), "A wall with no faces shows no crew page.");
         }
 
         private static void TestMoonsVisitedCountsDistinctMoons()
@@ -2065,10 +1636,79 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 message + $" Expected {expected} (mod 1), actual {actual}.");
         }
 
+        private static void TestGeneralImprovementsNineMonitorRibbonTopology()
+        {
+            var monitors = new List<GeneralImprovementsMonitorDescriptor>
+            {
+                new GeneralImprovementsMonitorDescriptor(0, "Screen3", -1.5f, 1f, -2f, -1f),
+                new GeneralImprovementsMonitorDescriptor(1, "Screen4", -0.5f, 1f, -1f, 0f),
+                new GeneralImprovementsMonitorDescriptor(2, "Screen5", 0.5f, 1f, 0f, 1f),
+                new GeneralImprovementsMonitorDescriptor(3, "Screen6", 1.5f, 1f, 1f, 2f),
+                new GeneralImprovementsMonitorDescriptor(4, "Screen9", -2.5f, 0f, -3f, -2f),
+                new GeneralImprovementsMonitorDescriptor(5, "Screen10", -1.5f, 0f, -2f, -1f),
+                new GeneralImprovementsMonitorDescriptor(6, "Screen11", -0.5f, 0f, -1f, 0f),
+                new GeneralImprovementsMonitorDescriptor(7, "Screen12", 0.5f, 0f, 0f, 1f),
+                new GeneralImprovementsMonitorDescriptor(8, "RScreen", 2.5f, 0.5f, 2f, 3f)
+            };
+
+            int[] selected = GeneralImprovementsMonitorTopology.SelectRibbonRow(monitors);
+            Assert(selected.Length == 4,
+                "The nine-monitor GI layout must reserve only Screen3..Screen6 for ribbons.");
+            for (int i = 0; i < selected.Length; i++)
+                Assert(selected[i] == i, "The nine-monitor GI ribbon row must stay left-to-right.");
+        }
+
+        private static void TestGeneralImprovementsFourteenMonitorRibbonTopology()
+        {
+            var monitors = new List<GeneralImprovementsMonitorDescriptor>();
+            for (int i = 0; i < 6; i++)
+            {
+                float x = i - 2.5f;
+                monitors.Add(new GeneralImprovementsMonitorDescriptor(
+                    i, $"Screen{i + 1}", x, 1f, x - 0.5f, x + 0.5f));
+            }
+            for (int i = 0; i < 6; i++)
+            {
+                float x = i - 2.5f;
+                monitors.Add(new GeneralImprovementsMonitorDescriptor(
+                    i + 6, $"Screen{i + 7}", x, 0f, x - 0.5f, x + 0.5f));
+            }
+            monitors.Add(new GeneralImprovementsMonitorDescriptor(
+                12, "LScreen", -4f, 0.5f, -5f, -3f));
+            monitors.Add(new GeneralImprovementsMonitorDescriptor(
+                13, "RScreen", 4f, 0.5f, 3f, 5f));
+
+            int[] selected = GeneralImprovementsMonitorTopology.SelectRibbonRow(monitors);
+            Assert(selected.Length == 6,
+                "The fourteen-monitor GI layout must reserve Screen1..Screen6 for ribbons.");
+            for (int i = 0; i < selected.Length; i++)
+                Assert(selected[i] == i, "The fourteen-monitor GI ribbon row must stay left-to-right.");
+        }
+
+        private static void TestGeneralImprovementsRibbonGeometryFallback()
+        {
+            var monitors = new List<GeneralImprovementsMonitorDescriptor>
+            {
+                new GeneralImprovementsMonitorDescriptor(0, "UpperLeft", -1f, 2f, -1.5f, -0.5f),
+                new GeneralImprovementsMonitorDescriptor(1, "UpperMiddle", 0f, 2f, -0.5f, 0.5f),
+                new GeneralImprovementsMonitorDescriptor(2, "UpperRight", 1f, 2f, 0.5f, 1.5f),
+                new GeneralImprovementsMonitorDescriptor(3, "LowerLeft", -1f, 0f, -1.5f, -0.5f),
+                new GeneralImprovementsMonitorDescriptor(4, "LowerMiddle", 0f, 0f, -0.5f, 0.5f),
+                new GeneralImprovementsMonitorDescriptor(5, "LowerRight", 1f, 0f, 0.5f, 1.5f)
+            };
+
+            int[] selected = GeneralImprovementsMonitorTopology.SelectRibbonRow(monitors);
+            Assert(selected.Length == 3,
+                "Renamed GI monitors must fall back to the upper geometric row.");
+            for (int i = 0; i < selected.Length; i++)
+                Assert(selected[i] == i, "The geometric fallback must stay left-to-right.");
+        }
+
         private static void TestSourceContracts()
         {
             string root = FindRepositoryRoot();
-            string monitorRoot = Path.Combine(root, "src", "Y4NGZCompany", "ShipSystems", "MonitorRow");
+            // #666: the monitor row moved to the Y4NGZTerminalUpgrades plugin.
+            string monitorRoot = Path.Combine(root, "src", "Y4NGZTerminalUpgrades", "ShipSystems", "MonitorRow");
             string strip = File.ReadAllText(Path.Combine(monitorRoot, "MonitorRowStrip.cs"));
             AssertNotContains(strip, "Camera.Render(", "Strip motion/composition must never render a camera.");
             AssertContains(strip, "Graphics.CopyTexture(", "GPU copy composition is missing.");
@@ -2079,12 +1719,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "A page narrower than the row must repaint the remainder instead of exposing stale ring pixels.");
             AssertContains(strip, "SnapToPage(",
                 "A finished sweep must snap exactly onto its page instead of drifting off alignment.");
-            AssertContains(strip, "internal bool ResumeBelt(",
-                "A suppressed belt must be resumable rather than only restartable.");
-            AssertContains(strip, "internal MonitorRowBeltTravel BeltTravel",
-                "A belt about to lose the row must be able to hand over its travel.");
-            AssertContains(strip, "internal bool ShowPinnedPage(",
-                "Pinned status must replace the row immediately, with no sweep.");
 
             string director = File.ReadAllText(Path.Combine(monitorRoot, "MonitorRowDirector.cs"));
             string frameBody = Slice(director, "internal void TickFrame()", "internal void TickSlow()");
@@ -2092,9 +1726,7 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "Observability must run before runtime creation, dirty work, and rendering.");
             AssertOrder(frameBody, "RenderOneQueued()", "TickSweep(",
                 "Queued event rendering must remain separate from UV-only motion.");
-            AssertNotContains(frameBody, "_thumbnailCache.RenderOneQueued()",
-                "Observed ticker frames must not render arbitrary planet prefabs through an HDRP camera.");
-            string ensureRuntime = Slice(director, "private bool EnsureRuntime()", "private void TryActivateBatteryBanner()");
+            string ensureRuntime = Slice(director, "private bool EnsureRuntime()", "private void EnsureLayout()");
             AssertNotContains(ensureRuntime, "_strip.Texture == null &&",
                 "A non-null ticker RenderTexture may lose its native surface during level load and must still be revalidated.");
             AssertContains(ensureRuntime, "ReferenceEquals(previousTexture, _strip.Texture)",
@@ -2105,16 +1737,22 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "Ascent must have its own phase; shipIsLeaving previously fell through to no display at all.");
             AssertContains(director, "ShipFlightState.Resolve(round)",
                 "The row must read the phase from the shared source. Resolving it here again is how " +
-                "the row and the fuel screen beside it end up on different colours.");
+                "the row and other flight-state consumers end up disagreeing.");
             AssertNotContains(director, "round.shipIsLeaving",
                 "A second copy of the phase rules in the director is exactly the disagreement " +
                 "the shared flight state exists to prevent.");
-            AssertContains(director, "ShowPinnedPage(",
-                "Touchdown must still be pinned coherently across the full row instead of sweeping fragments.");
             AssertContains(director, "\"L A N D I N G\"",
                 "Descent must show the travelling wipe headline.");
             AssertContains(director, "\"T A K I N G  O F F\"",
                 "Takeoff must show the travelling wipe headline.");
+            AssertContains(director, "MonitorTopologyAvailable()",
+                "GI ribbons must not be gated on Contracted's hidden vanilla face map.");
+            AssertContains(director, "GeneralImprovementsMonitors.TryGetRibbonRowBounds(out bounds)",
+                "The pre-bind observability gate cannot locate GI's visible monitor row.");
+            AssertContains(director, "_surface.SetFlightRibbonVisible(true)",
+                "Landing/takeoff activation must explicitly lease the GI ribbon row.");
+            AssertContains(director, "_surface.SetFlightRibbonVisible(false)",
+                "Landing/takeoff completion must explicitly return GI's normal monitor content.");
             string wipeBody = Slice(director, "private void TickWipe()", "private void EndFlightStatus(");
             AssertNotContains(wipeBody, "Request(_flightStatusPage)",
                 "The wipe loop must not re-request its page every frame; the loop is UV offsets only.");
@@ -2126,226 +1764,80 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "of these panels is what dragged the ship from ~144fps to ~60 on 2026-07-22.");
             AssertContains(director, "_strip.ExitBelt(",
                 "Leaving the wipe must sweep back onto normal content instead of cutting to it.");
-            AssertContains(director, "MonitorRowClaims.Resolve(CollectClaimants())",
+            AssertContains(director, "MonitorRowClaims.Resolve(",
                 "Row ownership must come from the tested precedence function, not from nested conditionals.");
-            AssertContains(director, "private void SuppressBelt(",
-                "A belt that loses the row must be suppressed rather than cancelled.");
-            AssertContains(director, "ClearBelts();",
-                "No belt may survive the return to space.");
-            AssertContains(director, "_beltTravel[claimant] = travel",
-                "Suppressing a belt must record where it was in its travel.");
             AssertContains(director, "EnsureLayout(",
-                "Pages must be laid out against the measured face slots of the claimed row.");
+                "The wipe must be laid out against the measured face slots of the claimed row.");
             AssertContains(director, "_cardCache.InvalidateAll();",
                 "A topology change must invalidate pages rendered for the previous slot layout.");
-            string beltBody = Slice(director, "private void TickBelt(", "private bool StartBelt(");
-            AssertContains(beltBody, "_strip.TickBelt(",
-                "A belt must travel on the existing UV-offset motion path. A timer-driven " +
-                "repaint of these panels is what dragged the ship from ~144fps to ~60 on 2026-07-22.");
-            AssertNotContains(beltBody, "Camera",
-                "Nothing in the belt loop may reach for a camera.");
-            string startBeltBody = Slice(director, "private bool StartBelt(", "private void TryEndBeltPass(");
-            AssertOrder(startBeltBody, "ResumeBelt(", "ShowPage(",
-                "A suppressed belt must resume where it left off rather than sweeping in again.");
-            AssertOrder(startBeltBody, "ShowPage(", "BeginBelt(",
-                "The ring may only be tiled once the entry sweep has landed on the same " +
-                "composition, or the belt is laid over a page half-way across the row.");
-            AssertContains(director, "MonitorRowClaims.Resolve(CollectClaimants()) != MonitorRowClaimant.Pages",
-                "The page rotation may only advance when the pages own the row: sweeping one " +
-                "in under a belt would erase the ring the belt is travelling on.");
-            AssertContains(director, "internal void TickObjectives()",
-                "The objective watch must be reachable from outside the observed tick.");
-            string objectiveBody = Slice(
-                director,
-                "internal void TickObjectives()",
-                "private static List<MonitorRowObjective> ReadObjectives()");
-            AssertNotContains(objectiveBody, "IsWallObservable()",
-                "The chime must not be gated on the wall being visible. The player who " +
-                "completed the objective is nearly always inside the facility, and gating it " +
-                "would mean the chime only ever played for people who did not do the work.");
-            AssertContains(objectiveBody, "PlayObjectiveChime()",
-                "A completion edge must ring the chime.");
-            AssertContains(objectiveBody, "_objectiveWatch.Reset()",
-                "Leaving the surface must drop the baseline so the next moon primes.");
-
-            AssertContains(director, "\"D A N G E R\"",
-                "The DANGER belt has to say so.");
-            AssertContains(director, "MonitorRowBeltStyle.HazardRed",
-                "DANGER runs on red hazard stripes.");
-            AssertContains(director, "continuous: true",
-                "DANGER must hold the row for as long as the saboteur is at the battery. " +
-                "One pass and a hand-back would say the threat had passed.");
-            AssertContains(director, "BatterySabotageDirector.HasActiveBatterySabotage",
-                "The DANGER belt triggers on the existing saboteur-at-the-battery state " +
-                "rather than on a second definition of the same thing.");
-            AssertContains(director, "private const float EscalationBeltCadenceSeconds = 60f",
-                "The escalation reminder cadence is sixty seconds.");
-            string alertBeltBody = Slice(
-                director,
-                "private void UpdateAlertBelts()",
-                "private bool TryGetFeedPage(");
-            AssertContains(alertBeltBody, "EscalationBeltCadenceSeconds",
-                "The escalation reminder must run on the shared cadence rather than a literal.");
-            AssertContains(alertBeltBody, "MoonEscalationState.ActiveTitle",
-                "The escalation belt carries the live escalation title.");
-            AssertContains(director, "private void RetireBelt(",
-                "A belt whose reason has gone must be swept off rather than parked, or its " +
-                "last frame stays frozen on the row until something else paints over it.");
-            string poweredBody = Slice(
-                director,
-                "internal void SetPowered(",
-                "internal void SetExternalTakeoverActive(");
-            AssertContains(poweredBody, "ClearBelts()",
-                "The row going dark must leave no belt running behind it.");
-
-            AssertContains(strip, "internal bool RefreshBeltTiles(",
-                "The scramble needs the belt's tiles rewritten in place. " +
-                "MonitorRowStrip is already held to containing no Camera.Render, which is " +
-                "what makes that rewrite a copy rather than a repaint.");
-            string scrambleBody = Slice(director, "private void TickScramble(", "private void TryEndBeltPass(");
-            AssertContains(scrambleBody, "_strip.RefreshBeltTiles(",
-                "The scramble must churn by moving pre-rendered variants between ring slots.");
-            AssertNotContains(scrambleBody, "MonitorRowCard.CreateWipe(",
-                "The scramble cycle must never build a card. A new composition is a new cache " +
-                "key, and a new cache key is the timer-driven repaint that dragged the ship " +
-                "from ~144fps to ~60 on 2026-07-22.");
-            AssertNotContains(scrambleBody, "Camera",
-                "Nothing in the scramble cycle may reach for a camera.");
-            AssertContains(director, "MonitorRowBeltStyle.Bare(",
-                "The Seraphim belt carries no hazard ribbon and takes the full height of the row.");
-            AssertContains(director, "CongregationEscalationState.HasSpawnedSeraphim",
-                "The scramble belt runs for exactly the window Seraphim is alive in.");
-            AssertContains(director, "EnsureScrambleCompositions()",
-                "The scramble pool must be composed once rather than per cycle.");
-            AssertContains(director, "font.HasCharacter(character)",
-                "The scramble alphabet must be narrowed to what the row's font can draw. " +
-                "A missing glyph renders as a box, and a row of boxes is a bug report.");
-
-            string congregation = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "Escalations", "Congregation",
-                "CongregationEscalationState.cs"));
-            AssertContains(congregation, "internal static bool HasSpawnedSeraphim",
-                "The row cannot see the summon without a public accessor for it.");
-            AssertContains(congregation, "_spawnedSeraphim != null && !_spawnedSeraphim.isEnemyDead",
-                "The accessor must reuse the null-or-dead test the cleanup already treats " +
-                "as \"gone\" rather than inventing a second one that could drift from it.");
-
-            AssertContains(director, "internal void SetQuotaPresentationActive(",
-                "The row cannot join a ship-wide quota presentation.");
-            AssertContains(director, "internal Texture QuotaPresentationFaceTexture",
-                "The row must publish a single-face broadcast tile for the other claimed monitor faces.");
-
-            string flightStatus = File.ReadAllText(Path.Combine(monitorRoot, "LandedFeed.cs"));
-            AssertContains(flightStatus, "\"LANDED\"",
-                "Touchdown has no pinned confirmation.");
-            AssertContains(flightStatus, "internal static CrewAccounting CountCrew()",
-                "The ascent debrief cannot report who actually made it back aboard.");
-            AssertNotContains(flightStatus, "AddOperationsPage",
-                "The operations page is deleted, not disabled.");
-            AssertNotContains(flightStatus, "AddSabotagePage",
-                "The sabotage page is deleted: the DANGER belt says it while it is happening " +
-                "instead of waiting its turn in a rotation.");
-            AssertNotContains(flightStatus, "AddEscalationPage",
-                "The escalation page is deleted: the escalation belt announces it on the edge.");
-            string themeBody = Slice(director, "private void RepaintEverything()", "private static int AddHash");
-            AssertOrder(themeBody, "_surface.EndBanner()", "_cardCache.InvalidateAll()",
-                "Repainting must release any banner before destroying its cached texture.");
             AssertContains(director, "ShipFlightState.PhaseChanged += OnFlightPhaseChanged",
                 "A page has its colour baked in, so the row must repaint when the flight state changes.");
+            // #659: the director is wipe-only now. The feeds, alert belts, quota
+            // ceremony and battery banner are deleted, not disabled.
+            AssertNotContains(director, "OrbitFeed",
+                "The page feeds are deleted, not disabled.");
+            AssertNotContains(director, "CeremonyRibbon",
+                "The quota ceremony marquee is deleted, not disabled.");
+            AssertNotContains(director, "ShowBatteryCriticalBanner",
+                "The battery-critical banner is deleted, not disabled.");
+            AssertNotContains(director, "MonitorRowScramble",
+                "The Seraphim scramble is deleted, not disabled.");
 
-
-            string orbitFeed = File.ReadAllText(Path.Combine(monitorRoot, "OrbitFeed.cs"));
-            AssertContains(orbitFeed, "MonitorRowGlyph.Shop)",
-                "The save page must carry the scrap tile.");
-            AssertContains(orbitFeed, "\"Scrap\"",
-                "The scrap tile is labelled exactly \"Scrap\".");
-            AssertContains(orbitFeed, "MonitorRowMoonsVisited.Count",
-                "Moons visited comes from the persisted ledger.");
-            AssertNotContains(orbitFeed, "AddClearancePage",
-                "The clearance page is deleted, not disabled.");
-            AssertNotContains(orbitFeed, "AddRoutePage",
-                "The route page is deleted, not disabled.");
-            AssertNotContains(orbitFeed, "ShipFuelAdapter",
-                "Route cost and fuel affordability appear nowhere on the row.");
-            AssertNotContains(orbitFeed, "FormatWeather",
-                "Weather appears nowhere on the row.");
-            AssertNotContains(orbitFeed, "FormatRisk",
-                "Risk appears nowhere on the row.");
-            AssertNotContains(orbitFeed, "\"Clearance\"",
-                "Clearance appears nowhere on the row.");
-
-            // Company#370. Deleting a page is only half the job: the setting
-            // that selects pages kept naming the deleted ones, and its bound
-            // default named nothing else. The orbit row could therefore only
-            // ever show the crew page, and #365's save page was unreachable on
-            // every install for as long as the round was deployed. A page that
-            // exists and cannot be selected is indistinguishable from a page
-            // that was never written.
-            string bootstrap = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "Bootstrap", "ShipSystemsBootstrap.cs"));
-            string orbitDefault = Slice(bootstrap, "\"OrbitContent\"", "MonitorRowLandedContent = Config.Bind");
-            AssertContains(orbitDefault, "MonitorRowOrbitContent.Save",
-                "The bound OrbitContent default must select the save page, or #365 ships unreachable.");
-            AssertContains(orbitDefault, "MonitorRowOrbitContent.Crew",
-                "The bound OrbitContent default must still select the crew page.");
-
-            string ringMath = File.ReadAllText(Path.Combine(monitorRoot, "MonitorRowRingMath.cs"));
-            string orbitEnum = Slice(ringMath, "enum MonitorRowOrbitContent", "enum MonitorRowLandedContent");
-            AssertNotContains(orbitEnum, "Clearance =",
-                "The retired orbit flags are removed as members, not left parsing and selecting nothing.");
-            AssertNotContains(orbitEnum, "Route =",
-                "The retired orbit flags are removed as members, not left parsing and selecting nothing.");
-            string landedEnum = Slice(ringMath, "enum MonitorRowLandedContent", "enum MonitorRowBelts");
-            AssertNotContains(landedEnum, "Operations =",
-                "The retired surface flags are removed as members; the belts carry their content now.");
-            AssertNotContains(landedEnum, "BatteryAlert =",
-                "The retired surface flags are removed as members; the belts carry their content now.");
-
-            // Every belt must be refusable, and refused in the one place
-            // precedence is decided rather than wherever its state happens to
-            // be computed.
-            string claimants = Slice(director, "private MonitorRowClaimant CollectClaimants()", "private static bool BeltEnabled");
-            foreach (string belt in new[] { "Objective", "Danger", "Escalation", "Seraphim" })
-            {
-                AssertContains(claimants, "BeltEnabled(MonitorRowBelts." + belt + ")",
-                    "The " + belt + " belt must be gated on its config flag inside CollectClaimants.");
-            }
-
-            string moonsVisitedHost = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Layout", "ShipSystemsController.cs"));
-            AssertContains(moonsVisitedHost, "MonitorRowMoonsVisited.OnPhaseChanged(",
+            // #666: the row-owning half of the controller is ShipCommandController in
+            // Y4NGZTerminalUpgrades; the fuel/power half stayed behind as
+            // ShipSystemsController and is read separately below where a pin is about power.
+            string controller = File.ReadAllText(Path.Combine(
+                root, "src", "Y4NGZTerminalUpgrades", "ShipSystems", "Layout", "ShipCommandController.cs"));
+            string powerController = File.ReadAllText(Path.Combine(
+                root, "src", "Y4NGZShipSystems", "ShipSystems", "Layout", "ShipSystemsController.cs"));
+            AssertContains(controller, "MonitorRowMoonsVisited.OnPhaseChanged(",
                 "Moons visited must be recorded from the shared poll, not from the row's observed tick.");
-            AssertOrder(moonsVisitedHost, "TickObjectives();", "TickSlow();",
-                "The objective watch must run before the observability-gated tick rather than " +
-                "inside it, or the chime never reaches the player who completed the objective.");
-            AssertContains(moonsVisitedHost, "_monitorRowDirector?.ShowBatteryCriticalBanner();",
-                "The battery-critical banner fires on the break, alongside the DANGER belt " +
-                "that warned about it rather than instead of it.");
-            AssertContains(moonsVisitedHost, "_criticalAlert.Show();",
-                "The battery-critical monitor pop-up fires on the break as well.");
-            AssertContains(moonsVisitedHost, "PlayShipAudibleOneShot(_objectiveChimeClip",
-                "The chime must go through the ship-audible one-shot, which is the path that " +
-                "also puts a copy on the 2D UI source and so carries into the facility.");
-
-            AssertContains(orbitFeed, "MonitorRowCrewRoster.SelectAboard(",
-                "The crew page must list the aboard roster rather than every player.");
-            AssertNotContains(orbitFeed, "\"FACILITY\"",
-                "A player in the facility is not on the crew page any more.");
-            AssertNotContains(orbitFeed, "\"OUTSIDE\"",
-                "A player outside is not on the crew page any more.");
-            AssertNotContains(orbitFeed, "\"LOST\"",
-                "The dead are excluded from the crew page rather than labelled on it.");
+            AssertContains(controller, "(_slowTickDisplayPhase + 1) % 3",
+                "The row keeps its pre-#659 slow-tick cadence; the budget guard is calibrated against it.");
+            AssertContains(controller, "ShipFlightState.Poll()",
+                "Nothing polls the flight state, so no face would ever be told it changed.");
+            AssertContains(controller, "Ensure(retryTransientFailure: true)",
+                "The world-ready probe must recover an early missing-reference bootstrap.");
+            // #666: the takeover scopes are Core seams (ShipPresentationScopes) now. The row
+            // controller must still receive CRT frames and stand-down signals — through the
+            // scope events rather than internal members.
+            AssertContains(controller, "ShipPresentationScopes.ExternalTakeoverTextureChanged +=",
+                "The controller cannot propagate CRT frames to claim-owned monitor surfaces.");
+            AssertContains(controller, "ShipPresentationScopes.ExternalTakeoverChanged +=",
+                "The controller does not observe the full-wall ownership state.");
+            AssertNotContains(
+                powerController,
+                "sor.mapScreen?.SwitchScreenOn(on: powerOnline);",
+                "Ship power can still overwrite a primary-monitor takeover material slot.");
+            string primaryMapPower = Slice(
+                powerController,
+                "private void ApplyPrimaryMapScreenPower(",
+                "private void ApplyShipPowerVisualState(");
+            // #666: the ownership gate reads the Core scope instead of a local field.
+            AssertContains(primaryMapPower, "if (PrimaryMonitorTakeoverActiveScope)",
+                "Map-screen power writes are not gated by primary-monitor ownership.");
+            AssertContains(primaryMapPower, "_primaryMapScreenPowerDeferred = true",
+                "A map-screen power request can be lost while a primary-monitor takeover owns the slot.");
+            string primaryScope = Slice(
+                powerController,
+                "private void OnPrimaryTakeoverScopeChanged(bool active)",
+                "private float _lastKnownPowerCapacity");
+            AssertContains(primaryScope, "ApplyPrimaryMapScreenPower(StartOfRound.Instance, online)",
+                "Deferred map-screen power state is not replayed when primary-monitor ownership ends.");
+            // #659: the quota presentation is a tracked scope with no painters.
+            // #666: the scope itself lives in Core now.
+            string presentationScopes = File.ReadAllText(Path.Combine(
+                root, "src", "Y4NGZCore", "Modules", "ShipSystems", "ShipPresentationScopes.cs"));
+            AssertContains(presentationScopes, "public static void SetQuotaPresentation(bool active, int quota)",
+                "Monitor Takeover must still be able to open and close the presentation scope.");
+            AssertNotContains(controller, "_monitorStyler",
+                "The styled quota/deadline faces are deleted, not disabled.");
+            AssertNotContains(controller, "_powerDisplay",
+                "The power/fuel monitor overlay is deleted, not disabled.");
+            AssertNotContains(controller, "_ceremonyCameraBinding",
+                "The interior-camera ceremony binding is deleted, not disabled.");
 
             string cardCache = File.ReadAllText(Path.Combine(monitorRoot, "MonitorRowCardCache.cs"));
-            // Raised from 12 for the alert-belt round. The worst case is the
-            // surface during a Congregation escalation with a saboteur at the
-            // battery: 2 crew pages, a page-wide and a ring-tiling render for
-            // each of the objective, DANGER and escalation belts, Seraphim's
-            // entry render plus its 6 pooled variants, the touchdown and
-            // battery-critical pages, and descent's two wipe renders, which is
-            // 19, with orbit's four pages still resident behind it at 23. An
-            // evicted page is a re-render, and a re-render is the one cost this
-            // row cannot afford.
             AssertContains(cardCache, "private const int MaxEntries = 28", "Card LRU cap changed unexpectedly.");
             AssertNotContains(
                 cardCache,
@@ -2368,10 +1860,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "Card camera failures must be contained and reported.");
             AssertContains(cardCache, "_failedKeys.Add(card.Key)",
                 "Failed card renders must latch instead of retrying every observed frame.");
-
-            // The outline belongs to the page. A frame built inside the tile is
-            // a box per screen, which is what made the row read as four
-            // separate instruments rather than one.
             string tileBuilder = Slice(
                 cardCache,
                 "internal static TileView Create(",
@@ -2392,7 +1880,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
             AssertContains(wipeBuilder, "view.Rect.anchorMin = view.Rect.anchorMax = new Vector2(0f, 0.5f)",
                 "Wipe periods must be anchored to the page's left edge so the page-wide render " +
                 "and the ring-tiling render place the composition on the same pixels.");
-
             string cardRequest = Slice(
                 cardCache, "internal Texture Request(", "internal bool RenderOneQueued()");
             AssertContains(cardRequest, "entry.Texture.IsCreated()",
@@ -2401,146 +1888,151 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "The UI-only card camera must opt into explicit HDRP isolation.");
             AssertContains(cardCache, "volumeLayerMask = 0",
                 "The card camera must not evaluate gameplay volume stacks.");
-            AssertContains(cardCache, "FrameSettingsField.Postprocess",
-                "The card camera must override HDRP post-processing off.");
-            AssertContains(cardCache, "FrameSettingsField.ExposureControl",
-                "The card camera must override HDRP exposure off.");
-            AssertContains(cardCache, "FrameSettingsField.Volumetrics",
-                "The card camera must override HDRP volumetrics off.");
             string cardRender = Slice(cardCache, "internal bool RenderOneQueued()", "internal void InvalidateAll()");
             AssertNotContains(cardRender, "_camera.targetTexture = null",
                 "A persistent disabled camera must not be pointed back at the gameplay backbuffer after rendering.");
             string destroyTexture = Slice(cardCache, "private void DestroyTexture(", "private static void SetLayerRecursive(");
             AssertOrder(destroyTexture, "_camera.targetTexture == texture", "_camera.targetTexture = null",
                 "The card camera may detach only while destroying the render texture it currently targets.");
-
-            string thumbnailCache = File.ReadAllText(Path.Combine(
-                monitorRoot, "MonitorRowMoonThumbnailCache.cs"));
-            string thumbnailRequest = Slice(
-                thumbnailCache, "internal Texture Request(", "internal bool RenderOneQueued()");
-            AssertNotContains(thumbnailRequest, "_pending.Enqueue(",
-                "Moon requests must remain on the procedural glyph fallback instead of queueing runtime planet renders.");
-            AssertContains(thumbnailRequest, "MonitorRowGlyphs.Get(",
-                "The safe procedural moon glyph fallback is missing.");
-            AssertNotContains(thumbnailCache, "EnsureRig(",
-                "The glyph-only moon cache must not retain a callable 3D render rig.");
-            AssertNotContains(thumbnailCache, "AddComponent<Light>()",
-                "The glyph-only moon cache must never create a world-affecting light.");
-            AssertNotContains(thumbnailCache, "_camera.Render()",
-                "The glyph-only moon cache must never submit an HDRP camera render.");
-            AssertNotContains(thumbnailCache, "Object.Instantiate(",
-                "The glyph-only moon cache must never clone arbitrary planet prefabs.");
-
-            string controller = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Layout", "ShipSystemsController.cs"));
-            AssertContains(controller, "(_slowTickDisplayPhase + 1) % 3",
-                "Ticker composition must own a third slow-tick phase.");
-            AssertContains(controller, "ShipFlightState.Poll()",
-                "Nothing polls the flight state, so no face would ever be told it changed.");
-            AssertContains(controller, "Ensure(retryTransientFailure: true)",
-                "The world-ready probe must recover an early missing-reference bootstrap.");
-            AssertContains(controller, "internal void UpdateExternalMonitorTakeoverTexture(",
-                "The controller cannot propagate CRT frames to claim-owned monitor surfaces.");
+            AssertContains(cardCache, "OffscreenRigSlot.MonitorRowCard",
+                "The page rig must take its allocated slot instead of sharing another rig's coordinate.");
 
             string surface = File.ReadAllText(Path.Combine(monitorRoot, "MonitorRowSurface.cs"));
+            string giSurface = File.ReadAllText(Path.Combine(
+                monitorRoot, "MonitorRowSurface.GeneralImprovements.cs"));
+            string giMonitorAdapter = File.ReadAllText(Path.Combine(
+                root, "src", "Y4NGZCore", "Core", "Compat", "GeneralImprovementsMonitors.cs"));
+            string giPropertyBlocks = File.ReadAllText(Path.Combine(
+                root, "src", "Y4NGZCore", "Core", "Compat",
+                "GeneralImprovementsMonitorPropertyBlock.cs"));
             AssertContains(surface, "inverseWidth", "Takeover must undo row-slice UVs per physical face.");
             AssertContains(surface, "Binding.Restore()", "Takeover/banner material state is not restored exactly.");
+            AssertContains(surface, "UsesGeneralImprovementsMonitors",
+                "The surface cannot keep GI precedence latched through a MonitorGroup rebuild.");
+            AssertContains(giSurface, "GeneralImprovementsMonitors.EnumerateRibbonRow()",
+                "GI ribbon topology is not resolved from the supported monitor API.");
+            AssertContains(giSurface, "GeneralImprovementsMonitors.MonitorsPoweredOn()",
+                "A flight ribbon could illuminate GI's wall while its power is off.");
+            AssertContains(giSurface, "surface.EnsureBinding(_generalImprovementsOwnerToken)",
+                "GI row rebuilds or overwritten property blocks are not rebound.");
+            AssertContains(giSurface, "width / projectionLength * projectionScale",
+                "GI monitors are not sampling their measured slice of the shared ribbon texture.");
+            AssertContains(giSurface, "ReleaseGeneralImprovementsBindings()",
+                "GI normal content has no explicit restore path after ribbons or banners.");
+            AssertContains(giMonitorAdapter, "internal static bool TryGetRibbonRowBounds(out Bounds bounds)",
+                "GI observability still depends on Contracted's hidden vanilla monitor mesh.");
+            AssertContains(giMonitorAdapter, "FindMonitorGroupRoot(mesh.transform) != null",
+                "The GI map resolver cannot distinguish BigMiddle's frame from a vanilla map surface.");
+            AssertContains(giMonitorAdapter, "return BetterMonitorsActive ? null : mesh;",
+                "The GI map resolver does not fail closed while MScreen is rebuilding or preserve vanilla fallback.");
+            AssertNotContains(giMonitorAdapter, "child != null ? child : mesh",
+                "The GI map resolver can paint BigMiddle's frame instead of its MScreen surface.");
+            AssertContains(giPropertyBlocks, "_Y4NGZTransientMonitorOwner",
+                "GI transient monitor ownership has no renderer-local sentinel.");
+            AssertContains(giPropertyBlocks, "SetPropertyBlock(",
+                "GI transient presentations are not renderer-local property-block writes.");
+            AssertContains(giPropertyBlocks, "StillOwnsAfterReleaseFlag()",
+                "GI restore can overwrite a newer property-block owner.");
+            AssertContains(giPropertyBlocks, "_bindings[i].MaterialIndex != targets[i].materialIndex",
+                "GI leases do not rebind if a future layout moves a surface to another slot.");
+            AssertNotContains(giPropertyBlocks, "renderer.materials",
+                "GI compatibility must never instantiate renderer materials.");
+            AssertNotContains(giPropertyBlocks, "sharedMaterials =",
+                "GI compatibility must leave GI's assigned material identity untouched.");
             AssertContains(surface, "_surfaces.Count == _row.Faces.Count",
                 "Ticker readiness must follow the claimed physical row instead of assuming three faces.");
             AssertNotContains(surface, "_surfaces.Count == 3",
                 "Ticker readiness still drops the fourth face from the live 3+4 topology.");
             AssertContains(surface, "internal bool TryBuildPageLayout(",
-                "The surface must publish the measured page geometry the pages are laid out against.");
+                "The surface must publish the measured page geometry the wipe is laid out against.");
             AssertContains(surface, "_row.ArcSpan",
                 "Page pixels must be distributed over the row's real surface, so an angled screen " +
                 "is not handed fewer pixels than its width needs.");
             AssertNotContains(surface, "surface.Face.MinRight",
                 "Takeover slices must follow arc length too, or they disagree with the mesh UVs.");
-            string beginBanner = Slice(surface, "internal bool BeginBanner(", "internal void EndBanner()");
-            AssertOrder(beginBanner, "full-row banner replaced in place", "binding.Capture()",
-                "A higher-priority page replacing a live banner must reuse the originals captured on entry; " +
-                "recapturing would make restore return the banner itself.");
-            string bannerScroll = Slice(
-                surface, "internal void SetBannerScrollOffset(", "internal void EndBanner()");
-            AssertNotContains(bannerScroll, "Camera.Render",
-                "Scrolling the ceremony banner must never render a camera; the marquee is " +
-                "transform writes only, the same cost class as SetScrollOffset.");
-            AssertNotContains(bannerScroll, ".Request(",
-                "Scrolling the ceremony banner must not request a page render per frame.");
-            AssertNotContains(bannerScroll, "Graphics.",
-                "Scrolling the ceremony banner must not copy or blit; it moves the wrap-repeat " +
-                "sampler and nothing else.");
             string tickerTakeoverUpdate = Slice(
                 surface, "internal void UpdateTakeoverTexture(", "internal void EndTakeover()");
-            AssertContains(tickerTakeoverUpdate, "ApplyTakeoverTexture(",
-                "Ticker CRT updates do not reach every captured face binding.");
+            AssertContains(tickerTakeoverUpdate, "MonitorArbiter.UpdateContent(",
+                "Ticker CRT updates do not reach every captured face binding through the lease.");
             AssertNotContains(tickerTakeoverUpdate, "Capture()",
                 "Ticker CRT updates must not replace the originals captured at takeover start.");
+            AssertNotContains(tickerTakeoverUpdate, "MonitorArbiter.Acquire(",
+                "Ticker CRT updates must not re-acquire; the lease's acquisition sequence is " +
+                "the arbiter's tie-break and re-taking it every frame would lose a tie already won.");
 
             string bridge = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Takeover", "ShipSystemsTakeoverBridge.cs"));
-            AssertContains(bridge, "types: new[] { typeof(Texture) }",
+                root, "src", "Y4NGZMonitorTakeover", "ShipSystems", "Takeover", "ShipSystemsTakeoverBridge.cs"));
+            AssertContains(bridge, "ShipSystemsServices.BeginExternalMonitorTakeover(takeoverTexture)",
                 "Takeover bridge does not hand the render texture to claim-owned faces.");
+            AssertNotContains(bridge, "Type.GetType(",
+                "The bridge must not resolve the ship-systems API by name at all; the old " +
+                "assembly-qualified string named the monolith and would resolve to nothing " +
+                "after the split, failing silently.");
+            // #666: the takeover-sink capability provider moved into Core's presentation
+            // scopes; the render texture must still travel through it, not around it.
+            AssertContains(presentationScopes, "SetExternalTakeover(true, takeoverTexture)",
+                "The provider must pass the render texture through to the presentation scope.");
             AssertContains(bridge, "internal static void UpdateExternalMonitorTakeoverTexture(",
                 "Takeover bridge has no CRT texture-update path for already-claimed faces.");
 
             string layoutApi = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Layout", "ShipSystemsApi.cs"));
+                root, "src", "Y4NGZShipSystems", "ShipSystems", "Layout", "ShipSystemsApi.cs"));
             AssertContains(layoutApi, "public static void UpdateExternalMonitorTakeoverTexture(",
                 "ShipSystems API has no CRT texture-update path.");
             AssertContains(layoutApi, "public static bool IsPrimaryMonitorTakeoverActive()",
                 "ShipSystems API cannot expose primary-monitor ownership to cooperating producers.");
-
-            string shipSystemsController = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Layout", "ShipSystemsController.cs"));
-            AssertNotContains(
-                shipSystemsController,
-                "sor.mapScreen?.SwitchScreenOn(on: powerOnline);",
-                "Ship power can still overwrite a primary-monitor takeover material slot.");
-            string primaryMapPower = Slice(
-                shipSystemsController,
-                "private void ApplyPrimaryMapScreenPower(",
-                "private void ApplyShipPowerVisualState(");
-            AssertContains(primaryMapPower, "if (_primaryMonitorTakeoverActive)",
-                "Map-screen power writes are not gated by primary-monitor ownership.");
-            AssertContains(primaryMapPower, "_primaryMapScreenPowerDeferred = true",
-                "A map-screen power request can be lost while a primary-monitor takeover owns the slot.");
-            string primaryScope = Slice(
-                shipSystemsController,
-                "internal void SetPrimaryMonitorTakeoverActive(bool active)",
-                "internal void ForceRebindPowerDisplay()");
-            AssertContains(primaryScope, "ApplyPrimaryMapScreenPower(StartOfRound.Instance, online)",
-                "Deferred map-screen power state is not replayed when primary-monitor ownership ends.");
+            AssertContains(layoutApi, "public static bool IsExternalMonitorTakeoverActive()",
+                "Cooperating monitor producers cannot observe a full-wall takeover.");
 
             string takeoverManager = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Takeover", "TakeoverManager.cs"));
+                root, "src", "Y4NGZMonitorTakeover", "ShipSystems", "Takeover", "TakeoverManager.cs"));
             string setAllMonitorTexture = Slice(
                 takeoverManager, "private void SetAllMonitorTexture(", "private void PlayStaticBurst()");
             AssertContains(
                 setAllMonitorTexture,
                 "ShipSystemsTakeoverBridge.UpdateExternalMonitorTakeoverTexture(tex)",
-                "CRT frames bypass the claim-owned ticker and fuel monitor surfaces.");
+                "CRT frames bypass the claim-owned ticker monitor surfaces.");
+            AssertOrder(takeoverManager, "QuotaUnlockAnnouncement.AbortForExternalTakeover()",
+                "GeneralImprovementsMonitorLease.SurfaceSet.WholeWall",
+                "The full GI lease can capture and later resurrect an active quota reward block.");
+            AssertContains(setAllMonitorTexture, "_generalImprovementsMonitorLease?.UpdateTexture(tex)",
+                "CRT/static frames do not update every leased GI monitor.");
+            string giTakeoverPass = Slice(
+                takeoverManager,
+                "D2) GeneralImprovements screens",
+                "// Ship-wide RT scan REMOVED");
+            AssertContains(giTakeoverPass, "GeneralImprovementsMonitorLease.SurfaceSet.WholeWall",
+                "A full takeover does not claim the map plus every GI API monitor.");
+            AssertContains(giTakeoverPass, "MaintainGeneralImprovementsMonitorLease()",
+                "A full takeover cannot survive GI's client-join or round-start monitor rebuild.");
+            AssertNotContains(giTakeoverPass, "MatchesAdditionalMonitorFilter(",
+                "The vanilla optional-monitor filter must not exclude GI's configured screens.");
+            AssertNotContains(giTakeoverPass, "ApplyMonitorOverride(",
+                "The GI takeover path must not mutate or replace GI materials.");
             AssertContains(takeoverManager, "QuotaUnlockAnnouncement.ClearDebugReplay()",
                 "An aborted debug takeover can leak its replay bypass into production state.");
             string takeoverRestore = Slice(
                 takeoverManager, "private void RestoreAll(bool immediate)", "// Helpers");
+            AssertOrder(takeoverRestore, "_generalImprovementsMonitorLease?.Release()",
+                "ShipSystemsTakeoverBridge.EndExternalMonitorTakeover()",
+                "GI's full-wall lease must restore before the ribbon/CCTV coordination scope resumes.");
             AssertOrder(
                 takeoverRestore,
                 "ShipSystemsTakeoverBridge.EndExternalMonitorTakeover()",
                 "_renderTexture.Release()",
-                "Claim-owned ticker/fuel surfaces must detach before the takeover render texture is released.");
+                "Claim-owned ticker surfaces must detach before the takeover render texture is released.");
             AssertContains(takeoverRestore, "img.enabled = false",
                 "Top monitor overlays must stop rendering synchronously before deferred destruction.");
             AssertContains(takeoverRestore, "img.texture = null",
                 "Top monitor overlays must detach from the takeover render texture before it is released.");
 
             string quotaDebug = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Takeover", "QuotaTakeoverDebugController.cs"));
+                root, "src", "Y4NGZMonitorTakeover", "ShipSystems", "Takeover", "QuotaTakeoverDebugController.cs"));
             AssertContains(quotaDebug, "QuotaUnlockAnnouncement.PrepareDebugReplay(completedQuota)",
                 "Forced quota completion does not tag its announcement as a debug replay.");
 
             string quotaAnnouncement = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Takeover", "QuotaUnlockAnnouncement.cs"));
+                root, "src", "Y4NGZMonitorTakeover", "ShipSystems", "Takeover", "QuotaUnlockAnnouncement.cs"));
             AssertContains(quotaAnnouncement, "QuotaUnlockAnnouncementPolicy.ShouldDispatch(",
                 "Quota announcements do not isolate debug replay from production dispatch state.");
             AssertContains(quotaAnnouncement, "QuotaUnlockAnnouncementPolicy.ShouldPersist(debugReplay)",
@@ -2549,6 +2041,10 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "Quota announcements do not isolate debug replay from local presentation state.");
             AssertContains(quotaAnnouncement, "ConsumeDebugReplay(quota)",
                 "Quota announcements do not consume the debug-only replay tag.");
+            AssertContains(quotaAnnouncement, "internal static void AbortForExternalTakeover()",
+                "Quota bindings have no synchronous handoff into a full-wall takeover.");
+            AssertContains(quotaAnnouncement, "AbortAndRestore(\"full monitor takeover started\")",
+                "The full-wall handoff does not restore the narrower quota lease before capture.");
             AssertContains(quotaAnnouncement, "_renderTexture.IsCreated()",
                 "Quota rendering must reject a non-null render texture whose native surface was lost.");
             AssertContains(quotaAnnouncement, "!_renderTexture.Create()",
@@ -2556,22 +2052,32 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
             AssertContains(quotaAnnouncement, "Canvas.ForceUpdateCanvases()",
                 "Quota text must complete layout before its manually driven camera renders.");
             AssertContains(quotaAnnouncement, "OffscreenRigSlot.QuotaAnnouncement",
-                "The announcement rig must take its allocated slot; parking 240 units from the fuel " +
-                "rig put the fuel readout inside the reward monitor.");
+                "The announcement rig must take its allocated slot; parking 240 units from another " +
+                "rig put that rig's readout inside the reward monitor.");
             AssertContains(quotaAnnouncement, "ForceMeshUpdate()",
                 "Quota text geometry must be rebuilt before its manually driven camera renders.");
             AssertContains(quotaAnnouncement, "volumeLayerMask = 0",
                 "The quota camera must not evaluate gameplay volume stacks.");
-            AssertContains(quotaAnnouncement, "FrameSettingsField.ExposureControl",
-                "The quota camera must explicitly disable HDRP exposure.");
-            AssertContains(quotaAnnouncement, "FrameSettingsField.Volumetrics",
-                "The quota camera must explicitly disable HDRP volumetrics.");
             string quotaRender = Slice(
                 quotaAnnouncement, "private void RenderRig()", "private bool BindMonitors(");
             AssertNotContains(quotaRender, "catch { }",
                 "Quota render failures must be reported instead of silently producing a blank announcement.");
             string quotaBind = Slice(
                 quotaAnnouncement, "private bool BindMonitors(", "private static MeshRenderer FindMonitorWallRenderer()");
+            AssertContains(quotaBind, "ShipSystemsServices.IsExternalMonitorTakeoverActive",
+                "A quota reward can race and overwrite a full-wall takeover.");
+            string giQuotaBind = Slice(
+                quotaBind,
+                "if (GeneralImprovementsMonitors.BetterMonitorsActive)",
+                "// Vanilla fallback");
+            AssertContains(giQuotaBind, "SurfaceSet.AnnouncementPrimary",
+                "A GI quota reward has no primary large-screen lease.");
+            AssertContains(giQuotaBind, "SurfaceSet.AnnouncementMirrored",
+                "The configured mirrored GI quota reward does not lease its second large screen.");
+            AssertNotContains(giQuotaBind, "sharedMaterials",
+                "GI quota rewards must not change GI's material identity.");
+            AssertNotContains(giQuotaBind, "LogStandDown",
+                "GI quota rewards still stand down instead of using GI's visible monitors.");
             AssertOrder(quotaBind, "SuspendMonitorProducers(", "BindSlot(",
                 "Quota announcements must suspend live material writers before binding their render texture.");
             AssertContains(quotaAnnouncement, "mapScreen.enabled = false",
@@ -2590,13 +2096,30 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "Quota announcement release does not restore the producers it suspended.");
             AssertContains(quotaRestore, "binding.SavedMaterial",
                 "Quota announcement release must restore the exact material reference captured at scope entry.");
-            // The DLL split moved the CCTV sources into src/LethalCCTV; the
-            // contracts follow the files.
+            AssertContains(quotaAnnouncement, "SetQuotaPresentationActive(true, quota)",
+                "The quota reward does not open the ship-wide presentation scope.");
+            AssertOrder(quotaRestore, "SetQuotaPresentationActive(false, 0)", "SetPrimaryMonitorTakeoverActive(false)",
+                "The ship-wide presentation must release before the large-monitor scope it was announced under.");
+
             string cctvBridge = File.ReadAllText(Path.Combine(
                 root, "src", "LethalCCTV", "ShipSystems", "Surveillance",
                 "CCTVShipSystemsBridge.cs"));
             AssertContains(cctvBridge, "internal static bool IsPrimaryMonitorTakeoverActive()",
                 "CCTV cannot observe an externally owned primary-monitor scope.");
+            AssertContains(cctvBridge, "internal static bool IsExternalMonitorTakeoverActive()",
+                "CCTV cannot observe Contracted's full-wall takeover scope.");
+            string cctvOwnership = File.ReadAllText(Path.Combine(
+                root, "src", "LethalCCTV", "ShipSystems", "Surveillance",
+                "CCTVVanillaMonitorDisplay.Ownership.cs"));
+            AssertContains(cctvOwnership, "TrackExternalMonitorTakeoverScope()",
+                "CCTV does not latch full-wall stand-down for immediate recovery.");
+            AssertContains(cctvOwnership, "_stoodDownForExternalMonitorTakeover",
+                "CCTV has no full-wall recovery latch.");
+            string cctvBindingCore = File.ReadAllText(Path.Combine(
+                root, "src", "LethalCCTV", "ShipSystems", "Surveillance",
+                "CCTVVanillaMonitorDisplay.Core.cs"));
+            AssertContains(cctvBindingCore, "StandDownForCoordinatedPresentation",
+                "CCTV screen bindings can still rewrite materials during Contracted presentations.");
             string vanillaCameraGuard = File.ReadAllText(Path.Combine(
                 root, "src", "LethalCCTV", "ShipSystems", "Surveillance",
                 "CCTVVanillaMonitorDisplay.VanillaCameraGuard.cs"));
@@ -2614,7 +2137,7 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "Anchored lattice ambiguity validation is missing.");
             AssertContains(faceMap, "MonitorWallFaceSelectionMath.TrySelectCanonical",
                 "Face discovery is not using anchor-and-column face selection.");
-            AssertContains(faceMap, "ShipMonitorStyler.ResolveDisplaySources(",
+            AssertContains(faceMap, "ShipMonitorDisplaySources.ResolveDisplaySources(",
                 "Face discovery is not resolving the visible GeneralImprovements monitor clones.");
             AssertContains(faceMap, "Resolved visible monitor anchors",
                 "Visible clone selection has no runtime evidence line.");
@@ -2628,11 +2151,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "Invalid face maps must latch off until an explicit rebuild trigger.");
             AssertContains(faceMap, "_retryOnWorldProbe",
                 "Only transient bootstrap failures may be retried by the world-ready probe.");
-
-            // A screen angled toward the pilot seat is not coplanar with the
-            // axes the row was measured on. Projecting its UVs onto those axes
-            // rotated its content off its bezel and foreshortened the page
-            // width it was allotted.
             AssertContains(faceMap, "ResolveFaceFrame(",
                 "Each face must carry the in-plane basis its own content is mapped through.");
             AssertContains(faceMap, "internal float ArcSpan",
@@ -2648,114 +2166,6 @@ namespace Y4NGZCompany.Tests.MonitorRowRegression
                 "the angled screens.");
             AssertEqual(2, CountOccurrences(faceMap, "ExtractMeshDataFromGpuBuffers("),
                 "Face map must contain exactly one extraction call and its one canonical definition.");
-
-            string powerDisplay = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Power", "ShipPowerDisplay.cs"));
-            AssertNotContains(powerDisplay, "sor.deadlineMonitorBGImage",
-                "Fuel face selection still re-resolves GeneralImprovements' collapsed original deadline anchor.");
-            AssertNotContains(powerDisplay, "ExtractMeshDataFromGpuBuffers(",
-                "Fuel display retained a redundant GPU extraction path.");
-            AssertContains(powerDisplay, "ShipFlightState.AccentDim",
-                "The fuel face must take the shared flight-state colour.");
-            AssertContains(powerDisplay, "ShipFlightState.PhaseChanged += OnFlightPhaseChanged",
-                "The fuel face must repaint on a phase change rather than keeping whatever " +
-                "colour the ship was in when its rig was built.");
-            AssertNotContains(powerDisplay, "new Color(0f, 0.24f, 0.03f, 0.52f)",
-                "A fixed green gauge trough is the one part of this face that would refuse to " +
-                "follow the flight state.");
-
-            // Every offscreen rig shares the UI layer. A canvas left enabled at
-            // rest is composited into any other rig's render whose frustum
-            // reaches it, which is what put the fuel gauge inside row tiles and
-            // the fuel readout beside the quota reward.
-            AssertContains(powerDisplay, "OffscreenRigSlot.PowerFuel",
-                "The fuel rig must take its allocated slot instead of choosing a coordinate.");
-            AssertNotContains(powerDisplay, "new Vector3(0f, -10000f, 0f)",
-                "The fuel rig must not park on the coordinate the page rig also chose.");
-            string fuelRig = Slice(
-                powerDisplay, "private void EnsureRenderRig()", "private void CreateFuelGauge(");
-            AssertContains(fuelRig, "_canvas.enabled = false",
-                "The fuel canvas must be disabled at rest, not only while the monitor is idle.");
-            string fuelRender = Slice(
-                powerDisplay, "private void RenderPowerDisplay()", "private static TextMeshProUGUI CreateText(");
-            AssertOrder(fuelRender, "_canvas.enabled = true", "_canvas.enabled = false",
-                "The fuel canvas must be enabled only around its own render.");
-            AssertContains(fuelRender, "finally",
-                "A failed fuel render must still leave its canvas disabled.");
-            AssertContains(powerDisplay, "BuildFaceLocalOverlayMesh(",
-                "The fuel readout must map through its face's own basis so its border stops at the screen.");
-            string fuelTakeoverUpdate = Slice(
-                powerDisplay,
-                "internal void UpdateExternalTakeoverTexture(",
-                "internal void MarkDirty()");
-            AssertContains(fuelTakeoverUpdate, "_monitorOverlayBinding.Apply(",
-                "Fuel CRT updates do not reach the captured face binding.");
-            AssertNotContains(fuelTakeoverUpdate, "Capture()",
-                "Fuel CRT updates must not replace the original binding captured at takeover start.");
-
-            // A presentation scope must hold every claim-owned surface. The
-            // reported failure was the fuel readout reappearing over the quota
-            // reward and surfaces returning to normal before the scope ended.
-            AssertContains(powerDisplay, "internal void SetPresentationActive(",
-                "The fuel face cannot join a ship-wide presentation scope.");
-            string fuelTick = Slice(powerDisplay, "internal void Tick()", "internal void SetExternalTakeoverActive(");
-            AssertContains(fuelTick, "_presentationActive",
-                "The fuel readout can still repaint itself underneath a presentation it is supposed to be holding.");
-            string fuelTakeoverEntry = Slice(
-                powerDisplay,
-                "internal void SetExternalTakeoverActive(",
-                "internal void UpdateExternalTakeoverTexture(");
-            AssertOrder(fuelTakeoverEntry, "SetPresentationActive(false, null)", "_externalTakeoverActive = true",
-                "A takeover starting mid-presentation must release it first, or the captured original is lost.");
-            string fuelPresentation = Slice(
-                powerDisplay,
-                "internal void SetPresentationActive(",
-                "private void EnsureRenderRig()");
-            AssertContains(fuelPresentation, "_monitorOverlayBinding?.Restore()",
-                "A presentation release must restore the exact binding captured on entry.");
-
-            string styler = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "ShipSystems", "Layout", "ShipMonitorStyler.cs"));
-            AssertContains(styler, "internal void SetPresentationActive(",
-                "The styled quota/deadline faces cannot join a ship-wide presentation scope.");
-            AssertContains(styler, "ShipFlightState.AccentDim",
-                "The quota and deadline faces must take the shared flight-state colour.");
-            AssertContains(styler, "ShipFlightState.PhaseChanged += OnFlightPhaseChanged",
-                "Their border is written once at creation, so they must repaint on a phase change.");
-            string stylerRefresh = Slice(styler, "private bool RefreshContent(", "private void UpdateScanBeamPositions()");
-            AssertContains(stylerRefresh, "_presentationActive",
-                "The styled faces can still report live quota values during a presentation.");
-            AssertContains(styler, "OffscreenRigSlot.ProfitQuotaPanel",
-                "The quota panel rig must take its allocated slot instead of choosing a coordinate.");
-            AssertContains(styler, "OffscreenRigSlot.DeadlinePanel",
-                "The deadline panel rig must take its allocated slot instead of choosing a coordinate.");
-            string stylerRig = Slice(styler, "private static void EnsurePanelRig(", "private void RenderPanels()");
-            AssertContains(stylerRig, "panel.Canvas.enabled = false",
-                "The styled panel canvases must be disabled at rest.");
-            string stylerRender = Slice(styler, "private static void RenderPanel(", "private static TextMeshProUGUI CreateText(");
-            AssertOrder(stylerRender, "panel.Canvas.enabled = true", "panel.Canvas.enabled = false",
-                "A styled panel canvas must be enabled only around its own render.");
-
-            AssertContains(cardCache, "OffscreenRigSlot.MonitorRowCard",
-                "The page rig must take its allocated slot instead of sharing the fuel rig's coordinate.");
-
-            AssertContains(shipSystemsController, "internal void SetQuotaPresentationActive(",
-                "The controller has no single scope that holds every claimed monitor surface.");
-            string presentationScope = Slice(
-                shipSystemsController,
-                "internal void SetQuotaPresentationActive(",
-                "private void MaintainQuotaPresentation()");
-            AssertContains(presentationScope, "_monitorRowDirector?.SetQuotaPresentationActive(",
-                "The monitor row does not join the quota presentation.");
-            AssertContains(presentationScope, "_monitorStyler?.SetPresentationActive(",
-                "The quota and deadline faces do not join the quota presentation.");
-            AssertContains(presentationScope, "_powerDisplay?.SetPresentationActive(",
-                "The fuel face does not join the quota presentation.");
-
-            AssertContains(quotaAnnouncement, "SetQuotaPresentationActive(true, quota)",
-                "The quota reward does not open the ship-wide presentation scope.");
-            AssertOrder(quotaRestore, "SetQuotaPresentationActive(false)", "SetPrimaryMonitorTakeoverActive(false)",
-                "The ship-wide presentation must release before the large-monitor scope it was announced under.");
         }
 
         private static int CountOccurrences(string value, string token)

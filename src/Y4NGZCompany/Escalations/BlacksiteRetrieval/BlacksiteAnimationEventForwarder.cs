@@ -45,11 +45,8 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             _soldier?.OnBlacksiteFireEvent();
         }
 
-        public void OnBlacksiteGrenadeRelease()
-        {
-            ResolveSoldier();
-            _soldier?.OnBlacksiteGrenadeRelease();
-        }
+        // Old bundles may still emit this event. It deliberately has no gameplay receiver.
+        public void OnBlacksiteGrenadeRelease() { }
 
         public void OnBlacksiteMagazineRelease()
         {

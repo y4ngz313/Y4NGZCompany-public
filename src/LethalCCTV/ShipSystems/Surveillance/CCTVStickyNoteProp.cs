@@ -72,6 +72,24 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         public override void Start()
         {
             base.Start();
+            // GeneralImprovements' FixItemsFallingThrough postfix on
+            // GrabbableObject.Start ("KEEPING <name> IN PLACE") re-flags settled
+            // ship items as un-settled so vanilla snaps them onto their saved
+            // spot — but vanilla's settle branch also re-poses the item via
+            // itemProperties.restingRotation, which for this note is a -90°
+            // pitch: the authored anchor orientation is replaced with face-up.
+            // hasHitGround + fallTime>=1 with reachedFloorTarget false can only
+            // be that postfix (vanilla Start leaves a non-ground-spawning item
+            // fully settled, and a genuine fall runs with fallTime reset to 0),
+            // so re-settle here before the first Update can rotate anything.
+            if (!reachedFloorTarget && hasHitGround && fallTime >= 1f)
+            {
+                reachedFloorTarget = true;
+                targetFloorPosition = transform.localPosition;
+                SurveillanceBootstrap.Log?.LogInfo(
+                    "[LethalCCTV] CCTV sticky note re-settled after an external Start patch un-settled it "
+                    + "(GeneralImprovements keep-in-place); authored orientation preserved.");
+            }
             ApplyVisual();
         }
 

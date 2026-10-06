@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+<ItemGroup>
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractObjective.cs" Link="MoonContractObjective.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudObjectivePresentation.cs" Link="ContractHudObjectivePresentation.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudScramble.cs" Link="ContractHudScramble.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudAlertPresentation.cs" Link="ContractHudAlertPresentation.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudArrival.cs" Link="ContractHudArrival.cs" />
+<!-- #959 S13: the belt's activity status is a pure, Unity-free and Netcode-free core, so the
+     headless fixture compiles the production source directly. MoonContractType.cs and
+     BlacksiteContractMode.cs come with it because Format() is keyed on the contract mode; both
+     are already free of Unity types. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractType.cs" Link="MoonContractType.cs" />
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteContractMode.cs" Link="BlacksiteContractMode.cs" />
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteActivityStatus.cs" Link="BlacksiteActivityStatus.cs" />
+<!-- #966 S14 U4: the Whistleblower card rows are lifted out of MoonContractState into a pure
+     builder for exactly this reason. It has no UnityEngine using of its own and returns the same
+     MoonContractObjective rows the card consumes, so Select, WithStatusContext and
+     PinCompletedActions can all be driven over the real rows headlessly. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/Whistleblower/WhistleblowerObjectiveLines.cs" Link="WhistleblowerObjectiveLines.cs" />
+<!-- #1076: the Blacksite possession ladder the three contract cards read is a pure, Unity-free
+     and Netcode-free core for the same reason BlacksiteActivityStatus.cs is, so the fixture
+     compiles the production source directly. BlacksitePossessionReader.cs is deliberately NOT
+     linked: it is the live adapter and carries the mission controller with it. -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePossession.cs" Link="BlacksitePossession.cs" />
+<!-- #1196: the row-feedback policy and the ContractHudWordPulse primitive are Unity-free; the
+     TMP vertex renderer (ContractHudRowCueRenderer.cs) is deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudRowFeedback.cs" Link="ContractHudRowFeedback.cs" />
+<!-- #1343: cue routing and cooldowns are pure; live HUD source/clip guards stay in ContractHudAudio.cs. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudAudioPolicy.cs" Link="ContractHudAudioPolicy.cs" />
+<!-- #1195: the side objective's copy table, phase/row policy and reveal rules are Unity-free and
+     Netcode-free. The live adapter, sight check and network layer are deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/SideObjectiveCopyTable.cs" Link="SideObjectiveCopyTable.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/SideObjectivePolicy.cs" Link="SideObjectivePolicy.cs" />
+<!-- #1198: the Wesley's Moons trial step tables and step-mapping rules are Unity-free; the trial
+     source and WesleysTrialsCompat are deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/SideObjectiveTrialTable.cs" Link="SideObjectiveTrialTable.cs" />
+<!-- #1195: the card's SIDE section policy and stacking rules are Unity-free; the TMP section in
+     ContractHUDManager.SideObjective.cs is deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudSideSection.cs" Link="ContractHudSideSection.cs" />
+<!-- #1197: the pity timer's state machine is Unity-free; the target collection, outline and
+     tick driver are deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractPityTimer.cs" Link="ContractPityTimer.cs" />
+<!-- #1343: the escalation band's copy table, rising-edge rule, timeline and decode are Unity-free and
+     Netcode-free, so the fixture compiles the production source directly. The live band
+     (EscalationAnnouncementBand.cs) and the escalation network layer are deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/_Shared/EscalationAnnouncementPolicy.cs" Link="EscalationAnnouncementPolicy.cs" />
+<!-- #1343: first-sight latch, envelope and Locate completion gate are Unity-free;
+     sight raycasts, live target capture and the material renderer remain game-only. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/ObjectiveHints/ObjectiveGlintPolicy.cs" Link="ObjectiveGlintPolicy.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/ObjectiveHints/ObjectiveGlintTransition.cs" Link="ObjectiveGlintTransition.cs" />
+</ItemGroup>
+</Project>

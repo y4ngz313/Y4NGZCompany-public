@@ -17,9 +17,27 @@ namespace Y4NGZCompany.Contracts.Whistleblower
     {
         internal const string EnemyName = "Whistleblower";
         private const float VisualScale = 1.52f;
-        // The scavenger-based variant is authored at its own proportions; 1.0 is the untuned
-        // starting point and should be re-measured against a player once the model is in-game.
-        private const float VanillaVisualScale = 1f;
+        // #486: the vanilla-friendly variant is the scavenger mesh rescaled to 1.638 m at root
+        // scale 1. A vanilla player is 2.58 m in world units (mesh 15.51 units tall, bind-pose
+        // bones at 6.7396, metarig at world scale 1.1216, measured from the ripped Player
+        // prefab and LOD1 mesh), so player height is 2.58 / 1.638 = 1.576. The
+        // spine_001..spine_004 bone-length ratio between the two rigs gives the same 1.576.
+        // Committed here rather than measured at runtime so every machine agrees; the
+        // runtime only logs a check (WhistleblowerEnemyAI.LogVanillaVisualHeightCheck).
+        private const float VanillaVisualScale = 1.576f;
+
+        // #984: the three emitter children, named because the runtime resolves them BY NAME
+        // (WhistleblowerEnemyAI.ResolveAudioSourcesByRole) rather than by "first AudioSource
+        // in the hierarchy", which used to be able to hand the SFX emitter to creatureVoice.
+        internal const string VoiceSourceName = "WhistleblowerVoice";
+        internal const string SfxSourceName = "WhistleblowerSFX";
+        internal const string FootstepSourceName = "WhistleblowerFootsteps";
+
+        // Voice and combat SFX sit at chest/head height; footsteps come off the floor. The
+        // emitter children live in LOCAL space under a 1.52/1.576-scaled root, so the foot
+        // emitter's local y is the world height divided by that scale.
+        private const float EmitterLocalHeight = 2f;
+        private const float FootstepWorldHeight = 0.05f;
 
         internal static EnemyType EnemyType { get; private set; }
         internal static GameObject EnemyPrefab { get; private set; }
@@ -28,6 +46,7 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         private static Material _fallbackTrimMaterial;
         private static Material _fallbackSkinMaterial;
         private static bool _loggedBundledShaderRepair;
+        private static bool _visualRepairFailureLogged;
 
         internal static void Register()
         {
@@ -122,14 +141,27 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             ConfigureAnimator(ai.creatureAnimator);
             ConfigureAnimationDriver(prefab, ai.creatureAnimator);
             NormalizeVisualMaterials(prefab);
-            ai.creatureVoice = EnsureAudioSource(prefab, "WhistleblowerVoice", 0.9f, 2f, 32f);
-            ai.creatureSFX = EnsureAudioSource(prefab, "WhistleblowerSFX", 0.75f, 1.5f, 20f);
+            ai.creatureVoice = EnsureAudioSource(prefab, VoiceSourceName, 0.9f, 2f, 32f, EmitterLocalHeight);
+            // #984: source volume 1.0, like vanilla's movementAudio. The one-shot scalars
+            // carry the loudness from here (WhistleblowerEnemyAI.SfxSourceGainCompensation
+            // holds the pre-#984 combat foley where it was).
+            ai.creatureSFX = EnsureAudioSource(prefab, SfxSourceName, 1f, 1.5f, 20f, EmitterLocalHeight);
+            // #984: footsteps get their own emitter, at his feet rather than 3.15 m above
+            // them, so a step reads as a body on the floor next to you and so that a swing
+            // or blunt hit can no longer leave its randomised pitch on the next footstep.
+            EnsureAudioSource(
+                prefab,
+                FootstepSourceName,
+                1f,
+                1.5f,
+                20f,
+                FootstepWorldHeight / Mathf.Max(0.01f, prefab.transform.localScale.y));
             ai.eye = FindChildRecursive(prefab.transform, "Head")
                 ?? FindChildRecursive(prefab.transform, "head")
                 ?? prefab.transform;
             ai.enemyBehaviourStates = WhistleblowerEnemyAI.CreateBehaviourStates();
 
-            EnsureBodyCollider(prefab);
+            EnsureBodyCollider(prefab, ai);
             EnsureCollisionChild(prefab, ai);
             DisableInteractionTrigger(prefab);
             EnsureScanNode(prefab);
@@ -149,9 +181,17 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             return UseRuntimeFallbackVisual(root) ? Mathf.Max(1, repaired) : repaired;
         }
 
-        internal static void UpdateFallbackPose(GameObject root, bool scared, bool dead, float speed)
+        /// <summary>
+        /// Resolves the runtime fallback visual under <paramref name="root"/>, if any.
+        /// #716/B10: callers cache this instead of walking the rig every frame.
+        /// </summary>
+        internal static WhistleblowerFallbackVisual FindFallbackVisual(GameObject root)
         {
-            var fallback = root != null ? root.GetComponentInChildren<WhistleblowerFallbackVisual>(true) : null;
+            return root != null ? root.GetComponentInChildren<WhistleblowerFallbackVisual>(true) : null;
+        }
+
+        internal static void UpdateFallbackPose(WhistleblowerFallbackVisual fallback, bool scared, bool dead, float speed)
+        {
             if (fallback != null)
                 fallback.ApplyPose(scared, dead, speed);
         }
@@ -252,7 +292,23 @@ namespace Y4NGZCompany.Contracts.Whistleblower
                 repaired++;
             }
 
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Repaired Whistleblower visual renderers on {prefab.name}: {repaired} renderer(s), material={material?.shader?.name ?? "none"}.");
+            // #716/F5: RepairVisualIfNeeded retries every 1.5s for the whole round while
+            // this returns 0, so the failure case says its piece once at Warning and then
+            // drops to Debug. A successful repair stops the retry loop by itself.
+            if (repaired > 0)
+            {
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Repaired Whistleblower visual renderers on {prefab.name}: {repaired} renderer(s), material={material?.shader?.name ?? "none"}.");
+            }
+            else if (!_visualRepairFailureLogged)
+            {
+                _visualRepairFailureLogged = true;
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts] Whistleblower visual repair found no renderers on {prefab.name}; further attempts log at Debug.");
+            }
+            else
+            {
+                ContractsBootstrap.Log?.LogDebug($"[MoonContracts] Whistleblower visual repair found no renderers on {prefab.name}.");
+            }
+
             return repaired;
         }
 
@@ -511,7 +567,13 @@ namespace Y4NGZCompany.Contracts.Whistleblower
                 material.SetFloat(property, value);
         }
 
-        private static AudioSource EnsureAudioSource(GameObject prefab, string childName, float volume, float minDistance, float maxDistance)
+        private static AudioSource EnsureAudioSource(
+            GameObject prefab,
+            string childName,
+            float volume,
+            float minDistance,
+            float maxDistance,
+            float localHeight)
         {
             Transform child = FindChildRecursive(prefab.transform, childName);
             GameObject audioObject;
@@ -519,12 +581,15 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             {
                 audioObject = new GameObject(childName);
                 audioObject.transform.SetParent(prefab.transform, false);
-                audioObject.transform.localPosition = new Vector3(0f, 2f, 0f);
             }
             else
             {
                 audioObject = child.gameObject;
             }
+
+            // #984: set every time rather than only on creation, so re-registering against an
+            // already-configured prefab cannot leave an emitter at a stale height.
+            audioObject.transform.localPosition = new Vector3(0f, localHeight, 0f);
 
             var audio = audioObject.GetComponent<AudioSource>();
             if (audio == null)
@@ -537,15 +602,30 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             return audio;
         }
 
-        private static void EnsureBodyCollider(GameObject prefab)
+        // #765: the root capsule used to be a trigger, so players walked straight through him.
+        // It is solid now, sized in world metres against the prefab scale (the capsule lives in
+        // local units) and carries its own EnemyAICollisionDetect so a weapon sweep that lands
+        // on this collider still resolves to the enemy. Vanilla's shovel de-duplicates hits per
+        // mainScript, so the trigger child below cannot double-count a swing. Player blocking
+        // follows layer 19 the same way Bundy's root capsule does (BundyBootstrap.EnsureEnemyCollision).
+        internal static void EnsureBodyCollider(GameObject prefab, EnemyAI ai)
         {
+            float scale = Mathf.Max(0.01f, prefab.transform.localScale.y);
             var collider = prefab.GetComponent<CapsuleCollider>();
             if (collider == null)
                 collider = prefab.AddComponent<CapsuleCollider>();
-            collider.height = 2.55f;
-            collider.radius = 0.5f;
-            collider.center = new Vector3(0f, 1.27f, 0f);
-            collider.isTrigger = true;
+            collider.direction = 1;
+            collider.height = 2.4f / scale;
+            collider.radius = 0.42f / scale;
+            collider.center = new Vector3(0f, 1.2f / scale, 0f);
+            collider.isTrigger = false;
+
+            var detect = prefab.GetComponent<EnemyAICollisionDetect>();
+            if (detect == null)
+                detect = prefab.AddComponent<EnemyAICollisionDetect>();
+            detect.mainScript = ai;
+            detect.onlyCollideWhenGrounded = false;
+            detect.canCollideWithEnemies = false;
         }
 
         private static void EnsureCollisionChild(GameObject prefab, EnemyAI ai)

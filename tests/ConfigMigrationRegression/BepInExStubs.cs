@@ -6,6 +6,7 @@ namespace BepInEx
     internal static class Paths
     {
         internal static string ConfigPath { get; set; }
+        internal static string PluginPath { get; set; }
     }
 }
 
@@ -37,6 +38,7 @@ namespace BepInEx.Configuration
 
     internal sealed class ConfigFile
     {
+        internal string ConfigFilePath { get; set; }
         internal bool ThrowOnReload { get; set; }
         internal int ReloadCount { get; private set; }
 

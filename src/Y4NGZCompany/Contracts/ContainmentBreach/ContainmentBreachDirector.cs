@@ -16,6 +16,8 @@ using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Core.Compat;
 using Y4NGZCompany.Facility.Interior;
+using Y4NGZCompany.Facility.Shared;
+using SlidingLeafJambClipper = Y4NGZ.Compatibility.SlidingLeafJambClipper;
 namespace Y4NGZCompany.Contracts.ContainmentBreach
 {
     internal enum ContainmentVoiceLine
@@ -49,6 +51,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
         private const double GatePreparationSlowStepMilliseconds = 12d;
         private const int GateRendererCensusItemsPerSlice = 256;
         private const double GateRendererCensusMillisecondsPerSlice = 2d;
+        private const double EntranceInteractionMillisecondsPerSlice = 2d;
         private const float GateVisualMaxScale = 512f;
         private const float GateDoorClearance = 0.06f;
         private const float GateDoorRendererSearchRadius = 5.5f;
@@ -63,6 +66,14 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
         // vanilla frame is 0.215 deep, so 0.12 reads as a thin plate and stays inside the frame.
         private const float GateDoorPanelThickness = 0.12f;
         private const float GateBlockerThickness = 0.28f;
+        // The plate is a surface-mounted shutter: its back face sits this far in front of the
+        // furthest door-side protrusion inside the opening. The vanilla facility leaf carries
+        // separate handle meshes reaching 0.12-0.17 m from the leaf centre (mineshaft is the
+        // deepest), so a plate centred 0.06 m off the leaf had the handles poking through it.
+        private const float GateHandleClearance = 0.02f;
+        // Front extent assumed when nothing in the door assembly could be measured: covers the
+        // deepest vanilla handle (mineshaft, 0.165 m) with a little to spare.
+        private const float GateFallbackFrontExtent = 0.17f;
 
         // Fallbacks for when leaf geometry cannot be measured. Sourced from
         // Y4NGZContainmentDoorOpeningProbe2 (2026-07-29) against the three vanilla interiors:
@@ -97,8 +108,13 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
         private bool _lockdownActive;
         private bool _gatesPrepared;
         private Coroutine _gatePrepareCoroutine;
+        private Coroutine _entranceHideCoroutine;
         private bool _preparedGatesClosedForActiveLockdown;
+        /// <summary>True only once the sliced sweep has actually hidden every endpoint (#716).</summary>
         private bool _entranceInteractionsHidden;
+
+        /// <summary>True from the moment a sweep starts until the lockdown clears or it is cancelled.</summary>
+        private bool _entranceHideRequested;
         private bool _lockdownSlamPlayed;
         private bool _lockdownSlamRetryStarted;
         private float _nextVoiceStartTime;
@@ -762,38 +778,94 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
 
         private void DisableInteriorEntranceInteractions()
         {
-            _entranceInteractionsHidden = true;
-            // #503: one trigger census for every endpoint in this sweep instead of one per
-            // endpoint. Same end state, and the lockdown transition frame pays a single scan.
-            _entranceTriggerCensus = FindObjectsOfType<InteractTrigger>();
-            try
+            // #716: two callers reach this per lockdown - SetLockdown on the transition, and Update
+            // again on the frame the gates finish preparing. Restarting the sweep there would stop
+            // an in-flight coroutine and re-run the whole scene census for no gain, so the first
+            // sweep owns the job for the lifetime of this lockdown. Only clearing the lockdown
+            // (RestoreInteriorEntranceInteractions) releases the latch, which is also what lets a
+            // cancelled sweep be started again by the next one.
+            if (_entranceHideRequested)
+                return;
+
+            _entranceHideRequested = true;
+            _entranceHideCoroutine = StartCoroutine(DisableInteriorEntranceInteractionsOverFrames());
+        }
+
+        /// <summary>
+        /// #716: the sweep used to run whole on the lockdown transition frame - one
+        /// <c>FindObjectsOfType&lt;InteractTrigger&gt;</c> census plus a descriptor-string test of every
+        /// trigger against every entrance endpoint. It now runs on the same sliced stage machine the
+        /// gate preparation uses: the scene lookups get their own stage, then endpoints are hidden a
+        /// slice at a time under <see cref="EntranceInteractionMillisecondsPerSlice"/>. The end state
+        /// is identical; the hide simply completes a couple of frames after the transition.
+        /// </summary>
+        private IEnumerator DisableInteriorEntranceInteractionsOverFrames()
+        {
+            // StartCoroutine runs synchronously up to the first yield, so defer every scene lookup
+            // and leave the lockdown transition frame itself paying nothing.
+            yield return null;
+
+            long censusStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            // #503: one trigger census for every endpoint in this sweep instead of one per endpoint.
+            InteractTrigger[] census = FindObjectsOfType<InteractTrigger>();
+            List<EntranceTeleport> entrances = FindAllEntrances();
+            LogSlowGatePreparationStep("entrance-census", -1, ElapsedGatePreparationMilliseconds(censusStarted));
+            yield return null;
+
+            int entranceIndex = 0;
+            while (entranceIndex < entrances.Count)
             {
-                foreach (EntranceTeleport entrance in FindAllEntrances())
+                long sliceStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                while (entranceIndex < entrances.Count)
                 {
-                    foreach (InteractTrigger trigger in FindEntranceInteractionTriggers(entrance))
-                    {
-                        if (trigger == null || !_hiddenEntranceTriggerSet.Add(trigger))
-                            continue;
-
-                        _hiddenEntranceInteractions.Add(new EntranceInteractionState(trigger));
-                        trigger.interactable = false;
-                        trigger.hoverTip = string.Empty;
-                        trigger.disabledHoverTip = string.Empty;
-                        trigger.enabled = false;
-                    }
+                    HideEntranceInteractions(entrances[entranceIndex], census);
+                    entranceIndex++;
+                    if (ElapsedGatePreparationMilliseconds(sliceStarted) >= EntranceInteractionMillisecondsPerSlice)
+                        break;
                 }
-            }
-            finally
-            {
-                _entranceTriggerCensus = null;
+
+                LogSlowGatePreparationStep("entrance-hide", -1, ElapsedGatePreparationMilliseconds(sliceStarted));
+                if (entranceIndex < entrances.Count)
+                    yield return null;
             }
 
+            _entranceHideCoroutine = null;
+            // Only now are the endpoints actually blocked. Callers that read
+            // _entranceInteractionsHidden must not believe that during the sliced window above.
+            _entranceInteractionsHidden = true;
             if (_hiddenEntranceInteractions.Count > 0)
                 ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Containment lockdown hid {_hiddenEntranceInteractions.Count} entrance interaction(s) across both endpoint sides.");
         }
 
+        private void HideEntranceInteractions(EntranceTeleport entrance, InteractTrigger[] census)
+        {
+            foreach (InteractTrigger trigger in FindEntranceInteractionTriggers(entrance, census))
+            {
+                // The census now spans several frames, so a trigger can have been destroyed since
+                // it was collected; the null test below is what keeps that safe.
+                if (trigger == null || !_hiddenEntranceTriggerSet.Add(trigger))
+                    continue;
+
+                _hiddenEntranceInteractions.Add(new EntranceInteractionState(trigger));
+                trigger.interactable = false;
+                trigger.hoverTip = string.Empty;
+                trigger.disabledHoverTip = string.Empty;
+                trigger.enabled = false;
+            }
+        }
+
         private void RestoreInteriorEntranceInteractions()
         {
+            if (_entranceHideCoroutine != null)
+            {
+                StopCoroutine(_entranceHideCoroutine);
+                _entranceHideCoroutine = null;
+            }
+
+            // Released before the early return below: a sweep cancelled with nothing hidden yet
+            // still has to be restartable by the next lockdown.
+            _entranceHideRequested = false;
+
             if (!_entranceInteractionsHidden && _hiddenEntranceInteractions.Count == 0)
                 return;
 
@@ -852,12 +924,17 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                 visual.transform.localPosition = Vector3.zero;
                 visual.transform.localRotation = Quaternion.identity;
                 visual.transform.localScale = Vector3.one;
+                // #716: one hierarchy walk for the whole gate. The material pass, the renderable-root
+                // resolve, all nine orientation probes, the world-bounds measure and the log line used
+                // to run their own GetComponentsInChildren<Renderer>; nothing below this line adds or
+                // removes a renderer, so the same array serves every one of them.
+                Renderer[] gateRenderers = visual.GetComponentsInChildren<Renderer>(true);
                 if (slidingDoors)
-                    ApplySlidingDoorMaterial(visual);
+                    ApplySlidingDoorMaterial(visual, gateRenderers);
                 else
-                    ApplyBundledGateMaterial(visual);
+                    ApplyBundledGateMaterial(visual, gateRenderers);
 
-                if (!ConfigurePrefabGateVisual(visual, anchor.Width, anchor.Height, out GateVisualFit fit))
+                if (!ConfigurePrefabGateVisual(visual, gateRenderers, anchor.Width, anchor.Height, out GateVisualFit fit))
                 {
                     Destroy(root);
                     ContractsBootstrap.Log?.LogWarning($"[MoonContracts] Containment lockdown prefab '{prefab.name}' has no usable renderers; no gate spawned.");
@@ -893,7 +970,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                 ContractsBootstrap.Log?.LogInfo(
                     $"[MoonContracts] Containment lockdown using bundled physical gate prefab '{prefab.name}' at {FormatVector(anchor.ClosedPosition)}, " +
                     $"size=({anchor.Width:F2},{anchor.Height:F2}), doorClass={anchor.DoorClass}, openingMeasured={anchor.OpeningMeasured}, " +
-                    $"slidingHalves={halves.Count}, renderers={visual.GetComponentsInChildren<Renderer>(true).Length}, " +
+                    $"slidingHalves={halves.Count}, renderers={gateRenderers.Length}, " +
                     $"colliders={visual.GetComponentsInChildren<Collider>(true).Length}, navMeshObstacle={(obstacle != null ? "yes" : "no")}, " +
                     $"orientation={fit.OrientationLabel}, " +
                     $"prefabLocalBounds=center{FormatVector(fit.LocalBounds.center)} size{FormatVector(fit.LocalBounds.size)}, " +
@@ -933,10 +1010,22 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
 
                 float direction = inVisual.center.x >= 0f ? 1f : -1f;
                 float travel = inVisual.size.x;
+                // #827: the half's closed outer edge is the jamb plane. Everything the leaf pushes
+                // past it while retracted is clipped away each frame, so the leaf grows out of the
+                // frame edge instead of popping into view on the wall.
+                float jambX = direction > 0f ? inVisual.max.x : inVisual.min.x;
+                SlidingLeafJambClipper clipper = SlidingLeafJambClipper.TryCreate(child, visual, direction, jambX, out string clipFailure);
+                if (clipper == null)
+                {
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts] Containment lockdown half '{child.name}' cannot be jamb-clipped ({clipFailure}); it will slide unclipped.");
+                }
+
                 halves.Add(new ContainmentLockdownPanel.SlidingHalf(
                     child,
                     child.localPosition,
-                    child.localPosition + Vector3.right * (direction * travel)));
+                    child.localPosition + Vector3.right * (direction * travel),
+                    clipper));
             }
 
             return halves;
@@ -990,14 +1079,14 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             }
         }
 
-        private static void ApplyBundledGateMaterial(GameObject visual)
+        private static void ApplyBundledGateMaterial(GameObject visual, Renderer[] gateRenderers)
         {
             Material fallbackMaterial = ContractAssetLoader.ContainmentLockdownBarsMaterial;
             Texture opacity = ContractAssetLoader.ContainmentLockdownBarsOpacityTexture;
             if (visual == null)
                 return;
 
-            foreach (Renderer renderer in visual.GetComponentsInChildren<Renderer>(true))
+            foreach (Renderer renderer in gateRenderers ?? visual.GetComponentsInChildren<Renderer>(true))
             {
                 if (renderer == null)
                     continue;
@@ -1032,7 +1121,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
         /// running them through the bars' alpha-cutout path would punch the fence opacity map's
         /// holes straight through the door plate.
         /// </summary>
-        private static void ApplySlidingDoorMaterial(GameObject visual)
+        private static void ApplySlidingDoorMaterial(GameObject visual, Renderer[] gateRenderers)
         {
             if (visual == null)
                 return;
@@ -1040,7 +1129,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             Material fallbackMaterial = ContractAssetLoader.ContainmentLockdownDoorsMaterial
                 ?? ContractAssetLoader.ContainmentLockdownBarsMaterial;
 
-            foreach (Renderer renderer in visual.GetComponentsInChildren<Renderer>(true))
+            foreach (Renderer renderer in gateRenderers ?? visual.GetComponentsInChildren<Renderer>(true))
             {
                 if (renderer == null)
                     continue;
@@ -1105,17 +1194,23 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             material.SetShaderPassEnabled("TransparentBackface", false);
         }
 
-        private static bool ConfigurePrefabGateVisual(GameObject visual, float width, float height, out GateVisualFit fit)
+        private static bool ConfigurePrefabGateVisual(
+            GameObject visual,
+            Renderer[] gateRenderers,
+            float width,
+            float height,
+            out GateVisualFit fit)
         {
             fit = default;
             if (visual == null)
                 return false;
 
+            gateRenderers ??= visual.GetComponentsInChildren<Renderer>(true);
             SetActiveRecursively(visual, true);
-            PrepareGateRenderers(visual);
+            PrepareGateRenderers(gateRenderers);
 
-            Transform renderRoot = ResolveGateRenderableRoot(visual);
-            if (!ChooseGateVisualOrientation(visual.transform, renderRoot, width, height, out GateVisualOrientation orientation))
+            Transform renderRoot = ResolveGateRenderableRoot(visual, gateRenderers);
+            if (!ChooseGateVisualOrientation(visual.transform, renderRoot, gateRenderers, width, height, out GateVisualOrientation orientation))
                 return false;
 
             if (renderRoot != null && renderRoot != visual.transform)
@@ -1133,7 +1228,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             visual.transform.localScale = new Vector3(xScale, yScale, zScale);
             visual.transform.localPosition = -Vector3.Scale(localBounds.center, visual.transform.localScale);
 
-            if (!TryCalculateWorldRendererBounds(visual.transform, out Bounds worldBounds))
+            if (!TryCalculateWorldRendererBounds(gateRenderers, out Bounds worldBounds))
                 worldBounds = new Bounds(visual.transform.position, Vector3.zero);
 
             fit = new GateVisualFit(
@@ -1209,7 +1304,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                 material.SetTexture(property, texture);
         }
 
-        private static Transform ResolveGateRenderableRoot(GameObject visual)
+        private static Transform ResolveGateRenderableRoot(GameObject visual, Renderer[] renderers)
         {
             if (visual == null)
                 return null;
@@ -1217,7 +1312,6 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             if (visual.GetComponent<Renderer>() != null)
                 return visual.transform;
 
-            Renderer[] renderers = visual.GetComponentsInChildren<Renderer>(true);
             if (renderers == null || renderers.Length == 0)
                 return visual.transform;
 
@@ -1251,6 +1345,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
         private static bool ChooseGateVisualOrientation(
             Transform visualRoot,
             Transform renderRoot,
+            Renderer[] gateRenderers,
             float targetWidth,
             float targetHeight,
             out GateVisualOrientation best)
@@ -1258,6 +1353,11 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             best = default;
             if (visualRoot == null)
                 return false;
+
+            // #716: the mesh-local bounds of a renderer do not change when the render root is
+            // rotated, so the MeshFilter lookup that resolves them runs once here instead of once
+            // per renderer per orientation. Only the renderer-to-root matrix is recomputed below.
+            GateRendererSample[] samples = BuildGateRendererSamples(gateRenderers);
 
             var candidates = new[]
             {
@@ -1284,7 +1384,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                 if (canRotateRenderRoot)
                     renderRoot.localRotation = candidate.Rotation;
 
-                if (!TryCalculateLocalRendererBounds(visualRoot, out Bounds bounds))
+                if (!TryCalculateLocalRendererBounds(visualRoot, samples, out Bounds bounds))
                     continue;
 
                 Vector3 size = bounds.size;
@@ -1320,12 +1420,12 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             return (width * height) + thinness * 0.2f + uprightBonus * 0.15f - aspectPenalty * 2f - lyingFlatPenalty;
         }
 
-        private static void PrepareGateRenderers(GameObject visual)
+        private static void PrepareGateRenderers(Renderer[] gateRenderers)
         {
-            if (visual == null)
+            if (gateRenderers == null)
                 return;
 
-            foreach (Renderer renderer in visual.GetComponentsInChildren<Renderer>(true))
+            foreach (Renderer renderer in gateRenderers)
             {
                 if (renderer == null)
                     continue;
@@ -1454,30 +1554,71 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             }
         }
 
-        private static bool TryCalculateLocalRendererBounds(Transform root, out Bounds localBounds)
+        /// <summary>#716: one renderer's contribution to the orientation probe, with the mesh-local
+        /// bounds resolved once instead of on every one of the nine orientation passes.</summary>
+        private readonly struct GateRendererSample
         {
-            localBounds = default;
-            if (root == null)
-                return false;
-
-            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
-            bool initialized = false;
-            for (int i = 0; i < renderers.Length; i++)
+            internal GateRendererSample(Renderer renderer, Bounds meshBounds, bool hasMeshBounds)
             {
-                Renderer renderer = renderers[i];
+                Renderer = renderer;
+                MeshBounds = meshBounds;
+                HasMeshBounds = hasMeshBounds;
+            }
+
+            internal Renderer Renderer { get; }
+
+            internal Bounds MeshBounds { get; }
+
+            internal bool HasMeshBounds { get; }
+        }
+
+        private static GateRendererSample[] BuildGateRendererSamples(Renderer[] gateRenderers)
+        {
+            if (gateRenderers == null || gateRenderers.Length == 0)
+                return Array.Empty<GateRendererSample>();
+
+            var samples = new List<GateRendererSample>(gateRenderers.Length);
+            for (int i = 0; i < gateRenderers.Length; i++)
+            {
+                Renderer renderer = gateRenderers[i];
                 if (renderer == null)
                     continue;
 
-                if (TryGetRendererMeshBounds(renderer, out Bounds rendererBounds))
+                bool hasMeshBounds = TryGetRendererMeshBounds(renderer, out Bounds meshBounds);
+                samples.Add(new GateRendererSample(renderer, meshBounds, hasMeshBounds));
+            }
+
+            return samples.ToArray();
+        }
+
+        private static bool TryCalculateLocalRendererBounds(
+            Transform root,
+            GateRendererSample[] samples,
+            out Bounds localBounds)
+        {
+            localBounds = default;
+            if (root == null || samples == null)
+                return false;
+
+            Matrix4x4 worldToRoot = root.worldToLocalMatrix;
+            bool initialized = false;
+            for (int i = 0; i < samples.Length; i++)
+            {
+                GateRendererSample sample = samples[i];
+                Renderer renderer = sample.Renderer;
+                if (renderer == null)
+                    continue;
+
+                if (sample.HasMeshBounds)
                 {
-                    Matrix4x4 rendererToRoot = root.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
-                    EncapsulateTransformedBounds(rendererBounds, rendererToRoot, ref localBounds, ref initialized);
+                    Matrix4x4 rendererToRoot = worldToRoot * renderer.transform.localToWorldMatrix;
+                    EncapsulateTransformedBounds(sample.MeshBounds, rendererToRoot, ref localBounds, ref initialized);
                     continue;
                 }
 
-                Bounds bounds = renderer.bounds;
-                Matrix4x4 worldToRoot = root.worldToLocalMatrix;
-                EncapsulateTransformedBounds(bounds, worldToRoot, ref localBounds, ref initialized);
+                // No mesh-local bounds, so the world AABB has to be re-read: it changes as the render
+                // root rotates between orientation probes.
+                EncapsulateTransformedBounds(renderer.bounds, worldToRoot, ref localBounds, ref initialized);
             }
 
             return initialized;
@@ -1540,13 +1681,12 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             }
         }
 
-        private static bool TryCalculateWorldRendererBounds(Transform root, out Bounds worldBounds)
+        private static bool TryCalculateWorldRendererBounds(Renderer[] renderers, out Bounds worldBounds)
         {
             worldBounds = default;
-            if (root == null)
+            if (renderers == null)
                 return false;
 
-            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
             bool initialized = false;
             for (int i = 0; i < renderers.Length; i++)
             {
@@ -1784,12 +1924,12 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                 .ToList();
         }
 
-        /// <summary>#503: scoped to one DisableInteriorEntranceInteractions sweep. Held only for
-        /// the duration of that synchronous loop and cleared in its finally, so it can never hand
-        /// out destroyed triggers on a later frame.</summary>
-        private static InteractTrigger[] _entranceTriggerCensus;
-
-        private static IEnumerable<InteractTrigger> FindEntranceInteractionTriggers(EntranceTeleport entrance)
+        /// <summary>#503/#716: the census is taken once per DisableInteriorEntranceInteractions
+        /// sweep and passed down explicitly. The sweep is sliced across frames, so every consumer
+        /// null-tests each entry before touching it.</summary>
+        private static IEnumerable<InteractTrigger> FindEntranceInteractionTriggers(
+            EntranceTeleport entrance,
+            InteractTrigger[] census)
         {
             if (entrance == null)
                 yield break;
@@ -1814,7 +1954,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             // entrance endpoint, so a moon with several fire exits paid the scan several times
             // in the single frame that hides the interactions. The caller now takes one census
             // for the whole sweep; the scan still happens when nobody set a census up.
-            InteractTrigger[] nearbyTriggers = _entranceTriggerCensus ?? FindObjectsOfType<InteractTrigger>();
+            InteractTrigger[] nearbyTriggers = census ?? FindObjectsOfType<InteractTrigger>();
             for (int i = 0; i < nearbyTriggers.Length; i++)
             {
                 InteractTrigger trigger = nearbyTriggers[i];
@@ -1960,7 +2100,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                 GateDoorClass.MainEntrance,
                 entrancePosition);
             anchor = new GateAnchor(
-                opening.Center + forward * GateDoorClearance,
+                opening.Center + forward * ResolveGateStandoff(opening.FrontExtent),
                 Quaternion.LookRotation(forward, Vector3.up),
                 opening.Width,
                 opening.Height,
@@ -2009,7 +2149,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                 bounds,
                 doorClass,
                 entrancePosition);
-            Vector3 closedPosition = opening.Center + forward * GateDoorClearance;
+            Vector3 closedPosition = opening.Center + forward * ResolveGateStandoff(opening.FrontExtent);
 
             anchor = new GateAnchor(
                 closedPosition,
@@ -2024,12 +2164,98 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             return true;
         }
 
+        /// <summary>
+        /// Distance from the opening centre to the gate root along the door's forward axis. The
+        /// plate's back face lands <see cref="GateHandleClearance"/> in front of the furthest
+        /// door-side surface inside the opening (leaf, handle, push bar), so nothing on the vanilla
+        /// door can intersect the shutter. The frame is deliberately not part of the extent: it is
+        /// wider than the opening and never inside the plate's footprint.
+        /// </summary>
+        private static float ResolveGateStandoff(float frontExtent)
+        {
+            float extent = frontExtent > 0.001f ? frontExtent : GateFallbackFrontExtent;
+            return extent + GateHandleClearance + GateDoorPanelThickness * 0.5f;
+        }
+
+        /// <summary>
+        /// Furthest reach along <paramref name="forward"/> (from the opening centre) of any door
+        /// assembly renderer that sits inside the opening footprint. Handles are separate child
+        /// meshes on the vanilla facility door, so the leaf bounds alone under-report the depth.
+        /// </summary>
+        private static float MeasureDoorFrontExtent(
+            Renderer[] renderers,
+            Bounds opening,
+            Vector3 forward,
+            Vector3 right)
+        {
+            float extent = AxisSpan(opening, forward) * 0.5f;
+            if (renderers == null)
+                return extent;
+
+            float halfWidth = AxisSpan(opening, right) * 0.5f;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || renderer.transform == null)
+                    continue;
+                if (!TryGetRendererMeshBounds(renderer, out Bounds meshBounds))
+                    continue;
+
+                Bounds world = default;
+                bool initialized = false;
+                EncapsulateTransformedBounds(meshBounds, renderer.transform.localToWorldMatrix, ref world, ref initialized);
+                if (!initialized || !FitsInsideOpening(world, opening, right, halfWidth))
+                    continue;
+
+                extent = Mathf.Max(extent, MaxExtentAlongAxis(world, opening.center, forward));
+            }
+
+            return extent;
+        }
+
+        /// <summary>
+        /// True for renderers whose bounds sit within the opening's lateral and vertical span
+        /// (plus a small margin). Frames, header lights and walls are wider or taller than the
+        /// opening and fall out; leaves and handles stay in.
+        /// </summary>
+        private static bool FitsInsideOpening(Bounds candidate, Bounds opening, Vector3 right, float halfWidth)
+        {
+            const float margin = 0.06f;
+            const float sizeMargin = 0.12f;
+            float lateral = Mathf.Abs(Vector3.Dot(candidate.center - opening.center, right));
+            if (lateral > halfWidth + margin)
+                return false;
+            if (candidate.max.y < opening.min.y - margin || candidate.min.y > opening.max.y + margin)
+                return false;
+            if (AxisSpan(candidate, right) > AxisSpan(opening, right) + sizeMargin)
+                return false;
+            return candidate.size.y <= opening.size.y + sizeMargin;
+        }
+
+        private static float MaxExtentAlongAxis(Bounds bounds, Vector3 origin, Vector3 axis)
+        {
+            Vector3 min = bounds.min;
+            Vector3 max = bounds.max;
+            float best = float.NegativeInfinity;
+            for (int corner = 0; corner < 8; corner++)
+            {
+                var point = new Vector3(
+                    (corner & 1) == 0 ? min.x : max.x,
+                    (corner & 2) == 0 ? min.y : max.y,
+                    (corner & 4) == 0 ? min.z : max.z);
+                best = Mathf.Max(best, Vector3.Dot(point - origin, axis));
+            }
+
+            return best;
+        }
+
         private static void LogEntranceGateAnchor(GateAnchor anchor)
         {
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts] Containment lockdown entrance {anchor.EntranceId} {anchor.EndpointSide} endpoint: " +
                 $"opening=({anchor.Width:F2},{anchor.Height:F2}), class={anchor.DoorClass}, " +
-                $"measurement={anchor.MeasurementProvenance}, closed={FormatVector(anchor.ClosedPosition)}.");
+                $"measurement={anchor.MeasurementProvenance}, closed={FormatVector(anchor.ClosedPosition)} " +
+                $"(standoff from opening centre includes handle clearance {GateHandleClearance:F2}m).");
         }
 
         private static void AccumulateEntranceDoorRendererMatches(
@@ -2278,7 +2504,8 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             if (height < GateOpeningMinHeight || height > GateOpeningMaxHeight)
                 return false;
 
-            opening = new GateOpening(width, height, combined.center, "door-assembly");
+            float frontExtent = MeasureDoorFrontExtent(renderers, combined, forward, right);
+            opening = new GateOpening(width, height, combined.center, "door-assembly", frontExtent);
             return true;
         }
 
@@ -2298,7 +2525,10 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             if (depth <= 0f || depth > 1.4f)
                 return false;
 
-            opening = new GateOpening(width, height, bounds.center, "validated-renderer-bounds");
+            // A scored renderer may be the leaf alone (handles are separate meshes) or the whole
+            // assembly; never trust it to be shallower than the deepest vanilla handle.
+            float frontExtent = Mathf.Max(depth * 0.5f, GateFallbackFrontExtent);
+            opening = new GateOpening(width, height, bounds.center, "validated-renderer-bounds", frontExtent);
             return true;
         }
 
@@ -2405,7 +2635,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             string provenance = doorClass == GateDoorClass.MainEntrance
                 ? "fixed-main-fallback"
                 : "fixed-fire-exit-fallback";
-            return new GateOpening(width, height, center, provenance);
+            return new GateOpening(width, height, center, provenance, GateFallbackFrontExtent);
         }
 
         private static void GetFallbackOpeningSize(GateDoorClass doorClass, out float width, out float height)
@@ -2611,14 +2841,21 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             internal readonly Vector3 Center;
             internal readonly bool Measured;
             internal readonly string Provenance;
+            /// <summary>
+            /// How far, along the door's forward axis from <see cref="Center"/>, the door assembly
+            /// reaches inside the opening (leaf face, handles, push bars). The gate plate is placed
+            /// in front of this so the vanilla door cannot intersect it.
+            /// </summary>
+            internal readonly float FrontExtent;
 
-            internal GateOpening(float width, float height, Vector3 center, string provenance)
+            internal GateOpening(float width, float height, Vector3 center, string provenance, float frontExtent)
             {
                 Width = width;
                 Height = height;
                 Center = center;
                 Provenance = provenance ?? "unknown";
                 Measured = !Provenance.StartsWith("fixed-", StringComparison.Ordinal);
+                FrontExtent = frontExtent;
             }
         }
 
@@ -2814,12 +3051,24 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
             internal readonly Transform Transform;
             internal readonly Vector3 ClosedLocalPosition;
             internal readonly Vector3 OpenLocalPosition;
+            /// <summary>Hides the part of the leaf outside the jamb while it travels; null keeps a plain slide.</summary>
+            internal readonly SlidingLeafJambClipper Clipper;
 
             internal SlidingHalf(Transform transform, Vector3 closedLocalPosition, Vector3 openLocalPosition)
+                : this(transform, closedLocalPosition, openLocalPosition, null)
+            {
+            }
+
+            internal SlidingHalf(
+                Transform transform,
+                Vector3 closedLocalPosition,
+                Vector3 openLocalPosition,
+                SlidingLeafJambClipper clipper)
             {
                 Transform = transform;
                 ClosedLocalPosition = closedLocalPosition;
                 OpenLocalPosition = openLocalPosition;
+                Clipper = clipper;
             }
         }
 
@@ -2846,8 +3095,26 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                     half.Transform.localPosition = half.OpenLocalPosition;
             }
 
+            ApplyJambClips();
             SetObstacleArmed(false);
             SetGateVisible(false);
+        }
+
+        private void OnDestroy()
+        {
+            foreach (SlidingHalf half in _halves)
+                half.Clipper?.Dispose();
+        }
+
+        /// <summary>
+        /// Re-clips every half against its jamb for the halves' current positions. Runs before
+        /// the renderers are shown and after every position write, so no frame ever draws a leaf
+        /// outside the opening.
+        /// </summary>
+        private void ApplyJambClips()
+        {
+            foreach (SlidingHalf half in _halves)
+                half.Clipper?.Apply();
         }
 
         internal void Prepare(Vector3 openPosition, Vector3 closedPosition, NavMeshObstacle obstacle = null)
@@ -2864,6 +3131,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
         {
             if (_slidingMode)
             {
+                ApplyJambClips();
                 SetGateVisible(true);
                 Restart(AnimateHalves(closing: true, GateCloseDuration, destroyWhenDone: false));
                 return;
@@ -2915,6 +3183,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                         half.localPosition = Vector3.Lerp(from[i], to[i], eased);
                 }
 
+                ApplyJambClips();
                 yield return null;
             }
 
@@ -2925,6 +3194,7 @@ namespace Y4NGZCompany.Contracts.ContainmentBreach
                     half.localPosition = to[i];
             }
 
+            ApplyJambClips();
             if (closing)
                 SetObstacleArmed(true);
             else

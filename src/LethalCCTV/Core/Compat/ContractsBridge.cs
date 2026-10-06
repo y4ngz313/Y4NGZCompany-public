@@ -6,23 +6,24 @@ namespace Y4NGZCompany.Core.Compat
     /// <summary>
     /// Soft bridge to the parts of Y4NGZCompany's contract layer that CCTV security reads.
     ///
-    /// Three things cross this boundary, and none of them is CCTV's to own:
+    /// Three things cross this boundary:
     /// - which contract is running, so Containment Breach can suspend hostile cameras;
     /// - the moon's risk tier, which scales how many cameras go security-active;
-    /// - the shared facility lockdown gates, which the mainframe's lockdown drill, the CCTV
-    ///   alarm, and the Containment Breach contract all take turns holding.
+    /// - Contracted's shared facility lockdown gates, which the mainframe drill, CCTV alarm,
+    ///   and Containment Breach contract can all hold when that complete API is available.
     ///
-    /// All of it is resolved by name once and cached. With Y4NGZCompany absent the fallbacks
-    /// are chosen so a CCTV-only profile degrades to "no contracts are running, the moon has
-    /// no recognized tier, and nothing holds the gates" - every one of which is true.
+    /// All members are resolved by name once and cached. With Y4NGZCompany absent, the
+    /// contract/risk fallbacks mean "no contract is running" and "no recognized tier". A
+    /// missing complete gate API is instead the signal for CctvLockdownGateService to use
+    /// LethalCCTV's standalone bundled/generated gates.
     /// </summary>
     internal static class ContractsBridge
     {
         private const string StateTypeName =
-            "Y4NGZCompany.Contracts._Shared.MoonContractState, Y4NGZCompany";
+            "Y4NGZCompany.Contracts._Shared.MoonContractState";
 
         private const string BreachDirectorTypeName =
-            "Y4NGZCompany.Contracts.ContainmentBreach.ContainmentBreachDirector, Y4NGZCompany";
+            "Y4NGZCompany.Contracts.ContainmentBreach.ContainmentBreachDirector";
 
         /// <summary>
         /// Risk tier reported when the contracts plugin is absent. CctvSecurityDirector treats
@@ -112,9 +113,23 @@ namespace Y4NGZCompany.Core.Compat
         /// <summary>True while any holder has the shared facility lockdown gates shut.</summary>
         internal static bool LockdownActive => ReadBool(ref _lockdownActive);
 
+        /// <summary>Whether Contracted exposes the complete shared-gate API.</summary>
+        internal static bool HasLockdownGateApi
+        {
+            get
+            {
+                Resolve();
+                return _lockdownActive != null
+                    && _prepareLockdownGates != null
+                    && _beginLockdown != null
+                    && _endLockdown != null
+                    && _playLockdownSlam != null;
+            }
+        }
+
         /// <summary>
         /// Wakes the gate objects so <see cref="BeginLockdown"/> has something to close.
-        /// No-op without the contracts plugin, where no gates exist.
+        /// No-op without Contracted; CctvLockdownGateService owns the standalone path.
         /// </summary>
         internal static void PrepareLockdownGates() => Invoke(ref _prepareLockdownGates);
 
@@ -172,7 +187,7 @@ namespace Y4NGZCompany.Core.Compat
 
             try
             {
-                Type state = Type.GetType(StateTypeName, throwOnError: false);
+                Type state = CompanyAssemblyBridge.ResolveContractedType(StateTypeName);
                 if (state != null)
                 {
                     _getCurrentContract = state.GetMethod("GetCurrentContract", StaticMembers, null, Type.EmptyTypes, null);
@@ -180,7 +195,7 @@ namespace Y4NGZCompany.Core.Compat
                     _containmentLockdownHeld = state.GetProperty("ContainmentLockdownHeld", StaticMembers);
                 }
 
-                Type director = Type.GetType(BreachDirectorTypeName, throwOnError: false);
+                Type director = CompanyAssemblyBridge.ResolveContractedType(BreachDirectorTypeName);
                 if (director != null)
                 {
                     _lockdownActive = director.GetProperty("LockdownActive", StaticMembers);

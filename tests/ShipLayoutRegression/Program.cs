@@ -8,31 +8,40 @@ namespace Y4NGZCompany.Tests.ShipLayoutRegression
         private static int Main()
         {
             string repositoryRoot = FindRepositoryRoot();
+            // #666: the ship layout system moved to the Y4NGZTerminalUpgrades plugin
+            // (namespaces unchanged); the CustomPosters attribute and bootstrap install
+            // call moved with it.
             string layoutManagerSource = File.ReadAllText(Path.Combine(
                 repositoryRoot,
                 "src",
-                "Y4NGZCompany",
+                "Y4NGZTerminalUpgrades",
                 "ShipSystems",
                 "Layout",
                 "ShipLayoutManager.cs"));
             string integrationSource = File.ReadAllText(Path.Combine(
                 repositoryRoot,
                 "src",
-                "Y4NGZCompany",
+                "Y4NGZTerminalUpgrades",
                 "ShipSystems",
                 "Layout",
                 "ShipLayoutModIntegration.cs"));
             string bootstrapSource = File.ReadAllText(Path.Combine(
                 repositoryRoot,
                 "src",
-                "Y4NGZCompany",
+                "Y4NGZTerminalUpgrades",
                 "Bootstrap",
-                "ShipSystemsBootstrap.cs"));
+                "TerminalUpgradesBootstrap.cs"));
+            // #613 task 2.1: the plugin that declares the CustomPosters soft dependency is now
+            // the split ship plugin's own, not Contracted's. The attribute moved with
+            // ShipLayoutModIntegration, which is the only code that acts on it - Contracted no
+            // longer names those GUID constants at all, and could not: they are in another
+            // assembly it does not reference. #666 moved both to Y4NGZTerminalUpgrades.
             string pluginSource = File.ReadAllText(Path.Combine(
                 repositoryRoot,
                 "src",
-                "Y4NGZCompany",
-                "Plugin.cs"));
+                "Y4NGZTerminalUpgrades",
+                "TerminalUpgrades",
+                "TerminalUpgradesPlugin.cs"));
 
             string applyPoster = Slice(
                 layoutManagerSource,
@@ -57,9 +66,24 @@ namespace Y4NGZCompany.Tests.ShipLayoutRegression
                 "Poster diagnostics must report both the authored ship-local and resolved world positions.");
 
             Assert(pluginSource.Contains(
-                    "BepInDependency(Y4NGZCompany.ShipSystems.Layout.ShipLayoutModIntegration.CustomPostersModGuid, BepInDependency.DependencyFlags.SoftDependency)",
+                    "BepInDependency(ShipSystems.Layout.ShipLayoutModIntegration.CustomPostersModGuid, BepInDependency.DependencyFlags.SoftDependency)",
                     StringComparison.Ordinal),
-                "Company must load after CustomPosters when the optional mod is installed.");
+                "Terminal Upgrades must load after CustomPosters when the optional mod is installed.");
+            // The whole point of moving the attribute is that Contracted stops carrying it, so
+            // assert the negative too - a copy left behind would be a compile error today, but
+            // would silently return if anyone re-added a Ship Systems reference to Contracted.
+            // Matched on the attribute, not the bare type name: the note explaining WHY the
+            // three attributes left Contracted names the type in prose, and a test that
+            // forbade the word would forbid its own explanation.
+            Assert(!File.ReadAllText(Path.Combine(repositoryRoot, "src", "Y4NGZCompany", "Plugin.cs"))
+                    .Contains("BepInDependency(Y4NGZCompany.ShipSystems.Layout.ShipLayoutModIntegration", StringComparison.Ordinal),
+                "Contracted must not declare a Ship Systems soft dependency; those attributes belong to the Terminal Upgrades plugin.");
+            // #666: the attribute left Ship Systems along with ShipLayoutModIntegration, so
+            // the same negative now holds for the staying fuel/power plugin.
+            Assert(!File.ReadAllText(Path.Combine(
+                        repositoryRoot, "src", "Y4NGZShipSystems", "ShipSystems", "ShipSystemsPlugin.cs"))
+                    .Contains("ShipLayoutModIntegration.CustomPostersModGuid", StringComparison.Ordinal),
+                "Ship Systems must not declare the CustomPosters soft dependency; it moved to the Terminal Upgrades plugin with the layout bridge.");
             Assert(integrationSource.Contains(
                     "internal const string CustomPostersModGuid",
                     StringComparison.Ordinal),

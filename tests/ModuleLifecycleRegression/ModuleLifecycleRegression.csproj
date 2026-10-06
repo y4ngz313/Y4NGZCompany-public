@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #612 task 1.4. The real sources, not copies: the ordered pump, its order tables and the
+         quota-rollover handoff are what the DLL split hands the ordering guarantee to, and a
+         test against a reimplementation would prove nothing about the code that ships.
+
+         Every file linked here is plain BCL. ModuleLog.cs is deliberately NOT linked — it holds
+         a BepInEx.Logging.ManualLogSource and would drag the engine into this closure; the
+         things about it worth pinning (which channels exist, that they never return null) are
+         asserted as source invariants instead, the same technique the other suites use for
+         properties no off-engine call can observe. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleTickOrder.cs" Link="ModuleTickOrder.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleTeardownOrder.cs" Link="ModuleTeardownOrder.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleTickRegistry.cs" Link="ModuleTickRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleHarmonyIds.cs" Link="ModuleHarmonyIds.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\InputWatchdogWriterRegistry.cs" Link="InputWatchdogWriterRegistry.cs" />
+    <!-- #1087: the watchdog's seated-station threshold rule. The watchdog itself reads
+         PlayerControllerB and binds a config, so only the decision it makes is linkable. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Experience\Diagnostics\LocalInputStuckThreshold.cs" Link="LocalInputStuckThreshold.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaTakeoverHandoff.cs" Link="QuotaTakeoverHandoff.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaSaveKeys.cs" Link="QuotaSaveKeys.cs" />
+  </ItemGroup>
+</Project>

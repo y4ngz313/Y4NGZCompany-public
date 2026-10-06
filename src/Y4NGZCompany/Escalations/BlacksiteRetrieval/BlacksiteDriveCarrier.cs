@@ -8,52 +8,12 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
     internal sealed class BlacksiteDriveCarrier
     {
         internal const float QualifyingHeavyStunSeconds = 2.5f;
-        private const float PickupDistance = 2.1f;
-        private const float HandoffDistance = 2.25f;
 
         private readonly BlacksiteSoldierAI _soldier;
 
         internal BlacksiteDriveCarrier(BlacksiteSoldierAI soldier)
         {
             _soldier = soldier;
-        }
-
-        internal bool TryPickupServer(BreachHardDriveItem drive)
-        {
-            if (_soldier == null
-                || drive == null
-                || !_soldier.IsServerAuthorityForSquad
-                || _soldier.isEnemyDead
-                || _soldier.ReplicatedStunned
-                || Vector3.Distance(_soldier.transform.position, drive.transform.position) > PickupDistance
-                || !drive.CanBePickedUpBySoldier)
-            {
-                return false;
-            }
-
-            return drive.SetSoldierCarrierServer(_soldier, "reserved recovery pickup");
-        }
-
-        internal bool TryVisibleHandoffServer(
-            BreachHardDriveItem drive,
-            BlacksiteSoldierAI recipient)
-        {
-            if (_soldier == null
-                || recipient == null
-                || drive == null
-                || _soldier.isEnemyDead
-                || recipient.isEnemyDead
-                || recipient.ReplicatedStunned
-                || Vector3.Distance(_soldier.transform.position, recipient.transform.position) > HandoffDistance)
-            {
-                return false;
-            }
-
-            _soldier.StopForWorldInteraction(0.45f);
-            recipient.StopForWorldInteraction(0.45f);
-            _soldier.FaceWorldInteraction(recipient.transform.position);
-            recipient.FaceWorldInteraction(_soldier.transform.position);
-            return drive.SetSoldierCarrierServer(recipient, "visible squad handoff");
         }
 
         internal void DropServer(string reason)
@@ -82,12 +42,17 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             prop.hasHitGround = false;
             prop.isInShipRoom = false;
             prop.isInElevator = false;
-            prop.isInFactory = !carrier.isOutside;
-            prop.parentObject = carrier.DriveCarryAnchor;
+            prop.isInFactory = !BlacksiteWorld.Outside(carrier);
+            prop.parentObject = carrier.ItemCarryHolder;
             prop.EnablePhysics(enable: false);
             prop.EnableItemMeshes(enable: true);
         }
 
+        // #1219 B1: the loose drive's WORLD is not written here. The y < -80 heuristic that used
+        // to be is gone: a manifest-owned drive (every drive this reaches) takes its world from the
+        // replicated record, which LateUpdateReplica's release arm writes on every peer in the same
+        // frame (prop.isInFactory = !record.Outside, the former carrier's world); until then the
+        // prop keeps the carried world the replica's Carried arm has been writing.
         internal static void ApplyLooseVisual(
             BreachHardDriveItem drive,
             Vector3 worldPosition)
@@ -111,7 +76,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 && StartOfRound.Instance.shipInnerRoomBounds.bounds.ClosestPoint(worldPosition) == worldPosition;
             prop.isInShipRoom = inShip;
             prop.isInElevator = inShip;
-            prop.isInFactory = worldPosition.y < -80f;
             prop.fallTime = 0f;
             prop.EnablePhysics(enable: true);
             prop.EnableItemMeshes(enable: true);
@@ -154,8 +118,10 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             };
             for (int i = 0; i < offsets.Length; i++)
             {
-                if (NavMesh.SamplePosition(origin + offsets[i], out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
-                    return hit.position + Vector3.up * 0.12f;
+                if (BlacksiteLandingGeometry.TryFloorNav(origin + offsets[i],
+                    StartOfRound.Instance != null ? StartOfRound.Instance.collidersAndRoomMaskAndDefault : ~0, out var floor, .6f)
+                    && Mathf.Abs(floor.y-origin.y)<.6f)
+                    return floor + Vector3.up * 0.12f;
             }
             return origin + Vector3.up * 0.12f;
         }

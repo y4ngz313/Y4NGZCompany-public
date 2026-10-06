@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 
@@ -38,16 +39,41 @@ namespace Y4NGZCompany.Contracts._Shared
             internal string HazardPayWeather;
             internal int HazardPayPercent;
             internal int HazardPayAmount;
+            // #748: the host's Quota "Enabled" value at capture time. False means the whole
+            // performance-report extension stands down and vanilla's report is left alone.
+            // Mirrored to clients through QuotaRoundEndReport so a client's own config never
+            // decides what the host has switched off.
+            internal bool QuotaOverhaulEnabled;
         }
 
         private static Outcome _pending;
         private static bool _hasPending;
         private static bool _notificationQueued;
+        /// <summary>#944 S11 U6: frame the "no pending notification" debug line was last printed on,
+        /// so the host's double ClientRpc invocation prints it once. -1 means never.</summary>
+        private static int _noPendingLoggedFrame = -1;
         // #424: the host's authoritative round-end report. Kept separate from _pending
         // because the named message can land before this machine has captured an outcome.
         private static QuotaRoundEndReport _serverReport;
         private static bool _hasServerReport;
         private static bool _roundEndReportBroadcast;
+
+        /// <summary>
+        /// One staging per outcome (#611 task 1.3). ApplyEndOfRoundEffects runs twice per round
+        /// and the second pass still sees the same amounts on _pending, so without this the
+        /// objective delta handed to the rollover publisher would be counted twice. Reset
+        /// wherever <see cref="_roundEndReportBroadcast"/> is, because both latch the same
+        /// thing: this outcome has already been handed on.
+        ///
+        /// <para><b>Clearing this is not enough on its own</b> — every site that resets it also
+        /// calls <c>QuotaRolloverOutcomeStaging.Discard()</c>. Most rounds do not end in a
+        /// rollover, so nothing consumes the Core staging slot; resetting only this latch would
+        /// let the next round stage a second delta on top of the first, and the slot accumulates
+        /// by design. The delta at the eventual rollover would then be the sum over every round
+        /// since the last one, with an OR'd "counted toward quota" flag that is true if any of
+        /// them happened to land before a check. The two must be cleared together.</para>
+        /// </summary>
+        private static bool _outcomeStaged;
         // #438: the host's built-but-unsent report. The broadcast can fail (no messaging manager
         // yet, write error), and the two call sites of ApplyEndOfRoundEffects are one-shot, so
         // the payload is parked here and retried from the per-frame contract runtime pass until
@@ -98,7 +124,7 @@ namespace Y4NGZCompany.Contracts._Shared
             _roundStartContractType = type;
             _roundStartContractDisplayName = MoonContractCatalog.Get(type).DisplayName;
 
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] Captured round-start contract snapshot: " +
                 $"type={type}, display='{_roundStartContractDisplayName}' ({reason}).");
         }
@@ -107,7 +133,7 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             if (_hasRoundStartContractSnapshot)
             {
-                ContractsBootstrap.Log?.LogInfo(
+                ContractsBootstrap.Log?.LogDebug(
                     "[MoonContracts.ReportDiag] Cleared round-start contract snapshot: " +
                     $"type={_roundStartContractType}, display='{_roundStartContractDisplayName}' ({reason}).");
             }
@@ -169,6 +195,8 @@ namespace Y4NGZCompany.Contracts._Shared
             _serverReport = default;
             _hasServerReport = false;
             _roundEndReportBroadcast = false;
+            _outcomeStaged = false;
+            Y4NGZCore.Modules.Quota.QuotaRolloverOutcomeStaging.Discard();
         }
 
         internal static void CaptureCurrentOutcome(string reason)
@@ -185,12 +213,15 @@ namespace Y4NGZCompany.Contracts._Shared
                     QuotaBeforeModifiers = quota,
                     NewQuota = quota,
                     RevisedQuota = quota,
+                    QuotaOverhaulEnabled = QuotaOverhaulRules.IsEnabled,
                 };
                 _hasPending = true;
                 _notificationQueued = false;
                 _roundEndReportBroadcast = false;
+                _outcomeStaged = false;
+                Y4NGZCore.Modules.Quota.QuotaRolloverOutcomeStaging.Discard();
                 MergeServerRoundEndReportIntoPending("no-contract outcome captured");
-                ContractsBootstrap.Log?.LogInfo(
+                ContractsBootstrap.Log?.LogDebug(
                     "[MoonContracts.ReportDiag] Captured no-contract round-end outcome: " +
                     $"quota={quota}, quotaOverhaulEnabled={QuotaOverhaulRules.IsEnabled}, " +
                     $"current={MoonContractState.GetCurrentContractDebugContext()}, " +
@@ -207,12 +238,15 @@ namespace Y4NGZCompany.Contracts._Shared
                 QuotaBeforeModifiers = TimeOfDay.Instance != null ? Mathf.Max(0, TimeOfDay.Instance.profitQuota) : 0,
                 NewQuota = TimeOfDay.Instance != null ? Mathf.Max(0, TimeOfDay.Instance.profitQuota) : 0,
                 RevisedQuota = TimeOfDay.Instance != null ? Mathf.Max(0, TimeOfDay.Instance.profitQuota) : 0,
+                QuotaOverhaulEnabled = QuotaOverhaulRules.IsEnabled,
             };
             _pending.UsesExactQuotaCredit = type == MoonContractType.WasteDisposal && _pending.Completed;
             _pending.SuccessfulBurnValue = _pending.UsesExactQuotaCredit ? WasteDisposalContract.GetSuccessfulBurnValue() : 0;
             _hasPending = true;
             _notificationQueued = false;
             _roundEndReportBroadcast = false;
+            _outcomeStaged = false;
+            Y4NGZCore.Modules.Quota.QuotaRolloverOutcomeStaging.Discard();
             MergeServerRoundEndReportIntoPending("contract outcome captured");
             ContractProgressionEvents.PublishContractResolved(type, _pending.Completed, reason);
 
@@ -233,7 +267,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 MoonContractType current = MoonContractState.GetCurrentContract();
                 if (current != type)
                 {
-                    ContractsBootstrap.Log?.LogInfo(
+                    ContractsBootstrap.Log?.LogDebug(
                         "[MoonContracts.ReportDiag] Using round-start contract snapshot for report capture: " +
                         $"type={type}, display='{displayName}', current={MoonContractState.GetCurrentContractDebugContext()}.");
                 }
@@ -288,6 +322,8 @@ namespace Y4NGZCompany.Contracts._Shared
             _pending.CrewLossBodiesInsured = Mathf.Clamp(bodiesInsured, 0, _pending.CrewLossPlayersDead);
             _pending.CrewLossPlayerCount = Mathf.Max(1, playerCount);
             _roundEndReportBroadcast = false;
+            _outcomeStaged = false;
+            Y4NGZCore.Modules.Quota.QuotaRolloverOutcomeStaging.Discard();
             // Server-gated internally; a client's recorded moon player count is never used.
             QuotaOverhaulRules.RecordCurrentPlayerCountForMoon(_pending.CrewLossPlayerCount);
             // These counts are derived from local livingPlayers, so on a client the host's
@@ -361,6 +397,7 @@ namespace Y4NGZCompany.Contracts._Shared
             _pending.CrewLossPlayerCount = report.CrewLossPlayerCount;
             _pending.CrewLossPenaltyFraction = report.CrewLossPenaltyFraction;
             _pending.CrewLossPenaltyAmount = report.CrewLossPenaltyAmount;
+            _pending.QuotaOverhaulEnabled = report.QuotaOverhaulEnabled;
 
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Quota] Merged host round-end report into pending outcome ({reason}): " +
@@ -394,10 +431,23 @@ namespace Y4NGZCompany.Contracts._Shared
                 CrewLossPlayerCount = outcome.CrewLossPlayerCount,
                 CrewLossPenaltyFraction = outcome.CrewLossPenaltyFraction,
                 CrewLossPenaltyAmount = outcome.CrewLossPenaltyAmount,
+                QuotaOverhaulEnabled = outcome.QuotaOverhaulEnabled,
             };
         }
 
-        internal static void ApplyEndOfRoundEffects()
+        /// <summary>
+        /// Finalizes this round's contract outcome against the quota.
+        ///
+        /// <para><paramref name="beforeQuotaRolloverCheck"/> reports which of the two call
+        /// sites is running. The <c>EndOfGameClientRpc</c> prefix executes before the game
+        /// compares <c>quotaFulfilled</c> against <c>profitQuota</c>, so a payout applied there
+        /// could be what carried the crew over the line; the <c>FillEndGameStats</c> prefix
+        /// runs after that comparison, so an outcome finalized there is banked against the
+        /// <em>next</em> quota instead. Nothing downstream can work out which happened after
+        /// the fact, which is why it is reported rather than inferred -- see
+        /// <c>QuotaRolloverFinalized.OutcomeCountedTowardQuota</c>.</para>
+        /// </summary>
+        internal static void ApplyEndOfRoundEffects(bool beforeQuotaRolloverCheck = false)
         {
             if (!_hasPending)
                 return;
@@ -425,7 +475,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 int currentQuota = Mathf.Max(0, time.profitQuota);
                 float fraction = _pending.UsesExactQuotaCredit
                     ? 0f
-                    : MoonContractState.GetRewardPenaltyFractionForCurrentMoon();
+                    : MoonContractState.GetContractRewardFractionForCurrentMoon();
                 int reward = _pending.UsesExactQuotaCredit
                     ? WasteDisposalIncineratorRules.CalculateQuotaCredit(currentQuota, _pending.SuccessfulBurnValue)
                     : currentQuota <= 0 || fraction <= 0f ? 0 : Mathf.Max(1, Mathf.CeilToInt(currentQuota * fraction));
@@ -449,7 +499,7 @@ namespace Y4NGZCompany.Contracts._Shared
             if (_pending.HasContract && !_pending.Completed && !_pending.PenaltyApplied)
             {
                 int quotaBeforePenalty = Mathf.Max(0, time.profitQuota);
-                float penaltyFraction = MoonContractState.GetRewardPenaltyFractionForCurrentMoon();
+                float penaltyFraction = MoonContractState.GetContractPenaltyFractionForCurrentMoon();
                 int penalty = quotaBeforePenalty <= 0 || penaltyFraction <= 0f ? 0 : Mathf.Max(1, Mathf.CeilToInt(quotaBeforePenalty * penaltyFraction));
                 int quotaAfterPenalty = QuotaOverhaulRules.ClampQuotaTarget(quotaBeforePenalty + penalty, "contract penalty");
 
@@ -469,6 +519,33 @@ namespace Y4NGZCompany.Contracts._Shared
             ApplyHazardPayModifier(time);
             ApplyCrewLossQuotaPenalty(time);
             _pending.RevisedQuota = Mathf.Max(0, time.profitQuota);
+
+            // #611 task 1.3: hand the net contract outcome to the rollover publisher.
+            //
+            // Reward and penalty are expressed as movements of the quota *target*: completing a
+            // contract lowers it, failing raises it. In "credit toward the quota" terms -- which
+            // is what ObjectiveOutcomeDelta means -- lowering the target by N is worth +N, so
+            // the delta is reward minus penalty. Hazard pay and the crew-loss penalty are
+            // deliberately excluded: neither is an objective outcome, and both are already in
+            // the report the performance screen renders.
+            //
+            // Staged, not published: the publisher runs later, in the quota patch layer, after
+            // the game has applied the rollover, and it is the only thing that may decide a
+            // rollover happened at all. Host-only, matching the guard above.
+            //
+            // Latched for the same reason the broadcast below is. This method runs TWICE per
+            // round - the EndOfGameClientRpc prefix and the FillEndGameStats prefix - and the
+            // applied-flags above make the second pass recompute nothing, so it would arrive
+            // here with the same RewardAmount still on _pending. Staging accumulates by design
+            // (a payout and a penalty are two legs of one outcome), so an unlatched second call
+            // would double the delta the reward screen attributes to this quota.
+            if (!_outcomeStaged)
+            {
+                _outcomeStaged = true;
+                Y4NGZCore.Modules.Quota.QuotaRolloverOutcomeStaging.ReportObjectiveOutcome(
+                    _pending.RewardAmount - _pending.PenaltyAmount,
+                    beforeQuotaRolloverCheck);
+            }
 
             // One packet per outcome. The second call (HUDManager.FillEndGameStats prefix)
             // recomputes nothing thanks to the applied-flags above, so it must not re-send.
@@ -601,8 +678,17 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             if (host == null || !_hasPending || !_pending.HasContract || _notificationQueued)
             {
-                if (!_hasPending || !_pending.HasContract)
+                // #944 S11 U6: the only call site is the StartOfRound.AllPlayersHaveRevivedClientRpc
+                // postfix (MoonContractPatches.cs:1503), and on the host a ClientRpc method body runs
+                // twice - the send and the local invoke - so this printed twice on the same
+                // millisecond (run 1 lines 39848-39849, run 2 lines 46429-46430, identical
+                // timestamps). Same frame, so the frame counter is the exact discriminator: two
+                // genuinely separate revive events cannot share one.
+                if ((!_hasPending || !_pending.HasContract) && _noPendingLoggedFrame != Time.frameCount)
+                {
+                    _noPendingLoggedFrame = Time.frameCount;
                     ContractsBootstrap.Log?.LogDebug("[MoonContracts] No pending round-end contract notification to show.");
+                }
                 return;
             }
 
@@ -621,7 +707,7 @@ namespace Y4NGZCompany.Contracts._Shared
 
         internal static void ApplyToPerformanceReport(HUDManager hud)
         {
-            ContractsBootstrap.Log?.LogInfo("[MoonContracts.ReportDiag] Immediate performance report apply requested.");
+            ContractsBootstrap.Log?.LogDebug("[MoonContracts.ReportDiag] Immediate performance report apply requested.");
             BeginPerformanceReportDelayIfNeeded(hud, "immediate apply");
             if (!TryApplyToPerformanceReport(hud, logMissing: true))
                 ContractPerformanceReportUi.CancelPerformanceReportDelay(hud, "immediate apply failed");
@@ -642,13 +728,13 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             if (hud == null)
             {
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ReportDiag] QueuePerformanceReportApply skipped: hud=null.");
+                ContractsBootstrap.Log?.LogDebug("[MoonContracts.ReportDiag] QueuePerformanceReportApply skipped: hud=null.");
                 return;
             }
 
             if (!_hasPending)
             {
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ReportDiag] QueuePerformanceReportApply has no pending report; restoring vanilla report UI.");
+                ContractsBootstrap.Log?.LogDebug("[MoonContracts.ReportDiag] QueuePerformanceReportApply has no pending report; restoring vanilla report UI.");
                 ContractPerformanceReportUi.Restore(hud);
                 ContractPerformanceReportUi.CancelPerformanceReportDelay(hud, "queue requested with no pending report");
                 return;
@@ -656,17 +742,17 @@ namespace Y4NGZCompany.Contracts._Shared
 
             if (_performanceReportApplyCoroutine != null && _performanceReportApplyHost == hud)
             {
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ReportDiag] QueuePerformanceReportApply skipped: retry coroutine already running.");
+                ContractsBootstrap.Log?.LogDebug("[MoonContracts.ReportDiag] QueuePerformanceReportApply skipped: retry coroutine already running.");
                 return;
             }
 
             if (_performanceReportApplyCoroutine != null && _performanceReportApplyHost != null)
             {
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ReportDiag] QueuePerformanceReportApply stopping previous retry coroutine on old HUD host.");
+                ContractsBootstrap.Log?.LogDebug("[MoonContracts.ReportDiag] QueuePerformanceReportApply stopping previous retry coroutine on old HUD host.");
                 _performanceReportApplyHost.StopCoroutine(_performanceReportApplyCoroutine);
             }
 
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] QueuePerformanceReportApply queued: " +
                 $"pending={DescribeOutcome(_pending)}.");
             BeginPerformanceReportDelayIfNeeded(hud, "performance report apply queued");
@@ -684,7 +770,7 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 if (hud == null)
                 {
-                    ContractsBootstrap.Log?.LogInfo($"[MoonContracts.ReportDiag] Retry coroutine stopped at attempt {attempt}: hud=null.");
+                    ContractsBootstrap.Log?.LogDebug($"[MoonContracts.ReportDiag] Retry coroutine stopped at attempt {attempt}: hud=null.");
                     break;
                 }
 
@@ -692,12 +778,12 @@ namespace Y4NGZCompany.Contracts._Shared
                 if (TryApplyToPerformanceReport(hud, logMissing: lastAttempt))
                 {
                     applied = true;
-                    ContractsBootstrap.Log?.LogInfo($"[MoonContracts.ReportDiag] Retry coroutine applied report at attempt {attempt + 1}/{MaxAttempts}.");
+                    ContractsBootstrap.Log?.LogDebug($"[MoonContracts.ReportDiag] Retry coroutine applied report at attempt {attempt + 1}/{MaxAttempts}.");
                     break;
                 }
 
                 if (attempt == 0 || lastAttempt)
-                    ContractsBootstrap.Log?.LogInfo($"[MoonContracts.ReportDiag] Retry coroutine attempt {attempt + 1}/{MaxAttempts} did not apply report.");
+                    ContractsBootstrap.Log?.LogDebug($"[MoonContracts.ReportDiag] Retry coroutine attempt {attempt + 1}/{MaxAttempts} did not apply report.");
 
                 yield return null;
             }
@@ -720,13 +806,13 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             if (hud == null)
             {
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ReportDiag] TryApplyToPerformanceReport skipped: hud=null.");
+                ContractsBootstrap.Log?.LogDebug("[MoonContracts.ReportDiag] TryApplyToPerformanceReport skipped: hud=null.");
                 return false;
             }
 
             if (!_hasPending)
             {
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ReportDiag] TryApplyToPerformanceReport has no pending report; restoring vanilla report UI.");
+                ContractsBootstrap.Log?.LogDebug("[MoonContracts.ReportDiag] TryApplyToPerformanceReport has no pending report; restoring vanilla report UI.");
                 ContractPerformanceReportUi.Restore(hud);
                 ContractPerformanceReportUi.CancelPerformanceReportDelay(hud, "try apply with no pending report");
                 return true;
@@ -753,7 +839,7 @@ namespace Y4NGZCompany.Contracts._Shared
             var outcome = _pending;
             if (!ShouldRenderPerformanceReport(outcome))
             {
-                ContractsBootstrap.Log?.LogInfo(
+                ContractsBootstrap.Log?.LogDebug(
                     "[MoonContracts.ReportDiag] Performance report injection skipped: " +
                     $"no visible contract/quota modifier. pending={DescribeOutcome(outcome)}.");
                 ContractPerformanceReportUi.Restore(hud);
@@ -766,14 +852,14 @@ namespace Y4NGZCompany.Contracts._Shared
             }
 
             var report = BuildPerformanceReportData(outcome);
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] TryApplyToPerformanceReport attempting: " +
                 $"pending={DescribeOutcome(outcome)}, reportTitle='{report.Title}', " +
                 $"directive={DescribeBox(report.Directive)}, hazard={DescribeBox(report.HazardPay)}, " +
                 $"crew={DescribeBox(report.CrewLosses)}, quota={DescribeBox(report.RevisedQuota)}.");
             if (!ContractPerformanceReportUi.TryApply(hud, report, logMissing))
             {
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ReportDiag] TryApplyToPerformanceReport UI apply returned false.");
+                ContractsBootstrap.Log?.LogDebug("[MoonContracts.ReportDiag] TryApplyToPerformanceReport UI apply returned false.");
                 return false;
             }
 
@@ -781,7 +867,10 @@ namespace Y4NGZCompany.Contracts._Shared
             _hasPending = false;
             _notificationQueued = false;
             ClearRoundStartContractSnapshot("performance report applied");
-            ContractsBootstrap.Log?.LogInfo(outcome.HasContract
+            // #716 (audit F5): Debug, because ContractPerformanceReportUi.TryApply now emits
+            // the one Info summary the round end is entitled to and that line already carries
+            // the contract name (it is in the report title) plus the cell count this one lacks.
+            ContractsBootstrap.Log?.LogDebug(outcome.HasContract
                 ? $"[MoonContracts] Injected {outcome.DisplayName} result into performance report."
                 : "[MoonContracts] Injected quota overhaul details into performance report.");
             return true;
@@ -789,6 +878,14 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static bool ShouldRenderPerformanceReport(Outcome outcome)
         {
+            // #748: Quota "Enabled" = false switches the entire extension off - title, ledger
+            // row, notes rewrite, XP and days-left holds, HUD chrome suppression. Every
+            // presentation entry point routes through this predicate, so one check covers
+            // them all, and the callers' existing "skipped" branch restores vanilla and clears
+            // the pending outcome so Y4NGZUpgrades stops waiting on our writer.
+            if (!outcome.QuotaOverhaulEnabled)
+                return false;
+
             return outcome.HasContract
                 || ShouldRenderSalvagePerformanceReport(outcome)
                 || outcome.HazardPayApplied
@@ -810,7 +907,8 @@ namespace Y4NGZCompany.Contracts._Shared
                 $"rewardApplied={outcome.RewardApplied}, penaltyApplied={outcome.PenaltyApplied}, " +
                 $"reward={outcome.RewardAmount}, exactCredit={outcome.UsesExactQuotaCredit}, burnedValue={outcome.SuccessfulBurnValue}, " +
                 $"penalty={outcome.PenaltyAmount}, quotaBefore={outcome.QuotaBeforeModifiers}, revisedQuota={outcome.RevisedQuota}, " +
-                $"hazardApplied={outcome.HazardPayApplied}, crewPenalty={outcome.CrewLossPenaltyAmount}";
+                $"hazardApplied={outcome.HazardPayApplied}, crewPenalty={outcome.CrewLossPenaltyAmount}, " +
+                $"quotaOverhaulEnabled={outcome.QuotaOverhaulEnabled}";
         }
 
         private static string DescribeBox(ContractPerformanceReportBox box)
@@ -917,9 +1015,9 @@ namespace Y4NGZCompany.Contracts._Shared
         private static string BuildMergedTitle(Outcome outcome)
         {
             if (outcome.Completed)
-                return $"{outcome.DisplayName.ToUpperInvariant()} FULFILLED";
+                return $"{outcome.DisplayName.ToUpperInvariant()} \u00B7 SUCCESSFUL";
 
-            return $"{outcome.DisplayName.ToUpperInvariant()} VOIDED";
+            return $"{outcome.DisplayName.ToUpperInvariant()} \u00B7 FAILURE";
         }
 
         private static string BuildPerformanceReportTitle(Outcome outcome)
@@ -927,10 +1025,15 @@ namespace Y4NGZCompany.Contracts._Shared
             if (!outcome.HasContract)
                 return "PERFORMANCE REPORT";
 
+            // #716 (audit E12): the vanilla title slot is one 22pt ellipsized line, and
+            // "CONTRACT COMPLETE: CONTAINMENT BREACH" (37 chars) ran off the end of it, so the
+            // title is subject, middle dot, status. #749: the status words are SUCCESSFUL and
+            // FAILURE, the vocabulary the DIRECTIVE cell in the row below already uses;
+            // FULFILLED/VOIDED named the same outcome twice on one screen.
             string contract = outcome.DisplayName.ToUpperInvariant();
             return outcome.Completed
-                ? $"CONTRACT COMPLETE: {contract}"
-                : $"CONTRACT FAILED: {contract}";
+                ? $"{contract} \u00B7 SUCCESSFUL"
+                : $"{contract} \u00B7 FAILURE";
         }
 
         private static ContractPerformanceReportData BuildPerformanceReportData(Outcome outcome)
@@ -957,18 +1060,86 @@ namespace Y4NGZCompany.Contracts._Shared
                     outcome.QuotaBeforeModifiers,
                     outcome.RevisedQuota,
                     outcome.DirectivePercent),
-                RevisedQuota = new ContractPerformanceReportBox
-                {
-                    Heading = "REVISED QUOTA",
-                    Detail = string.Empty,
-                    StartAmount = Mathf.Max(0, outcome.QuotaBeforeModifiers),
-                    HasStartAmount = true,
-                    Amount = Mathf.Max(0, outcome.RevisedQuota),
-                    Animate = Mathf.Max(0, outcome.QuotaBeforeModifiers) != Mathf.Max(0, outcome.RevisedQuota),
-                    PlayConfirmWhenStatic = true,
-                    IsFinalQuota = true,
-                    Kind = ReportPerformanceBoxKind.RevisedQuota,
-                },
+                RevisedQuota = BuildRevisedQuotaBox(outcome),
+            };
+        }
+
+        private static ContractPerformanceReportBox BuildRevisedQuotaBox(Outcome outcome)
+        {
+            return new ContractPerformanceReportBox
+            {
+                Heading = "REVISED QUOTA",
+                Detail = string.Empty,
+                StartAmount = Mathf.Max(0, outcome.QuotaBeforeModifiers),
+                HasStartAmount = true,
+                Amount = Mathf.Max(0, outcome.RevisedQuota),
+                Animate = Mathf.Max(0, outcome.QuotaBeforeModifiers) != Mathf.Max(0, outcome.RevisedQuota),
+                PlayConfirmWhenStatic = true,
+                IsFinalQuota = true,
+                Kind = ReportPerformanceBoxKind.RevisedQuota,
+            };
+        }
+
+        /// <summary>
+        /// True while a real round-end report is captured but not yet rendered, or its apply
+        /// retry is still running. The debug preview (#1203) refuses to open over either.
+        /// </summary>
+        internal static bool IsPerformanceReportPendingOrApplying =>
+            _hasPending || _performanceReportApplyCoroutine != null;
+
+        /// <summary>
+        /// #1203: the debug preview's report, built from sample figures by the same cell
+        /// builders a real outcome goes through, so the preview's cells are the real cells.
+        /// Reads and writes no round-end state: the outcome is local and <c>_pending</c> is
+        /// never touched. Notes, the grade and the XP note candidates come from the sample
+        /// rather than from this round's stats.
+        /// </summary>
+        internal static ContractPerformanceReportData BuildPreviewReportData(PerformanceReportPreviewSample sample, int slotCount)
+        {
+            int dead = Mathf.Max(0, sample.PlayersDead);
+            var outcome = new Outcome
+            {
+                HasContract = true,
+                DisplayName = sample.ContractName,
+                Completed = true,
+                DirectivePercent = sample.DirectivePercent,
+                QuotaBeforeModifiers = sample.QuotaBeforeModifiers,
+                RevisedQuota = sample.RevisedQuota,
+                CrewLossCaptured = true,
+                CrewLossApplied = dead > 0,
+                CrewLossPlayersDead = dead,
+                CrewLossPenaltyFraction = sample.CrewLossPenaltyFraction,
+                CrewLossPenaltyAmount = dead > 0
+                    ? Mathf.Max(1, Mathf.RoundToInt(sample.QuotaBeforeModifiers * sample.CrewLossPenaltyFraction))
+                    : 0,
+                HazardPayChecked = true,
+                HazardPayApplied = sample.HazardPayApplied,
+                HazardPayWeather = sample.HazardPayWeather ?? string.Empty,
+                HazardPayPercent = sample.HazardPayPercent,
+                QuotaOverhaulEnabled = true,
+            };
+
+            var candidates = new IReadOnlyList<PerformanceReportNoteEntry>[Mathf.Max(0, slotCount)];
+            foreach (PerformanceReportPreviewRow row in sample.Rows)
+            {
+                if (row.Slot >= 0 && row.Slot < candidates.Length)
+                    candidates[row.Slot] = row.XpNoteCandidates;
+            }
+
+            return new ContractPerformanceReportData
+            {
+                Title = BuildPerformanceReportTitle(outcome),
+                HasContract = outcome.HasContract,
+                Completed = outcome.Completed,
+                Directive = BuildDirectiveBox(outcome),
+                HazardPay = BuildHazardPayBox(outcome),
+                CrewLosses = BuildCrewLossBox(outcome),
+                RevisedQuota = BuildRevisedQuotaBox(outcome),
+                PlayerNotes = sample.BuildPlayerNotes(slotCount),
+                GradeOverride = sample.Grade,
+                IsPreview = true,
+                PreviewXpNoteCandidates = candidates,
+                PreviewLocalSlot = sample.XpSlot,
             };
         }
 
@@ -978,7 +1149,7 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 return new ContractPerformanceReportBox
                 {
-                    Heading = "DIRECTIVE",
+                    Heading = "CONTRACT",
                     MiddleText = "SALVAGE",
                     // No directive was taken, so nothing here moved the quota either way.
                     Valence = ReportValence.Neutral,
@@ -992,7 +1163,7 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 return new ContractPerformanceReportBox
                 {
-                    Heading = "DIRECTIVE",
+                    Heading = "CONTRACT",
                     // #554: every directive cell qualifies its value with the outcome, so
                     // the exact-credit variant reads the same way as the percent ones. The
                     // credit attribution lives in the qualifier too - the band that used to
@@ -1013,7 +1184,7 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 return new ContractPerformanceReportBox
                 {
-                    Heading = "DIRECTIVE",
+                    Heading = "CONTRACT",
                     MiddleText = "SUCCESS",
                     Valence = ReportValence.Benefit,
                     ImpactPercent = Mathf.Max(0, outcome.DirectivePercent),
@@ -1027,8 +1198,8 @@ namespace Y4NGZCompany.Contracts._Shared
 
             return new ContractPerformanceReportBox
             {
-                Heading = "DIRECTIVE",
-                MiddleText = "FAILURE",
+                Heading = "CONTRACT",
+                MiddleText = "QUOTA PENALTY",
                 // A failed directive reads as a penalty whether or not a percent was
                 // actually applied - the derivation would call an unapplied penalty neutral.
                 Valence = ReportValence.Penalty,
@@ -1071,9 +1242,11 @@ namespace Y4NGZCompany.Contracts._Shared
             return new ContractPerformanceReportBox
             {
                 Heading = "CASUALTIES",
-                Qualifier = dead == 1
-                    ? "1 CASUALTY"
-                    : dead.ToString(CultureInfo.InvariantCulture) + " CASUALTIES",
+                // #747: the heading already says what is counted; the band is the count alone.
+                // With nobody dead there is no percent worth stating either: the cell is the
+                // heading over a bare "0" and nothing else.
+                Qualifier = dead > 0 ? dead.ToString(CultureInfo.InvariantCulture) : null,
+                ValueOverride = dead > 0 ? null : "0",
                 // The body count is the fact the danger hue belongs to, and the count now
                 // lives in the qualifier band, so the band carries the valence. Deriving the
                 // hue from ImpactPercent alone painted a crew that died without an applied
@@ -1122,7 +1295,7 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 contractLine = outcome.RewardAmount > 0
                     ? $"QUOTA REDUCED \u00B7 ${outcome.RewardAmount}\nNEW QUOTA \u00B7 ${outcome.NewQuota}"
-                    : "OBLIGATION DISCHARGED";
+                    : "CONTRACT SETTLED \u00B7 NO QUOTA CHANGE";
             }
             else if (outcome.PenaltyApplied)
             {
@@ -1130,7 +1303,9 @@ namespace Y4NGZCompany.Contracts._Shared
             }
             else
             {
-                contractLine = "Contract voided. Salvage what remains.";
+                // #716 (audit E6): the one prose sentence in a card whose other seven lines
+                // are LABEL \u00B7 VALUE telemetry. Same wording the report's own quota line uses.
+                contractLine = "CONTRACT FAILURE \u00B7 RECOVER SCRAP AND EXTRACT";
             }
 
             string casualties = NormalizePenaltyText(report.PenaltyAddition);

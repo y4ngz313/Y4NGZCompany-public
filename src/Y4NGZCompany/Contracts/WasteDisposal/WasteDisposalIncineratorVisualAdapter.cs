@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 using Y4NGZCompany.Bootstrap;
@@ -58,22 +59,26 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 ? authored.GetComponentInChildren<WasteDisposalIncineratorBindings>(true)
                 : null;
 
-            Transform feedDoor = bindings?.FeedDoor ?? FindAny(authored, FeedDoorAliases);
-            Transform burnLever = bindings?.BurnLever ?? FindAny(authored, BurnLeverAliases);
-            Transform startButton = bindings?.StartButton ?? FindAny(authored, StartButtonAliases);
-            Transform stopButton = bindings?.StopButton ?? FindAny(authored, StopButtonAliases);
-            Transform gaugeNeedle = bindings?.GaugeNeedle ?? FindAny(authored, GaugeNeedleAliases);
-            Transform fanRotor = bindings?.FanRotor ?? FindAny(authored, FanRotorAliases);
-            Transform stackDamper = bindings?.StackDamper ?? FindAny(authored, StackDamperAliases);
-            Transform ashDoor = bindings?.AshDoor ?? FindAny(authored, AshDoorAliases);
-            Transform fireSocket = bindings?.FireFxSocket ?? FindAny(authored, FireSocketAliases);
-            Transform smokeSocket = bindings?.SmokeFxSocket ?? FindAny(authored, SmokeSocketAliases);
-            Transform passiveLightSocket = bindings?.PassiveLightSocket ?? FindAny(authored, PassiveLightSocketAliases);
-            Transform burnLightSocket = bindings?.BurnLightSocket ?? FindAny(authored, BurnLightSocketAliases);
-            Transform audioSocket = bindings?.AudioSocket ?? FindAny(authored, AudioSocketAliases);
-            Transform markerSocket = bindings?.CctvMarkerSocket ?? FindAny(authored, MarkerSocketAliases);
-            Renderer screenRenderer = bindings?.ScreenRenderer ?? RendererFor(FindAny(authored, ScreenAliases));
-            Renderer emberRenderer = bindings?.EmberRenderer ?? RendererFor(FindAny(authored, EmberAliases));
+            // #716 A4: the alias fallbacks used to run one recursive whole-hierarchy walk each
+            // (up to 48 on a prefab with no bindings component), all on the spawn frame. One
+            // walk now builds a name map and every alias lookup is a dictionary hit.
+            Dictionary<string, Transform> authoredNodes = BuildNodeMap(authored);
+            Transform feedDoor = bindings?.FeedDoor ?? FindAny(authoredNodes, FeedDoorAliases);
+            Transform burnLever = bindings?.BurnLever ?? FindAny(authoredNodes, BurnLeverAliases);
+            Transform startButton = bindings?.StartButton ?? FindAny(authoredNodes, StartButtonAliases);
+            Transform stopButton = bindings?.StopButton ?? FindAny(authoredNodes, StopButtonAliases);
+            Transform gaugeNeedle = bindings?.GaugeNeedle ?? FindAny(authoredNodes, GaugeNeedleAliases);
+            Transform fanRotor = bindings?.FanRotor ?? FindAny(authoredNodes, FanRotorAliases);
+            Transform stackDamper = bindings?.StackDamper ?? FindAny(authoredNodes, StackDamperAliases);
+            Transform ashDoor = bindings?.AshDoor ?? FindAny(authoredNodes, AshDoorAliases);
+            Transform fireSocket = bindings?.FireFxSocket ?? FindAny(authoredNodes, FireSocketAliases);
+            Transform smokeSocket = bindings?.SmokeFxSocket ?? FindAny(authoredNodes, SmokeSocketAliases);
+            Transform passiveLightSocket = bindings?.PassiveLightSocket ?? FindAny(authoredNodes, PassiveLightSocketAliases);
+            Transform burnLightSocket = bindings?.BurnLightSocket ?? FindAny(authoredNodes, BurnLightSocketAliases);
+            Transform audioSocket = bindings?.AudioSocket ?? FindAny(authoredNodes, AudioSocketAliases);
+            Transform markerSocket = bindings?.CctvMarkerSocket ?? FindAny(authoredNodes, MarkerSocketAliases);
+            Renderer screenRenderer = bindings?.ScreenRenderer ?? RendererFor(FindAny(authoredNodes, ScreenAliases));
+            Renderer emberRenderer = bindings?.EmberRenderer ?? RendererFor(FindAny(authoredNodes, EmberAliases));
 
             if (authored == null)
             {
@@ -104,7 +109,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             InteractTrigger stopTrigger = BuildInteraction(networkRoot, "StopInteraction", stopButton, new Vector3(0.24f, 0.24f, 0.32f), "Pause incinerator");
             InteractTrigger doorTrigger = BuildDoorInteraction(networkRoot, feedDoor, captureCenter, captureSize);
             Transform repairAnchor = screenRenderer != null ? screenRenderer.transform : burnLever;
-            InteractTrigger repairTrigger = BuildInteraction(networkRoot, "RepairInteraction", repairAnchor, new Vector3(0.58f, 0.52f, 0.42f), "Repair incinerator : Hold [E]");
+            InteractTrigger repairTrigger = BuildInteraction(networkRoot, "RepairInteraction", repairAnchor, new Vector3(0.58f, 0.52f, 0.42f), "Repair incinerator : Hold [LMB]");
             Vector3 placePoint = captureCenter + new Vector3(0f, 0f, depth * 0.46f);
             InteractTrigger placeTrigger = BuildInteraction(networkRoot, "PlaceScrapInteraction", placePoint, new Vector3(captureSize.x * 0.82f, captureSize.y * 0.75f, 0.42f), "Place item");
             BuildScanNode(networkRoot, markerSocket);
@@ -459,25 +464,32 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             node.nodeType = 0;
         }
 
-        private static Transform FindAny(GameObject root, string[] aliases)
+        /// <summary>
+        /// One depth-first walk of the authored hierarchy, keyed by node name. Pre-order
+        /// insertion with first-writer-wins preserves the shallowest-then-first-child result
+        /// the previous per-alias recursive search returned.
+        /// </summary>
+        private static Dictionary<string, Transform> BuildNodeMap(GameObject root)
         {
-            if (root == null || aliases == null) return null;
-            for (int i = 0; i < aliases.Length; i++)
-            {
-                Transform found = FindRecursive(root.transform, aliases[i]);
-                if (found != null) return found;
-            }
-            return null;
+            var map = new Dictionary<string, Transform>(StringComparer.OrdinalIgnoreCase);
+            if (root != null) CollectNodes(root.transform, map);
+            return map;
         }
 
-        private static Transform FindRecursive(Transform root, string target)
+        private static void CollectNodes(Transform node, Dictionary<string, Transform> map)
         {
-            if (root == null) return null;
-            if (string.Equals(root.name, target, StringComparison.OrdinalIgnoreCase)) return root;
-            for (int i = 0; i < root.childCount; i++)
+            if (node == null) return;
+            if (!map.ContainsKey(node.name)) map[node.name] = node;
+            for (int i = 0; i < node.childCount; i++)
+                CollectNodes(node.GetChild(i), map);
+        }
+
+        private static Transform FindAny(Dictionary<string, Transform> nodes, string[] aliases)
+        {
+            if (nodes == null || nodes.Count == 0 || aliases == null) return null;
+            for (int i = 0; i < aliases.Length; i++)
             {
-                Transform found = FindRecursive(root.GetChild(i), target);
-                if (found != null) return found;
+                if (nodes.TryGetValue(aliases[i], out Transform found) && found != null) return found;
             }
             return null;
         }

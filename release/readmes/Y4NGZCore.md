@@ -1,51 +1,48 @@
 # Y4NGZCore
 
-**Y4NGZCore** is the shared runtime library for Y4NGZ Company-side mods. It adds
-no items, enemies, UI, or gameplay by itself. A mod manager should install it
-automatically when a package that needs it is selected.
+![About Y4NGZ](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/shared/about-y4ngz.png)
 
-## What it owns
-
-The old merged Y4NGZ Company assembly was split into separate packages. Code and
-data used by more than one package moved here, including:
-
-- interior fixture placement, validation, and reservation;
-- shipped authored placement tables and community placement-pack loading;
-- the shared company-stash keypad contract;
-- netcode registration helpers and guarded compatibility shims;
-- shared runtime services such as enemy-location pulses, offscreen rig parking,
-  and the ship clock.
-
-Keeping the placement tables and reservation layer in one library means
-Contracted and LethalCCTV agree on fixture locations instead of claiming the same
-tile independently.
-
-## Do I need it?
-
-| Installed package | Y4NGZCore required? |
-|---|---|
-| Contracted | Yes |
-| LethalCCTV | Yes |
-| Y4NGZBloodFX only | No |
-| Y4NGZAtmosphere only | No |
-
-Installing Y4NGZCore alone is harmless, but it will not visibly change the game.
-
-## Required dependency
-
-- `BepInEx-BepInExPack-5.4.2305`
-
-## Configuration
-
-None. Y4NGZCore binds no settings of its own. Placement and feature settings live
-in the configuration file of the gameplay package that owns them.
+I am Y4NGZ, an up and coming rapper out of NYC/Detroit. All of my mods are
+inspired by the music I write. If you are interested in knowing more about me,
+check out my SoundCloud: https://soundcloud.com/y4ngz
 
 ## Generative AI usage
 
-The entire code base of this mod was created with generative AI.
+The entire code base of this mod was created with generative AI. Assets are
+free, licensed, paid for, or generated with AI tools. If you do not wish to play
+with AI-generated content, do not install this mod.
 
-## Troubleshooting
+## What Y4NGZCore does
 
-If a dependent package reports that Y4NGZCore is missing, confirm that
-`Y4NGZCore.dll` is installed only once and include `BepInEx/LogOutput.log` when
-reporting the problem through that package's support channel.
+Y4NGZCore is a shared library for the Y4NGZ packages. It adds no items, enemies,
+UI or gameplay by itself. Your mod manager installs it when a package needs it.
+It has no settings of its own.
+
+## Requirements
+
+Your mod manager installs these automatically:
+
+- **BepInExPack**
+- **DawnLib**
+
+## Compatibility
+
+Independent installation: Y4NGZCore needs only the libraries listed under
+Requirements. These packages require it:
+
+| Mod | What it adds |
+| --- | --- |
+| **Contracted** | Required. Objective placement. |
+| **LethalCCTV** | Required. Camera and stash placement. |
+| **Y4NGZ Monitor Takeover** | Required. Ship monitors. |
+| **Y4NGZ Ship Systems** | Required. Ship monitors. |
+| **Y4NGZ Terminal + Upgrades** | Required. Ship monitors and terminal. |
+| **Y4NGZUI** | Required. Theme and HUD prompts. |
+
+## GitHub
+
+Source code: https://github.com/y4ngz313/Y4NGZCompany-public
+
+## Bugs
+
+Report bugs at https://github.com/y4ngz313/Y4NGZCompany-public/issues.

@@ -356,11 +356,13 @@ public abstract partial class BundyAIBase
         bool manualFacing = UsesManualTargetFacing && agent != null && !agent.updateRotation;
         bool inTurnState = stateName.IndexOf("Turn", StringComparison.OrdinalIgnoreCase) >= 0;
 
-        Debug.Log(
-            $"[{VariantName}] TURN_DIAG: yaw={yaw:F1}, dist={distance:F2}, " +
+        // #716 F3: through the Bundy writer (which now carries the DebugLogs master) instead of
+        // UnityEngine.Debug; WriteInfoLine supplies the same [VariantName] prefix.
+        WriteInfoLine(
+            $"TURN_DIAG: yaw={yaw:F1}, dist={distance:F2}, " +
             $"animState={stateName}, motionState={motionState}({MotionStateName(motionState)}), " +
             $"manualFacing={manualFacing}, inTurnState={inTurnState}, " +
-            $"nextTurnAllowed={(_nextTurnClipAllowedAt > Time.time ? _nextTurnClipAllowedAt - Time.time : 0f):F2}s", this);
+            $"nextTurnAllowed={(_nextTurnClipAllowedAt > Time.time ? _nextTurnClipAllowedAt - Time.time : 0f):F2}s");
     }
 
     private static string MotionStateName(int motionState)
@@ -627,8 +629,17 @@ public abstract partial class BundyAIBase
         LogInfo(BundyLogCategory.Core, BundyLogGate.DefaultVerbosity, message);
     }
 
+    /// <summary>
+    /// #716 F3. The raw writer. It used to bypass the DebugLogs master entirely, so the call sites
+    /// that reach it directly (rather than through LogInfo/LogDiagnostic) put 8-12 Info lines per
+    /// finisher per client into the log with diagnostics off. The master gate now applies here too;
+    /// the category/verbosity axes stay with the LogInfo/LogDiagnostic overloads above.
+    /// </summary>
     private void WriteInfoLine(string message)
     {
+        if (!BundyLogGate.MasterEnabled)
+            return;
+
         if (BundyPlugin.Log != null)
             BundyPlugin.Log.LogInfo($"[{VariantName}] {message}");
         else
@@ -675,7 +686,7 @@ public abstract partial class BundyAIBase
         // Job 1 follow-up (run 6): this and the trigger writer below are raw Debug.Log calls that
         // bypass LogInfo/LogDiagnostic entirely, so the first Job 1 pass never reached them. Together
         // they were 239 of the 1,195 Bundy lines run 6 still printed — 20% of the remainder.
-        if (ShouldLog(BundyLogCategory.Anim, 2)) Debug.Log($"[{VariantName}] Animator int {parameterName}={value}.", this);
+        if (ShouldLog(BundyLogCategory.Anim, 2)) WriteInfoLine($"Animator int {parameterName}={value}.");
     }
 
     private void SetAnimatorFloat(string parameterName, float value)
@@ -789,6 +800,6 @@ public abstract partial class BundyAIBase
         }
 
         creatureAnimator.SetTrigger(parameterName);
-        if (ShouldLog(BundyLogCategory.Anim, 2)) Debug.Log($"[{VariantName}] Animator trigger {parameterName}.", this);
+        if (ShouldLog(BundyLogCategory.Anim, 2)) WriteInfoLine($"Animator trigger {parameterName}.");
     }
 }

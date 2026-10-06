@@ -48,6 +48,21 @@ namespace Y4NGZCompany.Contracts.Defuse
             NetworkVariableReadPermission.Everyone,
             NetworkVariableWritePermission.Server);
 
+        private readonly NetworkVariable<bool> _diagnosticIdentified = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        internal bool DiagnosticIdentified => _diagnosticIdentified.Value;
+
+        // A diagnostic is authored at the ship terminal, not next to the bomb. The server
+        // checks the submitted profile against this bomb before sharing the HUD milestone.
+        [ServerRpc(RequireOwnership = false)]
+        public void IdentifyDiagnosticServerRpc(int archetypeIndex, ServerRpcParams rpcParams = default)
+        {
+            if (!IsServer || !IsLive || archetypeIndex != _archetypeIndex.Value) return;
+            PlayerControllerB player = FindPlayer(rpcParams.Receive.SenderClientId);
+            if (player == null || player.isPlayerDead || !player.isPlayerControlled) return;
+            _diagnosticIdentified.Value = true;
+        }
+
         private int _lastVisualArchetype = int.MinValue;
         private int _lastVisualCutMask = int.MinValue;
         private int _lastVisualState = int.MinValue;
@@ -56,6 +71,9 @@ namespace Y4NGZCompany.Contracts.Defuse
         private Transform[] _visualTransforms;
         private DefuseInteractor _interactor;
         private CompanyStashKeypadInteractor _keypad;
+
+        // #716 (WP-B8): set once EnsureInteractor has wired both, so Update stops redoing it.
+        private bool _wiredInteractor;
         private AudioSource _audioSource;
         private ContractAudioPropagation _audioPropagation;
         private AudioClip _beepClip;
@@ -121,6 +139,7 @@ namespace Y4NGZCompany.Contracts.Defuse
             _code.Value = Mathf.Clamp(profile.Code, 0, 9999);
             _cutMask.Value = 0;
             _state.Value = StateArmed;
+            _diagnosticIdentified.Value = false;
             _nextBeepAt = -1f;
             RefreshVisuals(force: true);
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Defuse] Bomb configured as {DefuseRules.FormatArchetypeBrief(Archetype)} code={_code.Value:D4}.");
@@ -252,14 +271,19 @@ namespace Y4NGZCompany.Contracts.Defuse
             return (_cutMask.Value & (1 << wireSlot)) == 0;
         }
 
+        // #716 (WP-E7): hover tips use vanilla's [LMB] token, not a literal [E]. These strings
+        // reach the player through PlayerControllerB's cursorTip, which rewrites [LMB] to the
+        // bound key ([E] on keyboard, [X] on a controller); a hard-coded [E] is only correct for
+        // the default binding. This applies to hoverTip/disabledHoverTip only - HUDManager's
+        // control-tip lines never substitute [LMB] on keyboard, so those keep [E].
         internal string GetWireInteractionTip(int wireSlot)
         {
             DefuseArchetype archetype = Archetype;
             if (archetype == null || wireSlot < 0 || wireSlot >= archetype.WireCount)
-                return "Cut wire : [E]";
+                return "Cut wire : [LMB]";
 
             DefuseWireColor color = archetype.Wires[wireSlot];
-            return $"Cut {DefuseRules.GetWireName(color)} wire : [E]";
+            return $"Cut {DefuseRules.GetWireName(color)} wire : [LMB]";
         }
 
         internal string GetWireDisabledTip(int wireSlot)
@@ -474,8 +498,21 @@ namespace Y4NGZCompany.Contracts.Defuse
             ApplyGlobalKeypadDisplay();
         }
 
+        /// <summary>
+        /// Resolves and wires the interactor and the shared keypad. #716 (WP-B8): this ran in
+        /// full every frame from <see cref="Update"/>, which re-resolved the risk config for
+        /// <c>InteractRadius</c> and then called <c>EnsureBuilt</c> plus <c>RefreshButtons</c> on
+        /// the keypad — the latter rebuilding eleven <c>"Press [n]"</c> hover tips per frame on
+        /// top of the keypad's own 0.2s refresh (<c>CompanyStashKeypadInteractor.Update</c> calls
+        /// <c>RefreshButtons</c> on a <c>RefreshInterval</c> of 0.2s, and its <c>EnsureBuilt</c>
+        /// latches on <c>_built</c>, so both calls here were pure duplication). The work is now
+        /// latched and re-runs only if a reference is lost.
+        /// </summary>
         private void EnsureInteractor()
         {
+            if (_wiredInteractor && _interactor != null && _keypad != null)
+                return;
+
             if (_interactor == null)
                 _interactor = GetComponent<DefuseInteractor>() ?? GetComponentInChildren<DefuseInteractor>(true);
 
@@ -496,9 +533,11 @@ namespace Y4NGZCompany.Contracts.Defuse
             }
 
             // The keypad resolves its owner from the parent chain since #393 (see
-            // ICompanyStashKeypadClient); nothing to assign.
+            // ICompanyStashKeypadClient); nothing to assign. It builds itself in Awake/Start and
+            // refreshes its own buttons every 0.2s, so one EnsureBuilt here covers the case where
+            // this method added the component a moment ago.
             _keypad.EnsureBuilt();
-            _keypad.RefreshButtons();
+            _wiredInteractor = true;
         }
 
         private void ApplyGlobalKeypadDisplay()

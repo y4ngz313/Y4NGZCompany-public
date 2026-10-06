@@ -15,6 +15,23 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private const int RenderWidth = 512;
         private const int RenderHeight = 347;
         private const float EmissiveIntensity = 2.0f;
+
+        /// <summary>
+        /// #716 A4: the render texture, its HDRP camera and the whole canvas rig used to be
+        /// built on the first frame the incinerator ticked, which is the spawn frame on every
+        /// peer. Construction now waits for the screen to be on camera, or for this grace
+        /// period if it never reports visible (the renderer can be culled on a peer who never
+        /// walks into the room).
+        /// </summary>
+        private const float DeferredBuildSeconds = 2f;
+
+        /// <summary>Force a pending redraw through after this long even while off camera.</summary>
+        private const float StaleRenderSeconds = 2f;
+
+        private static readonly int EmissiveColorId = Shader.PropertyToID("_EmissiveColor");
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly int EmissiveColorLdrId = Shader.PropertyToID("_EmissiveColorLDR");
+        private static readonly int EmissiveIntensityId = Shader.PropertyToID("_EmissiveIntensity");
         private static readonly Vector3 RigOrigin = new Vector3(7777f, -13500f, 7777f);
         private static readonly Color ScreenTint = new Color(0.45f, 1f, 0.58f, 1f);
         private static int _rigCounter;
@@ -36,6 +53,13 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private float _flickerUntil;
         private float _lastIntensity = -1f;
         private bool _built;
+        private bool _hasEmissiveColor;
+        private bool _hasEmissionColor;
+        private bool _hasEmissiveColorLdr;
+        private bool _hasEmissiveIntensity;
+        private float _firstTickTime = -1f;
+        private bool _pendingRender;
+        private float _pendingRenderSince;
 
         internal WasteDisposalIncineratorScreenDisplay(Renderer renderer)
         {
@@ -50,7 +74,9 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             if (!IsValid)
                 return;
 
-            EnsureBuilt();
+            if (!_built && !TryBuildWhenReady())
+                return;
+
             bool dirty = !string.Equals(_lastStatus, status, StringComparison.Ordinal)
                          || !string.Equals(_lastValue, value, StringComparison.Ordinal)
                          || !string.Equals(_lastDetail, detail, StringComparison.Ordinal)
@@ -65,11 +91,61 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 if (_value != null) _value.text = _lastValue;
                 if (_detail != null) _detail.text = _lastDetail;
                 if (_barFill != null) _barFill.anchorMax = new Vector2(_lastProgress, 1f);
-                RenderNow();
+                RequestRender();
             }
+
+            FlushPendingRender();
 
             float intensity = Time.time < _flickerUntil ? UnityEngine.Random.Range(0.25f, 1.2f) : 1f;
             ApplyIntensity(intensity);
+        }
+
+        /// <summary>
+        /// Defers the render-target build off the spawn frame. Returns true once the rig exists.
+        /// </summary>
+        private bool TryBuildWhenReady()
+        {
+            if (_firstTickTime < 0f)
+            {
+                _firstTickTime = Time.unscaledTime;
+                return false;
+            }
+
+            bool visible;
+            try { visible = _renderer.isVisible; }
+            catch { visible = true; }
+            if (!visible && Time.unscaledTime - _firstTickTime < DeferredBuildSeconds)
+                return false;
+
+            EnsureBuilt();
+            return _built;
+        }
+
+        private void RequestRender()
+        {
+            if (_pendingRender)
+                return;
+            _pendingRender = true;
+            _pendingRenderSince = Time.unscaledTime;
+        }
+
+        /// <summary>
+        /// #716 B9: a redraw only has to reach the render texture before somebody looks at the
+        /// screen. Off-camera peers coalesce their pending redraws instead of paying a manual
+        /// Camera.Render for each one; the stale timeout keeps a screen that never reports
+        /// visible from freezing on old text.
+        /// </summary>
+        private void FlushPendingRender()
+        {
+            if (!_pendingRender)
+                return;
+            bool visible;
+            try { visible = _renderer.isVisible; }
+            catch { visible = true; }
+            if (!visible && Time.unscaledTime - _pendingRenderSince < StaleRenderSeconds)
+                return;
+            _pendingRender = false;
+            RenderNow();
         }
 
         internal void Dispose()
@@ -190,8 +266,14 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
         private void BindMaterial()
         {
+            // #716 A4: read the shared array so only the assignment below instantiates a copy.
             Material[] materials;
-            try { materials = _renderer.materials; }
+            try
+            {
+                Material[] shared = _renderer.sharedMaterials;
+                materials = new Material[shared.Length];
+                Array.Copy(shared, materials, shared.Length);
+            }
             catch { return; }
             if (_materialIndex < 0 || _materialIndex >= materials.Length || materials[_materialIndex] == null)
                 return;
@@ -213,6 +295,10 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             _material.EnableKeyword("_EMISSION");
             _material.EnableKeyword("_EMISSIVE_COLOR_MAP");
             _material.EnableKeyword("_MATERIAL_FEATURE_EMISSION");
+            _hasEmissiveColor = _material.HasProperty(EmissiveColorId);
+            _hasEmissionColor = _material.HasProperty(EmissionColorId);
+            _hasEmissiveColorLdr = _material.HasProperty(EmissiveColorLdrId);
+            _hasEmissiveIntensity = _material.HasProperty(EmissiveIntensityId);
         }
 
         private void ApplyIntensity(float value)
@@ -221,10 +307,10 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 return;
             _lastIntensity = value;
             Color bright = ScreenTint * (EmissiveIntensity * value);
-            if (_material.HasProperty("_EmissiveColor")) _material.SetColor("_EmissiveColor", bright);
-            if (_material.HasProperty("_EmissionColor")) _material.SetColor("_EmissionColor", bright);
-            if (_material.HasProperty("_EmissiveColorLDR")) _material.SetColor("_EmissiveColorLDR", ScreenTint);
-            if (_material.HasProperty("_EmissiveIntensity")) _material.SetFloat("_EmissiveIntensity", EmissiveIntensity * value);
+            if (_hasEmissiveColor) _material.SetColor(EmissiveColorId, bright);
+            if (_hasEmissionColor) _material.SetColor(EmissionColorId, bright);
+            if (_hasEmissiveColorLdr) _material.SetColor(EmissiveColorLdrId, ScreenTint);
+            if (_hasEmissiveIntensity) _material.SetFloat(EmissiveIntensityId, EmissiveIntensity * value);
         }
 
         private void SetTexture(string property, Texture texture)

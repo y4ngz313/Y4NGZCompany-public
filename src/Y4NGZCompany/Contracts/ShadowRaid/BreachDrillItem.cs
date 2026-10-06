@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using BepInEx;
 using GameNetcodeStuff;
 using TMPro;
@@ -22,9 +23,21 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
     // the vanilla PhysicsProp left as the NetworkBehaviour, the drill grabs like any normal item. Drilling
     // state is therefore server-authoritative local state here; cross-client sync rides on the Shadow Raid
     // container (a properly-spawned NetworkBehaviour) — see BreachContainerController.
+    // PlayerControllerB.LateUpdate moves the local arm rig after animation evaluation.
+    // Finish after both that write and GrabbableObject's socket placement.
+    [DefaultExecutionOrder(32000)]
     internal sealed class BreachDrillItem : MonoBehaviour
     {
         private const int ItemFloorRaycastMask = 268437761;
+
+        // --- Carried representation (#455) -------------------------------------------------------
+        // Both views follow their own animated wrists instead of a single rolled hand socket.
+        // This is the largest axis the carried drill is scaled to while a player holds it, so the
+        // body sits between the two-handed carry animation's hands like a crate rather than
+        // swallowing the camera. Sized against the Blacksite hard drive (0.62 m), which reads as
+        // held with the same zero offsets.
+        private const float CarriedVisualMaxDimensionMeters = 0.55f;
+        // ------------------------------------------------------------------------------------------
         private const string ProvidedDrillLoopFileName = "dbsound-mechanical-noise-loop-2-250783.mp3";
         private const string ProvidedDoorOpenFileName = "universfield-opening-metal-door-199581.mp3";
         private const string AuthoredRotatingDrillBitName = "RotatingDrillBitVisual";
@@ -76,6 +89,14 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private Transform _sparkOrigin;
         private Transform _rotatingBit;
         private Transform _bodyVisual;
+        private Transform _visualRoot;
+        private Vector3 _visualRootBaseLocalScale = Vector3.one;
+        private Vector3 _visualRootBaseLocalPosition;
+        private bool _visualRootBaseLocalScaleCaptured;
+        private bool _carriedRepresentationApplied;
+        private SkinnedMeshRenderer _carryBodyModel;
+        private Transform _carryLeftHand;
+        private Transform _carryRightHand;
         private Vector3 _bodyVisualBaseLocalPosition;
         private Vector3 _rotatingBitBaseLocalPosition;
         private Vector3 _rotatingBitSpinAxis = Vector3.forward;
@@ -90,6 +111,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private string _displayName = "SHADOW RAID DRILL";
         private bool _initialized;
         private bool _wasHeldLastFrame;
+        // #455 diagnostic: a pickup schedules one held-state log half a second later, once vanilla
+        // has finished parenting the item. Bounded per item so a drill changing hands all round
+        // does not flood the log.
+        private float _heldStateLogAt;
+        private int _heldStateLogsEmitted;
+        private const int MaxHeldStateLogs = 3;
         private bool _wasGroundedLastFrame;
         private float _nextLooseFloorCheckAt;
         private float _lastReleasedAt;
@@ -102,6 +129,57 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private bool _loggedTipSparkAlignment;
         private bool _loggedDebugHierarchy;
         private int _lastLoggedScreenCountdownBucket = int.MinValue;
+        // Steady-state caches. The drill's hierarchy never changes after the runtime visual is built,
+        // so the per-frame Update path resolves each part once and only re-resolves when a cached
+        // reference has actually gone null (see EnsureRuntimeParts / NeedsRuntimePartResolve).
+        private bool _runtimePartsResolved;
+        private Renderer[] _visualRenderers;
+        private float _nextVisualRepairAt;
+        private Collider[] _cachedRootColliders;
+        private int _lastPickupColliderCount = -1;
+        private bool _pickupColliderStateApplied;
+        private bool _lastGrabbableStateApplied;
+        private bool _hasLastGrabbableState;
+        private Transform _bitTipMeshTransform;
+        private Vector3 _bitTipMeshLocalPoint;
+        private bool _bitTipMeshResolved;
+        private float _nextBitTipResolveAt;
+        private const int MaxRotatingBitResolveAttempts = 30;
+        private int _rotatingBitResolveAttempts;
+        private int _lastScanNodeSeconds = int.MinValue;
+        private bool _lastScanNodeAttached;
+        private bool _lastScanNodeCompleted;
+        private bool _scanNodeStaticsApplied;
+        private int _lastScreenSeconds = int.MinValue;
+        private string _cachedScreenSecondsText;
+        private float _loopFadeOutRemaining;
+        private float _loopFadeOutStartVolume;
+        private float _audioBaseVolume = 0.36f;
+        // Client mirror of the server-authoritative drill state, fed by the Shadow Raid container's
+        // replicated attachment fields (see BreachContainerController.AttachedDrillNetworkId).
+        private float _nextClientStateSyncAt;
+        private ulong _appliedCompletionContainerId;
+        private int _appliedCompletionSequence;
+        private float _detachGraceUntil;
+
+        /// <summary>
+        /// Called by <see cref="BreachContainerController"/> when replicated drill state changes, so a
+        /// client applies it on the same frame rather than up to one poll interval later. Every active
+        /// drill re-evaluates itself, which keeps this independent of the order individual
+        /// NetworkVariables in one batch are applied in.
+        /// </summary>
+        internal static void NotifyReplicatedContainerStateChanged()
+        {
+            for (int i = 0; i < ActiveDrills.Count; i++)
+            {
+                BreachDrillItem drill = ActiveDrills[i];
+                if (drill == null)
+                    continue;
+
+                drill._nextClientStateSyncAt = 0f;
+                drill.SyncAttachmentFromContainerOnClient();
+            }
+        }
 
         internal static BreachDrillItem FindActive()
         {
@@ -171,8 +249,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (manager != null)
                 return manager.IsServer;
 
-            StartOfRound start = StartOfRound.Instance;
-            return start != null && (start.IsServer || start.IsHost);
+            return NetRole.IsServerOrHost();
         }
 
         private static bool IsReturnedToShip(BreachDrillItem drill)
@@ -318,6 +395,63 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _screen = null;
         }
 
+        private void LateUpdate()
+        {
+            UpdateCarriedRepresentation();
+            ApplyHeldPoseAfterVanilla();
+        }
+
+        internal void ApplyHeldPoseAfterVanilla()
+        {
+            // Run after vanilla has placed the item at its socket. Never move an attached drill,
+            // a dropped item, or an item owned by a special interaction away from its owner.
+            var holder = _prop != null && _prop.isHeld && !_prop.isPocketed ? _prop.playerHeldBy : null;
+            if (!_carriedRepresentationApplied || _attached.Value || _completed.Value || holder == null
+                || holder.isPlayerDead || holder.inSpecialInteractAnimation
+                || _prop.parentObject == null
+                || (_prop.parentObject != holder.serverItemHolder && _prop.parentObject != holder.localItemHolder))
+            {
+                _carryBodyModel = null;
+                _carryLeftHand = null;
+                _carryRightHand = null;
+                return;
+            }
+
+            bool firstPerson = _prop.parentObject == holder.localItemHolder;
+            var model = firstPerson ? holder.thisPlayerModelArms : holder.thisPlayerModel;
+            if (_carryBodyModel != model)
+            {
+                _carryBodyModel = model;
+                _carryLeftHand = null;
+                _carryRightHand = null;
+                if (model != null)
+                    foreach (var bone in model.bones)
+                    {
+                        if (bone == null) continue;
+                        if (bone.name == "hand.L") _carryLeftHand = bone;
+                        else if (bone.name == "hand.R") _carryRightHand = bone;
+                    }
+            }
+            // Custom player models without vanilla wrist names retain vanilla's socket pose.
+            if (_carryLeftHand == null || _carryRightHand == null)
+                return;
+
+            // The local arms travel with camera pitch; keep the machine in the same view frame.
+            var cameraFrame = firstPerson && holder.gameplayCamera != null ? holder.gameplayCamera.transform : null;
+            Vector3 carryUp = cameraFrame != null ? cameraFrame.up : Vector3.up;
+            Vector3 forward = cameraFrame != null ? cameraFrame.forward
+                : Vector3.ProjectOnPlane(holder.transform.forward, Vector3.up).normalized;
+            if (forward.sqrMagnitude < 0.001f)
+                return;
+
+            // The authored drill's bit is +Z. Support its lower body between the wrists instead
+            // of centring the entire machine on the right hand and inheriting the wrist's roll.
+            float halfHeight = BreachDrillItemRegistry.VisualSize.y * ResolveCarriedScaleFactor() * 0.5f;
+            Vector3 position = (_carryLeftHand.position + _carryRightHand.position) * 0.5f
+                               + carryUp * Mathf.Max(0f, halfHeight - 0.04f);
+            transform.SetPositionAndRotation(position, Quaternion.LookRotation(forward, carryUp));
+        }
+
         private void Update()
         {
             if (!_initialized)
@@ -327,6 +461,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (_prop != null && _prop.playerHeldBy != null)
                 _lastHolderClientId = _prop.playerHeldBy.actualClientId;
             HandleDropTransition();
+            SyncAttachmentFromContainerOnClient();
+            UpdateCarriedRepresentation();
 
             if (IsServerInstance && !_attached.Value && !_completed.Value)
                 TryAutoAttachOnServer();
@@ -362,8 +498,77 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _wasGroundedLastFrame = _prop != null && _prop.hasHitGround;
         }
 
+        /// <summary>
+        /// True while any part the running drill depends on is still unresolved. Once every part is
+        /// bound the whole resolve pass is skipped, which is what keeps <see cref="Update"/> off the
+        /// per-frame hierarchy walks (<c>GetComponentsInChildren</c>, <c>FindChildRecursive</c>).
+        /// Optional parts (<c>_sparkOrigin</c>, <c>_rotatingBit</c>) are deliberately not required:
+        /// prefabs without them would otherwise re-resolve forever.
+        /// </summary>
+        private bool NeedsRuntimePartResolve()
+        {
+            return !_runtimePartsResolved
+                   || _attachPoint == null
+                   || _drillTip == null
+                   || _bodyVisual == null
+                   || _audio == null
+                   || _tipLight == null
+                   || _sparks == null;
+        }
+
+        /// <summary>
+        /// Retries the parts that <see cref="NeedsRuntimePartResolve"/> deliberately does not require,
+        /// so a first-frame miss is not permanent. The rotating bit is the one that matters: without it
+        /// there is no spin and no spark/tip alignment, and the authored child can appear a frame or two
+        /// after the runtime visual is instantiated. Bounded so a prefab that genuinely has no drill bit
+        /// stops paying for the search.
+        /// </summary>
+        private void RetryOptionalPartResolve()
+        {
+            if (_rotatingBit != null || _rotatingBitResolveAttempts >= MaxRotatingBitResolveAttempts)
+                return;
+
+            _rotatingBitResolveAttempts++;
+            _rotatingBit = FindRotatingBitCandidate();
+            if (_rotatingBit == null)
+                return;
+
+            // A newly bound bit invalidates everything derived from it.
+            _rotatingBitSpinAxisResolved = false;
+            _rotatingBitBaseLocalPositionCaptured = false;
+            _bitTipMeshResolved = false;
+            _bitTipMeshTransform = null;
+            _nextBitTipResolveAt = 0f;
+            _visualRenderers = null;
+            CaptureRunningVisualBasePositions();
+            if (!_loggedRotatingBit)
+            {
+                _loggedRotatingBit = true;
+                LogResolvedDrillBitTarget(_rotatingBit);
+            }
+        }
+
         private void EnsureRuntimeParts()
         {
+            if (!NeedsRuntimePartResolve())
+            {
+                EnsureProvidedDrillLoopLoading();
+                EnsureProvidedDoorOpenLoading();
+                // Periodic safety net for parts that appear after the first resolve (the screen quad
+                // from EnsureScreenDisplay, a late material assignment, an authored drill bit that was
+                // not in the hierarchy on the first frame). The cached renderer array is dropped so the
+                // repair actually re-collects rather than re-walking a stale list.
+                if (Time.time >= _nextVisualRepairAt)
+                {
+                    _nextVisualRepairAt = Time.time + 2f;
+                    _visualRenderers = null;
+                    EnsureDrillVisualVisible();
+                    RetryOptionalPartResolve();
+                }
+
+                return;
+            }
+
             if (_attachPoint == null)
                 _attachPoint = FindChildRecursive(transform, "AttachPoint");
             if (_drillTip == null)
@@ -450,11 +655,27 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
 
             MaybeLogDebugHierarchy();
+            // Latch only once every required part actually bound; a prefab still missing one keeps
+            // re-resolving until it appears (NeedsRuntimePartResolve reads this flag, so test the
+            // references directly here rather than calling back into it).
+            _runtimePartsResolved = _attachPoint != null
+                                    && _drillTip != null
+                                    && _bodyVisual != null
+                                    && _audio != null
+                                    && _tipLight != null
+                                    && _sparks != null;
+            _nextVisualRepairAt = Time.time + 2f;
         }
 
         private void EnsureDrillVisualVisible()
         {
-            Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
+            Renderer[] renderers = _visualRenderers;
+            if (renderers == null || ContainsDestroyedRenderer(renderers))
+            {
+                renderers = GetComponentsInChildren<Renderer>(true);
+                _visualRenderers = renderers;
+            }
+
             int usableRenderers = 0;
             bool initializedBounds = false;
             Bounds combinedBounds = default;
@@ -495,13 +716,18 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                         renderer.sharedMaterials = materials;
                 }
 
-                if (!initializedBounds)
+                // renderer.bounds forces a bounds recalculation; it only feeds the one-time Info log,
+                // so skip it entirely once that log has been emitted.
+                if (!_loggedVisualState)
                 {
-                    combinedBounds = renderer.bounds;
-                    initializedBounds = true;
+                    if (!initializedBounds)
+                    {
+                        combinedBounds = renderer.bounds;
+                        initializedBounds = true;
+                    }
+                    else
+                        combinedBounds.Encapsulate(renderer.bounds);
                 }
-                else
-                    combinedBounds.Encapsulate(renderer.bounds);
 
                 usableRenderers++;
             }
@@ -519,6 +745,17 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.ShadowRaid] Shadow Raid drill visual repair on '{name}': renderers={usableRenderers}, " +
                 $"boundsCenter={FormatVector(combinedBounds.center)}, boundsSize={FormatVector(combinedBounds.size)}.");
+        }
+
+        private static bool ContainsDestroyedRenderer(Renderer[] renderers)
+        {
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (renderers[i] == null)
+                    return true;
+            }
+
+            return false;
         }
 
         private static Material GetOrCreateDrillFallbackMaterial()
@@ -1071,22 +1308,213 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _finishServerTime.Value = (float)((NetworkManager.Singleton != null ? NetworkManager.Singleton.ServerTime.Time : Time.timeAsDouble) + _drillDurationSeconds);
 
             SetGrabbableState(false);
-            if (_prop != null)
-            {
-                Rigidbody body = _prop.propBody;
-                StopDynamicBodyMotion(body);
-                _prop.EnablePhysics(enable: false);
-                if (body != null)
-                {
-                    body.isKinematic = true;
-                    body.useGravity = false;
-                }
-            }
+            FreezeAttachedBodyLocal();
 
             AlignToContainer(container);
             _attachedByClientId = _lastHolderClientId;
+            // Replicate the attachment through the container so every client runs the same drill.
+            container.SetAttachedDrillServer(SelfNetworkId, _finishServerTime.Value);
             PublishDrillProgression(container.NetworkId, completed: false);
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.ShadowRaid] Drill attached to container {container.NetworkId} at {container.transform.position}.");
+        }
+
+        /// <summary>
+        /// Pins the drill body while it is attached. Runs on every peer so a client's copy stops its
+        /// own fall lerp instead of drifting away from the pose the server holds it in.
+        /// </summary>
+        private void FreezeAttachedBodyLocal()
+        {
+            if (_prop == null)
+                return;
+
+            Rigidbody body = _prop.propBody;
+            StopDynamicBodyMotion(body);
+            _prop.EnablePhysics(enable: false);
+            if (body != null)
+            {
+                body.isKinematic = true;
+                body.useGravity = false;
+            }
+        }
+
+        /// <summary>
+        /// NetworkObjectId of this drill, taken from the vanilla PhysicsProp that owns the item's
+        /// NetworkObject (this component is intentionally not a NetworkBehaviour). 0 until spawned.
+        /// </summary>
+        private ulong SelfNetworkId
+        {
+            get
+            {
+                if (_prop == null)
+                    return 0UL;
+
+                NetworkObject networkObject = _prop.NetworkObject;
+                return networkObject != null && networkObject.IsSpawned ? networkObject.NetworkObjectId : 0UL;
+            }
+        }
+
+        /// <summary>
+        /// Mirrors the server's drill attachment onto clients. The drill itself owns no network state,
+        /// so the truth lives on the Shadow Raid container (a properly spawned NetworkBehaviour) and is
+        /// read back here. Without this, spin, sparks, vibration, loop audio, the physical screen, the
+        /// scan node countdown and the HUD DRILL line only ever ran on the host.
+        /// </summary>
+        private void SyncAttachmentFromContainerOnClient()
+        {
+            if (IsServerInstance)
+                return;
+
+            // Container lookup is a handful of list entries; poll it a few times a second rather than
+            // every frame, and let the finish time drive the countdown in between.
+            if (Time.time < _nextClientStateSyncAt)
+                return;
+
+            _nextClientStateSyncAt = Time.time + 0.1f;
+            ulong selfId = SelfNetworkId;
+            if (selfId == 0UL)
+                return;
+
+            BreachContainerController owner = BreachContainerController.FindContainerDrilledBy(selfId);
+            if (owner != null)
+            {
+                _attachedContainerDirect = owner;
+                _containerNetworkId.Value = owner.NetworkId;
+                _finishServerTime.Value = owner.AttachedDrillFinishServerTime;
+                _completed.Value = false;
+                if (!_attached.Value)
+                {
+                    _attached.Value = true;
+                    SetGrabbableState(false);
+                    FreezeAttachedBodyLocal();
+                }
+
+                _detachGraceUntil = 0f;
+                return;
+            }
+
+            // Not attached per the server. If a completion was published for this drill that this peer
+            // has not applied yet, replay the host's drop exactly once.
+            BreachContainerController completedOn = BreachContainerController.FindContainerThatCompletedDrill(selfId);
+            if (completedOn != null
+                && (completedOn.NetworkId != _appliedCompletionContainerId
+                    || completedOn.CompletedDrillSequence != _appliedCompletionSequence))
+            {
+                float publishedAt = completedOn.CompletedDrillServerTime;
+                if (publishedAt <= 0f)
+                {
+                    // The sequence is visible but the pose payload has not been applied on this peer
+                    // yet. Leave the completion UNLATCHED and retry: latching here would consume the
+                    // event and the drop would never be replayed.
+                    return;
+                }
+
+                double now = NetworkManager.Singleton != null
+                    ? NetworkManager.Singleton.ServerTime.Time
+                    : Time.timeAsDouble;
+                // A late joiner arriving long after the drill finished must not teleport an item the
+                // crew has since carried elsewhere.
+                bool definitivelyStale = (float)now - publishedAt > 5f;
+                bool applyPose = !definitivelyStale && !HeldByPlayer();
+
+                _appliedCompletionContainerId = completedOn.NetworkId;
+                _appliedCompletionSequence = completedOn.CompletedDrillSequence;
+                _detachGraceUntil = 0f;
+                ApplyReplicatedCompletionDrop(completedOn, applyPose);
+                return;
+            }
+
+            if (!_attached.Value)
+                return;
+
+            // The attachment cleared. _attachedDrillNetworkId is declared before the completion payload
+            // on the container, so NGO raises its OnValueChanged while the completion fields of the same
+            // delta are still unread — the clear is always observed first. Give the completion a short
+            // grace period to land before treating this as a plain detach; otherwise a real completion
+            // would be settled as a pose-less drop.
+            if (_detachGraceUntil <= 0f)
+            {
+                _detachGraceUntil = Time.time + 0.5f;
+                return;
+            }
+
+            if (Time.time < _detachGraceUntil)
+                return;
+
+            // Attachment cleared with no completion behind it (drill removed, contract reset). Hand the
+            // item back to normal physics; there is no authored drop pose to replay here.
+            _detachGraceUntil = 0f;
+            _attached.Value = false;
+            _completed.Value = false;
+            _finishServerTime.Value = 0f;
+            _containerNetworkId.Value = 0UL;
+            _attachedContainerDirect = null;
+            SetGrabbableState(true);
+            RestoreLoosePickupState(markGrounded: true);
+        }
+
+        /// <summary>
+        /// Replays the server's completion drop on a client: the same pose, fall target and physics
+        /// hand-off that <see cref="DropReusableDrillAfterCompletion"/> applies on the host. Runs once
+        /// per published completion (container id plus sequence), including for a late joiner. The
+        /// caller decides whether the pose is still worth applying (<paramref name="applyPose"/>); a
+        /// stale or held drill still settles into the same loose, reusable state without teleporting.
+        /// </summary>
+        private void ApplyReplicatedCompletionDrop(BreachContainerController container, bool applyPose)
+        {
+            _attached.Value = false;
+            _completed.Value = true;
+            _finishServerTime.Value = 0f;
+            _containerNetworkId.Value = 0UL;
+            _attachedContainerDirect = null;
+
+            // Stop the running effects on this frame rather than on the next poll.
+            StopDrillLoopAudio();
+            ApplyRunningEffects();
+            UpdateScreenLocal();
+            UpdateScanNode();
+
+            if (applyPose)
+            {
+                Vector3 dropPosition = container.CompletedDrillDropPosition;
+                Vector3 floorPosition = container.CompletedDrillFloorPosition;
+                transform.position = dropPosition;
+                transform.rotation = Quaternion.Euler(0f, container.CompletedDrillDropYaw, 0f);
+                _lastReleasedAt = Time.time;
+                RestoreLoosePickupState(markGrounded: false);
+                SetGrabbableState(true);
+
+                if (_prop != null)
+                {
+                    _prop.hasHitGround = false;
+                    _prop.reachedFloorTarget = false;
+                    _prop.fallTime = 0f;
+                    _prop.startFallingPosition = ToLocalDropPosition(dropPosition);
+                    _prop.targetFloorPosition = ToLocalDropPosition(floorPosition);
+                    _prop.EnablePhysics(enable: true);
+                    if (_prop.propBody != null)
+                    {
+                        _prop.propBody.isKinematic = false;
+                        _prop.propBody.useGravity = true;
+                        _prop.propBody.constraints = RigidbodyConstraints.FreezeRotation;
+                        _prop.propBody.velocity = Vector3.down * 0.15f;
+                        _prop.propBody.angularVelocity = Vector3.zero;
+                    }
+
+                    _wasGroundedLastFrame = false;
+                }
+            }
+            else
+            {
+                SetGrabbableState(true);
+                // A delayed completion must never clear a pickup that already succeeded.
+                // It would orphan the held item from vanilla's inventory bookkeeping.
+                if (!HeldByPlayer())
+                    RestoreLoosePickupState(markGrounded: true);
+            }
+
+            // The host's own _completed is momentary (CompleteOnServer clears it once the drop is set
+            // up); clear it here too so both ends settle on the same "loose and reusable" state.
+            _completed.Value = false;
         }
 
         private bool _grabbableOnGroundReady()
@@ -1219,13 +1647,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     _sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             }
 
-            if (_audio != null)
-            {
-                if (running && _audio.clip != null && !_audio.isPlaying)
-                    _audio.Play();
-                else if (!running && _audio.isPlaying)
-                    _audio.Stop();
-            }
+            TickDrillLoopAudio(running);
 
             if (!running)
                 ResetRunningVibration();
@@ -1274,12 +1696,37 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private bool TryGetResolvedBitTipWorld(out Vector3 tipWorld)
         {
             tipWorld = Vector3.zero;
-            Transform bit = _rotatingBit != null ? _rotatingBit : FindRotatingBitCandidate();
+            // Do not re-run the recursive name search every frame, but do not give up on it either:
+            // the bounded retry budget is shared with RetryOptionalPartResolve's 2s net.
+            Transform bit = _rotatingBit;
+            if (bit == null && _rotatingBitResolveAttempts < MaxRotatingBitResolveAttempts)
+            {
+                _rotatingBitResolveAttempts++;
+                bit = _rotatingBit = FindRotatingBitCandidate();
+            }
+
             if (bit == null)
                 return false;
 
-            if (TryGetMeshTipWorld(bit, ResolveRotatingBitLocalSpinAxis(bit), out tipWorld))
+            // Resolve the mesh-space tip once it succeeds. The bit spins about its own axis every
+            // frame, so the world point still has to be recomputed, but the
+            // GetComponentInChildren<MeshFilter> walk and the bounds maths do not. A failed resolve is
+            // retried (the mesh can arrive after the transform does) rather than latched off.
+            if ((!_bitTipMeshResolved || _bitTipMeshTransform == null) && Time.time >= _nextBitTipResolveAt)
+            {
+                _nextBitTipResolveAt = Time.time + 2f;
+                _bitTipMeshResolved = TryResolveMeshTipLocal(
+                    bit,
+                    ResolveRotatingBitLocalSpinAxis(bit),
+                    out _bitTipMeshTransform,
+                    out _bitTipMeshLocalPoint);
+            }
+
+            if (_bitTipMeshResolved && _bitTipMeshTransform != null)
+            {
+                tipWorld = _bitTipMeshTransform.TransformPoint(_bitTipMeshLocalPoint);
                 return true;
+            }
 
             Renderer renderer = bit.GetComponentInChildren<Renderer>(true);
             if (renderer == null)
@@ -1321,27 +1768,30 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return true;
         }
 
-        private static bool TryGetMeshTipWorld(Transform bit, Vector3 localAxis, out Vector3 tipWorld)
+        /// <summary>
+        /// Resolves the drill-bit tip in the mesh transform's local space. The result is stable for
+        /// the life of the item, so callers cache it and only re-run TransformPoint per frame.
+        /// </summary>
+        private static bool TryResolveMeshTipLocal(Transform bit, Vector3 localAxis, out Transform meshTransform, out Vector3 localTip)
         {
-            tipWorld = Vector3.zero;
+            meshTransform = null;
+            localTip = Vector3.zero;
             if (bit == null)
                 return false;
 
             MeshFilter filter = bit.GetComponentInChildren<MeshFilter>(true);
             if (filter != null && filter.sharedMesh != null)
             {
-                Bounds bounds = filter.sharedMesh.bounds;
-                Vector3 localTip = GetBoundsTipOnAxis(bounds, localAxis);
-                tipWorld = filter.transform.TransformPoint(localTip);
+                localTip = GetBoundsTipOnAxis(filter.sharedMesh.bounds, localAxis);
+                meshTransform = filter.transform;
                 return true;
             }
 
             SkinnedMeshRenderer skinned = bit.GetComponentInChildren<SkinnedMeshRenderer>(true);
             if (skinned != null)
             {
-                Bounds bounds = skinned.localBounds;
-                Vector3 localTip = GetBoundsTipOnAxis(bounds, localAxis);
-                tipWorld = skinned.transform.TransformPoint(localTip);
+                localTip = GetBoundsTipOnAxis(skinned.localBounds, localAxis);
+                meshTransform = skinned.transform;
                 return true;
             }
 
@@ -1827,9 +2277,17 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _completed.Value = true;
             _attached.Value = false;
             BreachContainerController container = ResolveAttachedContainer();
+            // The attachment is cleared inside DropReusableDrillAfterCompletion, together with the
+            // replicated drop pose — clearing it here would leave clients briefly detached with no
+            // floor target to fall to.
             PublishDrillProgression(container != null ? container.NetworkId : _containerNetworkId.Value, completed: true);
             StopDrillLoopAudio();
-            PlayDoorOpeningSound(container);
+            // The container plays its own door-open one-shot on every peer from StartOpenAnimationLocal
+            // (via _openState / OpenContainerLocal). Playing this one as well only doubled the sound on
+            // the host, so it now covers the no-container fallback alone.
+            if (container == null)
+                PlayDoorOpeningSound(null);
+
             if (container != null)
             {
                 container.OpenContainerLocal();
@@ -1852,8 +2310,10 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             ulong attributedClientId = _attachedByClientId != ulong.MaxValue ? _attachedByClientId : _lastHolderClientId;
             if (attributedClientId == ulong.MaxValue)
             {
-                foreach (ulong participant in ContractProgressionEvents.EnumerateParticipants())
-                    PublishDrillProgressionFor(participant, containerNetworkId, completed);
+                if (completed)
+                    ContractProgressionEvents.PublishShadowRaidDrillCompletedToAll(containerNetworkId, _drillDurationSeconds);
+                else
+                    ContractProgressionEvents.PublishShadowRaidDrillAttachedToAll(containerNetworkId);
                 return;
             }
 
@@ -1868,10 +2328,63 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 ContractProgressionEvents.PublishShadowRaidDrillAttached(playerClientId, containerNetworkId);
         }
 
+        private const float DrillLoopFadeOutSeconds = 0.22f;
+
+        /// <summary>
+        /// Per-frame volume ramp for the drill loop. A hard <c>Stop()</c> on a mid-cycle motor loop
+        /// clicks; this fades the loop out over <see cref="DrillLoopFadeOutSeconds"/> and only stops
+        /// the source once the ramp reaches zero. Starting the loop again cancels a pending fade.
+        /// </summary>
+        private void TickDrillLoopAudio(bool running)
+        {
+            if (_audio == null)
+                return;
+
+            if (running)
+            {
+                if (_loopFadeOutRemaining > 0f)
+                {
+                    _loopFadeOutRemaining = 0f;
+                    _audio.volume = _audioBaseVolume;
+                }
+
+                if (_audio.clip != null && !_audio.isPlaying)
+                {
+                    _audio.volume = _audioBaseVolume;
+                    _audio.Play();
+                }
+
+                return;
+            }
+
+            if (_loopFadeOutRemaining <= 0f)
+            {
+                if (_audio.isPlaying)
+                    StopDrillLoopAudio();
+                return;
+            }
+
+            _loopFadeOutRemaining = Mathf.Max(0f, _loopFadeOutRemaining - Time.deltaTime);
+            if (_loopFadeOutRemaining <= 0f)
+            {
+                _audio.Stop();
+                _audio.volume = _audioBaseVolume;
+                return;
+            }
+
+            _audio.volume = _loopFadeOutStartVolume * (_loopFadeOutRemaining / DrillLoopFadeOutSeconds);
+        }
+
         private void StopDrillLoopAudio()
         {
-            if (_audio != null && _audio.isPlaying)
-                _audio.Stop();
+            if (_audio == null || !_audio.isPlaying)
+                return;
+
+            if (_loopFadeOutRemaining > 0f)
+                return;
+
+            _loopFadeOutStartVolume = _audio.volume > 0f ? _audio.volume : _audioBaseVolume;
+            _loopFadeOutRemaining = DrillLoopFadeOutSeconds;
         }
 
         private void PlayDoorOpeningSound(BreachContainerController container)
@@ -1921,6 +2434,14 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             {
                 ResolveCompletionDropPositions(transform.position, transform.forward, out dropPosition, out floorPosition);
             }
+
+            // Replicate the drop before anything clears the attachment, so a client never sees the
+            // attachment go away without the pose that replaces it. This also clears the attachment.
+            container?.PublishDrillCompletionServer(
+                SelfNetworkId,
+                dropPosition,
+                floorPosition,
+                dropRotation.eulerAngles.y);
 
             transform.position = dropPosition;
             transform.rotation = dropRotation;
@@ -2045,6 +2566,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 return;
             }
 
+            // Binding the screen swaps a material on the drill hierarchy. Drop the cached renderer list
+            // and run the repair on the next frame so the screen renderer is covered by it.
+            _visualRenderers = null;
+            _nextVisualRepairAt = 0f;
+
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.ShadowRaid] Drill physical screen bound to '{GetTransformPath(_screenRenderer.transform)}'.");
         }
@@ -2069,9 +2595,16 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
             else
             {
-                int seconds = Mathf.CeilToInt(RemainingSeconds);
-                text = $"{seconds}s";
-                progress = 1f - Mathf.Clamp01(RemainingSeconds / Mathf.Max(1f, _drillDurationSeconds));
+                float remaining = RemainingSeconds;
+                int seconds = Mathf.CeilToInt(remaining);
+                if (seconds != _lastScreenSeconds || _cachedScreenSecondsText == null)
+                {
+                    _lastScreenSeconds = seconds;
+                    _cachedScreenSecondsText = $"{seconds}s";
+                }
+
+                text = _cachedScreenSecondsText;
+                progress = 1f - Mathf.Clamp01(remaining / Mathf.Max(1f, _drillDurationSeconds));
             }
 
             _screen.Tick(powered, text, progress);
@@ -2128,20 +2661,116 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (_scanNode == null)
                 return;
 
-            _scanNode.headerText = _displayName;
-            _scanNode.subText = _completed.Value
+            if (!_scanNodeStaticsApplied)
+            {
+                _scanNodeStaticsApplied = true;
+                _scanNode.headerText = _displayName;
+                _scanNode.maxRange = 30;
+                _scanNode.minRange = 1;
+                _scanNode.requiresLineOfSight = false;
+                _scanNode.nodeType = 0;
+                _scanNode.scrapValue = 0;
+            }
+
+            // Only build the subText string when the displayed value actually changes; the drilling
+            // line changes once per whole second, not once per frame.
+            bool attached = _attached.Value;
+            bool completed = _completed.Value;
+            int seconds = attached && !completed ? Mathf.CeilToInt(RemainingSeconds) : int.MinValue;
+            if (attached == _lastScanNodeAttached
+                && completed == _lastScanNodeCompleted
+                && seconds == _lastScanNodeSeconds)
+            {
+                return;
+            }
+
+            _lastScanNodeAttached = attached;
+            _lastScanNodeCompleted = completed;
+            _lastScanNodeSeconds = seconds;
+            _scanNode.subText = completed
                 ? "Shadow Raid complete"
-                : (_attached.Value ? $"drilling {Mathf.CeilToInt(RemainingSeconds)}s" : "drop near Shadow Raid container");
-            _scanNode.maxRange = 30;
-            _scanNode.minRange = 1;
-            _scanNode.requiresLineOfSight = false;
-            _scanNode.nodeType = 0;
-            _scanNode.scrapValue = 0;
+                : (attached ? $"drilling {seconds}s" : "drop near Shadow Raid container");
+        }
+
+        /// <summary>
+        /// Scales the carried visual to CarriedVisualMaxDimensionMeters about the centred pickup
+        /// root. The carry postfix uses each view's animated skeleton to position the drill
+        /// between the wrists. Dropping or attaching restores the full-size mesh before alignment.
+        /// </summary>
+        private void UpdateCarriedRepresentation()
+        {
+            Transform visualRoot = ResolveVisualRoot();
+            if (visualRoot == null)
+                return;
+
+            if (!_visualRootBaseLocalScaleCaptured)
+            {
+                _visualRootBaseLocalScale = visualRoot.localScale;
+                _visualRootBaseLocalPosition = visualRoot.localPosition;
+                _visualRootBaseLocalScaleCaptured = true;
+            }
+
+            bool carried = _prop != null
+                           && !_attached.Value
+                           && !_completed.Value
+                           && _prop.playerHeldBy != null
+                           && (_prop.isHeld || _prop.isPocketed || _prop.parentObject != null);
+            if (carried == _carriedRepresentationApplied)
+                return;
+
+            _carriedRepresentationApplied = carried;
+            float factor = carried ? ResolveCarriedScaleFactor() : 1f;
+            // Scale about the pickup root, not about the visual root's own origin: the registry
+            // centred the mesh by offsetting the visual root's local position by minus the mesh
+            // centre, so that offset has to shrink with the mesh or the carried body drifts off
+            // the hand anchor by (1 - factor) times the original centre offset.
+            visualRoot.localScale = _visualRootBaseLocalScale * factor;
+            visualRoot.localPosition = _visualRootBaseLocalPosition * factor;
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.ShadowRaid] Drill carried representation {(carried ? "applied" : "restored")}: scale={factor:0.000}, visualRoot='{visualRoot.name}', fullSize={FormatVector(BreachDrillItemRegistry.VisualSize)}.");
+        }
+
+        private Transform ResolveVisualRoot()
+        {
+            if (_visualRoot != null)
+                return _visualRoot;
+
+            _visualRoot = transform.Find(BreachDrillItemRegistry.VisualRootName);
+            if (_visualRoot == null && _bodyVisual != null)
+            {
+                // Fall back to the body mesh's topmost ancestor under the pickup root.
+                Transform cursor = _bodyVisual;
+                while (cursor.parent != null && cursor.parent != transform)
+                    cursor = cursor.parent;
+                _visualRoot = cursor;
+            }
+
+            return _visualRoot;
+        }
+
+        private static float ResolveCarriedScaleFactor()
+        {
+            Vector3 size = BreachDrillItemRegistry.VisualSize;
+            float largest = Mathf.Max(size.x, size.y, size.z);
+            if (largest <= 0.001f)
+                return 1f;
+            return Mathf.Clamp(CarriedVisualMaxDimensionMeters / largest, 0.05f, 1f);
         }
 
         private void HandleDropTransition()
         {
             bool held = HeldByPlayer();
+            if (held && !_wasHeldLastFrame)
+                _heldStateLogAt = Time.time + 0.5f;
+            else if (!held)
+                _heldStateLogAt = 0f;
+
+            if (held && _heldStateLogAt > 0f && Time.time >= _heldStateLogAt)
+            {
+                _heldStateLogAt = 0f;
+                LogHeldState();
+            }
+
             if (_wasHeldLastFrame && !held && !_attached.Value && !_completed.Value)
             {
                 _lastReleasedAt = Time.time;
@@ -2233,8 +2862,19 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (_prop == null)
                 return;
 
+            // Update() calls this every frame while the drill is loose. Only touch the prop and the
+            // collider set when the requested state actually changed.
+            bool unchanged = _hasLastGrabbableState
+                             && _lastGrabbableStateApplied == enabled
+                             && _prop.grabbable == enabled
+                             && !_prop.grabbableToEnemies;
+            if (unchanged && (!enabled || _pickupColliderStateApplied))
+                return;
+
             _prop.grabbable = enabled;
             _prop.grabbableToEnemies = false;
+            _lastGrabbableStateApplied = enabled;
+            _hasLastGrabbableState = true;
             if (enabled && !HeldByPlayer())
                 EnsurePickupColliderState();
         }
@@ -2261,15 +2901,33 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 _prop.fallTime = Mathf.Max(_prop.fallTime, 1f);
             }
 
-            EnsurePickupColliderState();
+            EnsurePickupColliderState(force: true);
         }
 
-        private void EnsurePickupColliderState()
+        private void EnsurePickupColliderState(bool force = false)
         {
             if (_prop == null)
                 return;
 
-            Collider[] rootColliders = GetComponents<Collider>();
+            // The root collider set is fixed once the runtime visual exists, and the layer/tag writes
+            // below are idempotent, so re-run only on a real transition or when the cache went stale.
+            if (!force
+                && _pickupColliderStateApplied
+                && _cachedRootColliders != null
+                && !ContainsDestroyedCollider(_cachedRootColliders)
+                && _prop.propColliders != null
+                && _prop.propColliders.Length == _lastPickupColliderCount)
+            {
+                return;
+            }
+
+            Collider[] rootColliders = _cachedRootColliders;
+            if (rootColliders == null || ContainsDestroyedCollider(rootColliders))
+            {
+                rootColliders = GetComponents<Collider>();
+                _cachedRootColliders = rootColliders;
+            }
+
             int count = 0;
             for (int i = 0; i < rootColliders.Length; i++)
             {
@@ -2297,6 +2955,99 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 propColliders[index++] = collider;
             }
             _prop.propColliders = propColliders;
+            _lastPickupColliderCount = count;
+            _pickupColliderStateApplied = true;
+        }
+
+        private static bool ContainsDestroyedCollider(Collider[] colliders)
+        {
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                if (colliders[i] == null)
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// #455 diagnostic. One Info line shortly after the drill is picked up, capturing everything
+        /// that decides whether the carried mesh can be seen: what vanilla parented it to, where that
+        /// anchor sits relative to the holder's camera, and each renderer's state. The carried drill
+        /// has been reported invisible in first person while vanilla reports the item as held (input
+        /// watchdog: <c>held='Shadow Raid Drill' twoHandedItem=True</c>); this is the evidence the fix
+        /// is built on. Reads renderer bounds, so it must stay a one-shot rather than a poll.
+        /// </summary>
+        private void LogHeldState()
+        {
+            if (_prop == null || _heldStateLogsEmitted >= MaxHeldStateLogs)
+                return;
+
+            _heldStateLogsEmitted++;
+            PlayerControllerB holder = _prop.playerHeldBy;
+            Transform anchor = _prop.parentObject;
+            string anchorKind = "none";
+            if (anchor != null)
+            {
+                if (holder != null && anchor == holder.localItemHolder)
+                    anchorKind = "localItemHolder";
+                else if (holder != null && anchor == holder.serverItemHolder)
+                    anchorKind = "serverItemHolder";
+                else
+                    anchorKind = anchor.name;
+            }
+
+            Camera cam = holder != null ? holder.gameplayCamera : null;
+            string cameraRelation = "n/a";
+            if (cam != null)
+            {
+                Vector3 toItem = transform.position - cam.transform.position;
+                float forwardDot = toItem.sqrMagnitude > 0.0001f ? Vector3.Dot(cam.transform.forward, toItem.normalized) : 0f;
+                cameraRelation = $"dist={toItem.magnitude:0.00}, forwardDot={forwardDot:0.00}, viewport={FormatVector(cam.WorldToViewportPoint(transform.position))}, nearClip={cam.nearClipPlane:0.000}";
+            }
+
+            var sb = new StringBuilder(768);
+            sb.Append("[MoonContracts.ShadowRaid] Drill held state: holder=")
+              .Append(holder != null ? holder.playerUsername : "null")
+              .Append(holder != null && holder.IsOwner ? " (local)" : string.Empty)
+              .Append(", isHeld=").Append(_prop.isHeld)
+              .Append(", isPocketed=").Append(_prop.isPocketed)
+              .Append(", heldServer=").Append(_prop.heldByPlayerOnServer)
+              .Append(", anchor=").Append(anchorKind)
+              .Append(", anchorPos=").Append(anchor != null ? FormatVector(anchor.position) : "null")
+              .Append(", itemPos=").Append(FormatVector(transform.position))
+              .Append(", parent=").Append(transform.parent != null ? transform.parent.name : "null")
+              .Append(", lossyScale=").Append(FormatVector(transform.lossyScale))
+              .Append(", layer=").Append(gameObject.layer)
+              .Append(", activeInHierarchy=").Append(gameObject.activeInHierarchy)
+              .Append(", positionOffset=").Append(_prop.itemProperties != null ? FormatVector(_prop.itemProperties.positionOffset) : "null")
+              .Append(", rotationOffset=").Append(_prop.itemProperties != null ? FormatVector(_prop.itemProperties.rotationOffset) : "null")
+              .Append(", bodyVisualActive=").Append(_bodyVisual != null && _bodyVisual.gameObject.activeInHierarchy)
+              .Append(", camera: ").Append(cameraRelation);
+
+            Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
+            sb.Append(", renderers=").Append(renderers.Length);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || renderer is ParticleSystemRenderer)
+                    continue;
+
+                Material material = renderer.sharedMaterial;
+                sb.Append(" | ").Append(renderer.name)
+                  .Append(": enabled=").Append(renderer.enabled)
+                  .Append(", active=").Append(renderer.gameObject.activeInHierarchy)
+                  .Append(", forceOff=").Append(renderer.forceRenderingOff)
+                  .Append(", isVisible=").Append(renderer.isVisible)
+                  .Append(", layer=").Append(renderer.gameObject.layer)
+                  .Append(", boundsCenter=").Append(FormatVector(renderer.bounds.center))
+                  .Append(", boundsSize=").Append(FormatVector(renderer.bounds.size))
+                  .Append(", material=").Append(material != null ? material.name : "null")
+                  .Append(", shader=").Append(material != null && material.shader != null ? material.shader.name : "null");
+            }
+
+            ContractsBootstrap.Log?.LogInfo(sb.ToString());
+            HeldItemFrameDiagnostics.Log("[MoonContracts.ShadowRaid] Drill", _prop, ResolveVisualRoot(), "drill");
         }
 
         private void LogLoosePickupState(string reason)

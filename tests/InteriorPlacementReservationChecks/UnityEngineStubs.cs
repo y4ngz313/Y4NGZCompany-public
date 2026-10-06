@@ -101,9 +101,23 @@ namespace UnityEngine
         }
     }
 
+    public struct Bounds
+    {
+        public Vector3 center;
+        public Vector3 size;
+
+        public Bounds(Vector3 center, Vector3 size)
+        {
+            this.center = center;
+            this.size = size;
+        }
+    }
+
     public static class Mathf
     {
         public static float Abs(float value) => Math.Abs(value);
         public static float Max(float a, float b) => Math.Max(a, b);
+        public static float Min(float a, float b) => Math.Min(a, b);
+        public static float Sqrt(float value) => (float)Math.Sqrt(value);
     }
 }

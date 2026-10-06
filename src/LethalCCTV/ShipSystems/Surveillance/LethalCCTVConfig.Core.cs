@@ -17,9 +17,16 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         public Vector3 MonitorPosition => new Vector3(11.0f, 3.0f, -13.0f);
         public Quaternion MonitorRotation => Quaternion.Euler(0.0f, 90.0f, 0.0f);
 
+        internal const string GeneralSection = "General";
+        internal const string CameraPlacementSection = "Camera Placement";
+        internal const string RadarSection = "Radar";
+        internal const string ShipMonitorSection = "Ship Monitor";
+        internal const string DiagnosticsSection = "Diagnostics";
+
         // === Phase 0 Diagnostics ===
         public ConfigEntry<bool> ReconLoggingEnabled { get; private set; }
         public ConfigEntry<bool> PlacementDebugLoggingEnabled { get; private set; }
+        public ConfigEntry<bool> PerformanceTimingLogging { get; private set; }
 
         // === Phase 1 — Camera Exclusion ===
         [SyncedEntryField] public SyncedEntry<bool> ExcludeEntranceTiles;
@@ -42,6 +49,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         // === Phase 2 — Ship-Side Hijack ===
         [SyncedEntryField] public SyncedEntry<float> CycleSeconds;
 
+        // === #597 — GeneralImprovements better-monitors screen placement ===
+        // Per-client on purpose: GI's UseBetterMonitors/AddMoreBetterMonitors are
+        // client-side, so the valid index range differs between host and client.
+        public ConfigEntry<int> GeneralImprovementsFeedScreenIndex { get; private set; }
+        public ConfigEntry<int> GeneralImprovementsRadarScreenIndex { get; private set; }
+
         // === Phase 2 — Render Performance ===
         public ConfigEntry<int> RenderHzPerMonitor { get; private set; }
         public ConfigEntry<int> BodycamRenderHz { get; private set; }
@@ -62,14 +75,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         // ratios are unaffected, so raising it can never reorder the size
         // hierarchy the map is read by.
         public ConfigEntry<float> RadarBlipScale { get; private set; }
-        public ConfigEntry<bool> UseInteractionsApiOperatorSession { get; private set; }
         // The operator-presentation calibration family (live arms, visor,
         // operator root, Api shoulder/camera anchors, cap plugs, elbow
         // poles, hand rest frames and the debug-nudge hand offsets) was
         // promoted to constants in Y4NGZPlayerAnimationBridge for 1.0
         // (#575). The retired A/B levers (reach assist, intro camera
         // follows hand, head hide, LEGACY arms offset) went with them.
-        public ConfigEntry<bool> LocalAuthoredOperatorAnimationsEnabled { get; private set; }
 
         // === Phase 1.8 — Room-Aware Placement ===
         // Threshold knobs that gate which tiles get cameras are synced, same
@@ -90,7 +101,11 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         // it gates the T5 instantiation step so first-deploy of placement
         // code lands in dry-run mode.
         [SyncedEntryField] public SyncedEntry<int> JunctionMinDegree;
-        [SyncedEntryField] public SyncedEntry<int> CameraBudgetCap;
+        [SyncedEntryField] public SyncedEntry<int> MinimumCameraCount;
+        [SyncedEntryField] public SyncedEntry<int> MaximumCameraCount;
+        public int NormalizedMaximumCameraCount => Mathf.Max(0, MaximumCameraCount.Value);
+        public int NormalizedMinimumCameraCount =>
+            Mathf.Clamp(MinimumCameraCount.Value, 0, NormalizedMaximumCameraCount);
         [SyncedEntryField] public SyncedEntry<string> CameraBudgetPriority;
         [SyncedEntryField] public SyncedEntry<string> LinearChainCoverage;
         [SyncedEntryField] public SyncedEntry<float> LeafCameraMinAreaM2;
@@ -116,6 +131,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         public ConfigEntry<bool> NightVisionEnabled { get; private set; }
         public ConfigEntry<float> NightVisionGain { get; private set; }
         public ConfigEntry<bool> NightVisionAutoGain { get; private set; }
+        public ConfigEntry<bool> NightVisionAutomaticLowLight { get; private set; }
+        public ConfigEntry<bool> CCTVAmbientOcclusionEnabled { get; private set; }
         public ConfigEntry<bool> NightVisionFlipY { get; private set; }
 
         // Analog-artifact block. Every one of these maps 1:1 onto a float property
@@ -166,12 +183,26 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         // true, so nothing changes until a player opts out.
         public ConfigEntry<bool> ShowOperatorControlsOverlay { get; private set; }
         public ConfigEntry<bool> EnableOperatorDebugTools { get; private set; }
+        [SyncedEntryField] public SyncedEntry<bool> AllowRadarView;
+        [SyncedEntryField] public SyncedEntry<bool> AllowCameraPings;
+        [SyncedEntryField] public SyncedEntry<bool> AllowWalkieTalkie;
+        [SyncedEntryField] public SyncedEntry<bool> AllowTargetScanning;
+        [SyncedEntryField] public SyncedEntry<bool> AllowRemoteHacking;
+
+        // === 1.1.0 - physical security and semantic tracking ===
+        [SyncedEntryField] public SyncedEntry<bool> AllCamerasPassive;
+        [SyncedEntryField] public SyncedEntry<bool> BreakableCameras;
+        [SyncedEntryField] public SyncedEntry<float> CameraHealth;
+        [SyncedEntryField] public SyncedEntry<bool> AlarmLockdownGates;
+        [SyncedEntryField] public SyncedEntry<bool> ShowMainEntranceTrackingBox;
+        [SyncedEntryField] public SyncedEntry<bool> ShowFireExitTrackingBoxes;
+        [SyncedEntryField] public SyncedEntry<bool> ShowApparatusTrackingBox;
 
         // === Phase X — Focus Mouselook ===
-        // Per-client. Mouselook on the active pane in focus mode; defaults give
-        // full-360 yaw + ±75° pitch per SPEC Decision 4.
-        public ConfigEntry<float> PitchClampDeg { get; private set; }
-        public ConfigEntry<float> YawClampDeg { get; private set; }
+        // Per-client. Mouselook on the active pane in focus mode; tuned camera
+        // calibration keeps a ±90° yaw arc and ±75° pitch arc.
+        public float PitchClampDeg => 75.0f;
+        public float YawClampDeg => 90.0f;
         public ConfigEntry<float> MouselookSensitivityMul { get; private set; }
 
         public LethalCCTVConfig(ConfigFile cfg) : base(SurveillancePluginInfo.PLUGIN_GUID)
@@ -187,6 +218,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             BindDisplay(cfg);
             BindPhysicalCameras(cfg);
             BindFocusMouselook(cfg);
+            BindSecurityAndTracking(cfg);
 
             ConfigManager.Register(this);
         }

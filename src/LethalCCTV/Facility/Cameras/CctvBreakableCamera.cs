@@ -93,10 +93,9 @@ namespace Y4NGZCompany.Facility.Cameras
             if (!TryResolvePropsLayer(out int propsLayer))
                 return;
 
-            // The visual build schedules every prefab/primitive collider for a
-            // deferred Object.Destroy on this same frame, so the doomed colliders
-            // are still visible to GetComponentInChildren here. The hitbox child is
-            // created unconditionally instead of probing for an existing collider.
+            // The visual build removes every prefab/primitive collider (immediately since
+            // #1271), so this child owns the prop's only collider. It is created
+            // unconditionally instead of probing for an existing collider.
             var hitbox = new GameObject(HitboxChildName).transform;
             hitbox.SetParent(target.transform, worldPositionStays: false);
             hitbox.localRotation = Quaternion.identity;
@@ -240,6 +239,53 @@ namespace Y4NGZCompany.Facility.Cameras
                     _hitboxCollider = GetComponent<Collider>();
                 return _hitboxCollider != null ? _hitboxCollider.bounds.center : transform.position;
             }
+        }
+
+        /// <summary>
+        /// Directly traces the trigger hitboxes without adding Props to a weapon's world mask.
+        /// BetterArmory must ignore triggers for ordinary world impacts, while CCTV must use one
+        /// so the hitbox never blocks a player or a later placement pass. Selecting the nearest
+        /// live hit here preserves both contracts.
+        /// </summary>
+        internal static bool TryRaycastNearest(
+            Vector3 origin,
+            Vector3 direction,
+            float maxDistance,
+            out CctvBreakableCamera nearest,
+            out float distance)
+        {
+            nearest = null;
+            distance = Mathf.Max(0f, maxDistance);
+            if (direction.sqrMagnitude < 1e-6f || distance <= 0f)
+                return false;
+
+            Ray ray = new Ray(origin, direction.normalized);
+            int nearestIndex = int.MaxValue;
+            foreach (KeyValuePair<int, CctvBreakableCamera> entry in BreakablesByIndex)
+            {
+                CctvBreakableCamera candidate = entry.Value;
+                if (candidate == null || candidate._broken)
+                    continue;
+
+                Collider collider = candidate._hitboxCollider;
+                if (collider == null)
+                    collider = candidate.GetComponent<Collider>();
+                candidate._hitboxCollider = collider;
+                if (collider == null || !collider.enabled || !collider.gameObject.activeInHierarchy)
+                    continue;
+                if (!collider.Raycast(ray, out RaycastHit hit, distance))
+                    continue;
+                if (hit.distance < 0.001f)
+                    continue;
+                if (nearest != null && hit.distance >= distance - 0.0001f && entry.Key >= nearestIndex)
+                    continue;
+
+                nearest = candidate;
+                distance = hit.distance;
+                nearestIndex = entry.Key;
+            }
+
+            return nearest != null;
         }
 
         // Called at round teardown; the per-round hitboxes and their indices do not

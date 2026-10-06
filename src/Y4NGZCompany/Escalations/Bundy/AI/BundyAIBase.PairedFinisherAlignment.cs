@@ -4,7 +4,8 @@ using UnityEngine;
 
 namespace Y4NGZCompany.Escalations.Bundy.AI;
 
-// #321 (alignment). What holds the two bodies apart for the LENGTH of a chainsaw finisher.
+// #321: compatibility alignment for victim packs predating pelvisMotionVersion 1.
+// Corrected packs retain their authored pelvis motion and use the fixed root pins alone.
 //
 // The bug this exists to fix. Entry was already correct in the field: the 2026-08-06 run logged
 // positionError=0.188m, yawError=4.8deg, appliedRootSnap=0.187m and a clean
@@ -47,6 +48,12 @@ public abstract partial class BundyAIBase
     private Vector3 _pairedFinisherAlignmentPin;          // the pin as this loop has moved it
     private Transform _pairedFinisherAttackerPelvis;
     private Transform _pairedFinisherVictimPelvis;
+    // #716 G6: a failed pelvis lookup used to re-run two recursive whole-hierarchy searches on
+    // every frame of the finisher. The retry is kept (a bone can appear late when a rig swaps
+    // mid-action) but is rate limited; between retries the pair simply holds the fixed entry pin,
+    // which is what the unresolved branch already did.
+    private float _pairedFinisherPelvisRetryAt;
+    private const float PairedFinisherPelvisRetryInterval = 2f;
     private float _pairedFinisherAlignmentStartedAt;
     private float _pairedFinisherAlignmentDuration;
     private int _pairedFinisherAlignmentStage;            // 0/25/50/75/100% diagnostic stages fired
@@ -97,6 +104,12 @@ public abstract partial class BundyAIBase
     {
         EndPairedFinisherAlignment("re-entry");
 
+        // Re-baked clips preserve the authored pelvis trajectory. Holding a constant pelvis
+        // separation would counter-animate their approach/lift/drop. The two root pins still
+        // remain active; retain this compatibility correction only for the older broken pack.
+        if (BundyVictimInteractionsBridge.PreservesAuthoredPelvisMotion)
+            return;
+
         if (!PairedFinisherAlignmentEnabled || victim == null)
             return;
 
@@ -114,6 +127,7 @@ public abstract partial class BundyAIBase
         _pairedFinisherAlignmentTargetLateral = 0f;
         _pairedFinisherAttackerPelvis = ResolveAttackerPelvis();
         _pairedFinisherVictimPelvis = ResolveVictimPelvis(victim);
+        _pairedFinisherPelvisRetryAt = Time.time + PairedFinisherPelvisRetryInterval;
 
         LogPairedFinisherSeparation("begin", 0f);
     }
@@ -160,10 +174,16 @@ public abstract partial class BundyAIBase
         if (_chainsawFinisherVictimFallbackLocal)
             return;
 
-        if (_pairedFinisherAttackerPelvis == null)
-            _pairedFinisherAttackerPelvis = ResolveAttackerPelvis();
-        if (_pairedFinisherVictimPelvis == null)
-            _pairedFinisherVictimPelvis = ResolveVictimPelvis(victim);
+        // #716 G6: rate limit the recursive re-search instead of paying it every frame.
+        if ((_pairedFinisherAttackerPelvis == null || _pairedFinisherVictimPelvis == null) &&
+            Time.time >= _pairedFinisherPelvisRetryAt)
+        {
+            _pairedFinisherPelvisRetryAt = Time.time + PairedFinisherPelvisRetryInterval;
+            if (_pairedFinisherAttackerPelvis == null)
+                _pairedFinisherAttackerPelvis = ResolveAttackerPelvis();
+            if (_pairedFinisherVictimPelvis == null)
+                _pairedFinisherVictimPelvis = ResolveVictimPelvis(victim);
+        }
 
         if (_pairedFinisherAttackerPelvis == null || _pairedFinisherVictimPelvis == null)
         {

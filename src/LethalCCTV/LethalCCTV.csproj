@@ -1,11 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);Y4NGZ_LOCAL_JAMB_CLIPPER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Keep the visual helper local so older Core packages do not block plugin startup. -->
+    <Compile Include="../Y4NGZCore/Facility/Shared/SlidingLeafJambClipper.cs" Link="Compat/SlidingLeafJambClipper.cs" />
+  </ItemGroup>
 
   <!-- Shared settings live in ..\Directory.Build.props. -->
   <PropertyGroup>
     <AssemblyName>LethalCCTV</AssemblyName>
     <RootNamespace>LethalCCTV</RootNamespace>
     <Description>Y4NGZ surveillance and CCTV systems</Description>
-    <Version>1.0.0</Version>
+    <Version>1.2.0</Version>
     <!-- OutlineEffect's HDRP custom pass overrides CustomPass.Execute, which the publicizer
          widens to public; the source guards the modifier on this symbol. Same NoWarn as
          Y4NGZCompany for the publicized-type-vs-reference-assembly CS0436 duplicate. -->
@@ -164,6 +171,11 @@
     <Content Include="assets\audio\surveillance\*.ogg" Link="Audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="assets\audio\surveillance\*.wav" Link="Audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="assets\audio\surveillance\*.mp3" Link="Audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The CCTV alarm owns this slam in standalone installs. Keep the tracked source
+         with Contracted's original cue, but package one copy beside LethalCCTV. -->
+    <Content Include="..\Y4NGZCompany\assets\audio\contracts\Containment Breach\freesound_community-metallic-door-shut-98740.mp3"
+             Link="Audio\freesound_community-metallic-door-shut-98740.mp3"
+             CopyToOutputDirectory="PreserveNewest" />
     <!-- #561 split: MainframeAudio resolves ContractAudio\Mainframe beside this
          assembly (its cctvAssemblyDir probe) before falling back to Contracted's
          plugin folder. The clips are authored in the Contracted project's asset
@@ -186,7 +198,36 @@
        DLL in a live profile is expected to fail that check. -->
   <Target Name="NetcodePatchAndDeploy" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
     <WriteLinesToFile File="$(NetcodePatchDependencyFile)" Lines="@(ReferencePathWithRefAssemblies->'%(Identity)')" Overwrite="true" />
-    <Exec Command="netcode-patch -uv 2022.3.9 -nv 1.12.0 -tv 1.0.0 &quot;$(TargetPath)&quot; --dependency-file &quot;$(NetcodePatchDependencyFile)&quot;" />
+    <!-- #613 task 2.2 (V3): delete last build's weave marker FIRST, so the Error below tests
+         THIS build. bin\Release is incremental - without this, a build that wove successfully
+         leaves <assembly>_original.dll behind, and a later build that silently skips (exit 0,
+         e.g. DebugType went to none) satisfies Exists() with the stale artifact and ships an
+         unwoven DLL past the guard. The marker has to be evidence of the run being guarded, not
+         of any run. -->
+    <Delete Files="$(OutputPath)$(AssemblyName)_original.dll" />
+    <Exec Command="netcode-patch -uv 2022.3.9 -nv 1.12.0 -tv 1.0.0 &quot;$(TargetPath)&quot; --dependency-file &quot;$(NetcodePatchDependencyFile)&quot;" ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NetcodePatchOutput" />
+    </Exec>
+    <!-- The tool has TWO ways of not weaving, and only one of them is a fault.
+         "already been patched" happens on a repeat Release build: MSBuild skips the compile when
+         nothing changed, but this AfterTargets="Build" target still runs, so $(TargetPath) is the
+         DLL the PREVIOUS build already wove. That is correct and must not fail the build - but the
+         Delete above has just removed the marker, so Exists() alone would report it as a failure.
+         The dangerous case - "Couldn't find debug information ... forced to skip" - prints no such
+         line, so distinguishing them by the tool's own output is exact rather than heuristic.
+         Verified against NetcodePatcher 4.5.0 by running both paths against Debug DLL copies. -->
+    <PropertyGroup>
+      <NetcodePatchAlreadyWoven>$(NetcodePatchOutput.Contains('already been patched'))</NetcodePatchAlreadyWoven>
+    </PropertyGroup>
+    <!-- #613 task 2.2 (V2): netcode-patch EXITS 0 when it skips. Verified with the shipped
+         tool (NetcodePatcher 4.5.0): with no .pdb beside the assembly it logs
+         "Couldn't find debug information (X.dll), forced to skip" and returns success, so the
+         Exec above passes and an UNWOVEN assembly is deployed - every RPC in the package then
+         silently never arrives, and NetcodeRuntimeBootstrap.Initialize throws at Awake. The
+         tool writes <assembly>_original.dll next to the output only when it actually patched,
+         so its absence is the one reliable signal that the weave did not happen. Fail the
+         build here rather than discover it in a lobby. -->
+    <Error Condition="!Exists('$(OutputPath)$(AssemblyName)_original.dll') And '$(NetcodePatchAlreadyWoven)' != 'true'" Text="netcode-patch did not weave $(AssemblyName).dll - no $(AssemblyName)_original.dll was produced. The tool exits 0 when it skips (most often: no $(AssemblyName).pdb beside the assembly, e.g. DebugType set to none). Do not deploy this build." />
     <!-- Copies the patched DLL and records the deploy stamp. Shared with the four
          sibling plugin projects; see src\Directory.Build.targets. CallTarget, not
          DependsOnTargets: the copy must happen after netcode-patch has rewritten

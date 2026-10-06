@@ -136,6 +136,92 @@ namespace Y4NGZCompany.Facility.Cameras
             return result;
         }
 
+        private List<CameraPick> ApplyApparatusPromotion(
+            IReadOnlyList<Tile> allTiles,
+            List<CameraPick> orderedPicks,
+            IReadOnlyList<Vector3> apparatusPositions)
+        {
+            _apparatusTile = null;
+            _apparatusWorldPosition = Vector3.zero;
+            _hasApparatusTarget = false;
+
+            if (allTiles == null || orderedPicks == null)
+                return orderedPicks;
+            if (!TryResolveApparatusPromotionTarget(
+                    allTiles,
+                    apparatusPositions,
+                    out Tile apparatusTile,
+                    out int apparatusSrcIndex,
+                    out Vector3 apparatusPosition))
+            {
+                if (_config.PlacementDebugLoggingEnabled.Value)
+                    SurveillanceBootstrap.Log.LogInfo("[LethalCCTV] APPARATUS_PROMOTION none (no facility apparatus found)");
+                return orderedPicks;
+            }
+
+            _apparatusTile = apparatusTile;
+            _apparatusWorldPosition = apparatusPosition;
+            _hasApparatusTarget = true;
+
+            for (int i = 0; i < orderedPicks.Count; i++)
+            {
+                if (!ReferenceEquals(orderedPicks[i].Tile, apparatusTile))
+                    continue;
+                if (_config.PlacementDebugLoggingEnabled.Value)
+                {
+                    SurveillanceBootstrap.Log.LogInfo(
+                        $"[LethalCCTV] APPARATUS_PROMOTION none (already-picked) tile=idx{apparatusSrcIndex} name={apparatusTile.name}");
+                }
+                return orderedPicks;
+            }
+
+            if (orderedPicks.Count == 0)
+            {
+                if (_config.PlacementDebugLoggingEnabled.Value)
+                    SurveillanceBootstrap.Log.LogInfo("[LethalCCTV] APPARATUS_PROMOTION skipped (empty pick set)");
+                return orderedPicks;
+            }
+
+            if (!TryPickEvictionTarget(orderedPicks, out CameraPick evicted))
+            {
+                if (_config.PlacementDebugLoggingEnabled.Value)
+                {
+                    SurveillanceBootstrap.Log.LogInfo(
+                        $"[LethalCCTV] APPARATUS_PROMOTION skipped (no evictable pick - all picks promoted) tile=idx{apparatusSrcIndex} name={apparatusTile.name}");
+                }
+                return orderedPicks;
+            }
+
+            Bounds apparatusAabb = ComputeWorldAabbLocal(apparatusTile);
+            float footprint = apparatusAabb.size.sqrMagnitude >= 1e-6f
+                ? apparatusAabb.size.x * apparatusAabb.size.z
+                : FallbackBox(apparatusTile).size.x * FallbackBox(apparatusTile).size.z;
+            int degree = apparatusTile.UsedDoorways != null ? apparatusTile.UsedDoorways.Count : 0;
+            bool isOnMainPath = apparatusTile.Placement != null && apparatusTile.Placement.IsOnMainPath;
+            CameraPick promoted = new CameraPick(
+                apparatusTile,
+                component: null,
+                reason: CameraPickReason.ApparatusPromotion,
+                degree: degree,
+                footprintM2: footprint,
+                isOnMainPath: isOnMainPath,
+                srcIndex: apparatusSrcIndex);
+
+            List<CameraPick> result = new List<CameraPick>(orderedPicks.Count);
+            for (int i = 0; i < orderedPicks.Count; i++)
+            {
+                if (!ReferenceEquals(orderedPicks[i].Tile, evicted.Tile))
+                    result.Add(orderedPicks[i]);
+            }
+            result.Add(promoted);
+            result.Sort(ComparePicksForInstantiation);
+
+            SurveillanceBootstrap.Log.LogInfo(
+                $"[LethalCCTV] APPARATUS_PROMOTION pos=({apparatusPosition.x:F2},{apparatusPosition.y:F2},{apparatusPosition.z:F2}) "
+                + $"evicted=idx{evicted.SrcIndex} name={evicted.Tile?.name} inserted=idx{apparatusSrcIndex} name={apparatusTile.name}");
+            return result;
+        }
+
         // Mainframe-room coverage guarantee, mirroring ApplyFireExitPromotion.
         // The mainframe is an authored injected tile owned by the LGUContractHUD
         // module; this assembly cannot reference that type, so the tile is
@@ -453,6 +539,7 @@ namespace Y4NGZCompany.Facility.Cameras
         private static bool IsPromotedPick(CameraPickReason reason)
         {
             return reason == CameraPickReason.EntrancePromotion
+                || reason == CameraPickReason.ApparatusPromotion
                 || reason == CameraPickReason.MainframePromotion
                 || reason == CameraPickReason.ObjectivePromotion
                 || reason == CameraPickReason.FireExitPromotion;
@@ -501,6 +588,51 @@ namespace Y4NGZCompany.Facility.Cameras
             }
 
             return false;
+        }
+
+        // #1283: the positions come from the SpawnSyncedObject markers
+        // (CollectSpawnMarkerInputs); the LungProp itself is network-spawned after the
+        // dungeon-finished event. A freshly spawned apparatus is never in the ship room or
+        // the elevator, so every marker position is a facility apparatus.
+        private static bool TryResolveApparatusPromotionTarget(
+            IReadOnlyList<Tile> allTiles,
+            IReadOnlyList<Vector3> apparatusPositions,
+            out Tile apparatusTile,
+            out int apparatusSrcIndex,
+            out Vector3 apparatusPosition)
+        {
+            apparatusTile = null;
+            apparatusSrcIndex = -1;
+            apparatusPosition = Vector3.zero;
+            if (allTiles == null || allTiles.Count == 0 || apparatusPositions == null)
+                return false;
+
+            for (int i = 0; i < apparatusPositions.Count; i++)
+            {
+                Vector3 position = apparatusPositions[i];
+                if (!TryFindTileForMarker(allTiles, position, out Tile tile, out int srcIndex))
+                    continue;
+                Vector3 closest = tile.Bounds.ClosestPoint(position);
+                if (Vector3.SqrMagnitude(closest - position) > 16f)
+                    continue;
+
+                bool better = apparatusTile == null || srcIndex < apparatusSrcIndex;
+                if (!better && srcIndex == apparatusSrcIndex)
+                {
+                    int cmp = QuantizeDm(position.x).CompareTo(QuantizeDm(apparatusPosition.x));
+                    if (cmp == 0) cmp = QuantizeDm(position.z).CompareTo(QuantizeDm(apparatusPosition.z));
+                    if (cmp == 0) cmp = QuantizeDm(position.y).CompareTo(QuantizeDm(apparatusPosition.y));
+                    better = cmp < 0;
+                }
+                if (!better)
+                    continue;
+
+                apparatusTile = tile;
+                apparatusSrcIndex = srcIndex;
+                apparatusPosition = position;
+            }
+
+            return apparatusTile != null;
         }
 
         private static bool TryFindTileForMarker(IReadOnlyList<Tile> allTiles, Vector3 markerPosition, out Tile tile, out int srcIndex)

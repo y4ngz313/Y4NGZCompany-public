@@ -6,7 +6,7 @@ namespace Y4NGZCompany.Experience.BloodFX
     /// <summary>
     /// TEMP #374 compatibility spike. It proves the one bundled VFX Graph in Lethal Company's own
     /// runtime, reports whether particles are alive, and presents it in front of the local camera
-    /// for a human render verdict. Remove after docs/ASSET_PIPELINE.md records the result.
+    /// for a human render verdict. Remove after docs/assets/README.md records the result.
     /// </summary>
     internal sealed class BloodFXVfxGraphSpike : MonoBehaviour
     {

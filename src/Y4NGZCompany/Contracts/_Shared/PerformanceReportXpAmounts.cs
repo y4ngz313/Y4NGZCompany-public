@@ -7,7 +7,7 @@ namespace Y4NGZCompany.Contracts._Shared
     /// Cross-plugin sink that lets a sibling Y4NGZ plugin (Y4NGZUpgrades) tell the
     /// performance report how much XP an action was worth, so the report can decorate
     /// the note line it already writes for that action with a trailing
-    /// <c>" (+45 XP)"</c>.
+    /// <c>" (45 XP)"</c>.
     ///
     /// This is deliberately NOT a line source. Recording an amount never creates a
     /// note: it only annotates a line the report would have written anyway. With zero
@@ -45,13 +45,13 @@ namespace Y4NGZCompany.Contracts._Shared
         /// </summary>
         public static class LineKeys
         {
-            /// <summary>Scrap carried into the ship: "* Delivered $206 in scrap."</summary>
+            /// <summary>Scrap carried into the ship: "> $206 scrap delivered."</summary>
             public const string ScrapDelivered = "scrap.delivered";
 
-            /// <summary>Scrap first picked up but not landed: "* Found $206 in scrap."</summary>
+            /// <summary>Scrap first picked up but not landed: "> $206 scrap found."</summary>
             public const string ScrapDiscovered = "scrap.discovered";
 
-            /// <summary>Monsters killed and attributed to this player: "* Killed 2 hostiles."</summary>
+            /// <summary>Monsters killed and attributed to this player: "> 2 hostiles killed."</summary>
             public const string CombatKills = "combat.kills";
 
             /// <summary>The Defuse wire/keypad summary line, clean or with mistakes.</summary>
@@ -60,7 +60,7 @@ namespace Y4NGZCompany.Contracts._Shared
             /// <summary>Time spent driving the Payload cart on a successful delivery.</summary>
             public const string PayloadPilot = "payload.pilot";
 
-            /// <summary>The per-contract presence line ("* Supported Shadow Raid 2m 37s.").</summary>
+            /// <summary>The per-contract presence line ("> 2m 37s on Shadow Raid.").</summary>
             public const string ContractPresence = "presence.contract";
 
             /// <summary>The generic time-inside-the-facility line.</summary>
@@ -82,6 +82,15 @@ namespace Y4NGZCompany.Contracts._Shared
             /// <see cref="SubObjective"/> rather than concatenating by hand.
             /// </summary>
             public const string SubObjectivePrefix = "subobjective.";
+
+            /// <summary>
+            /// #1201: prefix for a crew award's share - XP every player in the round received for
+            /// the same occurrence (<c>crew.subobjective.&lt;kind&gt;</c>). It decorates no line;
+            /// the report hides it from both its lines and its remainder while the shift total
+            /// still counts it. Additive: an older Company stores the key and ignores it, and the
+            /// amount then reads as part of its remainder.
+            /// </summary>
+            public const string CrewWidePrefix = "crew.";
         }
 
         // playerIndex -> lineKey -> summed amount. Ordinal-ignore-case so a producer
@@ -105,7 +114,7 @@ namespace Y4NGZCompany.Contracts._Shared
         /// Records that <paramref name="amount"/> XP was granted to the player in HUD slot
         /// <paramref name="playerIndex"/> for the action the <paramref name="lineKey"/> line
         /// describes. Repeated calls for the same pair SUM: three drone plants worth 15 XP
-        /// each decorate one "* Survey drone planted x3." line with "(+45 XP)".
+        /// each decorate one "&gt; Planted 3 survey beacons" line with "(45 XP)".
         ///
         /// Non-positive amounts, negative slots and blank keys are dropped. Never throws.
         /// </summary>
@@ -143,6 +152,25 @@ namespace Y4NGZCompany.Contracts._Shared
         }
 
         /// <summary>
+        /// #1201: the XP recorded for one player under <see cref="LineKeys.CrewWidePrefix"/> keys,
+        /// i.e. the crew awards the report hides.
+        /// </summary>
+        internal static int CrewWideAmountFor(int playerIndex)
+        {
+            if (playerIndex < 0 || !AmountsByPlayerIndex.TryGetValue(playerIndex, out Dictionary<string, int> byKey))
+                return 0;
+
+            long total = 0;
+            foreach (KeyValuePair<string, int> pair in byKey)
+            {
+                if (pair.Key.StartsWith(LineKeys.CrewWidePrefix, StringComparison.OrdinalIgnoreCase))
+                    total += pair.Value;
+            }
+
+            return total > int.MaxValue ? int.MaxValue : (int)total;
+        }
+
+        /// <summary>
         /// Appends the XP suffix to an already word-limited note line, or returns it
         /// untouched when nothing was recorded for that line.
         ///
@@ -162,10 +190,18 @@ namespace Y4NGZCompany.Contracts._Shared
             return amount <= 0 ? line : line + FormatSuffix(amount);
         }
 
-        /// <summary>The rendered decoration, exposed so the audit can measure it.</summary>
+        /// <summary>
+        /// The rendered decoration, exposed so the audit can measure it.
+        ///
+        /// #1199: no '+' sign. The report's Notes font carries no plus glyph, so TMP
+        /// rendered one from a fallback atlas as a black character on every XP line.
+        /// Parsers accept an optional '+' (Upgrades' <c>ProgressionReportNotePlan.ReadXpAmount</c>),
+        /// and callers that strip this suffix measure it through this method, so the
+        /// width is never assumed anywhere.
+        /// </summary>
         internal static string FormatSuffix(int amount)
         {
-            return " (+" + amount.ToString(System.Globalization.CultureInfo.InvariantCulture) + " XP)";
+            return " (" + amount.ToString(System.Globalization.CultureInfo.InvariantCulture) + " XP)";
         }
 
         /// <summary>

@@ -2,7 +2,8 @@
   "schemaVersion": 1,
   "packId": "y4ngz.bundy.victim_finishers",
   "displayName": "Bundy Victim Finishers",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "pelvisMotionVersion": 1,
   "author": "Y4NGZ",
   "bundleFileName": "y4ngz-bundy-victim-finishers.animationbundle",
   "bundleInternalName": "y4ngz-bundy-victim-finishers",
@@ -14,7 +15,7 @@
     {
       "interactionId": "victim_neckslash",
       "displayName": "Bundy Victim Neck Slash",
-      "durationSeconds": 0,
+      "durationSeconds": 5,
       "clip": "BundyVictim_NeckSlash",
       "slot": "BundyVictim_NeckSlash_Slot",
       "enterTrigger": "BundyVictim_NeckSlash"
@@ -22,7 +23,7 @@
     {
       "interactionId": "victim_sawmiddle",
       "displayName": "Bundy Victim Saw Middle",
-      "durationSeconds": 0,
+      "durationSeconds": 3.333,
       "clip": "BundyVictim_SawMiddle",
       "slot": "BundyVictim_SawMiddle_Slot",
       "enterTrigger": "BundyVictim_SawMiddle"
@@ -30,7 +31,7 @@
     {
       "interactionId": "victim_stablift",
       "displayName": "Bundy Victim Stab Lift",
-      "durationSeconds": 0,
+      "durationSeconds": 4.667,
       "clip": "BundyVictim_StabLift",
       "slot": "BundyVictim_StabLift_Slot",
       "enterTrigger": "BundyVictim_StabLift"

@@ -238,7 +238,10 @@ namespace DefuseElevatedChecks
                 "The point-level entrance-reachability helper is gone.");
             Assert(anchor.Contains("CachedTileEntranceReachable.Clear();"),
                 "The reachability cache is no longer invalidated with the rest of the run state.");
-            Assert(anchor.Contains("reason = \"unreachable from entrance\";"),
+            // #686 moved the candidate gates into the pure InteriorCandidateGates so the ranked
+            // ladder can be replayed headless; reachability stays a hard reject there.
+            string gates = ReadSource("src", "Y4NGZCore", "Facility", "Interior", "InteriorCandidateGates.cs");
+            Assert(gates.Contains("InteriorCandidateTier.Rejected, score, 0f, \"unreachable from entrance\""),
                 "The interior-tile candidate scorer accepts unreachable tiles again.");
 
             foreach (string[] scan in new[]
@@ -255,8 +258,14 @@ namespace DefuseElevatedChecks
             }
 
             string defuse = ReadSource("src", "Y4NGZCompany", "Contracts", "Defuse", "DefuseContract.cs");
-            Assert(Count(defuse, "InteriorAnchorService.TryGetEntrancePathDistance(") == 3,
-                "The three Defuse floor tiers no longer each prove their pose is reachable.");
+            Assert(defuse.Contains("InteriorAnchorService.TryGetEntrancePathDistance(pose.WorldPosition"),
+                "Authored bomb poses no longer prove entrance reachability.");
+            string floor = ReadSource("src", "Y4NGZCompany", "Contracts", "Defuse", "DefuseFloorBombPlacer.cs");
+            Assert(floor.Contains("InteriorPlacementService.TryBuildPlanBudgeted(request,")
+                && floor.Contains("RequireReachableInteractionPoint = true"),
+                "The floor tier bypasses the shared reachable placement planner.");
+            Assert(!defuse.Contains("source = \"mainframe-proximity\"") && !defuse.Contains("TryFindApparatus("),
+                "An unreserved fixture-proximity fallback returned.");
         }
 
         /// <summary>
@@ -302,7 +311,7 @@ namespace DefuseElevatedChecks
         {
             string defuse = ReadSource("src", "Y4NGZCompany", "Contracts", "Defuse", "DefuseContract.cs");
 
-            Assert(defuse.Contains("out bool elevatedScanComplete)"),
+            Assert(defuse.Contains("out elevatedScanComplete)"),
                 "The Defuse spawn ladder no longer reads the elevated scan's completion verdict.");
             Assert(defuse.Contains("if (!elevatedScanComplete)"),
                 "TryResolveSpawnPose falls through to the floor tiers while the elevated scan is still running.");

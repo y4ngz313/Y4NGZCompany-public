@@ -89,6 +89,10 @@ namespace Y4NGZCompany.Contracts.PestControl
             var authoredRoot = new GameObject("AuthoredVisuals");
             authoredRoot.transform.SetParent(root.transform, false);
             GameObject externalLights = null;
+            // #716: from here on CloneArtPart only places host transforms; the ~150 template
+            // instantiations are queued and drained under a per-frame budget below.
+            BeginDeferredArtParts();
+            var keptColliders = new HashSet<Collider>();
             try
             {
                 float fenceSide = Mathf.Max(1f, side - FenceInsetMeters);
@@ -99,7 +103,7 @@ namespace Y4NGZCompany.Contracts.PestControl
                     parts["PestTrap_PlatformTile"], authoredRoot.transform, "Platform",
                     Vector3.zero, Quaternion.identity, new Vector3(side, side, 1f), new Vector2(side, side));
                 if (interactive)
-                    BuildAuthoredPlatformCollider(authoredRoot.transform, side);
+                    keptColliders.Add(BuildAuthoredPlatformCollider(authoredRoot.transform, side));
 
                 BuildAuthoredPlatformEdges(parts, authoredRoot.transform, side);
 
@@ -159,6 +163,13 @@ namespace Y4NGZCompany.Contracts.PestControl
                 {
                     trigger = BuildLeverTrigger(lever.transform);
                     BuildLeverScanNode(lever.transform);
+                    // The lever's art parts are still empty hosts at this point, so everything this
+                    // walk finds is code-owned: the interact box and the scan sphere. Collecting it
+                    // here is what lets the post-drain sweep destroy the art kit's colliders wholesale.
+                    foreach (Collider leverCollider in lever.GetComponentsInChildren<Collider>(true))
+                        keptColliders.Add(leverCollider);
+                    for (int i = 0; i < sealColliders.Count; i++)
+                        keptColliders.Add(sealColliders[i]);
                 }
 
                 externalLights = BuildAuthoredCeilingLights(parts, center, yaw, side, ceilingClearance);
@@ -172,12 +183,23 @@ namespace Y4NGZCompany.Contracts.PestControl
                 preview.PanelsPerSide = panelsPerSide;
                 preview.LeverPosition = leverPosition;
                 preview.LeverValidated = leverValidated;
+
+                List<DeferredArtPart> queued = TakeDeferredArtParts();
+                if (queued != null && queued.Count > 0)
+                {
+                    preview.BeginDeferredAssembly();
+                    preview.StartCoroutine(DrainDeferredArtParts(
+                        queued, preview, authoredRoot, externalLights, keptColliders));
+                }
+
                 ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.PestControl] Authored trap visual assembled: side={side:0.00}m panels={panelsPerSide}.");
+                    $"[MoonContracts.PestControl] Authored trap visual assembled: side={side:0.00}m panels={panelsPerSide} " +
+                    $"deferredParts={(queued != null ? queued.Count : 0)}.");
                 return true;
             }
             catch (Exception e)
             {
+                CancelDeferredArtParts();
                 if (externalLights != null)
                     UnityEngine.Object.Destroy(externalLights);
                 UnityEngine.Object.Destroy(authoredRoot);
@@ -207,7 +229,7 @@ namespace Y4NGZCompany.Contracts.PestControl
         /// local Z -0.10..0), so the box hangs below y=0 to match the geometry rather than
         /// sitting a full thickness above it.
         /// </summary>
-        private static void BuildAuthoredPlatformCollider(Transform parent, float side)
+        private static BoxCollider BuildAuthoredPlatformCollider(Transform parent, float side)
         {
             var host = new GameObject("PlatformCollision");
             host.transform.SetParent(parent, false);
@@ -216,6 +238,7 @@ namespace Y4NGZCompany.Contracts.PestControl
             collider.center = new Vector3(0f, -PlatformThickness * 0.5f, 0f);
             collider.size = new Vector3(side, PlatformThickness, side);
             collider.isTrigger = false;
+            return collider;
         }
 
         private static void BuildAuthoredPlatformEdges(Dictionary<string, Transform> parts, Transform parent, float side)
@@ -399,6 +422,14 @@ namespace Y4NGZCompany.Contracts.PestControl
             return root;
         }
 
+        /// <summary>
+        /// #716. Always creates the part's host transform immediately - carrying the exact pose,
+        /// rotation and scale the single-object clone used to carry - and defers only the template
+        /// instantiation when a build queue is open (see
+        /// <c>PestControlTrapAssembler.Deferred.cs</c>). Callers get a usable transform back on the
+        /// build frame either way, so rope endpoints, parenting and the fence hierarchy are final
+        /// before the meshes exist.
+        /// </summary>
         private static Transform CloneArtPart(
             Transform template,
             Transform parent,
@@ -408,20 +439,22 @@ namespace Y4NGZCompany.Contracts.PestControl
             Vector3 scale,
             Vector2 tiling)
         {
-            GameObject instance = UnityEngine.Object.Instantiate(template.gameObject);
-            instance.name = name;
-            instance.transform.SetParent(parent, false);
-            instance.transform.localPosition = localPosition;
-            instance.transform.localRotation = localRotation * template.localRotation;
-            instance.transform.localScale = Vector3.Scale(template.localScale, scale);
-            foreach (Collider collider in instance.GetComponentsInChildren<Collider>(true))
+            var host = new GameObject(name);
+            host.transform.SetParent(parent, false);
+            host.transform.localPosition = localPosition;
+            host.transform.localRotation = localRotation * template.localRotation;
+            host.transform.localScale = Vector3.Scale(template.localScale, scale);
+
+            var part = new DeferredArtPart(template, host.transform, name, tiling);
+            if (_deferredParts != null)
             {
-                collider.enabled = false;
-                UnityEngine.Object.Destroy(collider);
+                _deferredParts.Add(part);
+                return host.transform;
             }
 
-            ApplyAuthoredTiling(instance, tiling);
-            return instance.transform;
+            InstantiateDeferredArtPart(part);
+            StripArtKitColliders(host, null);
+            return host.transform;
         }
 
         private static void ApplyAuthoredTiling(GameObject instance, Vector2 tiling)

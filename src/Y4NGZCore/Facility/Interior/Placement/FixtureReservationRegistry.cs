@@ -261,6 +261,33 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             return false;
         }
 
+        /// <summary>
+        /// Horizontal (XZ) distance from <paramref name="position"/> to the nearest live
+        /// reservation's OBB center. Positive infinity means there is no live reservation;
+        /// zero means a fixture is directly above/below this point and still needs separation.
+        /// </summary>
+        public static float GetNearestReservationCenterDistance(Vector3 position)
+        {
+            lock (Sync)
+            {
+                if (Reservations.Count == 0)
+                    return float.PositiveInfinity;
+
+                float nearestSquared = float.MaxValue;
+                for (int i = 0; i < Reservations.Count; i++)
+                {
+                    Vector3 center = Reservations[i].Obb.Center;
+                    float dx = center.x - position.x;
+                    float dz = center.z - position.z;
+                    float distanceSquared = dx * dx + dz * dz;
+                    if (distanceSquared < nearestSquared)
+                        nearestSquared = distanceSquared;
+                }
+
+                return Mathf.Sqrt(nearestSquared);
+            }
+        }
+
         public static bool Release(FixtureReservationHandle handle)
         {
             if (!handle.IsValid)

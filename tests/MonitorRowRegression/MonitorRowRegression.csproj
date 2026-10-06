@@ -7,17 +7,21 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowRingMath.cs" Link="MonitorRowRingMath.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowClaims.cs" Link="MonitorRowClaims.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowCrewRoster.cs" Link="MonitorRowCrewRoster.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowObjectiveWatch.cs" Link="MonitorRowObjectiveWatch.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowEscalationWatch.cs" Link="MonitorRowEscalationWatch.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowScramble.cs" Link="MonitorRowScramble.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowMoonLedger.cs" Link="MonitorRowMoonLedger.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorRowCeremonyMath.cs" Link="MonitorRowCeremonyMath.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\Layout\ShipFlightPhaseMath.cs" Link="ShipFlightPhaseMath.cs" />
+    <!-- #666: the monitor row moved to the Y4NGZTerminalUpgrades plugin (namespaces unchanged). -->
+    <Compile Include="..\..\src\Y4NGZTerminalUpgrades\ShipSystems\MonitorRow\MonitorRowRingMath.cs" Link="MonitorRowRingMath.cs" />
+    <Compile Include="..\..\src\Y4NGZTerminalUpgrades\ShipSystems\MonitorRow\MonitorRowClaims.cs" Link="MonitorRowClaims.cs" />
+    <!-- #610: the row's precedence is now checked against Core's one priority table rather
+         than against a second copy of the order. Both are plain BCL, so both execute here. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorPriority.cs" Link="MonitorPriority.cs" />
+    <Compile Include="..\..\src\Y4NGZTerminalUpgrades\ShipSystems\MonitorRow\MonitorRowMoonLedger.cs" Link="MonitorRowMoonLedger.cs" />
+    <!-- Moved into Y4NGZCore in #611 task 1.3, keeping its namespace: the quota reward
+         ceremony (Monitor Takeover) and the ship monitor row (Ship Systems) both use this
+         typewriter maths, and after the DLL split neither may import the other. -->
+    <Compile Include="..\..\src\Y4NGZCore\ShipSystems\MonitorRow\MonitorRowCeremonyMath.cs" Link="MonitorRowCeremonyMath.cs" />
+    <Compile Include="..\..\src\Y4NGZTerminalUpgrades\ShipSystems\Layout\ShipFlightPhaseMath.cs" Link="ShipFlightPhaseMath.cs" />
     <Compile Include="..\..\src\Y4NGZCore\ShipSystems\Rendering\OffscreenRigParking.cs" Link="OffscreenRigParking.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\MonitorRow\MonitorWallFaceSelectionMath.cs" Link="MonitorWallFaceSelectionMath.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\ShipSystems\Takeover\QuotaUnlockAnnouncementPolicy.cs" Link="QuotaUnlockAnnouncementPolicy.cs" />
+    <Compile Include="..\..\src\Y4NGZTerminalUpgrades\ShipSystems\MonitorRow\MonitorWallFaceSelectionMath.cs" Link="MonitorWallFaceSelectionMath.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\QuotaUnlockAnnouncementPolicy.cs" Link="QuotaUnlockAnnouncementPolicy.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Compat\GeneralImprovementsMonitorTopology.cs" Link="GeneralImprovementsMonitorTopology.cs" />
   </ItemGroup>
 </Project>

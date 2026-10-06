@@ -9,5 +9,8 @@
   <ItemGroup>
     <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\FixtureFootprint.cs" Link="FixtureFootprint.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\FixtureReservationRegistry.cs" Link="FixtureReservationRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\InteriorTileExclusionPolicy.cs" Link="InteriorTileExclusionPolicy.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Cameras\Placement\CameraTileShape.cs" Link="CameraTileShape.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Cameras\Placement\TileShapeClassifier.cs" Link="TileShapeClassifier.cs" />
   </ItemGroup>
 </Project>

@@ -12,6 +12,15 @@ namespace InteriorEntranceReachabilityChecks
         private const float CaveBandMaxY = -206f;
         private const float Tolerance = InteriorEntranceAnchorPolicy.ElevationBandToleranceMeters;
 
+        // Round 4 of the 2026-09-20 Blacksite playtest, vanilla mineshaft (Level3Flow): the
+        // interior entrance and the elevator top landing sit at y = -182.18 (UAT 74825), the
+        // mainframe was planned at y = -232.99 (PLAN_OK 70813), and the two Company Stashes of
+        // the same round landed at y = -239.9 (71116, 71128) on the deep storey the cave exit
+        // tiles sit on.
+        private const float MineshaftEntranceAnchorY = -182.18f;
+        private const float MineshaftMainframeFloorY = -232.99f;
+        private const float MineshaftDeepExitAnchorY = -239.90f;
+
         private static int _passed;
         private static int _failed;
 
@@ -24,6 +33,8 @@ namespace InteriorEntranceReachabilityChecks
             Run("anchor off the NavMesh is rejected", AnchorOffNavMeshRejected);
             Run("unresolved band accepts every elevation", UnresolvedBandAcceptsEverything);
             Run("elevation band spans every tile", ElevationBandSpansEveryTile);
+            Run("a candidate below the entrance band must prove its route", CandidateBelowEntranceBandNeedsProof);
+            Run("a candidate inside the entrance band is admitted", CandidateInsideEntranceBandAdmitted);
             Run("empty tile list yields no band", EmptyTileListYieldsNoBand);
             Run("every tile unreachable fails open", EveryTileUnreachableFailsOpen);
             Run("a handful of sealed tiles does not fail open", SealedTilesDoNotFailOpen);
@@ -42,6 +53,9 @@ namespace InteriorEntranceReachabilityChecks
             Run("a reachable tile restores the veto", ReachableTileRestoresVeto);
             Run("nothing observed does not restore the veto", NothingObservedDoesNotRestoreVeto);
             Run("navmesh snap adoption stays sub-metre", SnapAdoptionStaysSubMetre);
+            Run("an entrance anchor 0.5 m inside the XZ faces is held, 0.4 m is not", EntranceAnchorXZInsetBoundary);
+            Run("an entrance anchor 0.5 m past the vertical faces is held, 0.6 m is not", EntranceAnchorVerticalBoundary);
+            Run("the live StartRoom entrance anchor is held by its tile", LiveStartRoomHoldsEntranceAnchor);
 
             if (_failed == 0)
             {
@@ -106,6 +120,42 @@ namespace InteriorEntranceReachabilityChecks
                 "A populated tile list must yield a band.");
             Assert(Math.Abs(min - CaveBandMinY) < 0.001f, $"Band minimum should be {CaveBandMinY}, got {min}.");
             Assert(Math.Abs(max - CaveBandMaxY) < 0.001f, $"Band maximum should be {CaveBandMaxY}, got {max}.");
+        }
+
+        private static void CandidateBelowEntranceBandNeedsProof()
+        {
+            AnchorBand(out float min, out float max, MineshaftEntranceAnchorY);
+            Assert(!InteriorEntranceAnchorPolicy.IsWithinElevationBand(MineshaftMainframeFloorY, min, max, Tolerance),
+                "A candidate floor 50 m under the only entrance anchor must fall outside the band.");
+            Assert(!InteriorEntranceAnchorPolicy.IsWithinElevationBand(
+                       MineshaftEntranceAnchorY - Tolerance - 0.5f, min, max, Tolerance),
+                "The band must stop one tolerance below the lowest anchor.");
+        }
+
+        private static void CandidateInsideEntranceBandAdmitted()
+        {
+            AnchorBand(out float min, out float max, MineshaftEntranceAnchorY);
+            Assert(InteriorEntranceAnchorPolicy.IsWithinElevationBand(
+                       MineshaftEntranceAnchorY - Tolerance + 0.5f, min, max, Tolerance),
+                "A candidate a storey down but inside the tolerance must be admitted with no route proof.");
+
+            // The same dungeon once the deep storey's own exit anchor is in the set: the mainframe
+            // floor is then within a tolerance of a door players use, so elevation stops being
+            // evidence against it and the candidate costs no extra pathfinding.
+            AnchorBand(out min, out max, MineshaftEntranceAnchorY, MineshaftDeepExitAnchorY);
+            Assert(InteriorEntranceAnchorPolicy.IsWithinElevationBand(MineshaftMainframeFloorY, min, max, Tolerance),
+                "A storey that carries its own facility exit must stay in band.");
+        }
+
+        /// <summary>
+        /// The band InteriorAnchorService measures a candidate floor against: the elevations of
+        /// the validated facility entrance anchors, widened by the shared tolerance at use.
+        /// </summary>
+        private static void AnchorBand(out float minY, out float maxY, params float[] anchorYs)
+        {
+            var elevations = new List<float>(anchorYs);
+            Assert(InteriorEntranceAnchorPolicy.TryBuildElevationBand(elevations, elevations, out minY, out maxY),
+                "Anchor elevations must yield a band.");
         }
 
         private static void EmptyTileListYieldsNoBand()
@@ -340,6 +390,52 @@ namespace InteriorEntranceReachabilityChecks
             Assert(!InteriorEntranceAnchorPolicy.ShouldAdoptNavMeshSnap(
                        InteriorEntranceAnchorPolicy.NavMeshSampleRadiusMeters),
                 "A snap at the full sample radius must never be adopted.");
+        }
+
+        // #1271: a 10 x 4 x 10 m tile at the origin; HoldsEntranceAnchor wants the anchor 0.5 m
+        // inside every XZ face and allows it 0.5 m past the bottom and top faces.
+        private static void EntranceAnchorXZInsetBoundary()
+        {
+            Assert(HeldByBoxTile(0.5f, 1f, 5f), "An anchor 0.5 m inside the -X face must be held.");
+            Assert(!HeldByBoxTile(0.4f, 1f, 5f), "An anchor 0.4 m inside the -X face is on the seam and must not be held.");
+            Assert(HeldByBoxTile(9.5f, 1f, 5f), "An anchor 0.5 m inside the +X face must be held.");
+            Assert(!HeldByBoxTile(9.6f, 1f, 5f), "An anchor 0.4 m inside the +X face must not be held.");
+            Assert(HeldByBoxTile(5f, 1f, 0.5f), "An anchor 0.5 m inside the -Z face must be held.");
+            Assert(!HeldByBoxTile(5f, 1f, 0.4f), "An anchor 0.4 m inside the -Z face must not be held.");
+            Assert(HeldByBoxTile(5f, 1f, 9.5f), "An anchor 0.5 m inside the +Z face must be held.");
+            Assert(!HeldByBoxTile(5f, 1f, 9.6f), "An anchor 0.4 m inside the +Z face must not be held.");
+        }
+
+        private static void EntranceAnchorVerticalBoundary()
+        {
+            Assert(HeldByBoxTile(5f, -0.5f, 5f), "A floor-resolved anchor 0.5 m below min.y must be held.");
+            Assert(!HeldByBoxTile(5f, -0.6f, 5f), "An anchor 0.6 m below min.y belongs to the storey below.");
+            Assert(HeldByBoxTile(5f, 4.5f, 5f), "An anchor 0.5 m above max.y must be held.");
+            Assert(!HeldByBoxTile(5f, 4.6f, 5f), "An anchor 0.6 m above max.y belongs to the storey above.");
+        }
+
+        private static void LiveStartRoomHoldsEntranceAnchor()
+        {
+            // Level1Flow StartRoom(Clone) from the #1271 log: insideMain anchor (5.77, -197.32, -4.15).
+            // The tile's last reachability retry sat at x = 7.3 (centre minus half the x extent) and
+            // its CCTV lens at x = 13.97, so the x extent is at least 4.45 and min.x at most 5.075:
+            // the tightest the log allows puts the anchor 0.695 m inside the -X face. Z and Y spans
+            // are chosen to contain the anchor and the retry at z = -6.5.
+            Assert(InteriorEntranceAnchorPolicy.HoldsEntranceAnchor(
+                       5.77f, -197.32f, -4.15f,
+                       5.075f, -197.6f, -9.0f,
+                       13.975f, -186.0f, 1.0f),
+                "StartRoom holds the entrance anchor, so it is reachable by definition.");
+            Assert(!InteriorEntranceAnchorPolicy.HoldsEntranceAnchor(
+                       5.77f, 0f, -4.15f,
+                       5.075f, -197.6f, -9.0f,
+                       13.975f, -186.0f, 1.0f),
+                "A surface anchor above the interior is never held by a deep tile.");
+        }
+
+        private static bool HeldByBoxTile(float x, float y, float z)
+        {
+            return InteriorEntranceAnchorPolicy.HoldsEntranceAnchor(x, y, z, 0f, 0f, 0f, 10f, 4f, 10f);
         }
 
         private static InteriorEntranceAnchorPolicy.EntranceRecoveryStep Decide(

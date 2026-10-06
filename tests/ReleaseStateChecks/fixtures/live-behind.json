@@ -1,0 +1,6 @@
+{
+    "Contracted": { "namespace": "Y4NGZ313", "name": "Contracted", "full_name": "Y4NGZ313-Contracted", "latest": { "name": "Contracted", "full_name": "Y4NGZ313-Contracted-1.1.0", "version_number": "1.1.0" } },
+    "ShipSystems": null,
+    "Y4NGZCore": { "namespace": "Y4NGZ313", "name": "Y4NGZCore", "full_name": "Y4NGZ313-Y4NGZCore", "latest": { "name": "Y4NGZCore", "full_name": "Y4NGZ313-Y4NGZCore-1.1.0", "version_number": "1.1.0" } },
+    "Y4NGZInteractions": { "namespace": "Y4NGZ313", "name": "Y4NGZInteractions", "full_name": "Y4NGZ313-Y4NGZInteractions", "latest": { "name": "Y4NGZInteractions", "full_name": "Y4NGZ313-Y4NGZInteractions-1.0.2", "version_number": "1.0.2" } }
+}

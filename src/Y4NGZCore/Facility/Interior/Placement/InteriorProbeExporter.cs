@@ -64,7 +64,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 float path = InteriorAnchorService.EstimateTileEntrancePathDistance(tile, entrances);
                 string verdict = BuildRoleVerdict(tile, entrances, entrance, area, path);
                 CoreDiagnostics.Log?.LogInfo(
-                    $"[Y4NGZ.InteriorPlacement] TILE idx={i} name='{tile.name}' center=({b.center.x:0.00},{b.center.y:0.00},{b.center.z:0.00}) size=({b.size.x:0.00},{b.size.y:0.00},{b.size.z:0.00}) area={area:0.0} doorways={doorways} depth={depth:0.00} entrance={entrance} nearestEntrancePath={path:0.0} verdicts={verdict}");
+                    $"[Y4NGZ.InteriorPlacement] TILE idx={i} name='{tile.name}' room={TileRoomClassifierRuntime.Describe(tile)} center=({b.center.x:0.00},{b.center.y:0.00},{b.center.z:0.00}) size=({b.size.x:0.00},{b.size.y:0.00},{b.size.z:0.00}) area={area:0.0} doorways={doorways} depth={depth:0.00} entrance={entrance} nearestEntrancePath={path:0.0} verdicts={verdict}");
             }
         }
 
@@ -88,7 +88,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
 
         private static string BuildRoleVerdict(Tile tile, IReadOnlyList<Vector3> entrances, bool entrance, float area, float path)
         {
-            bool hallway = LooksHallwayLike(tile.Bounds, area);
+            bool hallway = !TileRoomClassifierRuntime.IsRoom(tile, strictShape: true);
             bool deepEnough = path >= 24f;
             return "Mainframe=" + Verdict(!entrance && !hallway && area >= 45f && deepEnough) +
                    ",Alarm=" + Verdict(!hallway && area >= 28f && deepEnough) +
@@ -96,12 +96,6 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                    ",Camera=" + Verdict(!hallway && area >= 18f);
         }
 
-        // Diagnostic verdicts use the service's strict tier so the exported
-        // log agrees with what the placement service will actually reject.
-        private static bool LooksHallwayLike(Bounds bounds, float area)
-        {
-            return Y4NGZCompany.Facility.Cameras.Placement.TileShapeClassifier.LooksHallwayLike(bounds, area, strict: true);
-        }
 
         private static string Verdict(bool ok)
         {

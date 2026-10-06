@@ -6,6 +6,7 @@ using System.Reflection;
 using BepInEx;
 using GameNetcodeStuff;
 using UnityEngine;
+using Unity.Netcode;
 
 using Y4NGZCompany.Bootstrap;
 
@@ -13,6 +14,8 @@ namespace Y4NGZCompany.Escalations.Bundy
 {
     internal static class BundyVictimInteractionsBridge
     {
+        internal static bool PreservesAuthoredPelvisMotion { get; private set; }
+
         private const string PackId = "y4ngz.bundy.victim_finishers";
         private const string BodyBundleFileName = "y4ngz-bundy-victim-finishers.animationbundle";
         private const string PackManifestFileName = "y4ngz-bundy-victim-finishers.manifest.json";
@@ -36,6 +39,17 @@ namespace Y4NGZCompany.Escalations.Bundy
         // (throttled) instead of permanently falling back to the legacy proxy path.
         private static float _nextRegistrationRetryAt;
         private static bool _transientFailureLogged;
+        /// <summary>#716 G6. Set once type resolution fails for a reason that cannot change while
+        /// the process runs (the Interactions assembly is absent, or the build that is loaded does
+        /// not expose the API surface). Without it every <c>IsAvailable</c> read re-entered
+        /// <see cref="TryInitialize"/> and walked every loaded assembly seven times - up to three
+        /// times per <c>DoAIInterval</c> on installs without Y4NGZInteractions, because only the
+        /// "not_initialized" registration branch was throttled.</summary>
+        private static bool _typeResolutionAbandoned;
+        private static bool _assemblyLoadHookInstalled;
+        // #716 G6: retry budget for the exception arm only (see the catch in TryInitialize).
+        private const int MaxTypeResolutionExceptionAttempts = 3;
+        private static int _typeResolutionExceptionAttempts;
 
         private static Type _apiType;
         private static Type _packDefinitionType;
@@ -85,6 +99,11 @@ namespace Y4NGZCompany.Escalations.Bundy
             if (!ConfigEnabled)
                 return false;
 
+            // #716 G6: a definitive miss stays latched for the session; only an Y4NGZInteractions
+            // assembly load lifts it (see AbandonTypeResolution).
+            if (_typeResolutionAbandoned)
+                return false;
+
             try
             {
                 _apiType = FindType("Y4NGZInteractions.InteractionAnimationApi.LCInteractionAnimationAPI");
@@ -104,6 +123,9 @@ namespace Y4NGZCompany.Escalations.Bundy
                     _stopReasonType == null)
                 {
                     LogResolutionFailureOnce("required Y4NGZInteractions API types were not found");
+                    // The assembly is not loaded (or not the expected build); that can still change
+                    // if Y4NGZInteractions loads later, so re-arm on AssemblyLoad rather than poll.
+                    AbandonTypeResolution(rearmOnAssemblyLoad: true);
                     return false;
                 }
 
@@ -157,6 +179,9 @@ namespace Y4NGZCompany.Escalations.Bundy
                     _tryGetActiveInteraction == null)
                 {
                     LogResolutionFailureOnce("required Y4NGZInteractions API methods were not found");
+                    // The types resolved, so the assembly is present but exposes a different API
+                    // surface. A second Y4NGZInteractions build will not appear mid-session.
+                    AbandonTypeResolution(rearmOnAssemblyLoad: false);
                     return false;
                 }
 
@@ -170,6 +195,15 @@ namespace Y4NGZCompany.Escalations.Bundy
             catch (Exception e)
             {
                 LogResolutionFailureOnce($"{e.GetType().Name}: {e.Message}");
+                // A throw is not proof of a permanent miss the way "the type is not there" is - it
+                // can be a half-initialized assembly or a transient reflection failure - but an
+                // AssemblyLoad re-arm cannot rescue it either, because the assembly that threw is
+                // already loaded and no further load event is coming. So it gets a small retry
+                // budget and then latches for good.
+                _typeResolutionExceptionAttempts++;
+                if (_typeResolutionExceptionAttempts >= MaxTypeResolutionExceptionAttempts)
+                    AbandonTypeResolution(rearmOnAssemblyLoad: false);
+
                 return false;
             }
         }
@@ -236,6 +270,7 @@ namespace Y4NGZCompany.Escalations.Bundy
                 }
 
                 _packRegistered = true;
+                PreservesAuthoredPelvisMotion = manifest.pelvisMotionVersion >= 1;
                 _disabledByPackFailure = false;
                 LogInfo(
                     "Registered Bundy victim Interactions pack: " +
@@ -543,6 +578,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             int bodyIndex,
             Vector3 pairedOrigin,
             Quaternion pairedRotation,
+            double networkStartTime,
             out object handle)
         {
             if (!TryStartVictimFinisher(victim, bodyIndex, out handle))
@@ -555,7 +591,7 @@ namespace Y4NGZCompany.Escalations.Bundy
                 if (victimLock == null)
                     victimLock = victim.gameObject.AddComponent<BundyVictimInteractionsLock>();
 
-                victimLock.Configure(victim, bundy, bodyIndex, pairedOrigin, pairedRotation);
+                victimLock.Configure(victim, bundy, bodyIndex, pairedOrigin, pairedRotation, networkStartTime);
                 ActiveInteractions[playerIndex] = active.WithLock(victimLock);
             }
 
@@ -1073,6 +1109,44 @@ namespace Y4NGZCompany.Escalations.Bundy
                 reason.IndexOf("clip_pack", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        /// <summary>#716 G6. Stops the per-evaluation assembly walk for a resolution failure that
+        /// cannot resolve itself. <paramref name="rearmOnAssemblyLoad"/> is true only for "the
+        /// Interactions assembly is not loaded yet": a single AppDomain.AssemblyLoad subscription
+        /// (installed once, never per attempt) lifts the latch instead of polling. Mirrors
+        /// CCTVOperatorInteractionsBridge.AbandonRegistration.</summary>
+        private static void AbandonTypeResolution(bool rearmOnAssemblyLoad)
+        {
+            _typeResolutionAbandoned = true;
+            if (!rearmOnAssemblyLoad || _assemblyLoadHookInstalled)
+                return;
+
+            try
+            {
+                AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoadedWhileAbandoned;
+                _assemblyLoadHookInstalled = true;
+            }
+            catch
+            {
+                // Best effort: without the hook the bridge simply stays on the legacy path for the
+                // session, which is where the un-latched retry loop ended up anyway.
+            }
+        }
+
+        private static void OnAssemblyLoadedWhileAbandoned(object sender, AssemblyLoadEventArgs args)
+        {
+            if (!_typeResolutionAbandoned || _typesResolved)
+                return;
+
+            string name = args?.LoadedAssembly?.GetName()?.Name;
+            if (name == null || name.IndexOf("Y4NGZInteractions", StringComparison.OrdinalIgnoreCase) < 0)
+                return;
+
+            _typeResolutionAbandoned = false;
+            _typeResolutionExceptionAttempts = 0;
+            _resolutionFailureLogged = false;
+            _nextRegistrationRetryAt = 0f;
+        }
+
         private static void LogResolutionFailureOnce(string reason)
         {
             if (_resolutionFailureLogged)
@@ -1170,6 +1244,7 @@ namespace Y4NGZCompany.Escalations.Bundy
         {
             public string packId = string.Empty;
             public string version = string.Empty;
+            public int pelvisMotionVersion = 0;
             public string bundleFileName = BodyBundleFileName;
             public string bundleInternalName = BodyBundleInternalName;
             public BundyVictimInteractionManifest[] interactions = new BundyVictimInteractionManifest[0];
@@ -1185,6 +1260,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             public string enterTrigger = string.Empty;
         }
 
+        [DefaultExecutionOrder(10000)]
         private sealed class BundyVictimInteractionsLock : MonoBehaviour
         {
             private PlayerControllerB _player;
@@ -1193,6 +1269,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             private Vector3 _pairedOrigin;
             private Quaternion _pairedRotation;
             private bool _configured;
+            private BundyFinisherPlaybackSync _playback;
             private bool _savedInSpecialInteractAnimation;
             private bool _savedSnapToServerPosition;
             private bool _savedDisableMoveInput;
@@ -1223,7 +1300,8 @@ namespace Y4NGZCompany.Escalations.Bundy
                 EnemyAI bundy,
                 int bodyIndex,
                 Vector3 pairedOrigin,
-                Quaternion pairedRotation)
+                Quaternion pairedRotation,
+                double networkStartTime)
             {
                 if (_configured)
                     RestorePlayer("reconfigured");
@@ -1245,11 +1323,31 @@ namespace Y4NGZCompany.Escalations.Bundy
                 _savedInAnimationWithEnemy = _player.inAnimationWithEnemy;
                 _configured = true;
                 LockNow();
+                if (BundyFinisherPlaybackSync.TryCreate(bundy.creatureAnimator, player.playerBodyAnimator,
+                    bodyIndex, networkStartTime, out _playback, out string syncReason))
+                    LogInfo("BundyFinisherClock bound: " + syncReason);
+                else
+                    LogWarning("BundyFinisherClock unavailable; retaining trigger playback: " + syncReason);
             }
 
             internal void ReleaseNow(string reason)
             {
                 RestorePlayer(reason);
+            }
+
+            private void Update()
+            {
+                if (!_configured || _playback == null)
+                    return;
+                if (_player == null || _bundy == null || _player.isPlayerDead || _bundy.isEnemyDead)
+                {
+                    _playback = null;
+                    return;
+                }
+                double now = NetworkManager.Singleton != null
+                    ? NetworkManager.Singleton.ServerTime.Time : Time.timeAsDouble;
+                if (!_playback.Tick(now))
+                    _playback = null;
             }
 
             private void LateUpdate()
@@ -1297,6 +1395,7 @@ namespace Y4NGZCompany.Escalations.Bundy
 
             private void RestorePlayer(string reason)
             {
+                _playback = null;
                 if (!_configured || _player == null)
                     return;
 

@@ -9,6 +9,7 @@ using UnityEngine;
 using UnityEngine.Networking;
 
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Assets;
 namespace Y4NGZCompany.Contracts.Payload
 {
     internal sealed class PayloadCartAudio : MonoBehaviour
@@ -19,7 +20,6 @@ namespace Y4NGZCompany.Contracts.Payload
         private const string RollingClip02FileName = "CartRolling_02.wav";
         private const string MagnetClangFileName = "MagnetClang_01.mp3";
         private const string MagnetEngageFileName = "MagnetEngage_01.mp3";
-        private const string LeverPullFileName = "LeverPull_01.mp3";
         private const string CartJolt01FileName = "CartJolt_01.mp3";
         private const string CartJolt02FileName = "CartJolt_02.mp3";
         private const string ShovelClangFileName = "ShovelClang_01.mp3";
@@ -35,7 +35,6 @@ namespace Y4NGZCompany.Contracts.Payload
         private const float RollingNoiseInterval = 0.45f;
         private const float OneShotMinDistance = 4f;
         private const float OneShotMaxDistance = 30f;
-        private const float QuietOneShotMaxDistance = 18f;
 
         private static readonly AudioClip[] RollingClips = new AudioClip[2];
         private static readonly AudioClip[] JoltClips = new AudioClip[2];
@@ -45,7 +44,6 @@ namespace Y4NGZCompany.Contracts.Payload
         private static string _resolvedAudioRoot;
         private static AudioClip _magnetClangClip;
         private static AudioClip _magnetEngageClip;
-        private static AudioClip _leverPullClip;
         private static AudioClip _shovelClangClip;
         private static AudioClip _runawayClip;
         private static AudioClip _fallbackClangClip;
@@ -66,13 +64,11 @@ namespace Y4NGZCompany.Contracts.Payload
 
         private void Awake()
         {
-            EnsureAudioLoads(this);
             EnsureRollingSource();
         }
 
         private void Update()
         {
-            EnsureAudioLoads(this);
             EnsureRollingSource();
             UpdateObservedSpeed();
             UpdateRollingLoop();
@@ -80,8 +76,10 @@ namespace Y4NGZCompany.Contracts.Payload
 
         /// <summary>
         /// Kicks off the cart's clip loads. Every load — including the directory probing that resolves
-        /// each file's path — is staged one clip per frame off the activation frame (#299): the cart
-        /// spawns without any of them, and each clip simply becomes audible once it lands.
+        /// each file's path — is staged one clip per frame (#299). #1233 S8: ContractsBootstrap starts
+        /// it on Plugin.CoroutineHost at plugin init, so the decode is paid at load time rather than
+        /// across the nineteen frames after touchdown; the cart's own OnNetworkSpawn call is the
+        /// no-op that proves the load was started.
         /// </summary>
         internal static void EnsureAudioLoads(MonoBehaviour host)
         {
@@ -92,17 +90,9 @@ namespace Y4NGZCompany.Contracts.Payload
             host.StartCoroutine(LoadAllClipsStaged());
         }
 
-        private void OnDestroy()
-        {
-            // The staged loader lives on this cart; if the cart dies mid-load, let the next cart
-            // (or the next spawn attempt) restart the remaining work instead of stalling forever.
-            if (!_loadsComplete)
-                _loadsStarted = false;
-        }
-
         private static IEnumerator LoadAllClipsStaged()
         {
-            // Nothing here may run on the frame the cart spawns.
+            // Nothing here may run on the frame the load is started.
             yield return null;
 
             var requests = new List<ClipRequest>
@@ -111,7 +101,6 @@ namespace Y4NGZCompany.Contracts.Payload
                 new ClipRequest(PayloadAudioFolder, RollingClip02FileName, AudioType.WAV, clip => RollingClips[1] = clip),
                 new ClipRequest(PayloadAudioFolder, MagnetClangFileName, AudioType.MPEG, clip => _magnetClangClip = clip),
                 new ClipRequest(PayloadAudioFolder, MagnetEngageFileName, AudioType.MPEG, clip => _magnetEngageClip = clip),
-                new ClipRequest(PayloadAudioFolder, LeverPullFileName, AudioType.MPEG, clip => _leverPullClip = clip),
                 new ClipRequest(PayloadAudioFolder, CartJolt01FileName, AudioType.MPEG, clip => JoltClips[0] = clip),
                 new ClipRequest(PayloadAudioFolder, CartJolt02FileName, AudioType.MPEG, clip => JoltClips[1] = clip),
                 new ClipRequest(PayloadAudioFolder, ShovelClangFileName, AudioType.MPEG, clip => _shovelClangClip = clip),
@@ -126,6 +115,16 @@ namespace Y4NGZCompany.Contracts.Payload
             {
                 ClipRequest request = requests[i];
                 long segmentStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                AudioClip bundled = CompressedContractAudio.Load("contracts/" + request.Subfolder + "/" + request.FileName);
+                if (bundled != null)
+                {
+                    request.Assign?.Invoke(bundled);
+                    resolved++;
+                    cpuMilliseconds += ToMilliseconds(System.Diagnostics.Stopwatch.GetTimestamp() - segmentStart);
+                    yield return null;
+                    frames++;
+                    continue;
+                }
                 string path = ResolveAudioPath(request.Subfolder, request.FileName);
                 cpuMilliseconds += ToMilliseconds(System.Diagnostics.Stopwatch.GetTimestamp() - segmentStart);
 
@@ -207,17 +206,6 @@ namespace Y4NGZCompany.Contracts.Payload
             }
 
             PlayOneShotAt(_magnetEngageClip, position, volume, pitch, OneShotMaxDistance, "MagnetEngage");
-        }
-
-        internal static void PlayLeverPullAt(Vector3 position, float volume = 0.85f, float pitch = 1f)
-        {
-            if (_leverPullClip == null)
-            {
-                LogMissingClipOnce("lever pull");
-                return;
-            }
-
-            PlayOneShotAt(_leverPullClip, position, volume, pitch, QuietOneShotMaxDistance, "LeverPull");
         }
 
         internal static void PlayJoltAt(Vector3 position, float intensity)

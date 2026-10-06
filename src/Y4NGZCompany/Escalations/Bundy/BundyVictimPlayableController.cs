@@ -181,6 +181,8 @@ namespace Y4NGZCompany.Escalations.Bundy
         private Transform _bundyRightHand;
         private Transform _bundyCarryReference;
         private Coroutine _endOfFrameFollowRoutine;
+        // #716 G6: last frame the playable graph was actually evaluated (see UpdateVictimSequencePlayback).
+        private int _lastSequenceEvaluationFrame = -1;
         private double _networkStartTime;
         private Vector3 _pairedOrigin;
         private Quaternion _pairedRotation;
@@ -438,6 +440,9 @@ namespace Y4NGZCompany.Escalations.Bundy
             _anchorMode = anchorMode;
             BuildClipSequenceTiming();
             _networkStartTime = networkStartTime;
+            // #716 G6: a new finisher must evaluate even if the previous one already stamped this
+            // frame (an end and a begin can land in the same frame).
+            _lastSequenceEvaluationFrame = -1;
             _pairedOrigin = pairedOrigin;
             _pairedRotation = FlattenRotation(pairedRotation);
             _cleanupAt = Time.time + Mathf.Max(_clipSequenceLength, 0.1f) + CleanupGraceSeconds;
@@ -657,6 +662,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             _clipSequenceStartTimes = Array.Empty<float>();
             _clipSequenceLength = 0f;
             _currentClipSequenceIndex = 0;
+            _lastSequenceEvaluationFrame = -1;
             _anchorMode = BundyVictimAnchorMode.HandContact;
             _player = null;
             _victimPairRoot = null;
@@ -765,10 +771,24 @@ namespace Y4NGZCompany.Escalations.Bundy
             _graph.Play();
         }
 
-        private void UpdateVictimSequencePlayback()
+        /// <summary>
+        /// #716 G6 frame latch. The pose only changes once per frame, but this was reached two to
+        /// four times a frame on the legacy path: LateUpdate, the end-of-frame follow loop, and the
+        /// external anchor/bounds pulls (<see cref="TryGetActiveSourceAnchor"/> and friends) each
+        /// forced a graph evaluation. The end-of-frame pass is the authoritative one - it runs
+        /// after Unity's own animation update - so it passes <paramref name="force"/> and every
+        /// other caller reads the pose that pass already produced.
+        /// </summary>
+        private void UpdateVictimSequencePlayback(bool force = false)
         {
             if (!_graph.IsValid() || !_sequenceMixer.IsValid() || _clipPlayables == null || _clipPlayables.Length == 0)
                 return;
+
+            if (!force &&
+                (_lastSequenceEvaluationFrame == Time.frameCount || _endOfFrameFollowRoutine != null))
+            {
+                return;
+            }
 
             float elapsed = Mathf.Clamp((float)GetElapsedSeconds(), 0f, Mathf.Max(0f, _clipSequenceLength));
             float[] weights = _sequenceWeights;
@@ -841,6 +861,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             for (int i = 0; i < _clipPlayables.Length; i++)
                 _sequenceMixer.SetInputWeight(i, weights[i] / totalWeight);
 
+            _lastSequenceEvaluationFrame = Time.frameCount;
             _graph.Evaluate(0f);
             PinVictimProxyHorizontalRootIfNeeded();
             _currentClipSequenceIndex = Mathf.Clamp(strongestIndex, 0, _clipPlayables.Length - 1);
@@ -939,7 +960,9 @@ namespace Y4NGZCompany.Escalations.Bundy
                 if (!_active)
                     yield break;
 
-                UpdateVictimSequencePlayback();
+                // #716 G6: the authoritative pass of the frame - it runs after Unity's animation
+                // update, so it re-evaluates even when LateUpdate already did.
+                UpdateVictimSequencePlayback(force: true);
 
                 ApplyRealPlayerRetarget();
                 UpdateLocalThirdPersonCamera();
@@ -1052,6 +1075,13 @@ namespace Y4NGZCompany.Escalations.Bundy
                 _proxyCameraTarget = _proxyHasVisibleRenderers ? ResolveProxyCameraTarget() : ResolveRealPlayerCameraTarget();
                 if (UsesAuthoredChainsawProxyOnly() && _proxyHasVisibleRenderers)
                     _sourceRetargetAnchorBone = _proxyCameraTarget;
+                // #716 F4/F5: the authored-proxy branch is the routine path whenever the
+                // Interactions presentation is not in use, so it warned on every finisher; and the
+                // message (three hierarchy-path walks) was built even when nothing would print.
+                // Both branches are now gated Info, matching the Begin receipt above.
+                if (!BundyLogGate.Allows(BundyLogCategory.Anim, 1))
+                    return true;
+
                 string proxyMessage =
                     $"Created victim visual proxy for {PlayerLabel(_player)}; " +
                     $"source='{GetHierarchyPath(source.transform)}', proxy='{_victimVisualProxy.name}', " +
@@ -1066,10 +1096,7 @@ namespace Y4NGZCompany.Escalations.Bundy
                     $"visibleProxy={_proxyHasVisibleRenderers}, " +
                     $"renderers={proxyRenderers.Length}, " +
                     $"skinnedRenderers={proxySkinnedRenderers.Length}.";
-                if (UsesAuthoredChainsawProxyOnly())
-                    LogWarning(proxyMessage);
-                else
-                    LogInfo(proxyMessage);
+                LogInfo(proxyMessage);
                 return true;
             }
             catch (Exception e)
@@ -2763,8 +2790,15 @@ namespace Y4NGZCompany.Escalations.Bundy
         // logs on every client in release. Anim category, per-tick tier.
         private static bool SyncDebugEnabled => BundyLogGate.Allows(BundyLogCategory.Anim, 2);
 
+        /// <summary>#716 F3. Every Info line from the victim controller is a diagnostic, and the
+        /// controller writes a dozen of them per finisher per client. They now sit under the same
+        /// DebugLogs master + Anim/verbosity gate as the rest of Bundy, so a client with
+        /// diagnostics off writes none of them; with diagnostics on the output is unchanged.</summary>
         private static void LogInfo(string message)
         {
+            if (!BundyLogGate.Allows(BundyLogCategory.Anim, 1))
+                return;
+
             if (BundyPlugin.Log != null)
                 BundyPlugin.Log.LogInfo("[Bundy] " + message);
         }

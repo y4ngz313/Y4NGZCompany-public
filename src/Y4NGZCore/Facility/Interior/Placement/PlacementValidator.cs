@@ -22,6 +22,9 @@ namespace Y4NGZCompany.Facility.Interior.Placement
         private const float AuthoredFloorSnapToleranceM = 0.85f;
         private const float AuthoredFloorProbeHeightM = 0.25f;
 
+        internal const float DoorwayApproachInwardMeters = 1f;
+        internal const float DoorwayApproachSampleRadiusMeters = 1.5f;
+
         private static bool DetailedLogging => CoreDiagnostics.DetailedPlacementRejectLogging;
 
         internal static bool ValidateCheap(
@@ -33,8 +36,10 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             Vector3 interactionPoint,
             IReadOnlyList<Vector3> entrances,
             float provisionalEntranceDistance,
-            out PlacementValidationResult result)
+            out PlacementValidationResult result,
+            out Collider wallCollider)
         {
+            wallCollider = null;
             var list = new Checklist(DetailedLogging ? new List<string>(14) : null);
 
             if (request == null)
@@ -124,6 +129,20 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                         list.WantsDetail ? $"floor-contact-fail delta={floorDelta:0.00}" : null,
                         out result);
                 }
+
+                // #766: the ray above agrees with itself on a car roof. The tile's voted floor
+                // plane does not, and it is cached, so this is the cheapest place to reject a
+                // candidate that is standing on scenery.
+                if (TileFloorPlane.TryResolve(tile, out float planeY)
+                    && TileFloorPlaneMath.IsAboveFloorPlane(floor.y, planeY, TileFloorPlaneMath.AboveFloorToleranceMeters))
+                {
+                    float aboveFloor = floor.y - planeY;
+                    return Reject(
+                        ref list,
+                        PlacementCheck.FloorContact,
+                        list.WantsDetail ? $"floor-contact-fail above-tile-floor plane={planeY:0.00} delta={aboveFloor:0.00}" : null,
+                        out result);
+                }
                 list.Pass(
                     PlacementCheck.FloorContact,
                     list.WantsDetail ? $"floor-contact-ok delta={floorDelta:0.00}" : null);
@@ -147,12 +166,12 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 PlacementCheck.InteractionBounds,
                 list.WantsDetail ? $"interaction-bounds-ok {interactionReason}" : null);
 
-            if (request.RequireWallContact)
+            if (request.RequireWallContact || request.RequireStructuralWallPatch)
             {
                 if (wallNormal.sqrMagnitude < 0.25f)
                     return Reject(ref list, PlacementCheck.WallContact, "wall-contact-fail no-normal", out result);
 
-                if (!HasBackWallContact(request, position, rotation, wallNormal, list.WantsDetail, out string wallReason))
+                if (!HasBackWallContact(request, position, rotation, wallNormal, list.WantsDetail, out string wallReason, out RaycastHit wallHit))
                 {
                     return Reject(
                         ref list,
@@ -163,6 +182,15 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 list.Pass(
                     PlacementCheck.WallContact,
                     list.WantsDetail ? $"wall-contact-ok {wallReason}" : null);
+                wallCollider = wallHit.collider;
+                if (request.RequireStructuralWallPatch)
+                {
+                    Vector2 halfExtents = new Vector2(request.Footprint.Size.x * 0.5f + 0.1f, 0.5f);
+                    if (!IsStructuralPatch(in wallHit, halfExtents, ResolveStaticMask(), out string patchReason))
+                        return Reject(ref list, PlacementCheck.StructuralWallPatch,
+                            list.WantsDetail ? $"structural-wall-patch-fail {patchReason}" : null, out result);
+                    list.Pass(PlacementCheck.StructuralWallPatch, "structural-wall-patch-ok");
+                }
             }
 
             if (!HasFrontClearance(request, position, rotation, forward))
@@ -198,7 +226,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             // ---- multi-ray / NavMesh work ----------------------------------
             if (floorRole)
             {
-                if (!HasStableFloorSupport(request, position, rotation, list.WantsDetail, out float floorRayDelta, out string floorDetail))
+                if (!HasStableFloorSupport(request, tile, position, rotation, list.WantsDetail, out float floorRayDelta, out string floorDetail))
                 {
                     return Reject(
                         ref list,
@@ -215,11 +243,13 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 list.Skip(PlacementCheck.FloorSupport, "floor-support-skipped");
             }
 
-            // Reachability is a promotion-stage check (ValidateExpensive); the
-            // cheap pass only records that it was deferred.
-            list.Skip(
-                PlacementCheck.Reachability,
-                request.RequireReachableInteractionPoint ? "reachability-deferred" : "reachability-skipped");
+            // Reachability is a promotion-stage check (ValidateExpensive). A role that defers it
+            // leaves the bit unevaluated: recording it as skipped made the compact reason list
+            // render "reachability-skipped" for exactly the roles that do check it, and #1156 was
+            // diagnosed off that token in a PLAN_OK line whose expensive segment ended
+            // "reachability-ok". The promotion pass reports the only verdict there is.
+            if (!request.RequireReachableInteractionPoint)
+                list.Skip(PlacementCheck.Reachability, "reachability-skipped");
 
             result = list.Build();
             return true;
@@ -233,10 +263,13 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             Vector3 interactionPoint,
             IReadOnlyList<Vector3> entrances,
             out float entranceDistance,
-            out PlacementValidationResult result)
+            out PlacementValidationResult result,
+            ApproachScratch scratch,
+            out DoorwayApproachResult approach)
         {
             var list = new Checklist(DetailedLogging ? new List<string>(4) : null);
             entranceDistance = 0f;
+            approach = new DoorwayApproachResult(null, NavMeshPathStatus.PathInvalid, 0f);
 
             if (request == null)
                 return Reject(ref list, PlacementCheck.Request, "request=null", out result);
@@ -278,15 +311,45 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 PlacementCheck.EntranceDistance,
                 list.WantsDetail ? $"entrance-distance-ok {entranceDistance:0.0}" : null);
 
-            if (request.RequireReachableInteractionPoint)
+            // #1156: the tile-level gate pathed to the tile centre, which a tile tens of metres
+            // tall can answer from a NavMesh island the fixture's interaction point is not on. A
+            // pose outside the elevation band of the validated entrance anchors is the case that
+            // verdict cannot carry, so it must show a complete route from a facility entrance to
+            // the point the player stands on. In-band poses early out on the band comparison and
+            // pay no extra pathfinding, which is every pose in a facility interior.
+            bool needsEntranceRoute = InteriorAnchorService.NeedsEntranceRouteProof(position, entrances);
+            if (request.RequireReachableInteractionPoint || needsEntranceRoute)
             {
                 if (!Reachable(position, interactionPoint))
                     return Reject(ref list, PlacementCheck.Reachability, "reachability-fail", out result);
-                list.Pass(PlacementCheck.Reachability, "reachability-ok");
+
+                if (needsEntranceRoute
+                    && !InteriorAnchorService.TryGetEntrancePathDistance(interactionPoint, out float routeDistance, entrances))
+                {
+                    return Reject(
+                        ref list,
+                        PlacementCheck.Reachability,
+                        list.WantsDetail
+                            ? $"reachability-fail off-entrance-band floor={position.y:0.00} nearest={routeDistance:0.0}"
+                            : null,
+                        out result);
+                }
+
+                list.Pass(
+                    PlacementCheck.Reachability,
+                    needsEntranceRoute ? "reachability-ok entrance-route" : "reachability-ok");
             }
             else
             {
                 list.Skip(PlacementCheck.Reachability, "reachability-skipped");
+            }
+
+            if (request.RequireDoorwayApproachPath)
+            {
+                if (!HasDoorwayApproachPath(request, tile, position, rotation, scratch, out approach, out string approachReason))
+                    return Reject(ref list, PlacementCheck.DoorwayApproachPath,
+                        list.WantsDetail ? $"doorway-approach-path-fail {approachReason}" : null, out result);
+                list.Pass(PlacementCheck.DoorwayApproachPath, "doorway-approach-path-ok");
             }
 
             result = list.Build();
@@ -476,6 +539,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
         // check in the pass (five raycasts) and runs last.
         private static bool HasStableFloorSupport(
             InteriorPlacementRequest request,
+            Tile tile,
             Vector3 position,
             Quaternion rotation,
             bool wantDetail,
@@ -504,6 +568,20 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             if (Vector3.Dot(hit.normal, Vector3.up) <= 0.45f)
             {
                 detail = "sloped";
+                return false;
+            }
+
+            // #766: IsPropSupportSurface below only knows props by their components. A static
+            // scenery car, table or crate has none of them and reads as room structure, so the
+            // geometric test comes first: a support surface above the tile's voted floor plane
+            // is a prop top whatever it is made of.
+            if (TileFloorPlane.TryResolve(tile, out float planeY)
+                && TileFloorPlaneMath.IsAboveFloorPlane(hit.point.y, planeY, TileFloorPlaneMath.AboveFloorToleranceMeters))
+            {
+                delta = hit.point.y - planeY;
+                detail = wantDetail
+                    ? $"above-tile-floor plane={planeY:0.00} hit={hit.collider?.name ?? "<null>"}"
+                    : "above-tile-floor";
                 return false;
             }
 
@@ -667,14 +745,277 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             return false;
         }
 
+        // Deliberately mirrors LethalCCTV SurfaceMount.IsStructuralPatch (#1313 S1).
+        // Core must not depend on CCTV, and this opt-in gate must not change ordinary
+        // RequireWallContact callers. Coplanar modular neighbours are valid support.
+        internal static bool IsStructuralPatch(in RaycastHit hit, Vector2 halfExtents, int mask, out string reason)
+        {
+            Collider collider = hit.collider;
+            if (collider == null)
+            {
+                reason = "no-collider";
+                return false;
+            }
+            Vector3 normal = hit.normal.normalized;
+            if (Mathf.Abs(normal.y) >= 0.5f)
+            {
+                reason = "not-wall";
+                return false;
+            }
+            Vector3 tangent = Vector3.Cross(Vector3.up, normal).normalized;
+            Vector3 vertical = Vector3.Cross(normal, tangent);
+            Vector3 size = collider.bounds.size;
+            float spanU = Mathf.Abs(tangent.x) * size.x + Mathf.Abs(tangent.y) * size.y + Mathf.Abs(tangent.z) * size.z;
+            float spanV = Mathf.Abs(vertical.x) * size.x + Mathf.Abs(vertical.y) * size.y + Mathf.Abs(vertical.z) * size.z;
+            if (spanU < 1f && spanV < 1f)
+            {
+                reason = "narrow-collider";
+                return false;
+            }
+
+            int columns = StructuralPatchAxisCount(halfExtents.x);
+            int rows = StructuralPatchAxisCount(halfExtents.y);
+            bool plateInside = halfExtents.x >= 0.21f && halfExtents.y >= 0.15f
+                && !(IsStructuralPatchGridValue(0.21f, columns, halfExtents.x)
+                    && IsStructuralPatchGridValue(0.15f, rows, halfExtents.y));
+            // S1 order: corners, border, interior, plate corners, centre. Generate
+            // offsets directly rather than allocating S1's offset array per candidate.
+            for (int pass = 0; pass < 4; pass++)
+            {
+                if (pass == 3 && plateInside)
+                {
+                    for (int corner = 0; corner < 4; corner++)
+                    {
+                        float u = (corner & 1) == 0 ? -0.21f : 0.21f;
+                        float v = (corner & 2) == 0 ? -0.15f : 0.15f;
+                        if (!ProbeStructuralPatch(in hit, normal, tangent, vertical, u, v, mask, out reason))
+                            return false;
+                    }
+                }
+                for (int row = 0; row < rows; row++)
+                {
+                    for (int column = 0; column < columns; column++)
+                    {
+                        bool borderU = column == 0 || column == columns - 1;
+                        bool borderV = row == 0 || row == rows - 1;
+                        int sampleClass = column == columns / 2 && row == rows / 2 ? 3
+                            : borderU && borderV ? 0 : borderU || borderV ? 1 : 2;
+                        if (sampleClass != pass) continue;
+                        float u = StructuralPatchAxisValue(column, columns, halfExtents.x);
+                        float v = StructuralPatchAxisValue(row, rows, halfExtents.y);
+                        if (!ProbeStructuralPatch(in hit, normal, tangent, vertical, u, v, mask, out reason))
+                            return false;
+                    }
+                }
+            }
+            reason = "pass";
+            return true;
+        }
+
+        private static int StructuralPatchAxisCount(float half)
+        {
+            return half > 0f ? 2 * (int)System.Math.Ceiling(half / 0.3f - 1e-4f) + 1 : 1;
+        }
+
+        private static float StructuralPatchAxisValue(int index, int count, float half)
+        {
+            return count <= 1 ? 0f : -half + index * (2f * half / (count - 1));
+        }
+
+        private static bool IsStructuralPatchGridValue(float value, int count, float half)
+        {
+            for (int i = 0; i < count; i++)
+                if (Mathf.Abs(StructuralPatchAxisValue(i, count, half) - value) < 1e-4f)
+                    return true;
+            return false;
+        }
+
+        private static bool ProbeStructuralPatch(in RaycastHit hit, Vector3 normal, Vector3 tangent,
+            Vector3 vertical, float u, float v, int mask, out string reason)
+        {
+            Vector3 origin = hit.point + tangent * u + vertical * v + normal * 0.3f;
+            InteriorAnchorService.RecordPhysicsQuery();
+            if (!Physics.Raycast(origin, -normal, out RaycastHit sample, 0.4f, mask, QueryTriggerInteraction.Ignore))
+            {
+                reason = "sample-miss";
+                return false;
+            }
+            if (Mathf.Abs(Vector3.Dot(sample.point - hit.point, normal)) > 0.08f)
+            {
+                reason = "off-plane";
+                return false;
+            }
+            if (Vector3.Dot(sample.normal, normal) < 0.95f)
+            {
+                reason = "normal-tilt";
+                return false;
+            }
+            reason = "pass";
+            return true;
+        }
+
+        internal sealed class ApproachScratch
+        {
+            internal readonly NavMeshPath Path = new NavMeshPath();
+            internal Vector3[] Corners = new Vector3[32];
+
+            internal int ReadCorners()
+            {
+                int count = Path.GetCornersNonAlloc(Corners);
+                while (count == Corners.Length)
+                {
+                    Corners = new Vector3[Corners.Length * 2];
+                    count = Path.GetCornersNonAlloc(Corners);
+                }
+                return count;
+            }
+        }
+
+        internal readonly struct DoorwayApproachResult
+        {
+            internal readonly Doorway Doorway;
+            internal readonly NavMeshPathStatus Status;
+            internal readonly float Length;
+            internal readonly float StraightLineDistance;
+            internal readonly Vector3 StartOnNavMesh;
+            internal readonly Vector3 TargetOnNavMesh;
+            internal readonly int CornerCount;
+
+            internal DoorwayApproachResult(Doorway doorway, NavMeshPathStatus status, float length,
+                Vector3 startOnNavMesh = default, Vector3 targetOnNavMesh = default,
+                int cornerCount = 0, float straightLineDistance = 0f)
+            {
+                Doorway = doorway;
+                Status = status;
+                Length = length;
+                StraightLineDistance = straightLineDistance;
+                StartOnNavMesh = startOnNavMesh;
+                TargetOnNavMesh = targetOnNavMesh;
+                CornerCount = cornerCount;
+            }
+        }
+
+        internal static bool HasDoorwayApproachPath(
+            InteriorPlacementRequest request, Tile tile, Vector3 position, Quaternion rotation,
+            ApproachScratch scratch, out DoorwayApproachResult approach, out string reason)
+        {
+            approach = new DoorwayApproachResult(null, NavMeshPathStatus.PathInvalid, 0f);
+            reason = "no-used-doorway";
+            if (tile == null || tile.UsedDoorways == null || tile.UsedDoorways.Count == 0)
+                return false;
+
+            int mask = ResolveStaticMask();
+            Vector3 front = GetFixtureForward(request, rotation);
+            Vector3 target = position + front * (request.Footprint.FrontClearance * 0.55f);
+            if (!TryGroundApproachPoint(target, mask, out target)
+                || !NavMesh.SamplePosition(target, out NavMeshHit targetNav, 0.5f, NavMesh.AllAreas))
+            {
+                reason = "front-off-navmesh";
+                return false;
+            }
+
+            float shortest = float.PositiveInfinity;
+            for (int i = 0; i < tile.UsedDoorways.Count; i++)
+            {
+                Doorway doorway = tile.UsedDoorways[i];
+                if (doorway == null) continue;
+                // DunGen doorway forward points out of its owning tile.
+                Vector3 intoTile = -doorway.transform.forward;
+                intoTile.y = 0f;
+                if (intoTile.sqrMagnitude < 0.001f) continue;
+                intoTile.Normalize();
+                Vector3 doorwayStart = doorway.transform.position + intoTile * DoorwayApproachInwardMeters;
+                NavMeshPathStatus status = NavMeshPathStatus.PathInvalid;
+                string rejected = "doorway-off-navmesh";
+                float length = 0f;
+                if (TryGroundApproachPoint(doorwayStart, mask, out Vector3 start)
+                    && NavMesh.SamplePosition(start, out NavMeshHit startNav, DoorwayApproachSampleRadiusMeters, NavMesh.AllAreas))
+                {
+                    scratch.Path.ClearCorners();
+                    InteriorAnchorService.RecordNavMeshPathCalculation();
+                    bool calculated = NavMesh.CalculatePath(startNav.position, targetNav.position, NavMesh.AllAreas, scratch.Path);
+                    status = scratch.Path.status;
+                    rejected = "path-incomplete";
+                    if (calculated && status == NavMeshPathStatus.PathComplete)
+                    {
+                        int count = scratch.ReadCorners();
+                        rejected = "endpoint-blocked";
+                        Vector3 previous = start;
+                        for (int corner = 0; corner <= count; corner++)
+                        {
+                            Vector3 next = corner < count ? scratch.Corners[corner] : target;
+                            length += Vector3.Distance(previous, next);
+                            previous = next;
+                        }
+                        float straightLineDistance = Vector3.Distance(startNav.position, targetNav.position);
+                        // A complete dungeon-spanning loop is not a direct doorway approach.
+                        bool directEnough = length <= 3f * straightLineDistance + 6f;
+                        if (!directEnough)
+                            rejected = "path-too-indirect";
+                        if (directEnough && count > 0 && IsApproachEndpointClear(target, -front, mask))
+                        {
+                            if (length < shortest)
+                            {
+                                shortest = length;
+                                approach = new DoorwayApproachResult(doorway, status, length,
+                                    startNav.position, targetNav.position, count, straightLineDistance);
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if (float.IsPositiveInfinity(shortest))
+                {
+                    approach = new DoorwayApproachResult(doorway, status, length);
+                    reason = rejected;
+                }
+                if (DetailedLogging)
+                    CoreDiagnostics.Log?.LogDebug($"[Y4NGZ.InteriorPlacement] APPROACH_REJECT tile='{tile.name}' doorway='{doorway.name}' status={status} length={length:0.00} reason={rejected}");
+            }
+            if (float.IsPositiveInfinity(shortest))
+                return false;
+            reason = "pass";
+            return true;
+        }
+
+        private static bool TryGroundApproachPoint(Vector3 point, int mask, out Vector3 ground)
+        {
+            InteriorAnchorService.RecordPhysicsQuery();
+            if (Physics.Raycast(point + Vector3.up * 0.25f, Vector3.down, out RaycastHit floor, 2.5f, mask, QueryTriggerInteraction.Ignore)
+                && floor.normal.y >= 0.5f)
+            {
+                ground = new Vector3(point.x, floor.point.y, point.z);
+                return true;
+            }
+            ground = point;
+            return false;
+        }
+
+        private static bool IsApproachEndpointClear(Vector3 point, Vector3 direction, int mask)
+        {
+            if (!TryGroundApproachPoint(point, mask, out point))
+                return false;
+            InteriorAnchorService.RecordPhysicsQuery();
+            return !Physics.CheckBox(point + Vector3.up * 1.02f, new Vector3(0.5f, 1f, 0.5f),
+                Quaternion.LookRotation(direction, Vector3.up), mask, QueryTriggerInteraction.Ignore);
+        }
+
+        private static int ResolveStaticMask()
+        {
+            StartOfRound sor = StartOfRound.Instance;
+            return sor != null ? sor.collidersAndRoomMaskAndDefault : ~0;
+        }
+
         private static bool HasBackWallContact(
             InteriorPlacementRequest request,
             Vector3 position,
             Quaternion rotation,
             Vector3 wallNormal,
             bool wantDetail,
-            out string reason)
+            out string reason,
+            out RaycastHit hit)
         {
+            hit = default;
             Vector3 forward = GetFixtureForward(request, rotation);
             Vector3 normal = wallNormal;
             normal.y = 0f;
@@ -697,7 +1038,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             float castDistance = Mathf.Clamp(request.Footprint.BackPlaneOffset + 0.55f, 0.45f, 1.4f);
             Vector3 origin = position + forward * 0.18f + Vector3.up * Mathf.Clamp(request.Footprint.InteractionHeight, 0.55f, 1.45f);
             InteriorAnchorService.RecordPhysicsQuery();
-            if (!Physics.Raycast(origin, -forward, out RaycastHit hit, castDistance, mask, QueryTriggerInteraction.Ignore))
+            if (!Physics.Raycast(origin, -forward, out hit, castDistance, mask, QueryTriggerInteraction.Ignore))
             {
                 reason = "no-surface";
                 return false;

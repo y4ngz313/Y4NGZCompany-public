@@ -15,7 +15,7 @@ namespace Y4NGZCompany.Contracts.PestControl
     /// big enough to hold the Pest Control suspended corral trap.
     ///
     /// It runs strictly after dungeon generation and the NavMesh bake (see
-    /// docs/INTERIOR_PLACEMENT_SYSTEM.md §2 step 5) because the NavMesh gate is what
+    /// docs/interior-placement/02-round-lifecycle-order-matters.md step 5) because the NavMesh gate is what
     /// guarantees monsters can walk onto the platform. It never hard-fails: if no tile in
     /// any entrance ring can host the minimum footprint, the best sub-minimum square is
     /// returned flagged best-effort, so a later phase can decide whether to shrink the trap
@@ -75,6 +75,19 @@ namespace Y4NGZCompany.Contracts.PestControl
         private const float ScoreOpennessWeight = 14.0f;
         private const float ScoreAspectPenaltyWeight = 16.0f;
         private const float ScoreEntranceWeight = 0.06f;
+
+        /// <summary>
+        /// Engine A's fixture-separation rule expressed in this probe's own vocabulary: a
+        /// qualifying square whose center sits inside the shared separation radius of an
+        /// existing registry claim (mainframe, stash, incinerator) is demoted per meter of
+        /// shortfall, never vetoed — the probe stays entrance-biased and best-effort. At the
+        /// 25 m radius a square on top of a fixture loses ~37, less than the max square-side
+        /// term but enough to lose to any comparable uncrowded square.
+        /// </summary>
+        private const float ScoreFixtureCrowdingWeight = 1.5f;
+
+        /// <summary>Shared radius so the probe and Engine A agree on what "spread apart" means.</summary>
+        private const float FixtureSeparationMeters = InteriorPlacementRequest.DefaultMinSeparationFromOtherFixturesMeters;
 
         /// <summary>Tile bounds ratio above which the tile reads as a corridor rather than a room.</summary>
         private const float HallwayAspectThreshold = 2.2f;
@@ -248,7 +261,7 @@ namespace Y4NGZCompany.Contracts.PestControl
                 }
 
                 Tile tile = dungeon.AllTiles[i];
-                if (tile == null)
+                if (tile == null || InteriorPlacementService.IsTileExcludedFromPlacement(tile))
                     continue;
 
                 // Cheapest filter first: the footprint test is arithmetic on bounds the tile
@@ -263,8 +276,23 @@ namespace Y4NGZCompany.Contracts.PestControl
                 if (!InteriorAnchorService.IsTileReachableFromEntrance(tile, entrances))
                     continue;
 
-                candidates.Add(new TileCandidate(tile, InteriorAnchorService.EstimateTileEntrancePathDistance(tile, entrances)));
+                candidates.Add(new TileCandidate(
+                    tile,
+                    InteriorAnchorService.EstimateTileEntrancePathDistance(tile, entrances),
+                    TileRoomClassifierRuntime.IsRoom(tile, strictShape: true)));
             }
+
+            // #686: the trap belongs in a room. Corridor, junction, stair, and catwalk tiles only
+            // enter the ring scan when the interior has no room at all, so the scan cap and the
+            // per-ring best score are spent on rooms whenever one exists.
+            bool anyRoom = false;
+            for (int i = 0; i < candidates.Count && !anyRoom; i++)
+                anyRoom = candidates[i].IsRoom;
+            if (anyRoom)
+                candidates.RemoveAll(candidate => !candidate.IsRoom);
+            else if (candidates.Count > 0)
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.PestControl] No room tile in this interior; the trap probe will consider {candidates.Count} transit tile(s).");
 
             candidates.Sort(CompareByEntranceDistance);
             result.TilesConsidered = candidates.Count;
@@ -414,6 +442,13 @@ namespace Y4NGZCompany.Contracts.PestControl
 
             if (score.AspectRatio > HallwayAspectThreshold)
                 total -= ScoreAspectPenaltyWeight * (score.AspectRatio - HallwayAspectThreshold);
+
+            if (scan.SquareCells > 0)
+            {
+                float nearestFixture = FixtureReservationRegistry.GetNearestReservationCenterDistance(scan.SquareCenter);
+                if (nearestFixture >= 0f && nearestFixture < FixtureSeparationMeters)
+                    total -= ScoreFixtureCrowdingWeight * (FixtureSeparationMeters - nearestFixture);
+            }
 
             score.Total = total;
             scan.Score = score;
@@ -869,10 +904,14 @@ namespace Y4NGZCompany.Contracts.PestControl
             internal readonly Tile Tile;
             internal readonly float EntranceDistance;
 
-            internal TileCandidate(Tile tile, float entranceDistance)
+            /// <summary>#686: identity verdict from <see cref="TileRoomClassifierRuntime"/>; transit tiles are dropped whenever any room exists.</summary>
+            internal readonly bool IsRoom;
+
+            internal TileCandidate(Tile tile, float entranceDistance, bool isRoom)
             {
                 Tile = tile;
                 EntranceDistance = entranceDistance;
+                IsRoom = isRoom;
             }
         }
 

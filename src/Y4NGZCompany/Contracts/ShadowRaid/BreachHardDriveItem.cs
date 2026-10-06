@@ -106,8 +106,34 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             EnsureRuntimeParts();
             EnsureScrapValue();
             ApplyReplicatedPhysicalState(force: false);
+            TrackHeldFrameDiagnostic();
             if (IsServer && !_found.Value && HasPlayerTouched)
                 ReportFoundServer("server item state");
+        }
+
+        // #789 diagnostic: one hand-frame measurement half a second after each pickup, once vanilla
+        // has parented the drive to the holder's item anchor. Bounded per item.
+        private float _heldFrameLogAt;
+        private int _heldFrameLogsEmitted;
+        private bool _wasPlayerHeldLastFrame;
+        private const int MaxHeldFrameLogs = 3;
+
+        private void TrackHeldFrameDiagnostic()
+        {
+            bool held = _prop != null && _prop.playerHeldBy != null && (_prop.isHeld || _prop.parentObject != null);
+            if (held && !_wasPlayerHeldLastFrame)
+                _heldFrameLogAt = Time.time + 0.5f;
+            else if (!held)
+                _heldFrameLogAt = 0f;
+            _wasPlayerHeldLastFrame = held;
+
+            if (!held || _heldFrameLogAt <= 0f || Time.time < _heldFrameLogAt || _heldFrameLogsEmitted >= MaxHeldFrameLogs)
+                return;
+
+            _heldFrameLogAt = 0f;
+            _heldFrameLogsEmitted++;
+            Transform visual = transform.Find("BreachHardDriveVisual");
+            HeldItemFrameDiagnostics.Log("[MoonContracts.Blacksite] Hard drive", _prop, visual, "hard drive");
         }
 
         internal void ConfigureObjectiveServer(
@@ -158,7 +184,10 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _everSoldierCarriedServer = true;
             _extracted.Value = false;
             ApplyReplicatedPhysicalState(force: true);
-            if (TryGetMission(out BlacksiteRetrievalMissionController mission))
+            // #1219 B3: while the Blacksite manifest holds this drive, its ShadowDrive record is the
+            // custody truth and ReconcileDriveCarriers is the one writer of the mission's
+            // (SoldierHeld, carrier) pair; only a drive outside the manifest reports it here.
+            if (TryGetMission(out BlacksiteRetrievalMissionController mission) && !mission.Objectives.ContainsObject(NetworkObjectId))
                 mission.SetDriveStateServer(BlacksiteHardDriveState.SoldierHeld, carrierId);
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Blacksite] Hard drive attached to soldier {carrier.MemberIndex} " +
@@ -166,6 +195,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return true;
         }
 
+        // Manifest phase is authoritative during Blacksite retrieval. Keep the legacy
+        // NetworkVariable coherent without replaying a second item-placement writer.
+        internal void ReconcileManifestCarrierServer(ulong carrierId)
+        {
+            if (!IsServer || _soldierCarrierId.Value == carrierId) return;
+            _soldierCarrierId.Value = carrierId;
+        }
         internal bool DropFromSoldierServer(Vector3 worldPosition, string reason)
         {
             if (!IsServer || _soldierCarrierId.Value == 0UL || _extracted.Value)
@@ -175,7 +211,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _extracted.Value = false;
             BlacksiteDriveCarrier.ApplyLooseVisual(this, worldPosition);
             ApplyDriveDropClientRpc(worldPosition);
-            if (TryGetMission(out BlacksiteRetrievalMissionController mission))
+            // #1219 B3: the manifest's record says Loose for a drive it holds (ReconcileDriveCarriers).
+            if (TryGetMission(out BlacksiteRetrievalMissionController mission) && !mission.Objectives.ContainsObject(NetworkObjectId))
                 mission.SetDriveStateServer(BlacksiteHardDriveState.Loose, 0UL);
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Blacksite] Carrier dropped hard drive at reachable point {worldPosition}. reason={reason}.");
@@ -265,6 +302,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         {
             if (!IsSpawned)
                 return;
+            if (TryGetMission(out var owner) && owner.Objectives.ContainsObject(NetworkObjectId)) return;
             if (!force
                 && _lastAppliedSoldierCarrierId == _soldierCarrierId.Value
                 && _lastAppliedExtracted == _extracted.Value)

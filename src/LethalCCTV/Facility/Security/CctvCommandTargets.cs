@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
+using Y4NGZCompany.Bootstrap;
 
 namespace Y4NGZCompany.Facility.Security
 {
@@ -93,6 +94,13 @@ namespace Y4NGZCompany.Facility.Security
 
         public static CctvCommandExecutionResult ExecuteCommand(Component component, string command)
         {
+            if (string.Equals(command?.Trim(), "hack", System.StringComparison.OrdinalIgnoreCase) &&
+                SurveillanceBootstrap.Config != null &&
+                !SurveillanceBootstrap.Config.AllowRemoteHacking.Value)
+            {
+                return CctvCommandExecutionResult.Fail("REMOTE HACKING DISABLED BY HOST");
+            }
+
             CctvCommandableFixture fixture = ResolveFixture(component);
             if (fixture == null)
                 return CctvCommandExecutionResult.Fail("TARGET LOST");

@@ -14,13 +14,15 @@ using UnityEngine.AI;
 using UnityEngine.Rendering;
 
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Escalations._Shared;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
 using Y4NGZCompany.Escalations.Congregation;
 using Y4NGZCompany.Contracts.Payload;
+using Y4NGZCompany.Contracts.Whistleblower;
 using Y4NGZCompany.Contracts.ShadowRaid;
 namespace Y4NGZCompany.Contracts._Shared
 {
-    internal static class ContractAssetLoader
+    internal static partial class ContractAssetLoader
     {
         private const string BundleFileName = "lgucontracts.bundle";
         private const string PestControlTrapArtKitName = "PestControlTrapArtKit";
@@ -39,9 +41,6 @@ namespace Y4NGZCompany.Contracts._Shared
         private const string CultistRedName = "CultistRed";
         private const string CultistBlackName = "CultistBlack";
         private const string CultistWhiteName = "CultistWhite";
-        private const string CultistRedStumbleRunName = "RedCultistStumbleRun";
-        private const string CultistBlackStumbleRunName = "BlackCultistStumbleRun";
-        private const string CultRitualFireName = "VFX_FullOpaqueFire";
         private const string SeraphimLivePrefabName = "Ophaim_fullmesh (1)";
         private const string SeraphimPrefabName = "Ophaim_fullmesh";
         private const string SeraphimPreferredPathFragment = "/URP_HDRP/";
@@ -58,6 +57,7 @@ namespace Y4NGZCompany.Contracts._Shared
         private const string SeraphimExecutionImpactName = "SeraphimExecutionImpact";
         private const string BreachDrillSparkEffectName = "vfx_Sparks_01";
         private const string BreachHardDriveVisualName = "BreachHardDrive";
+        private const string SurveyBeaconVisualName = "SurveyBeacon";
         private const string BreachContainerDoorOpenClipName = "universfield-opening-metal-door-199581";
         private const string ContainmentLockdownBarsName = "ContainmentLockdownBars";
         private const string ContainmentLockdownBarsModelName = "Metal_fence";
@@ -108,7 +108,9 @@ namespace Y4NGZCompany.Contracts._Shared
         internal static AnimationClip WhistleblowerStumbleClip { get; private set; }
         internal static AnimationClip WhistleblowerDeathClip { get; private set; }
         internal static GameObject BlacksiteSoldierPrefab { get; private set; }
-        internal static GameObject BlacksiteHelicopterPrefab { get; private set; }
+        internal static GameObject BlacksiteShipPrefab { get; private set; }
+        private static AssetBundle _blacksiteShipBundle;
+        private static AssetBundle _congregantBundle;
         internal static GameObject BlacksiteCratePrefab { get; private set; }
         internal static GameObject PayloadCartPrefab { get; private set; }
         internal static GameObject WasteDisposalIncineratorPrefab { get; private set; }
@@ -125,6 +127,8 @@ namespace Y4NGZCompany.Contracts._Shared
         internal static Texture2D BlacksiteSoldierLensTexture { get; private set; }
         internal static Texture2D BlacksiteSoldierWeaponTexture { get; private set; }
         internal static AudioClip[] BlacksiteFootstepClips { get; private set; } = Array.Empty<AudioClip>();
+        internal static AudioClip BlacksiteBatonEquipClip { get; private set; }
+        internal static AudioClip BlacksiteBatonStowClip { get; private set; }
         internal static AudioClip[] BlacksiteGearFoleyClips { get; private set; } = Array.Empty<AudioClip>();
         internal static AudioClip[] BlacksiteHitReactionClips { get; private set; } = Array.Empty<AudioClip>();
         internal static AudioClip[] BlacksiteDeathReactionClips { get; private set; } = Array.Empty<AudioClip>();
@@ -142,16 +146,11 @@ namespace Y4NGZCompany.Contracts._Shared
         internal static RuntimeAnimatorController CultistRedController { get; private set; }
         internal static RuntimeAnimatorController CultistBlackController { get; private set; }
         internal static RuntimeAnimatorController CultistWhiteController { get; private set; }
-        internal static AnimationClip CultistRedStumbleRunClip { get; private set; }
-        internal static AnimationClip CultistBlackStumbleRunClip { get; private set; }
         internal static EnemyType CultistRedEnemyType { get; private set; }
         internal static EnemyType CultistBlackEnemyType { get; private set; }
         internal static EnemyType CultistWhiteEnemyType { get; private set; }
-        internal static AudioClip CultistStabClip { get; private set; }
-        internal static AudioClip CultistRitualLoopClip { get; private set; }
         internal static AudioClip CultistDetectionSuspenseClip { get; private set; }
         internal static AudioClip[] CultistFootstepClips { get; private set; } = Array.Empty<AudioClip>();
-        internal static GameObject CultRitualFirePrefab { get; private set; }
         internal static bool CultistAssetsReady => CultistRedPrefab != null && CultistBlackPrefab != null && CultistWhitePrefab != null;
         internal static GameObject SeraphimPrefab { get; private set; }
         internal static GameObject SeraphimEyePartPrefab { get; private set; }
@@ -187,6 +186,9 @@ namespace Y4NGZCompany.Contracts._Shared
         internal static Texture2D SeraphimFeatherNormalTexture { get; private set; }
         internal static GameObject BreachDrillSparkEffectPrefab { get; private set; }
         internal static GameObject BreachHardDriveVisualPrefab { get; private set; }
+        /// <summary>#758/#759: authored Survey Beacon handheld. Null on an older bundle; the survey spawn then falls back to the Radar Booster.</summary>
+        internal static GameObject SurveyBeaconVisualPrefab { get; private set; }
+        internal static Sprite SurveyBeaconIconSprite { get; private set; }
         internal static AudioClip BreachContainerDoorOpenClip { get; private set; }
         internal static GameObject BreachContainerVisualPrefab { get; private set; }
         internal static GameObject BreachSmallContainerVisualPrefab { get; private set; }
@@ -268,9 +270,18 @@ namespace Y4NGZCompany.Contracts._Shared
 
             LoadWhistleblowerAnimationClips();
 
-            BlacksiteSoldierPrefab = LoadAssetByName<GameObject>(BlacksiteSoldierName);
-            BlacksiteHelicopterPrefab = LoadAssetByName<GameObject>(BlacksiteHelicopterName);
+            BlacksiteSoldierPrefab = SelectConfiguredBlacksiteSoldierPrefab(
+                LoadAssetByName<GameObject>(BlacksiteSoldierName));
+            string shipBundlePath = Path.Combine(Path.GetDirectoryName(typeof(ContractAssetLoader).Assembly.Location), "blacksite-ship.bundle");
+            if (_blacksiteShipBundle == null && File.Exists(shipBundlePath)) _blacksiteShipBundle = AssetBundle.LoadFromFile(shipBundlePath);
+            BlacksiteShipPrefab = _blacksiteShipBundle != null ? _blacksiteShipBundle.LoadAsset<GameObject>("BlacksiteShip") : null;
+            if (!BlacksiteLandingGeometry.ConfigureShip(BlacksiteShipPrefab != null ? BlacksiteShipPrefab.transform : null, out var geometryError))
+            {
+                ContractsBootstrap.Log?.LogError("[Blacksite] Ship asset/DLL geometry mismatch: " + geometryError + ". Blacksite deployment is disabled until the matching bundle is installed.");
+                BlacksiteShipPrefab = null;
+            }
             BlacksiteCratePrefab = LoadConfiguredBlacksiteCratePrefab();
+            ShadowRaidSurfaceAssets.ApplyCrate(BlacksiteCratePrefab);
             // Payload Haul cart. Null until PayloadCart is built into lgucontracts.bundle (W1);
             // PayloadContract.TrySpawnCart handles the null gracefully.
             PayloadCartPrefab = LoadAssetByName<GameObject>(PayloadCartName);
@@ -283,12 +294,13 @@ namespace Y4NGZCompany.Contracts._Shared
             LoadBlacksiteTextures();
             LoadBlacksiteAudio();
             BlacksiteSoldierEnemyType = CreateBlacksiteSoldierEnemyType(BlacksiteSoldierPrefab);
-            PrepareBlacksitePrefab(BlacksiteSoldierPrefab, BlacksiteSoldierName, soldier: true, helicopter: false, crate: false);
-            PrepareBlacksitePrefab(BlacksiteHelicopterPrefab, BlacksiteHelicopterName, soldier: false, helicopter: true, crate: false);
-            PrepareBlacksitePrefab(BlacksiteCratePrefab, BlacksiteCratePrefab != null ? BlacksiteCratePrefab.name : BlacksiteCrateName, soldier: false, helicopter: false, crate: true);
+            PrepareBlacksitePrefab(BlacksiteSoldierPrefab, BlacksiteSoldierName, soldier: true, transport: false, crate: false);
+            PrepareBlacksitePrefab(BlacksiteShipPrefab, "BlacksiteShip", soldier: false, transport: true, crate: false);
+            PrepareBlacksitePrefab(BlacksiteCratePrefab, BlacksiteCratePrefab != null ? BlacksiteCratePrefab.name : BlacksiteCrateName, soldier: false, transport: false, crate: true);
             LoadCultistAssets();
             LoadSeraphimAssets();
             LoadShadowRaidAssets();
+            LoadSurveyAssets();
             ContainmentLockdownBarsPrefab = LoadAssetByName<GameObject>(ContainmentLockdownBarsName)
                 ?? LoadAssetByName<GameObject>(ContainmentLockdownBarsModelName);
             ContainmentLockdownBarsMaterial = LoadAssetByName<Material>(ContainmentLockdownBarsName);
@@ -388,6 +400,13 @@ namespace Y4NGZCompany.Contracts._Shared
             WhistleblowerGetUpBackClip = LoadAssetByName<AnimationClip>("Whistleblower_GetUpBack");
             WhistleblowerStumbleClip = LoadAssetByName<AnimationClip>("Whistleblower_Stumble");
             WhistleblowerDeathClip = LoadAssetByName<AnimationClip>("Whistleblower_Death");
+
+            if (WhistleblowerVisualIsVanillaVariant && WhistleblowerVisualAssets.VanillaPrefab != null)
+            {
+                WhistleblowerCombatIdleClip = WhistleblowerVisualAssets.CombatIdle;
+                WhistleblowerPunchLeftClip = WhistleblowerVisualAssets.PunchLeft;
+                WhistleblowerPunchRightClip = WhistleblowerVisualAssets.PunchRight;
+            }
 
             if (!WhistleblowerAnimationClipsReady)
             {
@@ -555,15 +574,42 @@ namespace Y4NGZCompany.Contracts._Shared
                 || !ContractsBootstrap.WhistleblowerBalance.UseVanillaFriendlyModel.Value)
                 return defaultPrefab;
 
-            GameObject variant = LoadAssetByName<GameObject>(WhistleblowerVanillaVisualName);
+            WhistleblowerVisualAssets.Load();
+            GameObject variant = WhistleblowerVisualAssets.VanillaPrefab
+                ?? LoadAssetByName<GameObject>(WhistleblowerVanillaVisualName);
             if (variant == null)
             {
-                ContractsBootstrap.Log?.LogWarning($"[MoonContracts] Vanilla-friendly Whistleblower prefab '{WhistleblowerVanillaVisualName}' was not found in {BundleFileName}; falling back to '{WhistleblowerVisualName}'.");
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts] 'Use Vanilla-Friendly Model' is on but '{WhistleblowerVanillaVisualName}' is not in {BundleFileName}; " +
+                    $"falling back to '{WhistleblowerVisualName}'. The variant has to be built in the Unity project first " +
+                    "(Y4NGZ/Contracts/Whistleblower/Build Vanilla Variant, then rebuild the bundle and copy it to runtime-assets).");
                 return defaultPrefab;
             }
 
             WhistleblowerVisualIsVanillaVariant = true;
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Whistleblower visual prefab selected: '{variant.name}' (vanilla-friendly variant).");
+            return variant;
+        }
+
+        private static GameObject SelectConfiguredBlacksiteSoldierPrefab(GameObject defaultPrefab)
+        {
+            const string variantName = "BlacksiteSoldierVanilla";
+            if (!(ContractsBootstrap.BlacksiteRetrievalUseVanillaFriendlyModel?.Value ?? true))
+                return defaultPrefab;
+
+            GameObject variant = LoadAssetByName<GameObject>(variantName);
+            if (variant == null)
+            {
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.Blacksite] '{variantName}' is absent from {BundleFileName}; " +
+                    $"falling back to '{BlacksiteSoldierName}'.");
+                return defaultPrefab;
+            }
+
+            // PrepareBlacksitePrefab still validates the authored rig and registers the
+            // canonical BlacksiteSoldier network hash, independent of each client's look.
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.Blacksite] Soldier visual selected: '{variant.name}'.");
             return variant;
         }
 
@@ -594,7 +640,7 @@ namespace Y4NGZCompany.Contracts._Shared
             return prefab;
         }
 
-        private static void PrepareBlacksitePrefab(GameObject prefab, string name, bool soldier, bool helicopter, bool crate)
+        private static void PrepareBlacksitePrefab(GameObject prefab, string name, bool soldier, bool transport, bool crate)
         {
             if (prefab == null)
             {
@@ -610,7 +656,7 @@ namespace Y4NGZCompany.Contracts._Shared
 
             if (soldier)
             {
-                RemoveDuplicateEnemyTransformAuthority(prefab);
+                RemoveDuplicateEnemyTransformAuthority(prefab, "Blacksite Soldier");
                 if (!BlacksiteSoldierRigBinding.TryBind(prefab, out BlacksiteSoldierRigBinding rig, out string rigFailure))
                 {
                     ContractsBootstrap.Log?.LogError(
@@ -657,16 +703,17 @@ namespace Y4NGZCompany.Contracts._Shared
 
                 EnsureSoldierCombatBindings(ai, rig);
                 EnsureSoldierHitDetection(ai, rig);
+                EnsureSoldierBodyCollision(ai);
             }
             else if (prefab.GetComponent<NetworkTransform>() == null)
             {
                 prefab.AddComponent<NetworkTransform>();
             }
 
-            if (helicopter)
+            if (transport)
             {
-                if (prefab.GetComponent<BlacksiteHelicopterController>() == null)
-                    prefab.AddComponent<BlacksiteHelicopterController>();
+                if (prefab.GetComponent<BlacksiteShipController>() == null)
+                    prefab.AddComponent<BlacksiteShipController>();
                 if (prefab.GetComponent<BlacksiteRetrievalMissionController>() == null)
                     prefab.AddComponent<BlacksiteRetrievalMissionController>();
             }
@@ -690,7 +737,7 @@ namespace Y4NGZCompany.Contracts._Shared
             }
         }
 
-        private static void RemoveDuplicateEnemyTransformAuthority(GameObject prefab)
+        private static void RemoveDuplicateEnemyTransformAuthority(GameObject prefab, string label)
         {
             NetworkTransform[] transforms = prefab.GetComponentsInChildren<NetworkTransform>(true);
             if (transforms == null || transforms.Length == 0)
@@ -703,7 +750,7 @@ namespace Y4NGZCompany.Contracts._Shared
             }
 
             ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts] Removed {transforms.Length} NetworkTransform component(s) from Blacksite Soldier; EnemyAI owns steady-state transform replication.");
+                $"[MoonContracts] Removed {transforms.Length} NetworkTransform component(s) from {label}; EnemyAI owns steady-state transform replication.");
         }
 
         private static bool PrepareInteriorSupportPrefab(GameObject prefab, string assetName)
@@ -889,17 +936,15 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static void LoadCultistAssets()
         {
-            CultistRedPrefab = LoadAssetByName<GameObject>(CultistRedName);
-            CultistBlackPrefab = LoadAssetByName<GameObject>(CultistBlackName);
-            CultistWhitePrefab = LoadAssetByName<GameObject>(CultistWhiteName);
-            CultistRedController = LoadAssetByName<RuntimeAnimatorController>("CultistRed");
-            CultistBlackController = LoadAssetByName<RuntimeAnimatorController>("CultistBlack");
-            CultistWhiteController = LoadAssetByName<RuntimeAnimatorController>("CultistWhite");
-            CultistRedStumbleRunClip = LoadAnimationClip(CultistRedStumbleRunName)
-                                       ?? LoadAnimationClip("redcultist_stumblerun");
-            CultistBlackStumbleRunClip = LoadAnimationClip(CultistBlackStumbleRunName)
-                                         ?? LoadAnimationClip("blackcultist_stumblerun");
-            CultRitualFirePrefab = LoadAssetByName<GameObject>(CultRitualFireName);
+            if (!TryLoadCongregantVisualBundle())
+            {
+                CultistRedController = LoadAssetByName<RuntimeAnimatorController>("CultistRed");
+                CultistBlackController = LoadAssetByName<RuntimeAnimatorController>("CultistBlack");
+                CultistWhiteController = LoadAssetByName<RuntimeAnimatorController>("CultistWhite");
+                CultistRedPrefab = LoadLegacyCultistPrefab(CultistRedName, CultistRedController);
+                CultistBlackPrefab = LoadLegacyCultistPrefab(CultistBlackName, CultistBlackController);
+                CultistWhitePrefab = LoadLegacyCultistPrefab(CultistWhiteName, CultistWhiteController);
+            }
 
             CultistRedEnemyType = CreateCultistEnemyType(CultistRedPrefab, "Red Cultist", 8);
             CultistBlackEnemyType = CreateCultistEnemyType(CultistBlackPrefab, "Black Cultist", 8);
@@ -911,29 +956,180 @@ namespace Y4NGZCompany.Contracts._Shared
             PrepareCultistPrefab(CultistWhitePrefab, CultistWhiteName, CultistWhiteEnemyType, CultistWhiteController, CultistRole.White);
 
             ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts] Cultist assets loaded: red={(CultistRedPrefab != null)}, black={(CultistBlackPrefab != null)}, white={(CultistWhitePrefab != null)}, " +
-                $"fleeClips red={(CultistRedStumbleRunClip != null)}, black={(CultistBlackStumbleRunClip != null)}, ritualFire={(CultRitualFirePrefab != null)}.");
+                $"[MoonContracts] Cultist assets loaded: red={(CultistRedPrefab != null)}, black={(CultistBlackPrefab != null)}, white={(CultistWhitePrefab != null)}.");
+        }
+
+        private static GameObject LoadLegacyCultistPrefab(string name, RuntimeAnimatorController controller)
+        {
+            GameObject prefab = LoadAssetByName<GameObject>(name);
+            if (prefab == null)
+                return null;
+
+            // The legacy set has a unit actor root and an independently scaled Visual child.
+            // Sample Idle: the saved bind pose and the renderer's padded bounds are not its standing height.
+            Transform visual = prefab.transform.Find("Visual");
+            SkinnedMeshRenderer body = visual != null ? visual.GetComponentInChildren<SkinnedMeshRenderer>(true) : null;
+            AnimationClip idle = controller != null ? Array.Find(controller.animationClips, clip => clip != null && clip.name == "Idle") : null;
+            if (visual == null || body == null || idle == null)
+            {
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Cult] Legacy {name} lacks its Visual, body or Idle clip; refusing a mismatched collision fallback.");
+                return null;
+            }
+
+            var baked = new Mesh();
+            Vector3 originalScale = visual.localScale;
+            bool normalized = false;
+            try
+            {
+                // BakeMesh includes ancestor scale; measure at unit Visual scale so applying
+                // body-to-root coordinates cannot count the legacy Visual scale twice.
+                visual.localScale = Vector3.one;
+                idle.SampleAnimation(visual.gameObject, 0f);
+                body.BakeMesh(baked);
+                // Baked bounds are conservative skin bounds, not the posed vertex extrema.
+                float minimumY = float.PositiveInfinity, maximumY = float.NegativeInfinity;
+                Matrix4x4 bodyToRoot = prefab.transform.worldToLocalMatrix * body.transform.localToWorldMatrix;
+                foreach (Vector3 vertex in baked.vertices)
+                {
+                    float y = bodyToRoot.MultiplyPoint3x4(vertex).y;
+                    minimumY = Mathf.Min(minimumY, y);
+                    maximumY = Mathf.Max(maximumY, y);
+                }
+                float height = maximumY - minimumY;
+                if (height <= 0f || float.IsNaN(height) || float.IsInfinity(height))
+                {
+                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Cult] Legacy {name} has no measurable Idle height; refusing a mismatched collision fallback.");
+                    return null;
+                }
+                visual.localScale = Vector3.one * (2.62f / height);
+                normalized = true;
+            }
+            finally
+            {
+                if (!normalized)
+                    visual.localScale = originalScale;
+                UnityEngine.Object.DestroyImmediate(baked);
+            }
+            return prefab;
+        }
+
+        // Sidecar clip contract: every clip is `<Role>Congregant_<Clip>_v<Revision>`. The revision is
+        // read from the clip names because a RuntimeAnimatorController exposes no parameter defaults
+        // (VisualRevision) without a live Animator.
+        private const int MinimumCongregantVisualRevision = 12;
+        private static readonly string[] RequiredCongregantClips =
+        {
+            "Idle", "Walk", "Run", "PrayEnter", "PrayLoop", "PrayExit",
+            "Hit", "Death", "Flee", "KnifeInward", "KnifeOutward", "DrumSwing"
+        };
+
+        private static bool TryLoadCongregantVisualBundle()
+        {
+            string path = Path.Combine(Path.GetDirectoryName(typeof(ContractAssetLoader).Assembly.Location) ?? string.Empty, "y4ngz-congregants.bundle");
+            if (!File.Exists(path))
+            {
+                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Cult] Congregant visual bundle not found at " + path + "; retaining the legacy role set.");
+                return false;
+            }
+            AssetBundle candidate = null;
+            try
+            {
+                candidate = AssetBundle.LoadFromFile(path);
+                if (candidate == null) throw new InvalidDataException("Bundle could not be loaded");
+                var roles = new[] { "red", "black", "white" };
+                var prefabs = roles.Select(role => candidate.LoadAsset<GameObject>("cultist" + role + ".prefab")).ToArray();
+                var controllers = roles.Select(role => candidate.LoadAsset<RuntimeAnimatorController>("cultist" + role + ".controller")).ToArray();
+                for (int i = 0; i < roles.Length; i++)
+                {
+                    if (prefabs[i] == null || prefabs[i].GetComponentInChildren<Animator>(true) == null)
+                        throw new InvalidDataException("cultist" + roles[i] + ".prefab is missing or has no Animator");
+                    if (controllers[i] == null)
+                        throw new InvalidDataException("cultist" + roles[i] + ".controller is missing");
+                    if (!HasCompleteCongregantClips(controllers[i], out string problem))
+                        throw new InvalidDataException("cultist" + roles[i] + ".controller " + problem);
+                }
+                CultistRedPrefab = prefabs[0]; CultistBlackPrefab = prefabs[1]; CultistWhitePrefab = prefabs[2];
+                CultistRedController = controllers[0]; CultistBlackController = controllers[1]; CultistWhiteController = controllers[2];
+                _congregantBundle = candidate;
+                ContractsBootstrap.Log?.LogInfo("[MoonContracts.Cult] Loaded complete congregant visuals and animations for all three roles.");
+                return true;
+            }
+            catch (Exception e)
+            {
+                if (candidate != null) candidate.Unload(true);
+                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Cult] Congregant visual bundle rejected; retaining the complete legacy role set: " + e.Message);
+                return false;
+            }
+        }
+
+        /// <summary>True when the controller carries all twelve contract clips at VisualRevision
+        /// <see cref="MinimumCongregantVisualRevision"/> or later; otherwise
+        /// <paramref name="problem"/> names the missing and outdated clips.</summary>
+        private static bool HasCompleteCongregantClips(RuntimeAnimatorController controller, out string problem)
+        {
+            var revisions = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (AnimationClip clip in controller.animationClips)
+            {
+                if (clip == null || !TryParseCongregantClipName(clip.name, out string motion, out int revision))
+                    continue;
+                revisions[motion] = revisions.TryGetValue(motion, out int seen) ? Math.Min(seen, revision) : revision;
+            }
+
+            string[] missing = RequiredCongregantClips.Where(name => !revisions.ContainsKey(name)).ToArray();
+            string[] outdated = RequiredCongregantClips
+                .Where(name => revisions.TryGetValue(name, out int revision) && revision < MinimumCongregantVisualRevision)
+                .Select(name => name + " v" + revisions[name])
+                .ToArray();
+            if (missing.Length == 0 && outdated.Length == 0)
+            {
+                problem = null;
+                return true;
+            }
+
+            var parts = new List<string>(2);
+            if (missing.Length > 0) parts.Add("lacks clips " + string.Join(", ", missing));
+            if (outdated.Length > 0) parts.Add("has clips below VisualRevision " + MinimumCongregantVisualRevision + ": " + string.Join(", ", outdated));
+            problem = string.Join("; ", parts);
+            return false;
+        }
+
+        private static bool TryParseCongregantClipName(string name, out string motion, out int revision)
+        {
+            const string Marker = "Congregant_";
+            motion = null;
+            revision = 0;
+            int start = name.IndexOf(Marker, StringComparison.Ordinal);
+            int suffix = name.LastIndexOf("_v", StringComparison.Ordinal);
+            if (start < 0 || suffix <= start + Marker.Length
+                || !int.TryParse(name.Substring(suffix + 2), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out revision))
+                return false;
+            start += Marker.Length;
+            motion = name.Substring(start, suffix - start);
+            return true;
         }
 
         private static void LoadSeraphimAssets()
         {
-            SeraphimPrefab = LoadAssetByName<GameObject>(SeraphimLivePrefabName, SeraphimPreferredPathFragment)
-                             ?? LoadAssetByName<GameObject>(SeraphimPrefabName, SeraphimPreferredPathFragment);
-            SeraphimEyePartPrefab = LoadAssetByName<GameObject>(SeraphimEyePartName, SeraphimPreferredPathFragment);
-            SeraphimFirstRingPartPrefab = LoadAssetByName<GameObject>(SeraphimFirstRingPartName, SeraphimPreferredPathFragment);
-            SeraphimSecondRingPartPrefab = LoadAssetByName<GameObject>(SeraphimSecondRingPartName, SeraphimPreferredPathFragment);
-            SeraphimThirdRingPartPrefab = LoadAssetByName<GameObject>(SeraphimThirdRingPartName, SeraphimPreferredPathFragment);
-            SeraphimFeathersPartPrefab = LoadAssetByName<GameObject>(SeraphimFeathersPartName, SeraphimPreferredPathFragment);
-            SeraphimController = LoadAssetByName<RuntimeAnimatorController>(SeraphimControllerName);
+            if (!TryLoadSeraphimVisualBundle())
+            {
+                SeraphimPrefab = LoadAssetByName<GameObject>(SeraphimLivePrefabName, SeraphimPreferredPathFragment)
+                                 ?? LoadAssetByName<GameObject>(SeraphimPrefabName, SeraphimPreferredPathFragment);
+                SeraphimController = LoadAssetByName<RuntimeAnimatorController>(SeraphimControllerName);
+                LoadSeraphimTextures();
+            }
+            SeraphimEyePartPrefab = null; // #816: production uses the validated animated full mesh.
+            SeraphimFirstRingPartPrefab = null; // #816: production uses the validated animated full mesh.
+            SeraphimSecondRingPartPrefab = null; // #816: production uses the validated animated full mesh.
+            SeraphimThirdRingPartPrefab = null; // #816: production uses the validated animated full mesh.
+            SeraphimFeathersPartPrefab = null; // #816: production uses the validated animated full mesh.
             SeraphimHolyEffectPrefab = LoadAssetByName<GameObject>(SeraphimHolyEffectName);
             SeraphimExecutionEffectPrefab = LoadAssetByName<GameObject>(SeraphimExecutionEffectName);
             SeraphimBloodEffectPrefab = LoadAssetByName<GameObject>(SeraphimBloodEffectName);
-            LoadSeraphimTextures();
-            SeraphimHolyChantClip = LoadAudioClip("Seraphim_HolyChant");
-            SeraphimBeamCueClip = LoadAudioClip(SeraphimBeamCueName);
-            SeraphimExecutionImpactClip = LoadAudioClip(SeraphimExecutionImpactName)
-                                          ?? LoadAudioClip("universfield-fast-body-fall-impact-352725");
-            SeraphimVoiceClips = LoadAudioClips(
+            SeraphimHolyChantClip = LoadContractAudioClip("Seraphim_HolyChant");
+            SeraphimBeamCueClip = LoadContractAudioClip(SeraphimBeamCueName);
+            SeraphimExecutionImpactClip = LoadContractAudioClip(SeraphimExecutionImpactName)
+                                          ?? LoadContractAudioClip("universfield-fast-body-fall-impact-352725");
+            SeraphimVoiceClips = LoadContractAudioClips(
                 "Seraphim_Voice1",
                 "Seraphim_Voice2",
                 "Seraphim_Voice3",
@@ -949,6 +1145,7 @@ namespace Y4NGZCompany.Contracts._Shared
 
             SeraphimEnemyType = CreateSeraphimEnemyType(SeraphimPrefab);
             PrepareSeraphimPrefab(SeraphimPrefab);
+            PrewarmSeraphimPrefab(SeraphimPrefab);
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts] Seraphim enemy assets loaded: prefab={(SeraphimPrefab != null)}, enemyType={(SeraphimEnemyType != null)}, controller={(SeraphimController != null)}, " +
                 $"parts eye={(SeraphimEyePartPrefab != null)}, rings={(SeraphimFirstRingPartPrefab != null && SeraphimSecondRingPartPrefab != null && SeraphimThirdRingPartPrefab != null)}, feathers={(SeraphimFeathersPartPrefab != null)}, " +
@@ -1020,6 +1217,17 @@ namespace Y4NGZCompany.Contracts._Shared
                 $"trim={(ContainmentLockdownDoorsTrimMaterial != null ? ContainmentLockdownDoorsTrimMaterial.name : "none")}.");
         }
 
+        private static void LoadSurveyAssets()
+        {
+            SurveyBeaconVisualPrefab = LoadAssetByName<GameObject>(SurveyBeaconVisualName, preferredPathFragment: "Contracts/Survey")
+                                       ?? LoadAssetByName<GameObject>(SurveyBeaconVisualName);
+            if (SurveyBeaconVisualPrefab == null)
+                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Survey] SurveyBeacon prefab is not in lgucontracts.bundle; survey drops use the vanilla Radar Booster fallback.");
+            // #807: hotbar icon; an older bundle without it keeps the vanilla blank icon.
+            SurveyBeaconIconSprite = LoadAssetByName<Sprite>("SurveyBeacon_Icon", preferredPathFragment: "Contracts/Survey")
+                                     ?? LoadAssetByName<Sprite>("SurveyBeacon_Icon");
+        }
+
         private static void LoadShadowRaidAssets()
         {
             BreachDrillSparkEffectPrefab = LoadAssetByName<GameObject>(BreachDrillSparkEffectName)
@@ -1064,8 +1272,9 @@ namespace Y4NGZCompany.Contracts._Shared
             AssignStableNetworkHash(networkObject, "CultSeraphim", SeraphimPrefabName);
             networkObject.SynchronizeTransform = true;
 
-            if (prefab.GetComponent<NetworkTransform>() == null)
-                prefab.AddComponent<NetworkTransform>();
+            // EnemyAI's serverPosition/SmoothDamp owns steady-state replication and every peer drives
+            // the rise itself; a NetworkTransform on top wrote every client's transform as well.
+            RemoveDuplicateEnemyTransformAuthority(prefab, "Seraphim");
 
             SetTagSafe(prefab, "Enemy");
             prefab.layer = ResolveLayer("Enemies", 19);
@@ -1105,23 +1314,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             }
 
-            foreach (Renderer renderer in prefab.GetComponentsInChildren<Renderer>(true))
-            {
-                if (renderer == null)
-                    continue;
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.receiveShadows = false;
-                renderer.allowOcclusionWhenDynamic = false;
-
-                if (renderer is SkinnedMeshRenderer skinned)
-                {
-                    skinned.updateWhenOffscreen = true;
-                    Bounds bounds = skinned.localBounds;
-                    Vector3 size = bounds.size;
-                    float largestAxis = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
-                    skinned.localBounds = new Bounds(bounds.center, Vector3.one * Mathf.Max(48f, largestAxis));
-                }
-            }
+            PrepareSeraphimMaterials(prefab);
 
             EnsureSeraphimHitDetection(prefab, ai);
             EnsureScanNode(prefab, "?#$0%[]", "SIGNAL CORRUPT", new Vector3(0f, 0.75f, 0f), 5.5f, 220, nodeType: 1);
@@ -1221,10 +1414,8 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static void LoadCultistAudio()
         {
-            CultistStabClip = LoadAudioClip("CultStab");
-            CultistRitualLoopClip = LoadAudioClip("CultRitual");
-            CultistDetectionSuspenseClip = LoadAudioClip("CultDetectionSuspense");
-            CultistFootstepClips = LoadAudioClips(
+            CultistDetectionSuspenseClip = LoadContractAudioClip("CultDetectionSuspense");
+            CultistFootstepClips = LoadContractAudioClips(
                 "Footstep Concrete Running 1_01",
                 "Footstep Concrete Running 1_02",
                 "Footstep Concrete Running 1_03",
@@ -1232,8 +1423,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 "Footstep Concrete Running 1_05");
 
             ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts] Cultist audio loaded: stab={(CultistStabClip != null)}, ritual={(CultistRitualLoopClip != null)}, " +
-                $"suspense={(CultistDetectionSuspenseClip != null)}, footsteps={CultistFootstepClips.Length}.");
+                $"[MoonContracts] Cultist audio loaded: suspense={(CultistDetectionSuspenseClip != null)}, footsteps={CultistFootstepClips.Length}.");
         }
 
         private static void PrepareCultistPrefab(GameObject prefab, string name, EnemyType enemyType, RuntimeAnimatorController controller, CultistRole role)
@@ -1250,8 +1440,9 @@ namespace Y4NGZCompany.Contracts._Shared
             AssignStableNetworkHash(networkObject, "Cultist." + name);
             networkObject.SynchronizeTransform = true;
 
-            if (prefab.GetComponent<NetworkTransform>() == null)
-                prefab.AddComponent<NetworkTransform>();
+            // EnemyAI's serverPosition/SmoothDamp is the cultists' only transform path; a
+            // NetworkTransform on top also wrote every client's transform.
+            RemoveDuplicateEnemyTransformAuthority(prefab, name);
 
             SetTagSafe(prefab, "Enemy");
             prefab.layer = ResolveLayer("Enemies", 19);
@@ -1264,7 +1455,7 @@ namespace Y4NGZCompany.Contracts._Shared
             agent.acceleration = 12f;
             agent.stoppingDistance = 0.8f;
             agent.radius = 0.42f;
-            agent.height = 2.35f;
+            agent.height = 2.70f;
             agent.baseOffset = 0f;
             agent.autoBraking = true;
             agent.updateRotation = true;
@@ -1292,13 +1483,13 @@ namespace Y4NGZCompany.Contracts._Shared
                 animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             }
 
-            EnsureCultistHitDetection(prefab, ai);
+            CongregantCollision.Ensure(ai);
             EnsureScanNode(
                 prefab,
                 role == CultistRole.White ? "Cult Leader" : "Cultist",
                 "The Congregation",
-                new Vector3(0f, 1.2f, 0f),
-                0.9f,
+                new Vector3(0f, 1.38f, 0f),
+                1.03f,
                 32,
                 nodeType: 1);
 
@@ -1373,6 +1564,8 @@ namespace Y4NGZCompany.Contracts._Shared
             BlacksiteFootstepClips = LoadEmbeddedBlacksiteFootsteps();
             if (BlacksiteFootstepClips.Length == 0)
                 BlacksiteFootstepClips = LoadAudioClips("BootsLinoleum_01", "BootsLinoleum_02", "BootsLinoleum_03", "BootsLinoleum_04", "BootsLinoleum_05", "footstep_01", "footstep_02");
+            BlacksiteBatonEquipClip = LoadEmbeddedWav("item_equip_ufx_4.wav");
+            BlacksiteBatonStowClip = LoadEmbeddedWav("item_equip_ufx_2.wav");
             BlacksiteGearFoleyClips = LoadAudioClips("Gear_01", "Gear_02", "Gear_03", "Gear_04", "Gear_05");
             BlacksiteHitReactionClips = LoadAudioClips("Hit_01", "Hit_02", "Hit_03");
             BlacksiteDeathReactionClips = LoadAudioClips(
@@ -1391,23 +1584,28 @@ namespace Y4NGZCompany.Contracts._Shared
                 "chatter_callcontacttarget1",
                 "designatetargetas",
                 "engaging",
-                "executingfullresponse");
+                "executingfullresponse",
+                "takehimdown");
             BlacksiteVoiceClips[BlacksiteVoiceEvent.MonsterContact] = LoadAudioClips(
                 "chatter_callcontactparasitics",
-                "readyweaponshostilesinbound");
+                "readyweaponshostilesinbound",
+                "visualonexogens",
+                "outbreak");
             BlacksiteVoiceClips[BlacksiteVoiceEvent.TacticalAction] = LoadAudioClips(
                 "cover",
                 "coverme",
                 "fixsightlinesmovein",
                 "callhotpoint",
                 "chatter_affirmative",
-                "chatter_affirmative2");
+                "chatter_affirmative2",
+                "combine-move-in");
             BlacksiteVoiceClips[BlacksiteVoiceEvent.DriveMissing] = LoadAudioClips(
                 "chatter_confirmsectornotsterile",
                 "sectorisnotsecure");
             BlacksiteVoiceClips[BlacksiteVoiceEvent.DriveAcquired] = LoadAudioClips(
                 "overwatchconfirmhvtcontained",
-                "containmentproceeding");
+                "containmentproceeding",
+                "contained");
             BlacksiteVoiceClips[BlacksiteVoiceEvent.CasualtyEscalation] = LoadAudioClips(
                 "heavyresistance",
                 "overwatchrequestreinforcement",
@@ -1417,8 +1615,30 @@ namespace Y4NGZCompany.Contracts._Shared
             BlacksiteVoiceClips[BlacksiteVoiceEvent.KillClear] = LoadAudioClips(
                 "targetblackout",
                 "chatter_affirmativewegothimnow",
-                "sectorissecurenovison");
-            BlacksiteVoiceClips[BlacksiteVoiceEvent.GrenadeWarning] = LoadAudioClips("Fire In The hole");
+                "sectorissecurenovison",
+                "onedown",
+                "combine-one-down-1",
+                "targetsterlized");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.GrenadeWarning] = Array.Empty<AudioClip>();
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.BackupRequested] = LoadAudioClips("overwatchrequestreinforcement", "overwatchrequestreserveactivation", "isfinalteamunitbackup");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.BackupAcknowledged] = LoadAudioClips("unitismovingin", "executingfullresponse", "unitisclosing", "closing");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.Searching] = LoadAudioClips("sectorisnotsecure", "chatter_confirmsectornotsterile", "unitisclosing", "fixsightlinesmovein", "lostcontact", "hasnegativemovement", "combine-negative-movement");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.Reacquired] = LoadAudioClips("chatter_callcontacttarget1", "engaging", "chatter_callhotpoint", "designatetargetas", "targetcompromisedmovein");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.CargoDeposited] = LoadAudioClips("overwatchconfirmhvtcontained", "containmentproceeding", "engagedincleanup", "delivered");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.Pickup] = LoadAudioClips("unitisinbound", "unitismovingin", "containmentproceeding", "reportpositions");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.Patrol] = LoadAudioClips("engagedincleanup", "unitisclosing", "Chatter_administer", "readyweapons", "sectorissecurenovison", "weareinaninfestationzone", "weaponsoffsafeprepforcontact", "containmentproceeding", "antiseptic", "combine-stay-alert", "stayalertreportsightlines");
+            // #1271 S8: the chatter moments and the two response pools. A stem the bundle does not
+            // carry yet is skipped by LoadAudioClips, so a pool stays short rather than failing.
+            // bouncer, Aggro_01, Kill_01, Chatter_01 and Chatter_02 wait for Lawson to identify them.
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.ObjectiveSighted] = LoadAudioClips("priority1objective", "designatetargetas", "callhotpoint");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.WitnessSighted] = LoadAudioClips("prioritytwoescapee", "targetcompromisedmovein");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.WitnessTaken] = LoadAudioClips("contained", "overwatchconfirmhvtcontained", "chatter_affirmativewegothimnow");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.ObjectiveTaken] = LoadAudioClips("containmentproceeding", "contained", "engagedincleanup");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.ObjectiveLost] = LoadAudioClips("lostcontact", "sectorisnotsecure", "chatter_confirmsectornotsterile");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.MemberBoarded] = LoadAudioClips("unitisinbound", "closing", "closing2");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.ShipDeparting] = LoadAudioClips("thatsitwrapitup", "unitismovingin");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.AcknowledgeOrder] = LoadAudioClips("copy", "copythat", "chatter_affirmative", "chatter_affirmative2");
+            BlacksiteVoiceClips[BlacksiteVoiceEvent.AcknowledgeContact] = LoadAudioClips("closing", "closing2", "covering", "engaging", "combine-move-in");
 
             // Preserve the old public-facing pools as compatibility views while all new
             // scheduling goes through the event taxonomy above.
@@ -1443,7 +1663,8 @@ namespace Y4NGZCompany.Contracts._Shared
                 $"[MoonContracts] Blacksite audio loaded: singles={BlacksiteGunshotSingleClips.Length}, " +
                 $"burst={(BlacksiteGunshotBurstClip != null)}, grenade={(BlacksiteGrenadeClip != null)}, " +
                 $"rotor={(BlacksiteHelicopterRotorClip != null)}, " +
-                $"steps={BlacksiteFootstepClips.Length}, gear={BlacksiteGearFoleyClips.Length}, " +
+                $"steps={BlacksiteFootstepClips.Length}, equip={(BlacksiteBatonEquipClip != null)}, " +
+                $"stow={(BlacksiteBatonStowClip != null)}, gear={BlacksiteGearFoleyClips.Length}, " +
                 $"hit={BlacksiteHitReactionClips.Length}, death={BlacksiteDeathReactionClips.Length}, voices={contextualVoiceCount}.");
         }
 
@@ -1514,7 +1735,7 @@ namespace Y4NGZCompany.Contracts._Shared
             }
             catch (Exception e)
             {
-                ContractsBootstrap.Log?.LogWarning($"[MoonContracts] Failed loading embedded Blacksite footstep '{fileName}': {e.Message}");
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts] Failed loading embedded Blacksite clip '{fileName}': {e.Message}");
                 return null;
             }
         }
@@ -1616,8 +1837,20 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static AudioClip[] LoadAudioClips(params string[] names)
         {
+            return LoadDistinctAudioClips(LoadAudioClip, names);
+        }
+
+        /// <summary>lgucontracts.bundle only. Cult and Seraphim clips never live in the Blacksite
+        /// equipment bundle, whose lookup warns once for every name it lacks.</summary>
+        private static AudioClip[] LoadContractAudioClips(params string[] names)
+        {
+            return LoadDistinctAudioClips(LoadContractAudioClip, names);
+        }
+
+        private static AudioClip[] LoadDistinctAudioClips(Func<string, AudioClip> load, string[] names)
+        {
             AudioClip[] clips = names
-                .Select(LoadAudioClip)
+                .Select(load)
                 .Where(clip => clip != null)
                 .GroupBy(clip => clip.name, StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.First())
@@ -1630,37 +1863,19 @@ namespace Y4NGZCompany.Contracts._Shared
             if (string.IsNullOrWhiteSpace(shortName))
                 return null;
 
+            return BlacksiteEquipmentAssets.Load<AudioClip>(shortName)
+                ?? LoadContractAudioClip(shortName);
+        }
+
+        private static AudioClip LoadContractAudioClip(string shortName)
+        {
+            if (string.IsNullOrWhiteSpace(shortName))
+                return null;
+
             return LoadAssetByName<AudioClip>(shortName)
                 ?? LoadAssetByName<AudioClip>(shortName + ".wav")
                 ?? LoadAssetByName<AudioClip>(shortName + ".ogg")
                 ?? LoadAssetByName<AudioClip>(shortName + ".mp3");
-        }
-
-        private static AnimationClip LoadAnimationClip(string clipName)
-        {
-            if (string.IsNullOrWhiteSpace(clipName) || Bundle == null)
-                return null;
-
-            AnimationClip direct = LoadAssetByName<AnimationClip>(clipName);
-            if (direct != null)
-                return direct;
-
-            try
-            {
-                AnimationClip[] clips = Bundle.LoadAllAssets<AnimationClip>();
-                for (int i = 0; i < clips.Length; i++)
-                {
-                    AnimationClip clip = clips[i];
-                    if (clip != null && string.Equals(clip.name, clipName, StringComparison.OrdinalIgnoreCase))
-                        return clip;
-                }
-            }
-            catch (Exception e)
-            {
-                ContractsBootstrap.Log?.LogDebug($"[MoonContracts] Animation clip lookup '{clipName}' skipped: {e.Message}");
-            }
-
-            return null;
         }
 
         private static AudioSource EnsureAudioSource(GameObject prefab, string childName, float volume, float minDistance, float maxDistance)
@@ -1860,6 +2075,27 @@ namespace Y4NGZCompany.Contracts._Shared
             }
         }
 
+        // #874 S2.2: body presence, created on the prefab so every peer has it. Separate from the
+        // trigger hit capsule above: no EnemyAICollisionDetect, no tag, no rigidbody.
+        private static void EnsureSoldierBodyCollision(BlacksiteSoldierAI ai)
+        {
+            if (ai == null)
+                return;
+
+            CapsuleCollider body = EnemyBodyCollision.Ensure(ai.gameObject, BlacksiteBodyCollision.ObjectName,
+                BlacksiteBodyCollision.Radius, BlacksiteBodyCollision.Height, BlacksiteBodyCollision.CenterY, kinematic: false);
+            BlacksiteBodyCollision.AttachMarker(body);
+            if (body == null)
+            {
+                ContractsBootstrap.Log?.LogError("[MoonContracts.Blacksite] Soldier body capsule could not be created; players will walk through soldiers.");
+                return;
+            }
+
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.Blacksite] Soldier body capsule ready: layer={body.gameObject.layer}, " +
+                $"radius={body.radius:0.00}, height={body.height:0.00}, centerY={body.center.y:0.00}, trigger={body.isTrigger}.");
+        }
+
         private static void EnsureSoldierCombatBindings(BlacksiteSoldierAI ai, BlacksiteSoldierRigBinding rig)
         {
             if (ai == null || rig == null || !rig.IsValid)
@@ -1872,49 +2108,6 @@ namespace Y4NGZCompany.Contracts._Shared
             if (forwarder == null)
                 forwarder = animator.gameObject.AddComponent<BlacksiteAnimationEventForwarder>();
             forwarder.Init(ai);
-        }
-
-        private static void EnsureCultistHitDetection(GameObject prefab, CongregantAI ai)
-        {
-            if (prefab == null || ai == null)
-                return;
-
-            var rootCollider = prefab.GetComponent<CapsuleCollider>();
-            if (rootCollider == null)
-                rootCollider = prefab.AddComponent<CapsuleCollider>();
-            rootCollider.height = 2.35f;
-            rootCollider.radius = 0.45f;
-            rootCollider.center = new Vector3(0f, 1.17f, 0f);
-            rootCollider.isTrigger = true;
-            WireEnemyCollision(prefab, ai);
-
-            Transform collision = prefab.transform.Find("CultistCollision");
-            if (collision == null)
-            {
-                var obj = new GameObject("CultistCollision");
-                collision = obj.transform;
-                collision.SetParent(prefab.transform, false);
-                collision.localPosition = new Vector3(0f, 1.17f, 0f);
-            }
-
-            collision.gameObject.layer = ResolveLayer("Enemies", 19);
-            SetTagSafe(collision.gameObject, "Enemy");
-
-            var collider = collision.GetComponent<CapsuleCollider>();
-            if (collider == null)
-                collider = collision.gameObject.AddComponent<CapsuleCollider>();
-            collider.enabled = true;
-            collider.isTrigger = true;
-            collider.center = Vector3.zero;
-            collider.radius = 0.52f;
-            collider.height = 2.35f;
-
-            var rb = collision.GetComponent<Rigidbody>();
-            if (rb == null)
-                rb = collision.gameObject.AddComponent<Rigidbody>();
-            rb.isKinematic = true;
-            rb.useGravity = false;
-            WireEnemyCollision(collision.gameObject, ai);
         }
 
         private static void WireEnemyCollision(GameObject host, EnemyAI ai)

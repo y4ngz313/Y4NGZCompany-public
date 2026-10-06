@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>disable</ImplicitUsings><Nullable>disable</Nullable></PropertyGroup>
+  <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/CongregantAttackWindow.cs" Link="CongregantAttackWindow.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/CongregantLocomotion.cs" Link="CongregantLocomotion.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/CongregationProgress.cs" Link="CongregationProgress.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/CongregationAudioMix.cs" Link="CongregationAudioMix.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/SeraphimFrameBudget.cs" Link="SeraphimFrameBudget.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/SeraphimSummonPrewarm.cs" Link="SeraphimSummonPrewarm.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/SeraphimEyeAim.cs" Link="SeraphimEyeAim.cs" /></ItemGroup>
+</Project>

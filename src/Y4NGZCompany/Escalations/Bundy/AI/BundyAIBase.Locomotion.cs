@@ -55,12 +55,14 @@ public abstract partial class BundyAIBase
         {
             string stateName = GetCurrentAnimatorStateName();
             int motionState = creatureAnimator != null ? creatureAnimator.GetInteger(BundyAnimatorParams.MotionState) : -1;
-            Debug.Log(
-                $"[{VariantName}] TURN_TRIGGERED: index={turnIndex}({TurnIndexName(turnIndex)}), " +
+            // #716 F3: through the Bundy writer (DebugLogs master applies there) rather than
+            // UnityEngine.Debug; WriteInfoLine supplies the same [VariantName] prefix.
+            WriteInfoLine(
+                $"TURN_TRIGGERED: index={turnIndex}({TurnIndexName(turnIndex)}), " +
                 $"yaw={signedYaw:F1}, distance={distanceToTarget:F2}, directionSource={directionSource}, " +
                 $"animState={stateName}, motionState={motionState}, " +
                 $"manualFacing={(UsesManualTargetFacing && agent != null && !agent.updateRotation)}, " +
-                $"rootLock={_turnClipRootLockActive}, turnSpeed={ManualPursuitTurnSpeedDegrees:F0}deg/s", this);
+                $"rootLock={_turnClipRootLockActive}, turnSpeed={ManualPursuitTurnSpeedDegrees:F0}deg/s");
         }
     }
 
@@ -218,10 +220,10 @@ public abstract partial class BundyAIBase
 
         if (ShouldLog(BundyLogCategory.Anim, 2))
         {
-            Debug.Log(
-                $"[{VariantName}] TURN_ROOT_SYNC_END: reason={reason}, index={turnIndex}({TurnIndexName(turnIndex)}), " +
-                $"rotation={transform.eulerAngles.y:F1}, agentStopped={(agent != null && agent.enabled && agent.isStopped)}",
-                this);
+            // #716 F3: Bundy writer instead of UnityEngine.Debug (same [VariantName] prefix).
+            WriteInfoLine(
+                $"TURN_ROOT_SYNC_END: reason={reason}, index={turnIndex}({TurnIndexName(turnIndex)}), " +
+                $"rotation={transform.eulerAngles.y:F1}, agentStopped={(agent != null && agent.enabled && agent.isStopped)}");
         }
     }
 
@@ -694,11 +696,11 @@ public abstract partial class BundyAIBase
         float animMoveY = creatureAnimator.GetFloat(BundyAnimatorParams.MoveY);
         float realSpeed = new Vector2(rawX, rawZ).magnitude;
 
-        Debug.Log(
-            $"[{VariantName}] DirLoco | state={stateName} inTransition={inTransition} | " +
+        // #716 F3: Bundy writer instead of UnityEngine.Debug (same [VariantName] prefix).
+        WriteInfoLine(
+            $"DirLoco | state={stateName} inTransition={inTransition} | " +
             $"set=({_moveX:F3},{_moveY:F3}) anim=({animMoveX:F3},{animMoveY:F3}) | " +
             $"rawVel=({rawX:F3},{rawZ:F3}) speed={realSpeed:F3} | " +
-            $"animSpeed={creatureAnimator.speed:F2} clips=[{clipStr}]",
-            this);
+            $"animSpeed={creatureAnimator.speed:F2} clips=[{clipStr}]");
     }
 }

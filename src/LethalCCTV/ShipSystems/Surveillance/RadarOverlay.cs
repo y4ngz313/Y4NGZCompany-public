@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using DunGen;
 using GameNetcodeStuff;
 using Y4NGZCompany.Facility.Cameras;
-using Y4NGZCompany.Core.Compat;
 using UnityEngine;
 
 namespace Y4NGZCompany.ShipSystems.Surveillance
@@ -41,6 +40,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static readonly Color32 COLOR_CONTRACT_DANGER = new Color32(255, 76, 62, 255);
         private static readonly Color32 COLOR_SUPPORT = new Color32(55, 255, 105, 255);
         private static readonly Color32 COLOR_SUPPORT_CORE = new Color32(190, 255, 205, 255);
+        private static readonly Color32 COLOR_STASH = new Color32(72, 202, 255, 255);
+        private static readonly Color32 COLOR_STASH_CORE = new Color32(215, 246, 255, 255);
 
         private static IReadOnlyList<CCTVCamera> _cameras;
         private static readonly List<TileFootprint> _tileFootprints = new List<TileFootprint>(64);
@@ -86,7 +87,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         internal static string GetActiveInteriorFloorLabel()
         {
-            CCTVCamera active = QuadCameraAssignment.GetBoundCamera(MonitorFocus.ActiveSlot);
+            CCTVCamera active = MonitorFocus.GetActiveCamera();
             if (active != null) return "RADAR MAP  " + active.ResolvedLabel;
             if (!TryResolveActiveFloorRank(out int activeFloorRank)) return "RADAR MAP";
             return "RADAR MAP  " + FormatFloorLabel(activeFloorRank);
@@ -110,6 +111,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _floorBands.Clear();
             _staticDirty = true;
             _dirty = true;
+            FacilityRadarMarkerProvider.Clear();
         }
 
         internal static void UpdateHighlights()
@@ -124,6 +126,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _mapPoints.Clear();
             _floorBands.Clear();
             _seenTiles.Clear();
+            FacilityRadarMarkerProvider.Clear();
             if (_mapTexture != null)
             {
                 UnityEngine.Object.Destroy(_mapTexture);
@@ -347,8 +350,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static int ResolveMainEntranceFloorBandIndex()
         {
             if (_floorBands.Count == 0) return 0;
-            if (!TryResolveInteriorMainEntrancePosition(out Vector3 entrancePosition))
+            EntranceTeleport entrance = CctvTargetRegistry.FindInteriorMainEntrance();
+            if (entrance == null)
                 return FindNearestFloorBandIndex(0f);
+            Vector3 entrancePosition = (entrance.entrancePoint != null ? entrance.entrancePoint : entrance.transform).position;
 
             int bestFootprint = -1;
             float bestScore = float.PositiveInfinity;
@@ -367,34 +372,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 return FindNearestFloorBandIndex(_tileFootprints[bestFootprint].FloorY);
 
             return FindNearestFloorBandIndex(entrancePosition.y);
-        }
-
-        private static bool TryResolveInteriorMainEntrancePosition(out Vector3 position)
-        {
-            EntranceTeleport[] entrances = UnityEngine.Object.FindObjectsByType<EntranceTeleport>(
-                FindObjectsInactive.Include,
-                FindObjectsSortMode.None);
-
-            EntranceTeleport best = null;
-            for (int i = 0; i < entrances.Length; i++)
-            {
-                EntranceTeleport entrance = entrances[i];
-                if (entrance == null || entrance.isEntranceToBuilding) continue;
-                if (best == null || entrance.entranceId == 0)
-                {
-                    best = entrance;
-                    if (entrance.entranceId == 0) break;
-                }
-            }
-
-            if (best != null)
-            {
-                position = best.entrancePoint != null ? best.entrancePoint.position : best.transform.position;
-                return true;
-            }
-
-            position = Vector3.zero;
-            return false;
         }
 
         private static string FormatFloorLabel(int floorRank)
@@ -432,7 +409,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                     CCTVCamera camera = _cameras[i];
                     if (camera == null) continue;
                     bool isPage = IsCameraBound(camera);
-                    bool isActive = ReferenceEquals(camera, QuadCameraAssignment.GetBoundCamera(MonitorFocus.ActiveSlot));
+                    bool isActive = ReferenceEquals(camera, MonitorFocus.GetActiveCamera());
                     if (!isPage && !isActive && !IsWorldInsideBounds(camera.transform.position, bounds, 4f)) continue;
                     Color32 color = isActive ? COLOR_ACTIVE : (isPage ? COLOR_PAGE : COLOR_ALL);
                     int radius = isActive ? 8 : (isPage ? 4 : 3);
@@ -745,7 +722,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         private static bool TryResolveActiveFloorRank(out int floorRank)
         {
-            CCTVCamera active = QuadCameraAssignment.GetBoundCamera(MonitorFocus.ActiveSlot);
+            CCTVCamera active = MonitorFocus.GetActiveCamera();
             if (active != null)
             {
                 floorRank = ResolveCameraFloorRank(active);
@@ -855,85 +832,37 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             bool hasActiveFloor,
             int activeFloorRank)
         {
-            var drawn = new HashSet<int>();
-            List<CctvCommandTargetBridge.TargetInfo> supportTargets = CctvCommandTargetBridge.GetActiveTargets();
-            for (int i = 0; i < supportTargets.Count; i++)
+            IReadOnlyList<FacilityRadarMarkerProvider.MarkerSnapshot> markers = FacilityRadarMarkerProvider.GetMarkers();
+            for (int i = 0; i < markers.Count; i++)
             {
-                CctvCommandTargetBridge.TargetInfo info = supportTargets[i];
-                if (info == null || info.Component == null) continue;
-                if (!IsWorldOnActiveFloor(info.Position.y, hasActiveFloor, activeFloorRank)) continue;
-                if (!IsWorldInsideBounds(info.Position, bounds, 2f)) continue;
-                if (!TryClassifySupportTarget(info.DisplayName, info.CommandHint, info.Component, out bool isMainframe))
-                    continue;
-
-                drawn.Add(info.Component.GetInstanceID());
-                DrawSupportIcon(info.Position, bounds, isMainframe);
-            }
-
-            // Alarm is consolidated into the mainframe; the mainframe marker is the single fixture icon.
-            DrawSupportByType("MainframeSupport", bounds, hasActiveFloor, activeFloorRank, isMainframe: true, drawn);
-        }
-
-        private static void DrawSupportByType(string typeName, MapBounds bounds, bool hasActiveFloor, int activeFloorRank, bool isMainframe, HashSet<int> drawn)
-        {
-            System.Type t = System.Type.GetType($"Y4NGZCompany.Facility.Mainframe.{typeName}, LethalCCTV", throwOnError: false);
-            if (t == null) return;
-            Object[] found = Object.FindObjectsOfType(t);
-            for (int i = 0; i < found.Length; i++)
-            {
-                Component c = found[i] as Component;
-                if (c == null) continue;
-                if (!IsWorldOnActiveFloor(c.transform.position.y, hasActiveFloor, activeFloorRank)) continue;
-                if (!IsWorldInsideBounds(c.transform.position, bounds, 2f)) continue;
-                int id = c.GetInstanceID();
-                if (drawn != null && drawn.Contains(id)) continue;
-                DrawSupportIcon(c.transform.position, bounds, isMainframe);
+                FacilityRadarMarkerProvider.MarkerSnapshot marker = markers[i];
+                if (marker.Target == null) continue;
+                Vector3 position = marker.Position;
+                if (!IsWorldOnActiveFloor(position.y, hasActiveFloor, activeFloorRank)) continue;
+                if (!IsWorldInsideBounds(position, bounds, 2f)) continue;
+                DrawSupportIcon(position, bounds, marker.Kind);
             }
         }
 
         private static List<Vector3> CollectSupportFixturePositions()
         {
             var positions = new List<Vector3>(8);
-            List<CctvCommandTargetBridge.TargetInfo> supportTargets = CctvCommandTargetBridge.GetActiveTargets();
-            for (int i = 0; i < supportTargets.Count; i++)
+            IReadOnlyList<FacilityRadarMarkerProvider.MarkerSnapshot> markers = FacilityRadarMarkerProvider.GetMarkers();
+            for (int i = 0; i < markers.Count; i++)
             {
-                CctvCommandTargetBridge.TargetInfo info = supportTargets[i];
-                if (info == null || info.Component == null) continue;
-                if (TryClassifySupportTarget(info.DisplayName, info.CommandHint, info.Component, out _))
-                    positions.Add(info.Position);
+                if (markers[i].Target != null)
+                    positions.Add(markers[i].Position);
             }
-            CollectSupportTypePositions("MainframeSupport", positions);
             return positions;
         }
 
-        private static bool TryClassifySupportTarget(string displayName, string commandHint, Component component, out bool isMainframe)
-        {
-            isMainframe = false;
-            string name = displayName ?? component?.GetType().Name ?? string.Empty;
-            string hint = commandHint ?? string.Empty;
-
-            if (name.IndexOf("MAINFRAME", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                component?.GetType().Name.IndexOf("Mainframe", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                hint.IndexOf("hack", System.StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                isMainframe = true;
-                return true;
-            }
-
-            if (name.IndexOf("ALARM", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                component?.GetType().Name.IndexOf("Alarm", System.StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                isMainframe = false;
-                return true;
-            }
-
-            return false;
-        }
-
-        private static void DrawSupportIcon(Vector3 worldPosition, MapBounds bounds, bool isMainframe)
+        private static void DrawSupportIcon(
+            Vector3 worldPosition,
+            MapBounds bounds,
+            FacilityRadarMarkerProvider.MarkerKind kind)
         {
             Vector2Int p = WorldToPixel(worldPosition, bounds);
-            if (isMainframe)
+            if (kind == FacilityRadarMarkerProvider.MarkerKind.Mainframe)
             {
                 DrawSquare(p.x, p.y, 10, COLOR_SUPPORT);
                 DrawSquare(p.x, p.y, 9, COLOR_SUPPORT);
@@ -941,27 +870,16 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 DrawLine(p.x, p.y - 6, p.x, p.y + 6, COLOR_SUPPORT_CORE);
                 DrawFilledCircle(p.x, p.y, 2, COLOR_SUPPORT_CORE);
                 DrawTinyText(p.x + 13, p.y - 3, "MF", COLOR_SUPPORT);
+                return;
             }
-            else
-            {
-                DrawDiamond(p.x, p.y, 9, COLOR_SUPPORT);
-                DrawDiamond(p.x, p.y, 6, COLOR_BG);
-                DrawDiamond(p.x, p.y, 4, COLOR_SUPPORT_CORE);
-                DrawTinyText(p.x + 12, p.y - 3, "AL", COLOR_SUPPORT);
-            }
-        }
 
-        private static void CollectSupportTypePositions(string typeName, List<Vector3> positions)
-        {
-            System.Type t = System.Type.GetType($"Y4NGZCompany.Facility.Mainframe.{typeName}, LethalCCTV", throwOnError: false);
-            if (t == null) return;
-            Object[] found = Object.FindObjectsOfType(t);
-            for (int i = 0; i < found.Length; i++)
-            {
-                Component c = found[i] as Component;
-                if (c != null)
-                    positions.Add(c.transform.position);
-            }
+            // A double square with a central lock reads as a vault door and cannot be
+            // confused with the mainframe's circuit-cross or a contract diamond.
+            DrawSquare(p.x, p.y, 10, COLOR_STASH);
+            DrawSquare(p.x, p.y, 7, COLOR_STASH);
+            DrawFilledCircle(p.x, p.y, 2, COLOR_STASH_CORE);
+            DrawLine(p.x, p.y - 2, p.x, p.y - 5, COLOR_STASH_CORE);
+            DrawTinyText(p.x + 13, p.y - 3, "ST", COLOR_STASH);
         }
 
         private static MapBounds ComputeMapBounds(

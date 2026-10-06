@@ -77,6 +77,43 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
         }
     }
 
+    // #874 S1.2: an order that ends in an interaction carries that interaction's reach contract.
+    // Generic arrival is not proof an action is executable, so the profile states where movement
+    // must stop, the gate the action itself enforces, and whether facing is part of the action.
+    internal readonly struct BlacksiteApproachProfile
+    {
+        // A NavMeshAgent with autoBraking settles anywhere inside stoppingDistance, and the issued
+        // destination is itself a sampled navigation point. Both are budgeted before the gate.
+        // #874 S4.2: the value lives in the Unity-free BlacksiteArrivalPolicy so the arrival
+        // contract and this profile cannot drift apart. The number is unchanged.
+        internal const float SettleSlack = BlacksiteArrivalPolicy.SettleSlack;
+
+        internal bool HasValue { get; }
+        internal float StopDistance { get; }
+        internal float ReachRadius { get; }
+        internal Vector3 FacingPoint { get; }
+        internal bool RequiresFacing { get; }
+        internal bool OperatorLane { get; }
+
+        internal BlacksiteApproachProfile(float stopDistance, float reachRadius, Vector3 facingPoint,
+            bool requiresFacing = true, bool operatorLane = true)
+        {
+            StopDistance = Mathf.Max(.15f, stopDistance);
+            ReachRadius = Mathf.Max(.2f, reachRadius);
+            FacingPoint = facingPoint;
+            RequiresFacing = requiresFacing;
+            OperatorLane = operatorLane;
+            HasValue = true;
+        }
+
+        // Worst-case standing distance from the issued destination once the agent settles.
+        internal float SettledDistance => StopDistance + SettleSlack;
+        internal bool SettlesInsideReach => HasValue && SettledDistance < ReachRadius;
+        // How far the issued destination may be relocated from the action's own anchor and still
+        // leave the gate satisfiable from a settled stop.
+        internal float RelocationBudget => HasValue ? Mathf.Max(0f, ReachRadius - SettledDistance) : 0f;
+    }
+
     internal readonly struct BlacksiteMemberOrder
     {
         internal BlacksiteSquadOrder SquadOrder { get; }
@@ -85,8 +122,27 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
         internal float SeparationRadius { get; }
         internal float ArrivalTolerance { get; }
         internal bool IsInteractionOperator { get; }
+        internal bool IsPlayerResponse { get; }
+        internal bool TargetOutside { get; }
         internal bool HasAssignedSweepPoint { get; }
         internal Vector3 AssignedSweepPoint { get; }
+        internal BlacksiteApproachProfile Approach { get; }
+        // #874 S4.2: which duty issued this order, when the duty board issued it. Without it the
+        // [UAT][Motion] issuer field could only ever print order:<squad kind>, and the S4.0
+        // contract's duty:<kind> token had no source. Stamped once, where the planner issues it.
+        internal bool HasDutyKind { get; }
+        internal BlacksiteJobKind DutyKind { get; }
+        // #1219 E2: the pace the issuing duty declares (BlacksitePatrolPolicy.ResolvePace applies it,
+        // under the named escalations). Normal unless the duty says otherwise.
+        internal BlacksiteOrderPace Pace { get; }
+
+        /// <summary>The S4.0 [UAT][Motion] issuer token for every destination this order sets.</summary>
+        internal string IssuerTag => HasDutyKind ? "duty:" + DutyKind : "order:" + SquadOrder.Kind;
+
+        internal BlacksiteMemberOrder(BlacksiteSquadOrder squadOrder, Vector3 destination,
+            Vector3 preferredFacing, float separationRadius, float arrivalTolerance, bool isInteractionOperator,
+            BlacksiteApproachProfile approach = default)
+            : this(squadOrder, destination, preferredFacing, separationRadius, arrivalTolerance, isInteractionOperator, false, false, approach) { }
 
         internal BlacksiteMemberOrder(
             BlacksiteSquadOrder squadOrder,
@@ -94,16 +150,36 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             Vector3 preferredFacing,
             float separationRadius,
             float arrivalTolerance,
-            bool isInteractionOperator)
+            bool isInteractionOperator,
+            bool isPlayerResponse,
+            bool targetOutside,
+            BlacksiteApproachProfile approach = default,
+            bool hasDutyKind = false,
+            BlacksiteJobKind dutyKind = default,
+            BlacksiteOrderPace pace = BlacksiteOrderPace.Normal)
         {
+            Approach = approach;
             SquadOrder = squadOrder;
             Destination = destination;
             PreferredFacing = preferredFacing;
             SeparationRadius = separationRadius;
-            ArrivalTolerance = arrivalTolerance;
+            // #1305: an Infiltrate goal is always a door, completed at the hand-off its route ends inside.
+            ArrivalTolerance = squadOrder.Kind == BlacksiteSquadOrderKind.Infiltrate ? BlacksiteArrivalPolicy.EntranceHandoffDistance : arrivalTolerance;
             IsInteractionOperator = isInteractionOperator;
+            IsPlayerResponse = isPlayerResponse; TargetOutside = targetOutside;
             HasAssignedSweepPoint = squadOrder.HasAssignedSweepPoint;
             AssignedSweepPoint = squadOrder.AssignedSweepPoint;
+            HasDutyKind = hasDutyKind; DutyKind = dutyKind; Pace = pace;
         }
+
+        /// <summary>The same order, stamped with the duty that issued it.</summary>
+        internal BlacksiteMemberOrder WithDutyKind(BlacksiteJobKind kind)
+            => new BlacksiteMemberOrder(SquadOrder, Destination, PreferredFacing, SeparationRadius,
+                ArrivalTolerance, IsInteractionOperator, IsPlayerResponse, TargetOutside, Approach, true, kind, Pace);
+
+        /// <summary>#1219 E2: the same order at <paramref name="pace"/>.</summary>
+        internal BlacksiteMemberOrder WithPace(BlacksiteOrderPace pace)
+            => new BlacksiteMemberOrder(SquadOrder, Destination, PreferredFacing, SeparationRadius,
+                ArrivalTolerance, IsInteractionOperator, IsPlayerResponse, TargetOutside, Approach, HasDutyKind, DutyKind, pace);
     }
 }

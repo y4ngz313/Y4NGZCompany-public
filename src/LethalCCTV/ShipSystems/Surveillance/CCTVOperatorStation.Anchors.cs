@@ -8,11 +8,17 @@ using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.UI;
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Core.Compat;
 
 namespace Y4NGZCompany.ShipSystems.Surveillance
 {
     internal static partial class CCTVOperatorStation
     {
+        internal static Quaternion LeverSteeringDelta => _joystickSessionOwned && _joystickTiltPivot != null
+            ? _joystickTiltPivot.rotation * Quaternion.Inverse(GetJoystickBaseWorldRotation())
+            : Quaternion.identity;
+        internal static Vector3 LeverGripUp => LeverSteeringDelta * Vector3.up;
+
         internal static bool TryResolveLeverGripPoint(out Vector3 point, out string source)
         {
             EnsureBrakeLeverControlRig();
@@ -42,7 +48,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         /// </summary>
         internal static bool TryResolveRadarMonitorScreenCenter(out Vector3 center)
         {
-            if (_radarScreenCenterResolved && _radarScreenRenderer != null)
+            if (_radarScreenCenterResolved && _radarScreenRenderer != null && !HasRadarScreenSurfaceMoved())
             {
                 // Rigid re-projection of a point already validated at resolve time.
                 center = _radarScreenRenderer.transform.TransformPoint(_radarScreenCenterLocal);
@@ -62,11 +68,14 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _nextRadarScreenCenterResolveAt = Time.unscaledTime + RadarScreenCenterRetryIntervalSeconds;
 
             _radarScreenCenterResolved = false;
-            _radarScreenRenderer = TryResolveLowerRightMonitorRenderer();
-            if (_radarScreenRenderer == null)
+            if (!TryResolveRadarMonitorSurface(out _radarScreenRenderer, out int materialIndex, out bool giScreen) ||
+                _radarScreenRenderer == null)
+            {
+                _radarScreenRenderer = null;
                 return false;
+            }
 
-            if (!TryResolveRadarMonitorScreenCenterUncached(_radarScreenRenderer, out center))
+            if (!TryResolveRadarMonitorScreenCenterUncached(_radarScreenRenderer, materialIndex, giScreen, out center))
                 return false;
 
             _radarScreenCenterLocal = _radarScreenRenderer.transform.InverseTransformPoint(center);
@@ -74,7 +83,25 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             return true;
         }
 
-        private static bool TryResolveRadarMonitorScreenCenterUncached(MeshRenderer renderer, out Vector3 center)
+        /// <summary>
+        /// #598 — the cached radar center is pinned to one renderer. GI rebuilding its
+        /// MonitorGroup destroys that renderer (caught by the null check), but a config
+        /// change or a re-pick that lands the radar on a DIFFERENT, still-live GI screen
+        /// would otherwise keep aiming at the old one. Only a live GI binding is compared;
+        /// the vanilla wall renderer never changes identity under the station's feet.
+        /// </summary>
+        private static bool HasRadarScreenSurfaceMoved()
+        {
+            if (!CCTVVanillaMonitorDisplay.TryGetBoundRadarScreen(out MeshRenderer current, out _, out bool giScreen))
+                return false;
+            return giScreen && current != null && current != _radarScreenRenderer;
+        }
+
+        private static bool TryResolveRadarMonitorScreenCenterUncached(
+            MeshRenderer renderer,
+            int materialIndex,
+            bool generalImprovementsScreen,
+            out Vector3 center)
         {
             center = Vector3.zero;
             if (renderer == null)
@@ -88,8 +115,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             // the 2026-07-31 run, which is what made the F1 radar editor
             // unusable. The whole-renderer center stays as a last resort;
             // AimRadarAnchorFromFocusDefault cone-checks whatever comes back.
-            int materialIndex = ResolveRadarMonitorMaterialIndex(renderer);
-            if (TryResolveRendererSubmeshBounds(renderer, materialIndex, out Bounds screenBounds))
+            // A GeneralImprovements screen is its own single-material mesh, so there
+            // the whole-mesh bounds are the screen and TryResolveScreenFaceBounds
+            // takes that path directly (#598).
+            if (TryResolveScreenFaceBounds(renderer, materialIndex, generalImprovementsScreen, out Bounds screenBounds))
             {
                 center = screenBounds.center;
                 if (IsPlausibleShipWorldPoint(center))
@@ -206,7 +235,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static float _nextRadarScreenCenterResolveAt;
 
         // Design intent for the radar glance is RadarFocusLocalEuler minus
-        // FocusLocalEuler, i.e. 28 degrees of yaw. This bound leaves room for
+        // FocusLocalEuler, about 47 degrees of yaw. This bound leaves room for
         // the real screen geometry while still catching a resolved center that
         // is not the lower-right monitor at all.
         private const float RadarAimMaxAngleFromFocusDeg = 60f;
@@ -368,17 +397,22 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             halfWidth = 0f;
             halfHeight = 0f;
 
-            MeshRenderer physicalRenderer = TryResolveLowerLeftMonitorRenderer();
-            if (physicalRenderer != null)
+            if (TryResolveMainMonitorSurface(out MeshRenderer physicalRenderer, out int materialIndex, out bool giScreen) &&
+                physicalRenderer != null)
             {
-                int materialIndex = ResolveLowerLeftMonitorMaterialIndex(physicalRenderer);
-                if (TryResolveRendererSubmeshBounds(physicalRenderer, materialIndex, out Bounds screenBounds))
+                if (TryResolveScreenFaceBounds(physicalRenderer, materialIndex, giScreen, out Bounds screenBounds))
                 {
                     center = screenBounds.center;
                     if (IsPlausibleShipWorldPoint(center) && TryBuildScreenFrameFromBounds(screenBounds, center, out normal, out right, out up, out halfWidth, out halfHeight))
                         return true;
                 }
             }
+
+            // The screenLevelDescription rect lives on the vanilla map-screen canvas, which
+            // GI hides along with the mesh behind it (#598). Under better monitors it is no
+            // more visible than Cube.001, so it is not a fallback — declining is.
+            if (IsGeneralImprovementsWallVisible())
+                return false;
 
             try
             {
@@ -505,7 +539,147 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             return halfWidth > 0.10f && halfHeight > 0.08f;
         }
 
+        /// <summary>
+        /// #598 — the main (CCTV feed) screen surface the player actually sees, plus the
+        /// material slot on it. Under GeneralImprovements' better monitors the display
+        /// layer's bound GI screen is authoritative and the vanilla <c>Cube.001</c> is
+        /// renderer- and collider-disabled; measuring it would frame a hidden mesh. With GI
+        /// absent (or better monitors off) this is exactly the pre-#598 vanilla resolve.
+        /// </summary>
+        private static bool TryResolveMainMonitorSurface(
+            out MeshRenderer renderer,
+            out int materialIndex,
+            out bool generalImprovementsScreen)
+        {
+            if (CCTVVanillaMonitorDisplay.TryGetBoundFeedScreen(out renderer, out materialIndex, out generalImprovementsScreen) &&
+                generalImprovementsScreen && renderer != null)
+            {
+                return true;
+            }
+
+            generalImprovementsScreen = false;
+            if (IsGeneralImprovementsWallVisible())
+            {
+                // GI owns the wall but this feed has no screen on it. The vanilla mesh is
+                // hidden, so there is nothing to measure — decline instead of framing a
+                // surface the player cannot see.
+                renderer = null;
+                materialIndex = -1;
+                return false;
+            }
+
+            renderer = TryResolveLowerLeftMonitorRenderer();
+            if (renderer == null)
+            {
+                materialIndex = -1;
+                return false;
+            }
+
+            materialIndex = ResolveLowerLeftMonitorMaterialIndex(renderer);
+            return true;
+        }
+
+        /// <summary>#598 — as <see cref="TryResolveMainMonitorSurface"/>, for the radar screen.</summary>
+        private static bool TryResolveRadarMonitorSurface(
+            out MeshRenderer renderer,
+            out int materialIndex,
+            out bool generalImprovementsScreen)
+        {
+            if (CCTVVanillaMonitorDisplay.TryGetBoundRadarScreen(out renderer, out materialIndex, out generalImprovementsScreen) &&
+                generalImprovementsScreen && renderer != null)
+            {
+                return true;
+            }
+
+            generalImprovementsScreen = false;
+            if (IsGeneralImprovementsWallVisible())
+            {
+                renderer = null;
+                materialIndex = -1;
+                return false;
+            }
+
+            renderer = TryResolveLowerRightMonitorRenderer();
+            if (renderer == null)
+            {
+                materialIndex = -1;
+                return false;
+            }
+
+            materialIndex = ResolveRadarMonitorMaterialIndex(renderer);
+            return true;
+        }
+
+        /// <summary>
+        /// True while GeneralImprovements' replacement wall is the one on screen, which is
+        /// exactly when the vanilla <c>Cube.001</c> / <c>SingleScreen</c> meshes are
+        /// renderer- and collider-disabled and must not be used as anchor geometry.
+        /// </summary>
+        private static bool IsGeneralImprovementsWallVisible()
+        {
+            return GeneralImprovementsMonitorCompat.IsLoaded &&
+                   GeneralImprovementsMonitorCompat.AreBetterMonitorsActive();
+        }
+
+        /// <summary>
+        /// World bounds of one screen face.
+        ///
+        /// A multi-material renderer (the vanilla shared monitor mesh) only answers
+        /// correctly per submesh — <c>renderer.bounds</c> spans several screens and its
+        /// center sits on no screen at all. A GI screen is its own single-material mesh,
+        /// so its whole-mesh bounds ARE the screen, and walking a submesh there would be
+        /// both pointless and, with a stale vanilla material index, out of range.
+        /// <paramref name="allowWholeMeshBounds"/> gates that second path so the vanilla
+        /// resolve keeps its existing "submesh or nothing" behaviour unchanged.
+        /// </summary>
+        private static bool TryResolveScreenFaceBounds(
+            MeshRenderer renderer,
+            int materialIndex,
+            bool allowWholeMeshBounds,
+            out Bounds bounds)
+        {
+            bounds = default;
+            if (renderer == null)
+                return false;
+
+            int slotCount;
+            try { slotCount = renderer.sharedMaterials != null ? renderer.sharedMaterials.Length : 0; }
+            catch { slotCount = 0; }
+
+            if (slotCount > 1 &&
+                materialIndex >= 0 &&
+                materialIndex < slotCount &&
+                TryResolveRendererSubmeshBounds(renderer, materialIndex, out bounds))
+            {
+                return true;
+            }
+
+            if (!allowWholeMeshBounds)
+                return false;
+
+            bounds = renderer.bounds;
+            return bounds.size.sqrMagnitude > 1e-6f;
+        }
+
+        // #716 C5. EnsureFocusAnchorAimed runs every 5s and each pass re-ran the scene-wide
+        // GameObject.Find path walks below plus a FindObjectOfType<ShipTeleporter>, measured
+        // at 3.31ms on a zero-camera pass. All four targets are static ship geometry, so the
+        // resolved references are cached and only re-derived when the cache goes Unity-null
+        // (scene reload / ship rebuild).
+        private static MeshRenderer _cachedLowerLeftMonitorRenderer;
+        private static MeshRenderer _cachedLowerRightMonitorRenderer;
+        private static ShipTeleporter _cachedShipTeleporter;
+        private static Transform _cachedShipTransform;
+
         private static MeshRenderer TryResolveLowerLeftMonitorRenderer()
+        {
+            if (_cachedLowerLeftMonitorRenderer != null)
+                return _cachedLowerLeftMonitorRenderer;
+            _cachedLowerLeftMonitorRenderer = ResolveLowerLeftMonitorRendererUncached();
+            return _cachedLowerLeftMonitorRenderer;
+        }
+
+        private static MeshRenderer ResolveLowerLeftMonitorRendererUncached()
         {
             try
             {
@@ -526,6 +700,14 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         }
 
         private static MeshRenderer TryResolveLowerRightMonitorRenderer()
+        {
+            if (_cachedLowerRightMonitorRenderer != null)
+                return _cachedLowerRightMonitorRenderer;
+            _cachedLowerRightMonitorRenderer = ResolveLowerRightMonitorRendererUncached();
+            return _cachedLowerRightMonitorRenderer;
+        }
+
+        private static MeshRenderer ResolveLowerRightMonitorRendererUncached()
         {
             GameObject exact = GameObject.Find(LowerRightMonitorPath);
             MeshRenderer exactRenderer = exact != null ? exact.GetComponent<MeshRenderer>() : null;
@@ -564,27 +746,55 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 name.IndexOf("Door", StringComparison.OrdinalIgnoreCase) >= 0)
                 return null;
 
-            Transform parent = renderer.transform.parent;
-            return parent != null && parent.name == "MonitorWall" ? renderer : null;
+            // Descendant, not direct child (#598): the vanilla screens hang straight off
+            // MonitorWall, but GeneralImprovements' live screens sit at
+            // MonitorWall/MonitorGroup(Clone)/Monitors/<group>/<screen>, and an exact
+            // parent-name test rejected every one of them. The hydraulic-door monitor,
+            // which this guard exists to exclude, is outside MonitorWall entirely.
+            return IsUnderMonitorWall(renderer.transform) ? renderer : null;
+        }
+
+        private static bool IsUnderMonitorWall(Transform transform)
+        {
+            for (Transform current = transform != null ? transform.parent : null;
+                 current != null;
+                 current = current.parent)
+            {
+                if (string.Equals(current.name, "MonitorWall", StringComparison.Ordinal))
+                    return true;
+            }
+
+            return false;
         }
 
         private static int ResolveLowerLeftMonitorMaterialIndex(MeshRenderer renderer)
         {
+            int materialCount;
+            try { materialCount = renderer != null && renderer.sharedMaterials != null ? renderer.sharedMaterials.Length : 0; }
+            catch { materialCount = 0; }
+
             try
             {
+                // mapScreen.materialIndex is a slot on mapScreen.mesh, so it only means
+                // anything for THIS renderer when this renderer IS that mesh.
+                // GeneralImprovements repoints mapScreen at its own single-material
+                // BigMiddle frame, where the vanilla index is both wrong and out of
+                // range (#598).
                 StartOfRound sor = StartOfRound.Instance;
-                if (sor != null && sor.mapScreen != null && sor.mapScreen.materialIndex >= 0)
+                ManualCameraRenderer mapScreen = sor != null ? sor.mapScreen : null;
+                if (mapScreen != null &&
+                    mapScreen.mesh == renderer &&
+                    mapScreen.materialIndex >= 0 &&
+                    mapScreen.materialIndex < materialCount)
                 {
-                    int materialCount = renderer != null && renderer.sharedMaterials != null
-                        ? renderer.sharedMaterials.Length
-                        : 0;
-                    if (sor.mapScreen.materialIndex < materialCount)
-                        return sor.mapScreen.materialIndex;
+                    return mapScreen.materialIndex;
                 }
             }
             catch { }
 
-            return 1;
+            // Vanilla Cube.001 screen slot. Declining beats indexing off the end of a
+            // mesh this constant was never measured against.
+            return materialCount > 1 ? 1 : -1;
         }
 
         private static bool TryResolveRendererSubmeshBounds(MeshRenderer renderer, int materialIndex, out Bounds bounds)
@@ -729,7 +939,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             Vector3 interiorReference = ship.position;
             try
             {
-                ShipTeleporter teleporter = UnityEngine.Object.FindObjectOfType<ShipTeleporter>();
+                if (_cachedShipTeleporter == null)
+                    _cachedShipTeleporter = UnityEngine.Object.FindObjectOfType<ShipTeleporter>();
+                ShipTeleporter teleporter = _cachedShipTeleporter;
                 if (teleporter != null)
                     interiorReference = teleporter.transform.position;
             }
@@ -751,8 +963,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             if (StartOfRound.Instance != null && StartOfRound.Instance.elevatorTransform != null)
                 return StartOfRound.Instance.elevatorTransform;
 
+            if (_cachedShipTransform != null)
+                return _cachedShipTransform;
+
             GameObject hangar = GameObject.Find("Environment/HangarShip");
-            return hangar != null ? hangar.transform : null;
+            _cachedShipTransform = hangar != null ? hangar.transform : null;
+            return _cachedShipTransform;
         }
     }
 }

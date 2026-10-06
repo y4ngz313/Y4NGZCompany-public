@@ -1,4 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="../Shared/MoonCatalogueDetailRow.cs" Link="Compat/MoonCatalogueDetailRow.cs" />
+    <Compile Include="../Shared/MoonCatalogueColumns.cs" Link="Compat/MoonCatalogueColumns.cs" />
+  </ItemGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);Y4NGZ_LOCAL_JAMB_CLIPPER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Keep the visual helper local so older Core packages do not block plugin startup. -->
+    <Compile Include="../Y4NGZCore/Facility/Shared/SlidingLeafJambClipper.cs" Link="Compat/SlidingLeafJambClipper.cs" />
+  </ItemGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);Y4NGZ_LOCAL_HUD_HOST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile the stateless host locally as well: older Core packages lack this type. -->
+    <Compile Include="../Y4NGZCore/Modules/Hud/VanillaHudCanvasHost.cs" Link="Compat/VanillaHudCanvasHost.cs" />
+    <Compile Include="../Shared/OptionalUnderPauseMenuSignal.cs" Link="Compat/OptionalUnderPauseMenuSignal.cs" />
+  </ItemGroup>
 
   <Import Project="..\..\bundy-bundle.active.props" Condition="Exists('..\..\bundy-bundle.active.props')" />
   <Import Project="..\..\bundy-bundle.local.props" Condition="Exists('..\..\bundy-bundle.local.props')" />
@@ -8,8 +27,8 @@
   <PropertyGroup>
     <AssemblyName>Y4NGZCompany</AssemblyName>
     <RootNamespace>Y4NGZCompany</RootNamespace>
-    <Description>Unified Y4NGZ company, contracts, terminal, ship systems, CCTV, takeover, and Bundy module</Description>
-    <Version>0.1.0</Version>
+    <Description>Y4NGZ contracts, performance-linked quota adjustments, facility objectives, escalations, and Bundy</Description>
+    <Version>1.0.0</Version>
     <DefineConstants>$(DefineConstants);Y4NGZCOMPANY_CUSTOMPASS_PUBLIC</DefineConstants>
     <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
@@ -22,8 +41,6 @@
          directory that exists, newest layout first. -->
     <DeployTarget Condition="'$(DeployTarget)' == '' and Exists('$(BepInExPlugins)\Y4NGZCompany')">$(BepInExPlugins)\Y4NGZCompany</DeployTarget>
     <DeployTarget Condition="'$(DeployTarget)' == ''">$(BepInExPlugins)\y4ngz-Y4NGZCompany</DeployTarget>
-    <InteractiveTerminalApiReferencePath Condition="'$(InteractiveTerminalApiReferencePath)' == '' and Exists('$(BepInExPlugins)\WhiteSpike-Interactive_Terminal_API\InteractiveTerminalAPI\InteractiveTerminalAPI.dll')">$(BepInExPlugins)\WhiteSpike-Interactive_Terminal_API\InteractiveTerminalAPI\InteractiveTerminalAPI.dll</InteractiveTerminalApiReferencePath>
-    <InteractiveTerminalApiReferencePath Condition="'$(InteractiveTerminalApiReferencePath)' == '' and Exists('..\..\libs\InteractiveTerminalAPI.dll')">..\..\libs\InteractiveTerminalAPI.dll</InteractiveTerminalApiReferencePath>
     <DawnLibReferencePath Condition="'$(DawnLibReferencePath)' == '' and Exists('$(BepInExPlugins)\TeamXiaolan-DawnLib\DawnLib\com.github.teamxiaolan.dawnlib.dll')">$(BepInExPlugins)\TeamXiaolan-DawnLib\DawnLib\com.github.teamxiaolan.dawnlib.dll</DawnLibReferencePath>
     <LethalNetworkApiReferencePath Condition="'$(LethalNetworkApiReferencePath)' == '' and Exists('$(BepInExPlugins)\xilophor-LethalNetworkAPI\LethalNetworkAPI\LethalNetworkAPI.dll')">$(BepInExPlugins)\xilophor-LethalNetworkAPI\LethalNetworkAPI\LethalNetworkAPI.dll</LethalNetworkApiReferencePath>
     <ContractsBundleSourcePath Condition="Exists('..\..\runtime-assets\lgucontracts.bundle')">..\..\runtime-assets\lgucontracts.bundle</ContractsBundleSourcePath>
@@ -32,16 +49,16 @@
     <BundyBundleSourcePath Condition="'$(BundyBundleSourcePath)' == ''">C:\Unity\Projects\LethalModAssets_v2\AssetBundles\StandaloneWindows\bundy.bundle</BundyBundleSourcePath>
     <BundyVictimFinishersBundleSourcePath Condition="Exists('..\..\runtime-assets\y4ngz-bundy-victim-finishers.animationbundle')">..\..\runtime-assets\y4ngz-bundy-victim-finishers.animationbundle</BundyVictimFinishersBundleSourcePath>
     <BundyVictimFinishersBundleSourcePath Condition="'$(BundyVictimFinishersBundleSourcePath)' == ''">C:\Unity\Projects\LethalModAssets_v2\AssetBundles\StandaloneWindows\y4ngz-bundy-victim-finishers.animationbundle</BundyVictimFinishersBundleSourcePath>
-    <MonitorTakeoverLegacyBundleSourcePath Condition="Exists('..\..\runtime-assets\monitortakeover.lethalbundle')">..\..\runtime-assets\monitortakeover.lethalbundle</MonitorTakeoverLegacyBundleSourcePath>
-    <MonitorTakeoverLegacyBundleSourcePath Condition="'$(MonitorTakeoverLegacyBundleSourcePath)' == ''">..\..\release\staging\yangz_mods\monitortakeover.lethalbundle</MonitorTakeoverLegacyBundleSourcePath>
+    <!-- #614 task 3.1: MonitorTakeoverLegacyBundleSourcePath moved to
+         Y4NGZMonitorTakeover.csproj with the loader that reads it. TakeoverBootstrap.LoadBundle
+         resolves relative to Assembly.GetExecutingAssembly().Location with no fallback, so the
+         payload has to ship in the Monitor Takeover plugin directory, not this one. See the
+         retire list in NetcodePatchAndDeploy for the profile-side cleanup of a pre-#614 install. -->
     <PestLeverAnimationBundleSourcePath Condition="Exists('..\..\runtime-assets\y4ngz-pestlever.animationbundle')">..\..\runtime-assets\y4ngz-pestlever.animationbundle</PestLeverAnimationBundleSourcePath>
     <PestLeverAnimationBundleSourcePath Condition="'$(PestLeverAnimationBundleSourcePath)' == ''">C:\Unity\Projects\LethalModAssets_v2\AssetBundles\StandaloneWindows\y4ngz-pestlever.animationbundle</PestLeverAnimationBundleSourcePath>
-    <FuelChuteBundleSourcePath Condition="Exists('..\..\runtime-assets\y4ngz-fuel-chute.bundle')">..\..\runtime-assets\y4ngz-fuel-chute.bundle</FuelChuteBundleSourcePath>
-    <FuelChuteBundleSourcePath Condition="'$(FuelChuteBundleSourcePath)' == ''">C:\Unity\Projects\LethalModAssets_v2\AssetBundles\StandaloneWindows\y4ngz-fuel-chute.bundle</FuelChuteBundleSourcePath>
-    <OilRefineryBundleSourcePath Condition="Exists('..\..\runtime-assets\y4ngz-oil-refinery.bundle')">..\..\runtime-assets\y4ngz-oil-refinery.bundle</OilRefineryBundleSourcePath>
-    <OilRefineryBundleSourcePath Condition="'$(OilRefineryBundleSourcePath)' == ''">C:\Unity\Projects\LethalModAssets_v2\AssetBundles\StandaloneWindows\y4ngz-oil-refinery.bundle</OilRefineryBundleSourcePath>
-    <FuelItemsBundleSourcePath Condition="Exists('..\..\runtime-assets\y4ngz-fuel-items.bundle')">..\..\runtime-assets\y4ngz-fuel-items.bundle</FuelItemsBundleSourcePath>
-    <FuelItemsBundleSourcePath Condition="'$(FuelItemsBundleSourcePath)' == ''">C:\Unity\Projects\LethalModAssets_v2\AssetBundles\StandaloneWindows\y4ngz-fuel-items.bundle</FuelItemsBundleSourcePath>
+    <!-- #613 task 2.1: the three fuel bundle properties moved to Y4NGZShipSystems.csproj with
+         the loaders that read them. Every fuel loader resolves its own assembly's directory
+         first, so the payload has to ship in the Ship Systems plugin directory, not this one. -->
     <!-- #416: the Y4NGZ Stadium / ending map is deprecated and no longer ships. Its
          ~376 MB of local-only bundles under runtime-assets\y4ngz-stadium\ stay on disk
          for whoever revives the feature, but nothing here packages, deploys or requires
@@ -108,10 +125,6 @@
       <HintPath>$(GameManagedDir)\UnityEngine.UI.dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <Reference Include="InteractiveTerminalAPI" Condition="'$(InteractiveTerminalApiReferencePath)' != ''">
-      <HintPath>$(InteractiveTerminalApiReferencePath)</HintPath>
-      <Private>false</Private>
-    </Reference>
     <Reference Include="com.github.teamxiaolan.dawnlib" Condition="'$(DawnLibReferencePath)' != ''">
       <HintPath>$(DawnLibReferencePath)</HintPath>
       <Private>false</Private>
@@ -124,7 +137,9 @@
 
   <!-- Private=false: each sibling plugin deploys its own DLL, so copying them into
        this project's output would put a second copy in the profile. LethalCCTV is
-       deliberately absent - that direction stays reflection-only. -->
+       deliberately absent - that direction stays reflection-only. So is Y4NGZUI
+       (#731): it is an optional companion, and Contracted reads its substrate
+       through Y4NGZCore's neutral signals instead of the assembly. -->
   <ItemGroup>
     <ProjectReference Include="..\Y4NGZCore\Y4NGZCore.csproj" Private="false" />
     <ProjectReference Include="..\Y4NGZBloodFX\Y4NGZBloodFX.csproj" Private="false" />
@@ -134,47 +149,129 @@
   <!-- No <Compile> items: since #149 every source file lives under this project
        directory and the plain SDK glob compiles it. Sideways ..\ globs are gone. -->
 
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <CompressedContractAudioMasters Include="assets\audio\contracts\WasteDisposal\*.wav;assets\audio\contracts\Payload\*.wav" />
+    <CompressedBundyAudioMasters Include="assets\audio\bundy\*.wav" />
+  </ItemGroup>
   <ItemGroup>
+    <Content Include="..\..\runtime-assets\y4ngz-contracted-audio.bundle" Link="y4ngz-contracted-audio.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-contracted-audio.bundle')" />
     <Content Include="assets\audio\contracts\**\*.mp3" Link="ContractAudio\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="assets\audio\contracts\**\*.wav" Link="ContractAudio\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="assets\audio\contracts\**\*.wav" Exclude="@(CompressedContractAudioMasters)" Link="ContractAudio\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="assets\audio\contracts\**\*.ogg" Link="ContractAudio\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="assets\images\contracts\**\*.png" Link="ContractImages\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="assets\icons\ShadowRaid\*.png" LogicalName="ShadowRaidIcons.%(Filename)%(Extension)" />
     <EmbeddedResource Include="assets\audio\contracts\Blacksite\Footsteps\*.wav" />
+    <EmbeddedResource Include="assets\audio\contracts\Blacksite\Baton\*.wav" />
     <Content Include="$(ContractsBundleSourcePath)" Link="lgucontracts.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(ContractsBundleSourcePath)')" />
-
-    <Content Include="assets\battery\**\*.*" Link="Assets\Battery\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
 
     <Content Include="$(PestLeverAnimationBundleSourcePath)" Link="y4ngz-pestlever.animationbundle" CopyToOutputDirectory="Always" Condition="Exists('$(PestLeverAnimationBundleSourcePath)')" />
     <Content Include="..\..\runtime-assets\y4ngz-pestlever.manifest.json" Link="y4ngz-pestlever.manifest.json" CopyToOutputDirectory="Always" Condition="Exists('..\..\runtime-assets\y4ngz-pestlever.manifest.json')" />
-    <!-- Fuel bundles deployed as .bundle (NOT .lethalbundle) so LethalLevelLoader does not
-         auto-load them and break our own AssetBundle.LoadFromFile calls. -->
-    <Content Include="$(FuelChuteBundleSourcePath)" Link="y4ngz-fuel-chute.bundle" CopyToOutputDirectory="Always" Condition="Exists('$(FuelChuteBundleSourcePath)')" />
-    <Content Include="$(OilRefineryBundleSourcePath)" Link="y4ngz-oil-refinery.bundle" CopyToOutputDirectory="Always" Condition="Exists('$(OilRefineryBundleSourcePath)')" />
-    <Content Include="$(FuelItemsBundleSourcePath)" Link="y4ngz-fuel-items.bundle" CopyToOutputDirectory="Always" Condition="Exists('$(FuelItemsBundleSourcePath)')" />
-    <Content Include="assets\audio\ship\*.ogg" Link="Audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="assets\audio\ship\*.mp3" Link="Audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\..\Assets\Joystick\joystick\**\*.*" Link="Assets\Joystick\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\..\Assets\Joystick\joystick')" />
+    <!-- #618 audited the legacy Joystick tree: its source is absent from a clean checkout and
+         no runtime loader consumes it. It is intentionally retired instead of being copied into
+         Contracted by a machine-local conditional path. -->
 
     <Content Include="$(BundyBundleSourcePath)" Link="bundy.bundle" CopyToOutputDirectory="Always" Condition="Exists('$(BundyBundleSourcePath)')" />
     <Content Include="$(BundyVictimFinishersBundleSourcePath)" Link="y4ngz-bundy-victim-finishers.animationbundle" CopyToOutputDirectory="Always" Condition="Exists('$(BundyVictimFinishersBundleSourcePath)')" />
     <Content Include="..\..\runtime-assets\y4ngz-bundy-victim-finishers.manifest.json" Link="y4ngz-bundy-victim-finishers.manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-bundy-victim-finishers.manifest.json')" />
     <Content Include="..\..\runtime-assets\bundy_paired_actions.json" Link="bundy_paired_actions.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\bundy_paired_actions.json')" />
-    <Content Include="assets\audio\bundy\*.wav" Link="bundy-audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="$(MonitorTakeoverLegacyBundleSourcePath)" Link="monitortakeover.lethalbundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(MonitorTakeoverLegacyBundleSourcePath)')" />
+    <!-- #761: the optional burlap-sack sidecar for the vanilla-friendly Stranger. Absent-safe:
+         the runtime builds a placeholder when this file is missing, so nothing here is required. -->
+    <Content Include="..\..\runtime-assets\y4ngz-shadow-raid-surfaces.bundle" Link="y4ngz-shadow-raid-surfaces.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-shadow-raid-surfaces.bundle')" />
+    <Content Include="..\..\runtime-assets\y4ngz-whistleblower.bundle" Link="y4ngz-whistleblower.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-whistleblower.bundle')" />
+    <Content Include="..\..\runtime-assets\y4ngz-congregants.bundle" Link="y4ngz-congregants.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-congregants.bundle')" />
+    <Content Include="..\..\runtime-assets\y4ngz-congregation-props.bundle" Link="y4ngz-congregation-props.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-congregation-props.bundle')" />
+    <Content Include="..\..\runtime-assets\y4ngz-seraphim.bundle" Link="y4ngz-seraphim.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-seraphim.bundle')" />
+    <!-- #897: approved employee body; runtime retains the sack when the sidecar is absent. -->
+    <Content Include="..\..\runtime-assets\y4ngz-stranger-employee.bundle" Link="y4ngz-stranger-employee.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-stranger-employee.bundle')" />
+    <Content Include="..\..\runtime-assets\y4ngz-bundy-sack.bundle" Link="y4ngz-bundy-sack.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-bundy-sack.bundle')" />
+    <!-- #1197: the objective hint's outline shaders. Same source bundle LethalCCTV ships, under a
+         distinct name: .bundle (NOT .lethalbundle) so LethalLevelLoader leaves it for our own
+         AssetBundle.LoadFromFile, and not LethalCCTV's y4ngz-outlineeffect.bundle, which this
+         project's deploy retires from its folder. ObjectiveOutlineAssets probes the loaded
+         bundles first, so whichever package loads it first, the other reuses it. -->
+    <Content Include="..\..\runtime-assets\y4ngz-outlineeffect.lethalbundle" Link="contracted-outlineeffect.bundle" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\runtime-assets\y4ngz-outlineeffect.lethalbundle')" />
+    <Content Include="assets\audio\bundy\*.wav" Condition="'$(Configuration)' != 'Release'" Link="bundy-audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The three stadium <Content> items were removed by #416. See the property-group note above. -->
   </ItemGroup>
 
   <Target Name="ValidateY4NGZCompanyReferencePaths" BeforeTargets="ResolveReferences">
-    <Error Text="Missing InteractiveTerminalAPI reference. Install WhiteSpike-Interactive_Terminal_API 1.3.3 in TestProfileRoot, set InteractiveTerminalApiReferencePath, or place InteractiveTerminalAPI.dll in libs\ at the repo root." Condition="'$(InteractiveTerminalApiReferencePath)' == ''" />
     <Error Text="Missing DawnLib reference. Install TeamXiaolan-DawnLib 0.9.25 in TestProfileRoot or set DawnLibReferencePath." Condition="'$(DawnLibReferencePath)' == ''" />
     <!-- #416 removed the three stadium bundle Errors. They hard-failed every build in a
          worktree that lacked the gitignored, now-deprecated map payload. -->
   </Target>
 
+  <Target Name="PrepareCompressedContractAudio" BeforeTargets="GetCopyToOutputDirectoryItems" Condition="'$(Configuration)' == 'Release'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(CompanyRepoRoot)\release\verify-contracted-audio.ps1&quot; -RepoRoot &quot;$(CompanyRepoRoot)&quot;" />
+    <ItemGroup>
+      <RetiredAudioOutput Include="@(CompressedBundyAudioMasters->'$(OutputPath)bundy-audio\%(Filename)%(Extension)')" />
+      <RetiredAudioOutput Include="$(OutputPath)ContractAudio\WasteDisposal\*.wav;$(OutputPath)ContractAudio\Payload\*.wav" />
+    </ItemGroup>
+    <Delete Files="@(RetiredAudioOutput)" />
+  </Target>
+
+  <ItemGroup>
+    <Content Include="..\..\runtime-assets\blacksite-equipment.bundle" Condition="Exists('..\..\runtime-assets\blacksite-equipment.bundle')" Link="blacksite-equipment.bundle" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\runtime-assets\blacksite-ship.bundle" Condition="Exists('..\..\runtime-assets\blacksite-ship.bundle')" Link="blacksite-ship.bundle" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <Target Name="NetcodePatchAndDeploy" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
     <WriteLinesToFile File="$(NetcodePatchDependencyFile)" Lines="@(ReferencePathWithRefAssemblies->'%(Identity)')" Overwrite="true" />
-    <Exec Command="netcode-patch -uv 2022.3.9 -nv 1.12.0 -tv 1.0.0 &quot;$(TargetPath)&quot; --dependency-file &quot;$(NetcodePatchDependencyFile)&quot;" />
+    <!-- #613 task 2.2 (V3): delete last build's weave marker FIRST, so the Error below tests
+         THIS build. bin\Release is incremental - without this, a build that wove successfully
+         leaves <assembly>_original.dll behind, and a later build that silently skips (exit 0,
+         e.g. DebugType went to none) satisfies Exists() with the stale artifact and ships an
+         unwoven DLL past the guard. The marker has to be evidence of the run being guarded, not
+         of any run. -->
+    <Delete Files="$(OutputPath)$(AssemblyName)_original.dll" />
+    <Exec Command="netcode-patch -uv 2022.3.9 -nv 1.12.0 -tv 1.0.0 &quot;$(TargetPath)&quot; --dependency-file &quot;$(NetcodePatchDependencyFile)&quot;" ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NetcodePatchOutput" />
+    </Exec>
+    <!-- The tool has TWO ways of not weaving, and only one of them is a fault.
+         "already been patched" happens on a repeat Release build: MSBuild skips the compile when
+         nothing changed, but this AfterTargets="Build" target still runs, so $(TargetPath) is the
+         DLL the PREVIOUS build already wove. That is correct and must not fail the build - but the
+         Delete above has just removed the marker, so Exists() alone would report it as a failure.
+         The dangerous case - "Couldn't find debug information ... forced to skip" - prints no such
+         line, so distinguishing them by the tool's own output is exact rather than heuristic.
+         Verified against NetcodePatcher 4.5.0 by running both paths against Debug DLL copies. -->
+    <PropertyGroup>
+      <NetcodePatchAlreadyWoven>$(NetcodePatchOutput.Contains('already been patched'))</NetcodePatchAlreadyWoven>
+    </PropertyGroup>
+    <!-- #613 task 2.2 (V2): netcode-patch EXITS 0 when it skips. Verified with the shipped
+         tool (NetcodePatcher 4.5.0): with no .pdb beside the assembly it logs
+         "Couldn't find debug information (X.dll), forced to skip" and returns success, so the
+         Exec above passes and an UNWOVEN assembly is deployed - every RPC in the package then
+         silently never arrives, and NetcodeRuntimeBootstrap.Initialize throws at Awake. The
+         tool writes <assembly>_original.dll next to the output only when it actually patched,
+         so its absence is the one reliable signal that the weave did not happen. Fail the
+         build here rather than discover it in a lobby. -->
+    <Error Condition="!Exists('$(OutputPath)$(AssemblyName)_original.dll') And '$(NetcodePatchAlreadyWoven)' != 'true'" Text="netcode-patch did not weave $(AssemblyName).dll - no $(AssemblyName)_original.dll was produced. The tool exits 0 when it skips (most often: no $(AssemblyName).pdb beside the assembly, e.g. DebugType set to none). Do not deploy this build." />
+    <!-- #1262 P6: the 2026-09-29 playtest ran a profile deploy that kept a stale 991d75d4
+         lgucontracts.bundle. Gate the bin copy, which is what the deploy below ships:
+         PreserveNewest can keep an older bin copy when a source is swapped. Runs before any
+         deploy step, so a mismatch leaves $(DeployTarget) untouched. -->
+    <GetFileHash Files="$(OutputPath)lgucontracts.bundle" Algorithm="SHA256" Condition="Exists('$(OutputPath)lgucontracts.bundle')">
+      <Output TaskParameter="Hash" PropertyName="ContractsBundleActualHash" />
+    </GetFileHash>
+    <ReadLinesFromFile File="$(MSBuildThisFileDirectory)..\..\runtime-assets\lgucontracts.bundle.sha256" Condition="'$(ContractsBundleActualHash)' != ''">
+      <Output TaskParameter="Lines" ItemName="ContractsBundleRecordLines" />
+    </ReadLinesFromFile>
+    <PropertyGroup Condition="'$(ContractsBundleActualHash)' != ''">
+      <ContractsBundleRecord>@(ContractsBundleRecordLines)</ContractsBundleRecord>
+    </PropertyGroup>
+    <Error Condition="'$(ContractsBundleActualHash)' != '' And $(ContractsBundleRecord.Length) &lt; 64" Text="runtime-assets/lgucontracts.bundle.sha256 is missing or malformed (expected 64 hex chars first), so $(OutputPath)lgucontracts.bundle cannot be checked." />
+    <PropertyGroup Condition="'$(ContractsBundleActualHash)' != ''">
+      <ContractsBundleActualHash>$(ContractsBundleActualHash.ToLowerInvariant())</ContractsBundleActualHash>
+      <ContractsBundleExpectedHash>$(ContractsBundleRecord.Substring(0, 64).ToLowerInvariant())</ContractsBundleExpectedHash>
+      <ContractsBundleMismatchMessage Condition="'$(ContractsBundleActualHash)' != '$(ContractsBundleExpectedHash)'">lgucontracts.bundle hash mismatch: $(OutputPath)lgucontracts.bundle is $(ContractsBundleActualHash.Substring(0, 16)), but runtime-assets/lgucontracts.bundle.sha256 records $(ContractsBundleExpectedHash.Substring(0, 16)) (expected $(ContractsBundleExpectedHash)). Promote the expected bundle, or build with /p:AllowContractsBundleMismatch=true for a deliberate experiment.</ContractsBundleMismatchMessage>
+    </PropertyGroup>
+    <Error Condition="'$(ContractsBundleMismatchMessage)' != '' And '$(AllowContractsBundleMismatch)' != 'true'" Text="$(ContractsBundleMismatchMessage)" />
+    <Warning Condition="'$(ContractsBundleMismatchMessage)' != '' And '$(AllowContractsBundleMismatch)' == 'true'" Text="$(ContractsBundleMismatchMessage)" />
     <MakeDir Directories="$(DeployTarget)" />
+    <ItemGroup>
+      <RetiredBundyWavDeploy Include="@(CompressedBundyAudioMasters->'$(DeployTarget)\bundy-audio\%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <Delete Files="@(RetiredBundyWavDeploy)" />
     <Copy SourceFiles="$(BundyBundleSourcePath)" DestinationFiles="$(OutputPath)bundy.bundle" SkipUnchangedFiles="false" OverwriteReadOnlyFiles="true" Condition="Exists('$(BundyBundleSourcePath)')" />
     <ItemGroup>
       <LegacyFoldedModuleOutputs Include="$(DeployTarget)\LGUContractHUD.dll;$(DeployTarget)\LGUContractHUD.pdb;$(DeployTarget)\LGUShipSystems.dll;$(DeployTarget)\LGUShipSystems.pdb;$(DeployTarget)\LGUTerminal.dll;$(DeployTarget)\LGUTerminal.pdb;$(DeployTarget)\LGUShop.dll;$(DeployTarget)\LGUShop.pdb;$(DeployTarget)\LGUMonitorTakeover.dll;$(DeployTarget)\LGUMonitorTakeover.pdb;$(DeployTarget)\Bundy.dll;$(DeployTarget)\Bundy.pdb" />
@@ -207,6 +304,28 @@
            holds our old copies at $(DeployTarget)\newship and \melanieship2story; retire them
            the same way the pre-fold and pre-#416 payloads above are retired. -->
       <SplitOutModuleAssets Include="$(DeployTarget)\newship;$(DeployTarget)\melanieship2story" />
+      <!-- #613 task 2.1 split Ship Systems into its own package. A profile that ran a pre-#613
+           build still holds this project's copies of the fuel bundles, the battery model and
+           textures, and the battery/oil-rig audio cues. They are not loaded from here any more -
+           Y4NGZShipSystems reads them from its OWN plugin directory - but BatteryAssetLoader
+           resolves purely relative to the loading assembly with no fallback, so a stale copy here
+           is dead weight rather than a shadow. Retire them the same way the pre-fold, pre-#416
+           and pre-#429 payloads above are retired. Wildcards are safe: the Copy below no longer
+           produces any of these names. -->
+      <SplitOutModuleAssets Include="$(DeployTarget)\y4ngz-fuel-chute.bundle;$(DeployTarget)\y4ngz-oil-refinery.bundle;$(DeployTarget)\y4ngz-fuel-items.bundle" />
+      <SplitOutModuleAssets Include="$(DeployTarget)\Assets\Battery\**\*.*" />
+      <!-- #614 task 3.1 split Monitor Takeover into its own package. A profile that ran a
+           pre-#614 build still holds this project's copy of the takeover bundle. It is not
+           loaded from here any more - TakeoverBootstrap.LoadBundle resolves purely relative to
+           the loading assembly with no fallback, so Y4NGZMonitorTakeover reads it from its OWN
+           plugin directory and a stale copy here is dead weight rather than a shadow. Retire it
+           the same way the pre-fold, pre-#416, pre-#429 and pre-#613 payloads above are retired.
+           Both names, because the loader probes .bundle first and falls back to .lethalbundle,
+           and the Copy below no longer produces either. -->
+      <SplitOutModuleAssets Include="$(DeployTarget)\monitortakeover.bundle;$(DeployTarget)\monitortakeover.lethalbundle" />
+      <!-- Contracted owns no loose Audio or Joystick payload after the split. Anything left
+           under these paths in its plugin directory is from an obsolete merged build. -->
+      <SplitOutModuleAssets Include="$(DeployTarget)\Audio\**\*.*;$(DeployTarget)\Assets\Joystick\**\*.*" />
     </ItemGroup>
     <Delete Files="@(LegacyFoldedModuleOutputs)" TreatErrorsAsWarnings="true" />
     <Delete Files="@(SplitOutModuleAssets)" TreatErrorsAsWarnings="true" />
@@ -224,29 +343,11 @@
            must not be deployed from here. Exclude them by name; the list is the
            inverse of what those projects' own deploy targets now ship. -->
       <CompanyOutputAssets Include="$(OutputPath)*.bundle;$(OutputPath)*.lethalbundle;$(OutputPath)*.animationbundle;$(OutputPath)*.stationbundle;$(OutputPath)*.turretbundle;$(OutputPath)*.shaderbundle;$(OutputPath)*.meshbundle;$(OutputPath)*.duskmod;$(OutputPath)*.json"
-                           Exclude="$(OutputPath)lethalcctv-*;$(OutputPath)y4ngz-cctv-*;$(OutputPath)y4ngz-outlineeffect.bundle;$(OutputPath)shipturret.turretbundle;$(OutputPath)camera-placement-reviews.json;$(OutputPath)y4ngz-bloodfx.bundle;$(OutputPath)y4ngz-bloodfx.manifest.json;$(OutputPath)interior-authored-placements.json;$(OutputPath)y4ngz_endgame_main.duskmod" />
-      <!-- Fed exclusively by the assets\audio\ship\* globs since #393; the surveillance
-           clips that used to share this folder now deploy from LethalCCTV. -->
-      <CompanyOutputAudio Include="$(OutputPath)Audio\*.ogg;$(OutputPath)Audio\*.mp3;$(OutputPath)Audio\*.wav" />
+                           Exclude="$(OutputPath)lethalcctv-*;$(OutputPath)y4ngz-cctv-*;$(OutputPath)y4ngz-outlineeffect.bundle;$(OutputPath)shipturret.turretbundle;$(OutputPath)camera-placement-reviews.json;$(OutputPath)y4ngz-bloodfx.bundle;$(OutputPath)y4ngz-bloodfx.manifest.json;$(OutputPath)interior-authored-placements.json;$(OutputPath)y4ngz_endgame_main.duskmod;$(OutputPath)y4ngz-fuel-chute.bundle;$(OutputPath)y4ngz-oil-refinery.bundle;$(OutputPath)y4ngz-fuel-items.bundle;$(OutputPath)monitortakeover.bundle;$(OutputPath)monitortakeover.lethalbundle" />
       <CompanyBundyAudio Include="$(OutputPath)bundy-audio\*.wav" />
       <CompanyContractAudio Include="$(OutputPath)ContractAudio\**\*.*" />
       <CompanyContractImages Include="$(OutputPath)ContractImages\**\*.*" />
-      <!-- Assets\Audio is excluded: company ambience moved to Y4NGZAtmosphere in #393,
-           which owns both the copy and the stale-clip prune for it in its own plugin
-           directory. The two endgame files are excluded because #416 de-shipped the
-           stadium; a pre-#416 bin\ still holds them. What is left here is Battery and
-           Joystick. -->
-      <CompanyNestedAssets Include="$(OutputPath)Assets\**\*.*"
-                           Exclude="$(OutputPath)Assets\Audio\**\*.*;$(OutputPath)Assets\y4ngz_endgame_definition;$(OutputPath)Assets\y4ngz_endgame_scene" />
-      <!-- The Audio\ copy below is purely additive, so a superseded surveillance or
-           ship clip would otherwise survive in the profile forever. $(DeployTarget)\Audio
-           is fed exclusively by the assets\audio\ship\* globs, so anything there that
-           this build did not produce is stale by definition - which includes every
-           surveillance clip the merged build used to put here. -->
-      <DeployedCompanyShipAudio Include="$(DeployTarget)\Audio\**\*.*" />
-      <ExpectedDeployedShipAudio Include="@(CompanyOutputAudio->'$(DeployTarget)\Audio\%(Filename)%(Extension)')" />
-      <StaleDeployedShipAudio Include="@(DeployedCompanyShipAudio)" Exclude="@(ExpectedDeployedShipAudio)" />
-      <!-- Same additive-copy hazard as Audio above, and sharper here: MainframeAudio
+      <!-- Same additive-copy hazard as every loose deploy tree, and sharper here: MainframeAudio
            resolves each cue by base name across .wav/.ogg/.mp3, so a superseded .mp3 left
            behind in the profile can shadow the .wav/.ogg that replaced it.
            $(DeployTarget)\ContractAudio is fed exclusively by the assets\audio\contracts\**
@@ -255,16 +356,12 @@
       <ExpectedDeployedContractAudio Include="@(CompanyContractAudio->'$(DeployTarget)\ContractAudio\%(RecursiveDir)%(Filename)%(Extension)')" />
       <StaleDeployedContractAudio Include="@(DeployedContractAudio)" Exclude="@(ExpectedDeployedContractAudio)" />
     </ItemGroup>
-    <Delete Files="@(StaleDeployedShipAudio)" TreatErrorsAsWarnings="true" Condition="'@(CompanyOutputAudio)' != ''" />
     <Delete Files="@(StaleDeployedContractAudio)" TreatErrorsAsWarnings="true" Condition="'@(CompanyContractAudio)' != ''" />
     <Copy SourceFiles="@(CompanyOutputAssets)" DestinationFolder="$(DeployTarget)" SkipUnchangedFiles="true" Condition="'@(CompanyOutputAssets)' != ''" />
-    <MakeDir Directories="$(DeployTarget)\Audio" Condition="'@(CompanyOutputAudio)' != ''" />
-    <Copy SourceFiles="@(CompanyOutputAudio)" DestinationFolder="$(DeployTarget)\Audio" SkipUnchangedFiles="true" Condition="'@(CompanyOutputAudio)' != ''" />
     <MakeDir Directories="$(DeployTarget)\bundy-audio" Condition="'@(CompanyBundyAudio)' != ''" />
     <Copy SourceFiles="@(CompanyBundyAudio)" DestinationFolder="$(DeployTarget)\bundy-audio" SkipUnchangedFiles="true" Condition="'@(CompanyBundyAudio)' != ''" />
     <Copy SourceFiles="@(CompanyContractAudio)" DestinationFiles="@(CompanyContractAudio->'$(DeployTarget)\ContractAudio\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'@(CompanyContractAudio)' != ''" />
     <Copy SourceFiles="@(CompanyContractImages)" DestinationFiles="@(CompanyContractImages->'$(DeployTarget)\ContractImages\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'@(CompanyContractImages)' != ''" />
-    <Copy SourceFiles="@(CompanyNestedAssets)" DestinationFiles="@(CompanyNestedAssets->'$(DeployTarget)\Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'@(CompanyNestedAssets)' != ''" />
     <Copy SourceFiles="$(OutputPath)bundy.bundle" DestinationFiles="$(DeployTarget)\bundy.bundle" SkipUnchangedFiles="false" OverwriteReadOnlyFiles="true" Condition="Exists('$(OutputPath)bundy.bundle')" />
     <!-- The guard lives under the gitignored scripts\, so a freshly created worktree
          never has it, and $(BundyBundleSourcePath) can be overridden by the untracked

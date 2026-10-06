@@ -1,6 +1,6 @@
 using System.Collections.Generic;
-using System.Text;
 using GameNetcodeStuff;
+using HarmonyLib;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.AI;
@@ -8,19 +8,12 @@ using UnityEngine.InputSystem;
 
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
+using Y4NGZCompany.Escalations.BlacksiteRetrieval;
 namespace Y4NGZCompany.Contracts.Payload
 {
-    /// <summary>
-    /// Runtime component on the Payload cart prefab (see docs/PAYLOAD_CONTRACT_HANDOFF.md §4a/§8).
-    /// The server owns spawn / haul / delivery state through NetworkVariables; each client drives
-    /// its own third-person attach locally. MVP parents the cart to the pusher (no physics).
-    ///
-    /// SCAFFOLD STATUS: the state machine and server hooks are wired; the client->server attach
-    /// request, the third-person camera + body-anim swap (port of the Diagnostics force-third-person
-    /// toggle), the ~60% speed drop, and the magnet curve-lerp are stubbed with TODOs and land in
-    /// W3 (delivery) / W4 (push runtime) once the cart prefab exists in lgucontracts.bundle (W1).
-    /// </summary>
-    public class PayloadCartController : NetworkBehaviour
+    /// <summary>Server-authoritative cart motion and contract state; clients own input and presentation.</summary>
+    [DefaultExecutionOrder(220)]
+    public partial class PayloadCartController : NetworkBehaviour
     {
         internal const ulong NoPlayer = ulong.MaxValue;
 
@@ -35,6 +28,8 @@ namespace Y4NGZCompany.Contracts.Payload
             NetworkVariableReadPermission.Everyone,
             NetworkVariableWritePermission.Server);
 
+        // The cart's own side, replicated (#1305 C2): written by the portal crossing
+        // (CommitPortalCrossingServer) and the round reset (ConfigureServer), never from a pusher.
         private readonly NetworkVariable<bool> _outside = new NetworkVariable<bool>(
             false,
             NetworkVariableReadPermission.Everyone,
@@ -59,75 +54,106 @@ namespace Y4NGZCompany.Contracts.Payload
             NetworkVariableReadPermission.Everyone,
             NetworkVariableWritePermission.Server);
 
+        // #880: "the crew found the cart" is a one-way fact, and it replicates so every peer's Locate
+        // step reads the same. The objective used to read the live attached flag, so letting go of the
+        // handle inside the facility un-ticked Locate and replayed its check-off on the next grab.
+        private readonly NetworkVariable<bool> _located = new NetworkVariable<bool>(
+            false,
+            NetworkVariableReadPermission.Everyone,
+            NetworkVariableWritePermission.Server);
+
         private Transform _handleGrab;
         private Transform _magnetPoint;
 
-        // Push presentation (W4). Parent cart to pusher + third-person camera + reduced speed.
+        // Push presentation: optional third-person camera and procedural body pose follow the motor.
         // The baked body push clip is intentionally not used at runtime; the third-person rig is
         // posed procedurally in LateUpdate so vanilla locomotion keeps driving legs/torso safely.
         private readonly PayloadThirdPersonView _thirdPersonView = new PayloadThirdPersonView();
+        private readonly PayloadPushViewArms _pushViewArms = new PayloadPushViewArms();
 
         // Observer-side mirror of the push pose for a REMOTE pusher (#441). Third-person body pose only —
         // the camera swap, input clamps, steering and speed changes stay on the pushing client.
         private readonly RemotePushPresentation _remotePush = new RemotePushPresentation();
         private PayloadHandleInteractable _handleInteractable;
         private bool _localPushActive;
+        private PlayerControllerB _localPushPlayer;
         private float _savedMovementSpeed;
         private bool _movementSpeedSaved;
         private Animator _pushBodyAnimator;
         private float _savedBodyAnimatorSpeed = 1f;
         private bool _bodyAnimatorSpeedSaved;
+        // #1071: resolved once per attach; SetBool against a controller that does not declare the
+        // parameter warns on every call.
+        private bool _pushBodyAnimatorHasLocomotion;
+        // #1071 follow-up: the local pusher's ownership of Sideways/crouching/Jumping/FallNoJump for
+        // the length of one grab. Captured on the first pass and handed back by RestorePushAnimator.
+        private readonly PayloadPushLocomotion.SecondaryFlags _pushBodySecondary = new PayloadPushLocomotion.SecondaryFlags();
+        // #1071 follow-up: the latched side of the pelvis-fit gate's hysteresis band.
+        private bool _pushPelvisFitWalking;
         private float _attachTime;
-        private PushBodyRig _pushBodyRig;
+        private PayloadPushBodyRig _pushBodyRig;
         private Transform _leftGripAnchor;
         private Transform _rightGripAnchor;
         private Vector3 _lastPushPosition;
         private bool _lastPushPositionValid;
         private float _smoothedHorizontalSpeed;
+        // #1071 follow-up: the same planar velocity projected onto the body's facing, so the walk
+        // cycle can run backwards while S pulls the cart.
+        private float _smoothedForwardSpeed;
         private bool _subscribed;
         private float _savedGrabDistance;
         private bool _grabDistanceSaved;
         private bool _releaseKeyDecisionLogged;
-        private Vector3 _serverLastHaulPosition;
-        private bool _serverLastHaulPositionValid;
-        private bool _uphillSlopeLogged;
-        private bool _downhillSlopeLogged;
-        private bool _runawayActive;
-        private Coroutine _runawayCoroutine;
         private readonly PayloadCartGroundSampler.SampleState _groundSampleState = new PayloadCartGroundSampler.SampleState();
-        private bool _factoryStateKnown;
-        private bool _lastPusherInsideFactory;
-        private float _lastPushInstantSpeed;
-        private float _pushLeanImpulse;
-        private float _pushLeanImpulseVelocity;
-        private bool _pushLeanImpulseLogged;
         private readonly Dictionary<ulong, float> _serverPilotSeconds = new Dictionary<ulong, float>();
         private bool _killZoneFailed;
-        private bool _killFallYResolved;
-        private float _killFallY;
         private static bool s_payloadControlsTipShown;
+
+        // Kill-zone sweep scratch state (#716 B7). One shared buffer: the sweep only ever runs on the
+        // host, one cart at a time, inside a single synchronous call.
+        private const int KillZoneHitBufferSize = 128;
+        private const float KillZoneCheckInterval = 0.25f;
+        private const int MaxRejectedKillZoneColliders = 512;
+        private static readonly Collider[] s_killZoneHits = new Collider[KillZoneHitBufferSize];
+        private readonly HashSet<int> _rejectedKillZoneColliders = new HashSet<int>();
+        private float _nextKillZoneCheckAt;
+        // #1070: the strike counter, the arm window and the resolved fall threshold live together in a
+        // Unity-free struct so the round boundary can drop all three on one edge, and so the reset can
+        // be pinned headlessly (PayloadCartMotionChecks).
+        private PayloadKillZoneWatchdogState _killZone;
+        private string _killZoneLedgeLoggedId;
+
+        // Vanilla "Interact" action, resolved once (#716 E7). The release poll used the raw eKey, which
+        // ignores a rebound interact key and every non-keyboard binding.
+        private static InputAction s_interactAction;
+        private static bool s_interactActionResolved;
 
         private const float GripHalfWidth = 0.25f;
         private const float PushLeanDegrees = 8f;
         private const float PushAnimatorStillSpeed = 0.05f;
         private const float PushAnimatorVelocitySmooth = 12f;
-        private const float UphillFullSlowdownAngle = 35f;
+        // #1071 follow-up: the pelvis-fit gate's OWN edge, separate from the Walking bool's. The
+        // animator bool can chatter across PushAnimatorStillSpeed harmlessly - the walk cycle is
+        // playing at a rate of ~0.01 down there and the pose barely moves - but the same edge now also
+        // decides a hard 0.40 m pelvis write, and a cart creeping at 0.05 m/s against a wall or up a
+        // slope would pop the body in and out of the crouch every few frames. Same band as the
+        // carrier's (PayloadCartController.Blacksite.cs), and the exit is the Walking threshold itself
+        // so the crouch can never be held on a body the locomotion rule calls stationary.
+        private const float PushPelvisFitWalkEnterSpeed = 0.12f;
+        private const float PushPelvisFitWalkExitSpeed = 0.05f;
         private const float RunawaySlopeAngle = 28f;
-        private const float RunawayStopSlopeAngle = 12f;
-        private const float RunawayAcceleration = 4.5f;
         private const float RunawayMaxSpeed = 7f;
-        private const float RunawayMaxSeconds = 8f;
-        private const float RunawayObstacleProbeHeight = 0.45f;
-        private const float PushLeanImpulseDeltaThreshold = 1.15f;
-        private const float PushLeanStartImpulseDegrees = 4.5f;
-        private const float PushLeanStopImpulseDegrees = -6f;
-        private const float PushLeanImpulseSmoothTime = 0.22f;
-        private const float KillZoneOverlapPadding = 0.25f;
+        // #880: write-off thresholds. The centre probe replaces the padded overlap box, floor reach is
+        // the navmesh radius that proves the cart can still be pushed, the arm window keeps a cart that
+        // fell straight through a thin kill slab under scrutiny, and the poll count is how long a loss
+        // must persist (KillZoneCheckInterval * KillZoneConfirmPolls seconds) before it is final.
+        private const float KillZoneCentreProbeRadius = 0.1f;
+        private const float KillZoneFloorReach = 1.5f;
+        private const float KillZoneArmWindow = 2f;
+        private const int KillZoneConfirmPolls = 3;
         private const float KillFallBelowLowestKnownY = 18f;
 
-        // Server-driven follow pose while attached. TUNE in-game (rigid, no physics MVP).
-        // v1 parented the cart to the pusher at a local offset, which dropped it through the floor
-        // (Y = -1.3 was below the feet-origin transform); the server now places it in front instead.
+        // Handle geometry shared by the cart motor, player correction and NPC portal transfers.
         private const float FollowDistance = 1.4f;  // metres ahead of the pusher
         private const float FollowHeight = 0.1f;     // metres above the pusher transform (feet) origin
         private const float FollowYawOffset = 180f;  // handle faces the pusher
@@ -136,27 +162,20 @@ namespace Y4NGZCompany.Contracts.Payload
         // Uniform to keep the wheels round; ~0.85 m wide at 1.15x stays door-safe (base 0.74). TUNE.
         private const float VisualScale = 1.15f;
 
-        // Magnet delivery (W3). Reuses the ship's GiantCylinderMagnet as the delivery zone.
-        // The ship magnet must be live via StartOfRound.magnetOn; proximity alone only arms the gate.
-        private const float MagnetTriggerRadius = 4.0f;
-        private const float MagnetSnapSeconds = 0.45f;
-        private const float MagnetArcHeight = 0.75f;
-        private const float MagnetContactClearance = 0.04f;
+        // #1305 H1: the cart's half of the one magnet rule (MagnetRule). Server-only: the magnet the
+        // cart is rising onto, and the root pose that puts its MagnetPoint on that magnet's dock.
+        private IMagnetHost _magnetAttachHost;
+        private Vector3 _magnetAttachRoot;
         private bool _deliveryStarted;
         private bool _caskUnsealed;
-        private Transform _shipMagnet;
-        private bool _shipMagnetSearched;
-        private bool _magnetGateTipShown;
-        private bool _magnetWaitingInRange;
-        private bool _serverShipMagnetStateKnown;
-        private bool _serverLastShipMagnetOn;
 
         public ulong AttachedClientId => _attachedClientId.Value;
         public bool IsAttached => _attachedClientId.Value != NoPlayer;
         public bool IsOutside => _outside.Value;
         public bool IsDelivered => _delivered.Value;
         public bool IsFailed => _failed.Value;
-        public int CargoValue => _cargoValue.Value;
+        /// <summary>One-way, replicated: a player has taken the handle at least once this round (#880).</summary>
+        public bool IsLocated => _located.Value;
         internal static PayloadCartController LocalAttachedCart { get; private set; }
         private static PayloadBalanceConfig.RiskConfig RiskSettings =>
             ContractsBootstrap.PayloadBalance.ForRisk(MoonContractState.GetCurrentRiskTier());
@@ -174,7 +193,7 @@ namespace Y4NGZCompany.Contracts.Payload
         /// <summary>Where the CCTV objective marker anchors (top of the cart).</summary>
         public Vector3 MarkerPosition => transform.position + Vector3.up * MarkerHeight;
 
-        /// <summary>The cart's magnet plate transform, used by the ship-magnet delivery snap (W3).</summary>
+        /// <summary>#1305 H1: the cart's magnet plate, which a ship magnet's field and dock measure.</summary>
         public Transform MagnetPoint => _magnetPoint != null ? _magnetPoint : transform;
 
         /// <summary>
@@ -188,6 +207,9 @@ namespace Y4NGZCompany.Contracts.Payload
             base.OnNetworkSpawn();
             PayloadPushPatches.EnsureApplied();
             ApplyVisualScale();
+            // Keep the physical cage and the sweep volume identical; handle reach uses its own trigger.
+            BoxCollider body = GetComponent<BoxCollider>();
+            if (body != null) { body.center = MotionCenter; body.size = MotionHalfExtents * 2f; }
             if (GetComponent<PayloadCartAudio>() == null)
                 gameObject.AddComponent<PayloadCartAudio>();
             PayloadCartAudio.EnsureAudioLoads(this);
@@ -198,6 +220,7 @@ namespace Y4NGZCompany.Contracts.Payload
             _attachedClientId.OnValueChanged += OnAttachedClientChanged;
             _delivered.OnValueChanged += OnDeliveredChanged;
             _failed.OnValueChanged += OnFailedChanged;
+            _stowedOnBlacksiteDeck.OnValueChanged += OnStowedOnBlacksiteDeckChanged;
             _subscribed = true;
             PayloadContract.RegisterCart(this);
             ApplyInitialReplicatedState();
@@ -218,6 +241,8 @@ namespace Y4NGZCompany.Contracts.Payload
                 OnDeliveredChanged(false, true);
             if (_attachedClientId.Value != NoPlayer)
                 OnAttachedClientChanged(NoPlayer, _attachedClientId.Value);
+            if (_stowedOnBlacksiteDeck.Value)
+                OnStowedOnBlacksiteDeckChanged(false, true);
         }
 
         public override void OnNetworkDespawn()
@@ -227,22 +252,33 @@ namespace Y4NGZCompany.Contracts.Payload
                 _attachedClientId.OnValueChanged -= OnAttachedClientChanged;
                 _delivered.OnValueChanged -= OnDeliveredChanged;
                 _failed.OnValueChanged -= OnFailedChanged;
+                _stowedOnBlacksiteDeck.OnValueChanged -= OnStowedOnBlacksiteDeckChanged;
                 _subscribed = false;
             }
+            // #874: the cart is leaving the world with a soldier coupled to it - the round boundary
+            // despawns it mid-haul - and the coupling has suspended his agent's own position
+            // updates. Releasing here is what hands them back; without it the member is left with
+            // a body no owner moves for the rest of the round.
+            if (IsServer && IsNpcAttached) ReleaseNpcPusherServer("unsupported");
             if (_localPushActive)
                 EndLocalPush();
             _remotePush.Stop("cart despawned");
+            _rejectedKillZoneColliders.Clear();
             PayloadContract.UnregisterCart(this);
             base.OnNetworkDespawn();
+        }
+
+        private void OnDisable()
+        {
+            if (_localPushActive)
+                EndLocalPush();
         }
 
         private void Update()
         {
             if (IsServer)
             {
-                UpdateServerHaul();
                 CheckKillZoneFailServer();
-                UpdateServerDelivery();
             }
 
             _handleInteractable?.RefreshState();
@@ -253,6 +289,15 @@ namespace Y4NGZCompany.Contracts.Payload
             if (!IsAttached)
                 return;
 
+            // A failed payload releases whoever is still holding it (#716 E9). FailPayloadServer already
+            // detaches, but a failure raised anywhere else in the contract must not leave a pusher glued
+            // to a dead cart.
+            if (_failed.Value || PayloadContract.IsFailed)
+            {
+                DetachServer();
+                return;
+            }
+
             // Drop the attachment if the pusher became invalid (dead / left / gone).
             PlayerControllerB pusher = FindPlayer(_attachedClientId.Value);
             StartOfRound round = StartOfRound.Instance;
@@ -262,59 +307,162 @@ namespace Y4NGZCompany.Contracts.Payload
                 return;
             }
 
-            // Mark the cart outside once the pusher clears the facility (MVP for the EntranceTeleport hook).
-            if (!_outside.Value && !pusher.isInsideFactory)
-            {
-                _outside.Value = true;
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.Payload] Cart hauled outside; delivery armed.");
-            }
-            LogPusherFactoryTransition(pusher);
-            float pilotDelta = Mathf.Clamp(Time.deltaTime, 0f, 0.25f);
+            float pilotDelta = Time.fixedDeltaTime;
             if (_serverPilotSeconds.TryGetValue(_attachedClientId.Value, out float existingPilotSeconds))
                 _serverPilotSeconds[_attachedClientId.Value] = existingPilotSeconds + pilotDelta;
             else
                 _serverPilotSeconds[_attachedClientId.Value] = pilotDelta;
 
-            // Server-driven follow (MVP: rigid, no physics). Keeps the cart in front of the pusher and
-            // upright; NetworkTransform replicates the pose to every client.
-            float yaw = pusher.transform.eulerAngles.y;
-            Quaternion flatYaw = Quaternion.Euler(0f, yaw, 0f);
-            Vector3 target = pusher.transform.position + flatYaw * Vector3.forward * FollowDistance + Vector3.up * FollowHeight;
-            Quaternion targetRotation = Quaternion.Euler(0f, yaw + FollowYawOffset, 0f);
-            if (TryTriggerRunawayIfDescending(pusher, target, targetRotation))
+            UpdatePlayerDriveServer(pusher);
+        }
+
+        /// <summary>
+        /// #1066 U5: the cart's round is over. The kill-fall watchdog is the one end-of-round timer
+        /// in the system that was still ticking after its contract had been resolved: on 2026-09-15
+        /// the haul had already failed and been reported (quota applied, round-start snapshot
+        /// cleared) when "Ship is leaving" destroyed the dungeon colliders, the cart then "fell",
+        /// and a SECOND `Payload contract failed` was emitted ~7 s later for a contract that no
+        /// longer existed. <c>PayloadContract.IsFailed</c> could not stop it because it reads a
+        /// static that the round teardown resets, so the watchdog re-armed itself. This is the same
+        /// departure signal every other contract in this folder gates on.
+        /// </summary>
+        private static bool RoundIsOver()
+        {
+            var start = StartOfRound.Instance;
+            return start == null || start.inShipPhase || start.shipIsLeaving;
+        }
+
+        /// <summary>
+        /// #1070: the round boundary is an EDGE for the watchdog, not just an early return. The #1066
+        /// U5 guard below stopped the poll but froze the strike counter and the resolved fall threshold
+        /// where they stood, so a cart that outlived its round completed that count on the next moon
+        /// against the previous moon's threshold.
+        /// </summary>
+        private void NoteKillZoneRoundBoundaryServer()
+        {
+            if (!_killZone.NoteRoundOver(RoundIsOver()))
                 return;
 
-            transform.SetPositionAndRotation(target, targetRotation);
-            _serverLastHaulPosition = transform.position;
-            _serverLastHaulPositionValid = true;
+            ContractsBootstrap.Log?.LogInfo(
+                "[MoonContracts.Payload.Fail] Write-off watchdog stood down for the round; strikes, arm window and fall threshold dropped.");
         }
 
         private void CheckKillZoneFailServer()
         {
-            if (!IsServer || _delivered.Value || _killZoneFailed || PayloadContract.IsFailed)
+            if (!IsServer)
+                return;
+            NoteKillZoneRoundBoundaryServer();
+
+            // #1066 U5: _failed.Value is the cart's OWN replicated resolution and is added here
+            // because the previous guard tested only the kill-zone path's private latch and the
+            // resettable static - a contract failed by any other route left the watchdog live.
+            if (_delivered.Value || _failed.Value || _killZoneFailed || PayloadContract.IsFailed || RoundIsOver()
+                // #1070: and the watchdog may only speak for the cart the Payload contract is running.
+                || !PayloadContract.IsActiveContractCart(this))
                 return;
 
-            if (TryFindOverlappingOutOfBoundsTrigger(out string triggerName))
+            // Perf (#716 B7): falling out of the world is not a frame-critical event, and the overlap
+            // sweep is the most expensive thing this component does on the host. Poll it a few times a
+            // second instead of every frame.
+            if (Time.time < _nextKillZoneCheckAt)
+                return;
+            _nextKillZoneCheckAt = Time.time + KillZoneCheckInterval;
+
+            // #880: a write-off is permanent and voids the contract, so it must never come from a
+            // single poll. The cart is lost only when (a) its centre has entered a kill volume, or is
+            // still inside the arming window after touching one, and no walkable floor is within
+            // reach, or (b) it is below the fall threshold with no floor in reach; and either
+            // condition has to hold for consecutive polls. A cart parked on a catwalk or pit ledge
+            // whose kill volume was authored up to floor level used to be written off while it was
+            // still fully reachable.
+            string reason = null;
+            Vector3 centre = transform.TransformPoint(MotionCenter);
+            bool insideTrigger = TryFindContainingOutOfBoundsTrigger(centre, out string triggerName);
+            if (insideTrigger)
+                _killZone.ArmedUntil = Time.time + KillZoneArmWindow;
+
+            if (insideTrigger || Time.time < _killZone.ArmedUntil)
             {
-                FailPayloadServer($"cart entered kill-zone trigger '{triggerName}'");
+                if (HasReachableFloor(centre))
+                {
+                    if (insideTrigger && _killZoneLedgeLoggedId != triggerName)
+                    {
+                        _killZoneLedgeLoggedId = triggerName;
+                        ContractsBootstrap.Log?.LogInfo(
+                            $"[MoonContracts.Payload.Fail] Cart centre is inside kill-zone trigger '{triggerName}' at {centre} " +
+                            $"but walkable floor is within {KillZoneFloorReach:0.##}m; treating it as a ledge, not a loss.");
+                    }
+                }
+                else
+                {
+                    reason = insideTrigger
+                        ? $"cart centre inside kill-zone trigger '{triggerName}' with no reachable floor"
+                        : "cart left a kill-zone trigger with no reachable floor";
+                }
+            }
+
+            if (reason == null)
+            {
+                float killY = ResolveKillFallY();
+                if (transform.position.y < killY && !HasReachableFloor(centre))
+                    reason = $"cart fell below kill fallback Y {killY:0.##} (cartY={transform.position.y:0.##}) with no reachable floor";
+            }
+
+            if (reason == null)
+            {
+                if (_killZone.Strikes > 0)
+                    ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Fail] Write-off cleared after {_killZone.Strikes} poll(s); the cart is back on reachable floor at {transform.position}.");
+                _killZone.Strikes = 0;
                 return;
             }
 
-            float killY = ResolveKillFallY();
-            if (transform.position.y < killY)
-                FailPayloadServer($"cart fell below kill fallback Y {killY:0.##} (cartY={transform.position.y:0.##})");
+            _killZone.Strikes++;
+            if (_killZone.Strikes == 1)
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Payload.Fail] Write-off pending: {reason} at {transform.position}; confirming over {KillZoneConfirmPolls} polls.");
+            if (_killZone.Strikes < KillZoneConfirmPolls)
+                return;
+
+            FailPayloadServer($"{reason} for {_killZone.Strikes} consecutive polls");
         }
 
-        private bool TryFindOverlappingOutOfBoundsTrigger(out string triggerName)
+        /// <summary>
+        /// True when the navmesh has walkable floor within <see cref="KillZoneFloorReach"/> of the
+        /// cart centre. That is the same reachability a player has, so a cart with floor in reach can
+        /// still be pushed and is never a loss (#880).
+        /// </summary>
+        private static bool HasReachableFloor(Vector3 centre)
+        {
+            return NavMesh.SamplePosition(centre, out _, KillZoneFloorReach, NavMesh.AllAreas);
+        }
+
+        private bool TryFindContainingOutOfBoundsTrigger(Vector3 centre, out string triggerName)
         {
             triggerName = null;
-            Bounds bounds = ResolveWorldBounds();
-            bounds.Expand(KillZoneOverlapPadding);
-            Collider[] hits = Physics.OverlapBox(bounds.center, bounds.extents, Quaternion.identity, Physics.AllLayers, QueryTriggerInteraction.Collide);
-            for (int i = 0; i < hits.Length; i++)
+            // The reject list is a per-round memo, not a ledger: drop it once it grows past the cap so a
+            // long haul across many rooms cannot let it accumulate without bound. Worst case the names of
+            // the colliders around the cart are read once more after the flush.
+            if (_rejectedKillZoneColliders.Count > MaxRejectedKillZoneColliders)
+                _rejectedKillZoneColliders.Clear();
+
+            // A small probe at the cart centre: the old padded, axis-aligned overlap box also counted a
+            // kill volume the cart merely stood beside (#880).
+            int hitCount = Physics.OverlapSphereNonAlloc(
+                centre,
+                KillZoneCentreProbeRadius,
+                s_killZoneHits,
+                Physics.AllLayers,
+                QueryTriggerInteraction.Collide);
+            for (int i = 0; i < hitCount; i++)
             {
-                Collider collider = hits[i];
+                Collider collider = s_killZoneHits[i];
                 if (collider == null || collider.transform == transform || collider.transform.IsChildOf(transform))
+                    continue;
+
+                // Whether a given collider is an out-of-bounds volume never changes, so a collider we
+                // have already rejected is skipped without touching `.name` again (#716 B7): reading
+                // UnityEngine.Object.name allocates a managed string on every access.
+                int colliderId = collider.GetInstanceID();
+                if (_rejectedKillZoneColliders.Contains(colliderId))
                     continue;
 
                 OutOfBoundsTrigger trigger = collider.GetComponent<OutOfBoundsTrigger>() ?? collider.GetComponentInParent<OutOfBoundsTrigger>();
@@ -322,10 +470,12 @@ namespace Y4NGZCompany.Contracts.Payload
                     || collider.name.IndexOf("OutOfBounds", System.StringComparison.OrdinalIgnoreCase) >= 0
                     || collider.gameObject.name.IndexOf("OutOfBounds", System.StringComparison.OrdinalIgnoreCase) >= 0;
                 if (!looksLikeOutOfBounds)
+                {
+                    _rejectedKillZoneColliders.Add(colliderId);
                     continue;
+                }
 
                 triggerName = trigger != null ? trigger.name : collider.name;
-                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Payload.Fail] Cart overlapped out-of-bounds trigger '{triggerName}' at {transform.position}.");
                 return true;
             }
 
@@ -334,8 +484,8 @@ namespace Y4NGZCompany.Contracts.Payload
 
         private float ResolveKillFallY()
         {
-            if (_killFallYResolved)
-                return _killFallY;
+            if (_killZone.FallThresholdResolved)
+                return _killZone.FallThresholdY;
 
             float minY = transform.position.y;
             StartOfRound start = StartOfRound.Instance;
@@ -369,49 +519,28 @@ namespace Y4NGZCompany.Contracts.Payload
             if (NavMesh.SamplePosition(transform.position, out NavMeshHit navHit, 6f, NavMesh.AllAreas))
                 minY = Mathf.Min(minY, navHit.position.y);
 
-            _killFallY = minY - KillFallBelowLowestKnownY;
-            _killFallYResolved = true;
+            float threshold = _killZone.ResolveFallThreshold(minY, KillFallBelowLowestKnownY);
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Payload.Fail] Kill fall fallback resolved: lowestKnownY={minY:0.##}, " +
-                $"thresholdY={_killFallY:0.##}, margin={KillFallBelowLowestKnownY:0.#}m.");
-            return _killFallY;
-        }
-
-        private Bounds ResolveWorldBounds()
-        {
-            Collider rootCollider = GetComponent<Collider>();
-            if (rootCollider != null)
-                return rootCollider.bounds;
-
-            Renderer[] renderers = GetComponentsInChildren<Renderer>(includeInactive: true);
-            bool initialized = false;
-            Bounds bounds = new Bounds(transform.position + Vector3.up * 0.5f, new Vector3(1.2f, 1.2f, 1.4f));
-            for (int i = 0; i < renderers.Length; i++)
-            {
-                Renderer renderer = renderers[i];
-                if (renderer == null)
-                    continue;
-                if (!initialized)
-                {
-                    bounds = renderer.bounds;
-                    initialized = true;
-                }
-                else
-                {
-                    bounds.Encapsulate(renderer.bounds);
-                }
-            }
-
-            return bounds;
+                $"thresholdY={threshold:0.##}, margin={KillFallBelowLowestKnownY:0.#}m.");
+            return threshold;
         }
 
         private void FailPayloadServer(string reason)
         {
-            if (!IsServer || _killZoneFailed || _delivered.Value)
+            // #1066 U5: and the failure PATH itself is a no-op once the contract has been resolved
+            // or the round has ended, so a poll that was already in flight when the dungeon was
+            // destroyed cannot re-fail a resolved contract and, with different frame ordering,
+            // double-apply its penalty.
+            if (!IsServer || _killZoneFailed || _delivered.Value || _failed.Value || RoundIsOver()
+                // #1070: and only for the cart the Payload contract is currently running, so a cart
+                // that outlived its moon cannot fail whatever contract the next moon has.
+                || !PayloadContract.IsActiveContractCart(this))
                 return;
 
             _killZoneFailed = true;
             _deliveryStarted = true;
+            ReleaseNpcPusherServer();
             if (IsAttached)
                 DetachServer();
 
@@ -424,69 +553,9 @@ namespace Y4NGZCompany.Contracts.Payload
             ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Payload.Fail] Payload contract failed: {reason}.");
         }
 
-        private void UpdateServerDelivery()
-        {
-            if (_delivered.Value || _deliveryStarted || !_outside.Value || PayloadContract.IsFailed)
-                return;
-
-            Transform magnet = ResolveShipMagnet();
-            if (magnet == null)
-                return;
-
-            Vector3 cartMagnet = MagnetPoint != null ? MagnetPoint.position : transform.position;
-            if (Vector3.Distance(cartMagnet, magnet.position) > MagnetTriggerRadius)
-            {
-                _magnetWaitingInRange = false;
-                CacheShipMagnetStateServer();
-                return;
-            }
-
-            bool magnetOn = IsShipMagnetOnServer();
-            bool leverJustPulled = _magnetWaitingInRange && _serverShipMagnetStateKnown && !_serverLastShipMagnetOn && magnetOn;
-            _serverShipMagnetStateKnown = true;
-            _serverLastShipMagnetOn = magnetOn;
-
-            if (!magnetOn)
-            {
-                _magnetWaitingInRange = true;
-                if (!_magnetGateTipShown)
-                {
-                    _magnetGateTipShown = true;
-                    ShowPayloadTipClientRpc("Payload in range", "Payload in range - pull the ship's magnet lever to secure it", false);
-                    ContractsBootstrap.Log?.LogInfo("[MoonContracts.Payload.Magnet] Cart is in range, waiting for vanilla ship magnet lever.");
-                }
-                return;
-            }
-
-            _deliveryStarted = true;
-            if (leverJustPulled)
-                PlayPayloadLeverPullAtShipLeverClientRpc(ResolveShipMagnetLeverPosition());
-            StartCoroutine(DeliverySnapServer(magnet));
-        }
-
-        private void CacheShipMagnetStateServer()
-        {
-            _serverShipMagnetStateKnown = true;
-            _serverLastShipMagnetOn = IsShipMagnetOnServer();
-        }
-
-        private static bool IsShipMagnetOnServer()
-        {
-            return StartOfRound.Instance != null && StartOfRound.Instance.magnetOn;
-        }
-
-        private Vector3 ResolveShipMagnetLeverPosition()
-        {
-            StartOfRound round = StartOfRound.Instance;
-            if (round != null && round.magnetLever != null)
-                return round.magnetLever.transform.position;
-            if (round != null && round.magnetPoint != null)
-                return round.magnetPoint.position;
-            return transform.position;
-        }
-
         private void LateUpdate()
         {
+            ApplyNpcPushLate();
             ApplyLocalPushLate();
             // Runs only on peers where a REMOTE player is attached; a no-op on the pusher's own machine
             // and whenever nobody is attached (#441).
@@ -499,28 +568,40 @@ namespace Y4NGZCompany.Contracts.Payload
                 return;
 
             PlayerControllerB local = LocalPlayer();
-            if (local == null || !IsAttachedToLocalPlayer)
+            if (!CanContinueLocalPush(local))
             {
                 EndLocalPush();
                 return;
             }
 
-            // Exit on [E]: poll the key directly. In third-person you aren't aiming at the handle
-            // trigger, so the raycast interact never fires. Guard the first moment after grabbing.
+            // Exit on interact: poll the bound action directly. In third-person you aren't aiming at the
+            // handle trigger, so the raycast interact never fires. Guard the first moment after grabbing.
             if (Time.time - _attachTime > 0.4f
-                && Keyboard.current != null
-                && Keyboard.current.eKey.wasPressedThisFrame
+                && WasInteractPressedThisFrame()
                 && ShouldDetachFromReleaseKey(local))
             {
                 RequestDetachServerRpc();
                 return;
             }
 
+            UpdateLocalCartInput(local);
+            // #1305 H6: vanilla LateUpdate glued the visor to the camera before the handle move and yaw clamp
+            // below; carry that pose relative to the camera through them (no second lerp). A visor another
+            // writer parked away from the camera (Bundy's death cam) is left alone.
+            Transform visor = local.localVisor, visorTarget = local.localVisorTargetPoint;
+            bool visorGlued = visor != null && visorTarget != null
+                && (visor.position - visorTarget.position).sqrMagnitude < 1e-4f;
+            Quaternion visorLag = visorGlued ? Quaternion.Inverse(visorTarget.rotation) * visor.rotation : default;
+            FollowCartHandleLocal(local);
             PayloadPushPatches.ApplyPayloadSteering(local);
+            if (visorGlued)
+                visor.SetPositionAndRotation(visorTarget.position, visorTarget.rotation * visorLag);
             _thirdPersonView.LateApply(local);
+            RefreshViewControlTip();
             ApplyPushPoseLate(local);
-            // Re-assert the reduced speed in case the game recomputed it this frame.
-            local.movementSpeed = _savedMovementSpeed * RiskSettings.PushSpeedMultiplier.Value * ComputeLocalInputSpeedScale(local) * ComputeLocalSlopeSpeedScale(local);
+            _pushViewArms.LateApply(local, _thirdPersonView.IsApplied, _leftGripAnchor, _rightGripAnchor);
+            // The cart motor owns travel; vanilla retains character gravity and collision.
+            local.movementSpeed = 0f;
         }
 
         /// <summary>Server-only spawn configuration (mirrors DefuseBombController.ConfigureServer).</summary>
@@ -533,31 +614,22 @@ namespace Y4NGZCompany.Contracts.Payload
             _outside.Value = false;
             _delivered.Value = false;
             _failed.Value = false;
+            _located.Value = false;
             _cargoValue.Value = Mathf.Max(0, cargoValue);
             _killZoneFailed = false;
-            _killFallYResolved = false;
+            // #1070: including the round-over edge latch, so the next round boundary is an edge again.
+            _killZone.ResetForNewRound();
+            _killZoneLedgeLoggedId = null;
+            _rejectedKillZoneColliders.Clear();
+            ResetCartMotion();
             _deliveryStarted = false;
-            _magnetGateTipShown = false;
-            _magnetWaitingInRange = false;
-            _serverShipMagnetStateKnown = false;
-            _serverLastShipMagnetOn = false;
+            _magnetAttachHost = null;
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload] Cart configured (cargoValue={_cargoValue.Value}).");
         }
 
         /// <summary>
-        /// Server: record that the cart cleared the main entrance and is en route to the ship.
-        /// TODO(W4): call this from the EntranceTeleport pass-through path.
-        /// </summary>
-        internal void MarkOutsideServer(bool outside)
-        {
-            if (IsServer)
-                _outside.Value = outside;
-        }
-
-        /// <summary>
-        /// Server: begin (and, for the scaffold, immediately complete) magnet delivery.
-        /// TODO(W3): replicate VehicleController.StartMagneting — curve-lerp MagnetPoint from its
-        /// current pose to the ship magnet grab pose over magnetTime, then unseal the cask + pay out.
+        /// Server: mark the cart delivered and publish its pilots' times. RiseOntoMagnetServer calls it once
+        /// the cart docks on the player ship's magnet.
         /// </summary>
         internal void BeginDeliveryServer()
         {
@@ -595,7 +667,9 @@ namespace Y4NGZCompany.Contracts.Payload
         internal void OnHandleInteract(PlayerControllerB player)
         {
             PlayerControllerB local = LocalPlayer();
-            if (player == null || local == null || player != local || IsDelivered)
+            // A failed cart is as inert as a delivered one (#716 E9): _failed replicates to every peer,
+            // so this refusal is consistent on the host and on clients.
+            if (player == null || local == null || player != local || IsDelivered || IsFailed)
                 return;
 
             if (!IsAttached)
@@ -607,7 +681,7 @@ namespace Y4NGZCompany.Contracts.Payload
         [ServerRpc(RequireOwnership = false)]
         private void RequestAttachServerRpc(ServerRpcParams rpcParams = default)
         {
-            if (!IsServer || IsAttached || _delivered.Value)
+            if (!IsServer || IsAttached || IsNpcAttached || _delivered.Value || _failed.Value || PayloadContract.IsFailed)
                 return;
 
             ulong sender = rpcParams.Receive.SenderClientId;
@@ -619,7 +693,16 @@ namespace Y4NGZCompany.Contracts.Payload
             if (Vector3.Distance(player.transform.position, anchor) > HandleReachDistance)
                 return;
 
+            // #874 Q4: a cart on the Blacksite cable is mid-air; nobody takes its handle (no ride).
+            // #1305 H1: a cart rising onto either ship's magnet is the ship's; a docked one may be taken back.
+            if (IsOnBlacksiteCable || _magnetAttachHost != null) return;
+            if (_blacksiteMagnetOwner.Value != ulong.MaxValue) ReleaseBlacksiteMagnetServer();
+            if (_deliveryStarted || !CanGrabMotionServer())
+                return;
+            ResetDriveInput();
             _attachedClientId.Value = sender;
+            if (!_located.Value)
+                _located.Value = true;
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload] Cart grabbed by client {sender}.");
         }
 
@@ -631,6 +714,9 @@ namespace Y4NGZCompany.Contracts.Payload
 
             DetachServer();
         }
+
+        /// <summary>Asks the server to detach the local pusher; the server's sender check decides.</summary>
+        internal void RequestDetach() => RequestDetachServerRpc();
 
         internal void RequestPayloadClang(Vector3 position, int force)
         {
@@ -673,12 +759,6 @@ namespace Y4NGZCompany.Contracts.Payload
         }
 
         [ClientRpc]
-        private void PlayPayloadLeverPullAtShipLeverClientRpc(Vector3 position)
-        {
-            PayloadCartAudio.PlayLeverPullAt(position, 0.85f, 1f);
-        }
-
-        [ClientRpc]
         private void PlayPayloadRunawayClientRpc(Vector3 position)
         {
             PayloadCartAudio.PlayRunawayAt(position, 0.95f, 1f);
@@ -691,8 +771,7 @@ namespace Y4NGZCompany.Contracts.Payload
                 return;
 
             _attachedClientId.Value = NoPlayer;
-            _serverLastHaulPositionValid = false;
-            _factoryStateKnown = false;
+            ResetDriveInput();
 
             NetworkObject netObj = NetworkObject;
             Transform props = StartOfRound.Instance != null ? StartOfRound.Instance.propsContainer : null;
@@ -700,162 +779,101 @@ namespace Y4NGZCompany.Contracts.Payload
                 netObj.TrySetParent(props, worldPositionStays: true);
         }
 
-        // --- Magnet delivery (W3). ---
+        // --- Ship magnet (#1305 H1). ---
 
         /// <summary>
-        /// Server: release the pusher, curve the cart onto the ship magnet, then mark delivered + pay out.
-        /// Simplified StartMagneting: a fast eased arc of the whole cart to the magnet grab pose.
+        /// #1305 H1 (R20): the cart's half of the one magnet rule, run from FixedUpdate after the haul
+        /// and before the motor. True when the attach starts; FixedUpdate then runs the rise.
+        /// For the nearer powered magnet whose field holds the cart's MagnetPoint: within
+        /// <see cref="MagnetRule.DockRadius"/> of the dock, horizontally, the attach starts, held or
+        /// not; otherwise an unheld cart is pulled toward the dock (StepCartMotion rolls it) and a held
+        /// one is left to its holder. Outside every field nothing happens and nothing is logged.
         /// </summary>
-        private System.Collections.IEnumerator DeliverySnapServer(Transform magnet)
+        private bool TickShipMagnetServer()
         {
-            if (IsAttached)
-                DetachServer();
-
-            Vector3 startPos = transform.position;
-            Quaternion startRot = transform.rotation;
-            ComputeMagnetContactPose(magnet, out Vector3 targetPos, out Quaternion targetRot, out Vector3 contactPoint, out Vector3 contactNormal, out string contactSource);
-            float distance = Vector3.Distance(startPos, targetPos);
-            float arcHeight = Mathf.Clamp(MagnetArcHeight + distance * 0.08f, 0.35f, 1.05f);
-            ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts.Payload.Magnet] Contact pose computed via {contactSource}: startPos={startPos}, targetPos={targetPos}, " +
-                $"contactPoint={contactPoint}, contactNormal={contactNormal}, startRot={startRot.eulerAngles}, targetRot={targetRot.eulerAngles}, " +
-                $"duration={MagnetSnapSeconds:0.###}s, arcHeight={arcHeight:0.##}.");
-            PlayPayloadMagnetEngageClientRpc(startPos);
-
-            float t = 0f;
-            while (t < MagnetSnapSeconds)
+            if (!IsOutside || _blacksiteMagnetOwner.Value != ulong.MaxValue) return false;
+            Vector3 plate = MagnetPoint.position;
+            IMagnetHost host = NearerPoweredMagnet(PlayerShipMagnetHost.Instance, plate, null);
+            BlacksiteRetrievalMissionController mission = BlacksiteHardDriveObjectiveService.ActiveMission;
+            BlacksiteShipController ship = mission != null ? mission.GetComponent<BlacksiteShipController>() : null;
+            if (ship != null) host = NearerPoweredMagnet(ship, plate, host);
+            if (host == null) return false;
+            Pose dock = host.DockPose;
+            Vector3 toDock = Vector3.ProjectOnPlane(dock.position - plate, Vector3.up);
+            if (toDock.sqrMagnitude <= MagnetRule.DockRadius * MagnetRule.DockRadius)
             {
-                t += Time.deltaTime;
-                float u = Mathf.Clamp01(t / MagnetSnapSeconds);
-                float eased = u * u * u;
-                Vector3 arced = Vector3.Lerp(startPos, targetPos, eased) + Vector3.up * (Mathf.Sin(eased * Mathf.PI) * arcHeight);
-                transform.position = arced;
-                transform.rotation = Quaternion.Slerp(startRot, targetRot, eased);
-                yield return null;
-            }
-
-            transform.position = targetPos;
-            transform.rotation = targetRot;
-            PlayPayloadMagnetClangClientRpc(contactPoint, 1f, 0.78f);
-
-            BeginDeliveryServer();
-            SpawnCargoRewardServer(targetPos + Vector3.up * 0.3f);
-        }
-
-        private void ComputeMagnetContactPose(
-            Transform magnet,
-            out Vector3 targetPos,
-            out Quaternion targetRot,
-            out Vector3 contactPoint,
-            out Vector3 contactNormal,
-            out string source)
-        {
-            Bounds bounds;
-            if (TryResolveMagnetBounds(magnet, out bounds, out source))
-            {
-                Vector3 direction = MagnetPoint.position - bounds.center;
-                if (direction.sqrMagnitude < 0.0001f)
-                    direction = -magnet.forward;
-                direction.Normalize();
-
-                Ray ray = new Ray(bounds.center, direction);
-                if (bounds.IntersectRay(ray, out float distance))
-                    contactPoint = ray.GetPoint(distance);
-                else
-                    contactPoint = bounds.ClosestPoint(bounds.center + direction * Mathf.Max(bounds.size.magnitude, 1f));
-
-                contactNormal = contactPoint - bounds.center;
-                if (contactNormal.sqrMagnitude < 0.0001f)
-                    contactNormal = direction;
-                contactNormal.Normalize();
-            }
-            else
-            {
-                contactNormal = MagnetPoint.position - magnet.position;
-                if (contactNormal.sqrMagnitude < 0.0001f)
-                    contactNormal = -magnet.forward;
-                contactNormal.Normalize();
-                contactPoint = magnet.position + contactNormal * 0.5f;
-                source = "fallback transform";
-            }
-
-            Quaternion childRelativeRotation = Quaternion.Inverse(transform.rotation) * MagnetPoint.rotation;
-            Quaternion desiredMagnetRotation = LookRotationSafe(-contactNormal, Vector3.up);
-            targetRot = desiredMagnetRotation * Quaternion.Inverse(childRelativeRotation);
-            Vector3 localMagnetOffset = transform.InverseTransformPoint(MagnetPoint.position);
-            targetPos = contactPoint + contactNormal * MagnetContactClearance - (targetRot * localMagnetOffset);
-        }
-
-        private static bool TryResolveMagnetBounds(Transform magnet, out Bounds bounds, out string source)
-        {
-            bounds = default;
-            source = "none";
-            if (magnet == null)
-                return false;
-
-            bool initialized = false;
-            Collider[] colliders = magnet.GetComponentsInChildren<Collider>(includeInactive: true);
-            for (int i = 0; i < colliders.Length; i++)
-            {
-                Collider collider = colliders[i];
-                if (collider == null)
-                    continue;
-
-                if (!initialized)
-                {
-                    bounds = collider.bounds;
-                    initialized = true;
-                }
-                else
-                {
-                    bounds.Encapsulate(collider.bounds);
-                }
-            }
-
-            if (initialized)
-            {
-                source = "magnet collider bounds";
+                BeginMagnetAttachServer(host, dock);
                 return true;
             }
-
-            Renderer[] renderers = magnet.GetComponentsInChildren<Renderer>(includeInactive: true);
-            for (int i = 0; i < renderers.Length; i++)
-            {
-                Renderer renderer = renderers[i];
-                if (renderer == null)
-                    continue;
-
-                if (!initialized)
-                {
-                    bounds = renderer.bounds;
-                    initialized = true;
-                }
-                else
-                {
-                    bounds.Encapsulate(renderer.bounds);
-                }
-            }
-
-            if (initialized)
-            {
-                source = "magnet renderer bounds";
-                return true;
-            }
-
+            if (!IsAttached && !IsNpcAttached) _magnetPull = toDock.normalized * MagnetRule.PullSpeed;
             return false;
         }
 
-        private static Quaternion LookRotationSafe(Vector3 forward, Vector3 up)
+        private static IMagnetHost NearerPoweredMagnet(IMagnetHost candidate, Vector3 plate, IMagnetHost best)
         {
-            if (forward.sqrMagnitude < 0.0001f)
-                forward = Vector3.forward;
-            forward.Normalize();
-            up = Vector3.ProjectOnPlane(up, forward);
-            if (up.sqrMagnitude < 0.0001f)
-                up = Vector3.ProjectOnPlane(Vector3.right, forward);
-            if (up.sqrMagnitude < 0.0001f)
-                up = Vector3.ProjectOnPlane(Vector3.forward, forward);
-            return Quaternion.LookRotation(forward, up.normalized);
+            if (!candidate.LeverOn || !MagnetRule.InField(candidate, plate)) return best;
+            return best == null || (candidate.MagnetPoint.position - plate).sqrMagnitude < (best.MagnetPoint.position - plate).sqrMagnitude
+                ? candidate : best;
+        }
+
+        /// <summary>
+        /// #1305 H1: the attach starts on the ground. The holder lets go and the cart squares to the
+        /// fixed dock pose: xz and rotation are set without a sweep, which can move the root by more
+        /// than DockRadius when the plate faces away; from then on it only rises. A Blacksite hull
+        /// claims the cart now, so its NPC, player and manifest guards hold for the rise.
+        /// </summary>
+        private void BeginMagnetAttachServer(IMagnetHost host, Pose dock)
+        {
+            if (IsAttached) DetachServer();
+            if (IsNpcAttached) ReleaseNpcPusherServer();
+            Quaternion plateFromRoot = Quaternion.Inverse(transform.rotation) * MagnetPoint.rotation;
+            Vector3 plateOffset = transform.InverseTransformPoint(MagnetPoint.position);
+            Quaternion rotation = dock.rotation * Quaternion.Inverse(plateFromRoot);
+            _magnetAttachRoot = dock.position - rotation * plateOffset;
+            transform.SetPositionAndRotation(new Vector3(_magnetAttachRoot.x, transform.position.y, _magnetAttachRoot.z), rotation);
+            ResetCartMotion();
+            _magnetAttachHost = host;
+            if (host is BlacksiteShipController ship)
+            {
+                _blacksiteMagnetOwner.Value = ship.NetworkObjectId; _blacksiteMagnetSeated = false;
+                BlacksiteDiagnostics.Log("Cargo", $"magnet attaching payload cart object={NetworkObjectId} at {transform.position}.");
+            }
+            else ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Magnet] Cart attaching to the ship magnet at {transform.position}.");
+            PlayPayloadMagnetEngageClientRpc(transform.position);
+        }
+
+        /// <summary>
+        /// #1305 H1: straight up at <see cref="MagnetRule.AttachSpeed"/> with no sweep, the only
+        /// off-ground motion the magnet makes. A lever turned off mid-rise drops the cart where it is.
+        /// </summary>
+        private void RiseOntoMagnetServer()
+        {
+            IMagnetHost host = _magnetAttachHost;
+            if (!host.LeverOn)
+            {
+                if (host is BlacksiteShipController) ReleaseBlacksiteMagnetServer();
+                else { _magnetAttachHost = null; ResetCartMotion(); }
+                return;
+            }
+            Vector3 position = transform.position;
+            position.y = Mathf.MoveTowards(position.y, _magnetAttachRoot.y, MagnetRule.AttachSpeed * Time.fixedDeltaTime);
+            transform.position = position;
+            if (position.y != _magnetAttachRoot.y) return;
+            _magnetAttachHost = null;
+            PlayPayloadMagnetClangClientRpc(MagnetPoint.position, 1f, .78f);
+            if (host is BlacksiteShipController ship)
+            {
+                // The manifest loads the record when it sees IsOnBlacksiteMagnet.
+                SeatOnBlacksiteShipServer(ship);
+                BlacksiteDiagnostics.Log("Cargo", $"magnet docked payload cart object={NetworkObjectId} at {transform.position}.");
+                return;
+            }
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Magnet] Cart docked on the ship magnet at {transform.position}.");
+            // #1305 H1: a cart that failed mid-rise stays docked; only a live one delivers.
+            if (IsFailed || PayloadContract.IsFailed) return;
+            _deliveryStarted = true;
+            BeginDeliveryServer();
+            SpawnCargoRewardServer(position + Vector3.up * 0.3f);
         }
 
         /// <summary>Server: reveal the sealed cargo as sellable scrap worth the cargo value.</summary>
@@ -920,25 +938,10 @@ namespace Y4NGZCompany.Contracts.Payload
             return fallback;
         }
 
-        private Transform ResolveShipMagnet()
-        {
-            if (_shipMagnet != null)
-                return _shipMagnet;
-            if (_shipMagnetSearched)
-                return null;
-
-            _shipMagnetSearched = true;
-            GameObject magnet = GameObject.Find("Environment/HangarShip/GiantCylinderMagnet");
-            _shipMagnet = magnet != null ? magnet.transform : null;
-            if (_shipMagnet == null)
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Payload] GiantCylinderMagnet not found; magnet delivery disabled this round.");
-            return _shipMagnet;
-        }
-
         private void OnAttachedClientChanged(ulong previous, ulong current)
         {
-            // The follow-driven cart forces its own pose, so its collider only ever blocks the pusher
-            // (walking W into it). Disable it while anyone is attached; restore on release/delivery.
+            // The motor sweeps its own volume. Disable the physical root collider while the
+            // local character follows the handle, so it cannot fight the cart correction.
             SetCartColliderEnabled(current == NoPlayer);
 
             PlayerControllerB local = LocalPlayer();
@@ -1044,8 +1047,10 @@ namespace Y4NGZCompany.Contracts.Payload
                 return;
 
             _localPushActive = true;
+            _localPushPlayer = player;
             _attachTime = Time.time;
             LocalAttachedCart = this;
+            InputSystem.onActionChange += OnViewActionChange;
             PayloadPushPatches.EnsureApplied();
             PayloadPushPatches.ResetRuntimeState();
             if (!_movementSpeedSaved)
@@ -1053,13 +1058,13 @@ namespace Y4NGZCompany.Contracts.Payload
                 _savedMovementSpeed = player.movementSpeed;
                 _movementSpeedSaved = true;
             }
-            player.movementSpeed = _savedMovementSpeed * RiskSettings.PushSpeedMultiplier.Value * ComputeLocalInputSpeedScale(player);
-            SaveAndExtendGrabDistance(player);
-            _thirdPersonView.Enable(player);
+            player.movementSpeed = 0f;
             TryApplyPushAnimator(player);
             LogSlopeAttachDiagnostics(player);
+            RefreshViewControlTip();
             ShowPayloadControlsTipOnce();
-            ContractsBootstrap.Log?.LogInfo("[MoonContracts.Payload] Local push started (third-person).");
+            ContractsBootstrap.Log?.LogInfo("[MoonContracts.Payload] Local push started (first-person).");
+            _pushViewArms.Take(player);
         }
 
         private void LogSlopeAttachDiagnostics(PlayerControllerB player)
@@ -1091,15 +1096,19 @@ namespace Y4NGZCompany.Contracts.Payload
             _localPushActive = false;
             if (LocalAttachedCart == this)
                 LocalAttachedCart = null;
+            InputSystem.onActionChange -= OnViewActionChange;
             PayloadPushPatches.ResetRuntimeState();
             _thirdPersonView.Disable();
+            _pushViewArms.Release();
+            RestoreViewControlTips();
             RestorePushAnimator();
 
-            PlayerControllerB local = LocalPlayer();
+            PlayerControllerB local = _localPushPlayer;
             if (local != null && _movementSpeedSaved)
                 local.movementSpeed = _savedMovementSpeed;
             RestoreGrabDistance(local);
             _movementSpeedSaved = false;
+            _localPushPlayer = null;
             _releaseKeyDecisionLogged = false;
 
             if (wasActive)
@@ -1130,6 +1139,44 @@ namespace Y4NGZCompany.Contracts.Payload
             _grabDistanceSaved = false;
         }
 
+        /// <summary>
+        /// True on the frame the player pressed their bound interact control. Uses the vanilla "Interact"
+        /// action so a rebound key or a controller works (#716 E7); falls back to the raw E key only when
+        /// the action asset is unavailable.
+        /// </summary>
+        private static bool WasInteractPressedThisFrame()
+        {
+            if (!s_interactActionResolved)
+            {
+                InputActionAsset actions = null;
+                try
+                {
+                    IngamePlayerSettings settings = IngamePlayerSettings.Instance;
+                    PlayerInput input = settings != null ? settings.playerInput : null;
+                    actions = input != null ? input.actions : null;
+                    s_interactAction = actions != null ? actions.FindAction("Interact", false) : null;
+                }
+                catch
+                {
+                    s_interactAction = null;
+                }
+
+                // Only latch once the settings object exists, so an early poll cannot pin the fallback
+                // for the rest of the session.
+                s_interactActionResolved = actions != null;
+                if (s_interactActionResolved && s_interactAction == null)
+                {
+                    ContractsBootstrap.Log?.LogWarning(
+                        "[MoonContracts.Payload.Controls] Vanilla 'Interact' action not resolvable; falling back to Keyboard.current.eKey for payload release.");
+                }
+            }
+
+            if (s_interactAction != null)
+                return s_interactAction.WasPressedThisFrame();
+
+            return Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame;
+        }
+
         private bool ShouldDetachFromReleaseKey(PlayerControllerB local)
         {
             InteractTrigger hover = local != null ? local.hoveringOverTrigger : null;
@@ -1137,8 +1184,9 @@ namespace Y4NGZCompany.Contracts.Payload
             string hoverName = hover != null ? hover.name : "none";
             string hoverTip = hover != null ? hover.hoverTip : string.Empty;
             string action = hoveringInteractable ? "let vanilla interact" : "release payload";
-            ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts.Payload.Controls] E release poll: hover={hoverName}, interactable={hoveringInteractable}, " +
+            // Debug, not Info (#716 F5): this fires on every interact press while pushing.
+            ContractsBootstrap.Log?.LogDebug(
+                $"[MoonContracts.Payload.Controls] Interact release poll: hover={hoverName}, interactable={hoveringInteractable}, " +
                 $"tip='{hoverTip}', action={action}.");
 
             if (hoveringInteractable)
@@ -1164,6 +1212,7 @@ namespace Y4NGZCompany.Contracts.Payload
 
             EnsureGripAnchors();
             _pushBodyAnimator = player.playerBodyAnimator;
+            _pushBodyAnimatorHasLocomotion = PayloadPushLocomotion.HasLocomotionParameters(_pushBodyAnimator);
             if (!_bodyAnimatorSpeedSaved)
             {
                 _savedBodyAnimatorSpeed = _pushBodyAnimator.speed;
@@ -1173,35 +1222,41 @@ namespace Y4NGZCompany.Contracts.Payload
             _lastPushPosition = player.transform.position;
             _lastPushPositionValid = true;
             _smoothedHorizontalSpeed = 0f;
-            _lastPushInstantSpeed = 0f;
-            _pushLeanImpulse = 0f;
-            _pushLeanImpulseVelocity = 0f;
-            _pushBodyRig = PushBodyRig.Resolve(player, PushLeanDegrees);
+            _smoothedForwardSpeed = 0f;
+            _pushPelvisFitWalking = false;
+            _pushBodyRig = PayloadPushBodyRig.Resolve(player, PushLeanDegrees);
             ContractsBootstrap.Log?.LogInfo(
                 "[MoonContracts.Payload] Procedural push active: vanilla playerBodyAnimator controller left untouched; " +
                 $"baked push clip/controller ignored, savedAnimatorSpeed={_savedBodyAnimatorSpeed:0.###}, " +
+                $"locomotionParams={_pushBodyAnimatorHasLocomotion}, " +
                 $"grips=({_leftGripAnchor?.name},{_rightGripAnchor?.name}).");
+            if (!_pushBodyAnimatorHasLocomotion)
+            {
+                ContractsBootstrap.Log?.LogWarning(
+                    "[MoonContracts.Payload] Push body animator declares no Walking/Sprinting bools; the pusher's legs stay in whatever pose vanilla left (#1071).");
+            }
         }
 
         private void RestorePushAnimator()
         {
             if (_pushBodyAnimator != null)
             {
-                _pushBodyAnimator.speed = 1f;
+                // #1071: hand the body back exactly as it was found. Restoring a hardcoded 1 was a
+                // silent overwrite of whatever rate another system had set, and both locomotion flags
+                // this pass drives have to come off with it or the pusher keeps walking on the spot.
+                float pushSpeed = _pushBodyAnimator.speed;
+                PayloadPushLocomotion.Clear(_pushBodyAnimator, _pushBodyAnimatorHasLocomotion, _pushBodySecondary);
+                _pushBodyAnimator.speed = _savedBodyAnimatorSpeed;
                 ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Payload] Procedural push animator restored: speed set to 1 (was saved as {_savedBodyAnimatorSpeed:0.###}).");
+                    $"[MoonContracts.Payload] Procedural push animator restored: speed set to {_savedBodyAnimatorSpeed:0.###} " +
+                    $"(was saved as {_savedBodyAnimatorSpeed:0.###}, pushing at {pushSpeed:0.###}), walking=false, sprinting=false.");
             }
 
+            // #1305: put the dropped pelvis back unless the animator already rewrote it.
+            _pushBodyRig?.ReleaseReachShift();
+            // TryApplyPushAnimator re-initialises the rest of the per-grab state before anything reads it.
             _pushBodyAnimator = null;
             _bodyAnimatorSpeedSaved = false;
-            _savedBodyAnimatorSpeed = 1f;
-            _pushBodyRig = null;
-            _lastPushPositionValid = false;
-            _smoothedHorizontalSpeed = 0f;
-            _lastPushInstantSpeed = 0f;
-            _pushLeanImpulse = 0f;
-            _pushLeanImpulseVelocity = 0f;
-            _pushLeanImpulseLogged = false;
         }
 
         private void ApplyPushPoseLate(PlayerControllerB player)
@@ -1210,28 +1265,40 @@ namespace Y4NGZCompany.Contracts.Payload
                 return;
 
             EnsureGripAnchors();
-            UpdatePushAnimatorSpeed(player);
-
+            bool walking = UpdatePushAnimatorSpeed(player);
             if (_pushBodyRig == null || !_pushBodyRig.IsFor(player))
-                _pushBodyRig = PushBodyRig.Resolve(player, PushLeanDegrees);
+            {
+                _pushBodyRig = PayloadPushBodyRig.Resolve(player, PushLeanDegrees);
+                // #1071 follow-up: a rebuilt rig starts from the standing solve, like the observer path.
+                _pushPelvisFitWalking = false;
+            }
 
-            UpdatePushLeanImpulse(Time.deltaTime);
-            _pushBodyRig?.ApplyLate(player, _leftGripAnchor, _rightGripAnchor, _pushLeanImpulse);
+            _pushBodyRig?.ApplyLate(player, _leftGripAnchor, _rightGripAnchor, walking);
         }
 
-        private void UpdatePushAnimatorSpeed(PlayerControllerB player)
+        /// <summary>
+        /// Returns whether a walk cycle is actually moving the legs under the IK, which is what the
+        /// crouch-to-reach is gated on (#1071 follow-up). That is the hysteresed speed band AND the
+        /// fact that this controller declares the parameters to act on: a body whose controller has no
+        /// Walking bool is standing however fast the cart carries it, and must keep the correction.
+        /// The Walking bool the animator receives is NOT this answer - it keeps its own single
+        /// threshold, because the two decisions have different costs at the same edge.
+        /// </summary>
+        private bool UpdatePushAnimatorSpeed(PlayerControllerB player)
         {
             if (_pushBodyAnimator == null || player == null)
-                return;
+                return false;
 
             float dt = Mathf.Max(Time.deltaTime, 0.0001f);
             Vector3 position = player.transform.position;
             float instantHorizontalSpeed = 0f;
+            float instantForwardSpeed = 0f;
             if (_lastPushPositionValid)
             {
                 Vector3 delta = position - _lastPushPosition;
                 delta.y = 0f;
                 instantHorizontalSpeed = delta.magnitude / dt;
+                instantForwardSpeed = Vector3.Dot(delta / dt, PushBodyForward(player));
             }
 
             _lastPushPosition = position;
@@ -1239,59 +1306,76 @@ namespace Y4NGZCompany.Contracts.Payload
 
             float blend = 1f - Mathf.Exp(-PushAnimatorVelocitySmooth * dt);
             _smoothedHorizontalSpeed = Mathf.Lerp(_smoothedHorizontalSpeed, instantHorizontalSpeed, blend);
-            ApplyPushLeanImpulseForSpeedDelta(instantHorizontalSpeed - _lastPushInstantSpeed);
-            _lastPushInstantSpeed = instantHorizontalSpeed;
-            float walkReference = Mathf.Max(0.1f, _savedMovementSpeed * RiskSettings.PushSpeedMultiplier.Value);
-            float speed = _smoothedHorizontalSpeed < PushAnimatorStillSpeed
-                ? 0f
-                : Mathf.Clamp01(_smoothedHorizontalSpeed / walkReference);
+            _smoothedForwardSpeed = Mathf.Lerp(_smoothedForwardSpeed, instantForwardSpeed, blend);
+            float walkReference = _savedMovementSpeed * RiskSettings.PushSpeedMultiplier.Value;
+            bool walking = ResolvePushWalkRate(
+                _smoothedHorizontalSpeed, _smoothedForwardSpeed, walkReference, out float speed, out float direction);
+            // #1071: the flags first, then the rate. Writing only the rate left the body in Idle, so
+            // the "speed" the walk cycle was being scaled by was being applied to a pose that never
+            // moved. Vanilla's own Walking/Sprinting writes stop once its isWalking has gone false
+            // under the move clamp, so this LateUpdate pass owns both bools from here on.
+            PayloadPushLocomotion.Apply(_pushBodyAnimator, _pushBodyAnimatorHasLocomotion, walking, direction, _pushBodySecondary);
             _pushBodyAnimator.speed = speed;
+            _pushPelvisFitWalking = ResolvePushPelvisFitWalking(
+                _smoothedHorizontalSpeed, _pushBodyAnimatorHasLocomotion, _pushPelvisFitWalking);
+            return _pushPelvisFitWalking;
         }
 
-        private float ComputeLocalSlopeSpeedScale(PlayerControllerB player)
+        /// <summary>
+        /// The pelvis-fit gate, shared by the pusher's own machine and by every observer's mirror so
+        /// the crouch cannot be on for one peer and off for another (#1071 follow-up). See
+        /// <see cref="PushPelvisFitWalkEnterSpeed"/> for why it is hysteresed where the Walking bool
+        /// is not.
+        /// </summary>
+        private static bool ResolvePushPelvisFitWalking(float smoothedHorizontalSpeed, bool hasLocomotion, bool wasWalking)
         {
-            if (player == null)
-                return 1f;
+            if (!hasLocomotion)
+                return false;
+            return wasWalking
+                ? smoothedHorizontalSpeed >= PushPelvisFitWalkExitSpeed
+                : smoothedHorizontalSpeed > PushPelvisFitWalkEnterSpeed;
+        }
 
-            float input = player.moveInputVector.y;
-            if (Mathf.Abs(input) < 0.05f)
-                return 1f;
+        /// <summary>
+        /// The facing the walk cycle is judged against: the transform the payload steering actually
+        /// yaws (<c>thisPlayerBody</c>, the third-person model's root), flattened. Vanilla keeps a
+        /// remote body's rotation on the same transform, so an observer reads the same facing.
+        /// </summary>
+        private static Vector3 PushBodyForward(PlayerControllerB player)
+        {
+            Transform body = player != null && player.thisPlayerBody != null ? player.thisPlayerBody : player?.transform;
+            Vector3 forward = body != null ? body.forward : Vector3.forward;
+            forward.y = 0f;
+            return forward.sqrMagnitude > 0.0001f ? forward.normalized : Vector3.forward;
+        }
 
-            Transform yawTransform = player.thisPlayerBody != null ? player.thisPlayerBody : player.transform;
-            Vector3 direction = yawTransform != null ? yawTransform.forward * Mathf.Sign(input) : player.transform.forward * Mathf.Sign(input);
-            direction.y = 0f;
-            if (direction.sqrMagnitude < 0.0001f)
-                return 1f;
-
-            if (!PayloadCartGroundSampler.TrySampleCartGround(transform, _groundSampleState, out PayloadCartGroundSampler.GroundSample ground))
-                return 1f;
-
-            float verticalAlongDirection = ground.VerticalGradeAlong(direction.normalized);
-            if (verticalAlongDirection <= 0.02f)
-                return 1f;
-
-            float slopeAngle = Mathf.Abs(ground.SignedSlopeAngleAlong(direction.normalized));
-            float fullSlowdownGrade = Mathf.Sin(UphillFullSlowdownAngle * Mathf.Deg2Rad);
-            float uphill01 = Mathf.Clamp01(verticalAlongDirection / Mathf.Max(0.01f, fullSlowdownGrade));
-            float scale = Mathf.Lerp(1f, RiskSettings.UphillMinimumSpeedMultiplier.Value, uphill01);
-            if (!_uphillSlopeLogged)
+        /// <summary>
+        /// The one push locomotion rule (#1071), shared by the pusher's own body and by every
+        /// observer's mirror of it so the two cannot disagree. Below
+        /// <see cref="PushAnimatorStillSpeed"/> the body is standing: the Walking flag drops and the
+        /// animator goes back to its natural rate, because a rate of 0 would freeze the walk->idle
+        /// transition itself and leave the legs mid-stride. Above it the walk cycle plays at the
+        /// fraction of a normal walk the cart is actually travelling at, in the direction the body is
+        /// actually travelling - S pulls the cart, and a body reversing to a forward walk cycle
+        /// moonwalks. Both inputs are smoothed the same way by the caller.
+        /// </summary>
+        private static bool ResolvePushWalkRate(
+            float smoothedHorizontalSpeed,
+            float smoothedForwardSpeed,
+            float walkReference,
+            out float animatorSpeed,
+            out float animationDirection)
+        {
+            animationDirection = PayloadCartMotionMath.PushWalkDirectionSign(smoothedForwardSpeed, smoothedHorizontalSpeed);
+            if (smoothedHorizontalSpeed < PushAnimatorStillSpeed)
             {
-                _uphillSlopeLogged = true;
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Payload.Slope] Uphill push slowdown engaged: slope={slopeAngle:0.#}deg, " +
-                    $"grade={verticalAlongDirection:0.###}, speedScale={scale:0.###}, " +
-                    $"cartPitch={ground.SignedPitchDegrees:0.#}deg, cartRoll={ground.SignedRollDegrees:0.#}deg, " +
-                    $"freshHits={ground.FreshHitCount}.");
+                animatorSpeed = 1f;
+                animationDirection = 1f;
+                return false;
             }
-            return scale;
-        }
 
-        private static float ComputeLocalInputSpeedScale(PlayerControllerB player)
-        {
-            if (player == null)
-                return 1f;
-
-            return player.moveInputVector.y < -0.05f ? RiskSettings.ReverseInputMultiplier.Value : 1f;
+            animatorSpeed = Mathf.Clamp01(smoothedHorizontalSpeed / Mathf.Max(0.1f, walkReference));
+            return true;
         }
 
         private static void ShowPayloadControlsTipOnce()
@@ -1300,224 +1384,17 @@ namespace Y4NGZCompany.Contracts.Payload
                 return;
 
             s_payloadControlsTipShown = true;
-            HUDManager.Instance?.DisplayTip("Payload controls", "W/S push/pull, A/D steer, mouse camera", false);
+            HUDManager.Instance?.DisplayTip("Payload controls", $"W and S push and pull, A and D steer, the mouse looks around. [{ViewToggleBindingDisplay()}] switches first/third person.", false);
         }
 
-        private void ApplyPushLeanImpulseForSpeedDelta(float speedDelta)
+        /// <summary>
+        /// Clear the once-per-round controls tip (#716 E9). It used to latch for the whole game launch,
+        /// so a second Payload contract in the same session never explained its controls again.
+        /// </summary>
+        internal static void ResetControlsTipForNewRound()
         {
-            if (Mathf.Abs(speedDelta) < PushLeanImpulseDeltaThreshold)
-                return;
-
-            _pushLeanImpulse = AccumulateLeanImpulse(_pushLeanImpulse, speedDelta);
-            if (!_pushLeanImpulseLogged)
-            {
-                _pushLeanImpulseLogged = true;
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Payload.Juice] Player lean impulse applied: " +
-                    $"speedDelta={speedDelta:0.##}m/s, " +
-                    $"impulse={(speedDelta > 0f ? PushLeanStartImpulseDegrees : PushLeanStopImpulseDegrees):0.#}deg.");
-            }
-        }
-
-        private void UpdatePushLeanImpulse(float dt)
-        {
-            _pushLeanImpulse = DecayLeanImpulse(_pushLeanImpulse, ref _pushLeanImpulseVelocity, dt);
-        }
-
-        /// <summary>Shared start/stop lean kick, used by both the local and the remote presentation (#441).</summary>
-        private static float AccumulateLeanImpulse(float current, float speedDelta)
-        {
-            if (Mathf.Abs(speedDelta) < PushLeanImpulseDeltaThreshold)
-                return current;
-
-            float impulse = speedDelta > 0f ? PushLeanStartImpulseDegrees : PushLeanStopImpulseDegrees;
-            return Mathf.Clamp(current + impulse, -10f, 10f);
-        }
-
-        /// <summary>Shared lean-impulse relaxation, used by both the local and the remote presentation (#441).</summary>
-        private static float DecayLeanImpulse(float current, ref float velocity, float dt)
-        {
-            current = Mathf.SmoothDamp(
-                current,
-                0f,
-                ref velocity,
-                PushLeanImpulseSmoothTime,
-                Mathf.Infinity,
-                Mathf.Max(0.0001f, dt));
-            return Mathf.Abs(current) < 0.02f ? 0f : current;
-        }
-
-        private bool TryTriggerRunawayIfDescending(PlayerControllerB pusher, Vector3 target, Quaternion targetRotation)
-        {
-            if (ContractsBootstrap.PayloadBalance.RunawayEnabled.Value == false)
-                return false;
-            if (_runawayActive || _delivered.Value || pusher == null)
-                return false;
-
-            Vector3 movement = pusher.thisController != null ? pusher.thisController.velocity : Vector3.zero;
-            if (movement.sqrMagnitude < 0.04f && _serverLastHaulPositionValid)
-                movement = target - _serverLastHaulPosition;
-            movement.y = 0f;
-            if (movement.sqrMagnitude < 0.04f)
-                return false;
-
-            Vector3 movementDirection = movement.normalized;
-            if (!PayloadCartGroundSampler.TrySampleCartGround(transform, target, targetRotation, _groundSampleState, out PayloadCartGroundSampler.GroundSample ground))
-                return false;
-
-            float verticalAlongDirection = ground.VerticalGradeAlong(movementDirection);
-            float slopeAngle = Mathf.Abs(ground.SignedSlopeAngleAlong(movementDirection));
-            if (verticalAlongDirection < -0.02f && !_downhillSlopeLogged)
-            {
-                _downhillSlopeLogged = true;
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Payload.Slope] Downhill push detected: slope={slopeAngle:0.#}deg, " +
-                    $"grade={verticalAlongDirection:0.###}, runawayThreshold={RunawaySlopeAngle:0.#}deg, " +
-                    $"cartPitch={ground.SignedPitchDegrees:0.#}deg, cartRoll={ground.SignedRollDegrees:0.#}deg, " +
-                    $"freshHits={ground.FreshHitCount}.");
-            }
-
-            if (slopeAngle < RunawaySlopeAngle || verticalAlongDirection > -0.12f)
-                return false;
-
-            TriggerRunawayServer(movementDirection, slopeAngle, verticalAlongDirection, ground.DownhillDirection);
-            return true;
-        }
-
-        private void TriggerRunawayServer(Vector3 movementDirection, float slopeAngle, float downhillGrade, Vector3 downhillDirection)
-        {
-            if (!IsServer || _runawayActive)
-                return;
-
-            ContractsBootstrap.Log?.LogWarning(
-                $"[MoonContracts.Payload.Slope] Runaway cart triggered: slope={slopeAngle:0.#}deg, grade={downhillGrade:0.###}, " +
-                $"downhill={downhillDirection}, direction={movementDirection}.");
-            ShowPayloadTipClientRpc("Payload runaway", "The cart broke loose on the slope!", true);
-            PlayPayloadRunawayClientRpc(transform.position);
-            if (IsAttached)
-                DetachServer();
-
-            _runawayActive = true;
-            if (_runawayCoroutine != null)
-                StopCoroutine(_runawayCoroutine);
-            _runawayCoroutine = StartCoroutine(RunawayCartServer(movementDirection));
-        }
-
-        private System.Collections.IEnumerator RunawayCartServer(Vector3 initialDirection)
-        {
-            Vector3 direction = initialDirection;
-            direction.y = 0f;
-            if (direction.sqrMagnitude < 0.0001f)
-                direction = transform.forward;
-            direction.Normalize();
-
-            float speed = 1.8f;
-            float startTime = Time.time;
-            float nextNoiseAt = 0f;
-            string stopReason = "timeout";
-
-            while (!_delivered.Value && !IsAttached && Time.time - startTime < RunawayMaxSeconds)
-            {
-                float dt = Mathf.Max(Time.deltaTime, 0.0001f);
-                if (!PayloadCartGroundSampler.TrySampleCartGround(transform, _groundSampleState, out PayloadCartGroundSampler.GroundSample ground)
-                    || ground.FreshHitCount == 0)
-                {
-                    stopReason = "lost ground";
-                    break;
-                }
-
-                float slopeAngle = ground.SlopeAngleDegrees;
-                Vector3 downhill = ground.DownhillDirection;
-                if (downhill.sqrMagnitude < 0.0001f || (slopeAngle < RunawayStopSlopeAngle && Time.time - startTime > 0.4f))
-                {
-                    stopReason = $"slope flattened ({slopeAngle:0.#}deg)";
-                    break;
-                }
-
-                downhill.Normalize();
-                float steer = 1f - Mathf.Exp(-8f * dt);
-                direction = Vector3.Slerp(direction, downhill, steer);
-                direction.y = 0f;
-                if (direction.sqrMagnitude < 0.0001f)
-                    direction = downhill;
-                direction.Normalize();
-
-                speed = Mathf.MoveTowards(speed, RunawayMaxSpeed, RunawayAcceleration * dt);
-                float distance = speed * dt;
-                if (TryFindRunawayObstacle(direction, distance + 0.35f, out RaycastHit obstacle))
-                {
-                    stopReason = $"hit obstacle '{(obstacle.collider != null ? obstacle.collider.name : "unknown")}'";
-                    break;
-                }
-
-                Vector3 next = transform.position + direction * distance;
-                Quaternion rotation = Quaternion.LookRotation(-direction, Vector3.up);
-                if (PayloadCartGroundSampler.TrySampleCartGround(transform, next, rotation, _groundSampleState, out PayloadCartGroundSampler.GroundSample nextGround)
-                    && nextGround.FreshHitCount > 0)
-                {
-                    next.y = nextGround.AverageY + FollowHeight;
-                }
-
-                transform.SetPositionAndRotation(next, rotation);
-
-                if (RoundManager.Instance != null && Time.time >= nextNoiseAt)
-                {
-                    nextNoiseAt = Time.time + 0.35f;
-                    RoundManager.Instance.PlayAudibleNoise(transform.position, 18f, 0.65f);
-                }
-
-                yield return null;
-            }
-
-            _runawayActive = false;
-            _runawayCoroutine = null;
-            _serverLastHaulPositionValid = false;
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Slope] Runaway cart stopped: {stopReason}, pos={transform.position}.");
-        }
-
-        private bool TryFindRunawayObstacle(Vector3 direction, float distance, out RaycastHit hit)
-        {
-            hit = default;
-            Vector3 origin = transform.position + Vector3.up * RunawayObstacleProbeHeight;
-            int mask = StartOfRound.Instance != null ? StartOfRound.Instance.collidersAndRoomMaskAndDefault : Physics.DefaultRaycastLayers;
-            RaycastHit[] hits = Physics.RaycastAll(origin, direction, distance, mask, QueryTriggerInteraction.Ignore);
-            float bestDistance = float.MaxValue;
-            bool found = false;
-            for (int i = 0; i < hits.Length; i++)
-            {
-                Collider collider = hits[i].collider;
-                if (collider == null || collider.transform == transform || collider.transform.IsChildOf(transform))
-                    continue;
-                if (hits[i].distance < bestDistance)
-                {
-                    hit = hits[i];
-                    bestDistance = hits[i].distance;
-                    found = true;
-                }
-            }
-
-            return found;
-        }
-
-        private void LogPusherFactoryTransition(PlayerControllerB pusher)
-        {
-            if (pusher == null)
-                return;
-
-            if (!_factoryStateKnown)
-            {
-                _factoryStateKnown = true;
-                _lastPusherInsideFactory = pusher.isInsideFactory;
-                return;
-            }
-
-            if (_lastPusherInsideFactory == pusher.isInsideFactory)
-                return;
-
-            _lastPusherInsideFactory = pusher.isInsideFactory;
-            ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts.Payload] Attached pusher factory state changed: isInsideFactory={pusher.isInsideFactory}, " +
-                $"outsideLatched={_outside.Value}. Re-entry is allowed; delivery latch remains one-way by contract design.");
+            s_payloadControlsTipShown = false;
+            LocalAttachedCart?.EndLocalPush();
         }
 
         [ClientRpc]
@@ -1559,12 +1436,12 @@ namespace Y4NGZCompany.Contracts.Payload
                 return false;
 
             PlayerControllerB local = LocalPlayer();
-            return local != null && player == local && cart.IsAttachedToLocalPlayer;
+            return player == local && cart.CanContinueLocalPush(local);
         }
 
         /// <summary>
         /// Observer-side push presentation for a REMOTE pusher (#441). Same presentation code as the local
-        /// push — the grip anchors under HandleGrab, <see cref="PushBodyRig"/>'s two-arm IK and spine lean —
+        /// push — the grip anchors under HandleGrab, <see cref="PayloadPushBodyRig"/>'s two-arm IK and spine lean —
         /// but driven purely off what this machine observes: the replicated cart transform (NetworkTransform,
         /// #434) and the remote player's replicated body pose. It never touches input, steering, movement
         /// speed, the camera or any NetworkVariable, so it cannot desync anything; the worst case is a body
@@ -1576,12 +1453,21 @@ namespace Y4NGZCompany.Contracts.Payload
 
             private ulong _clientId = NoPlayer;
             private PlayerControllerB _player;
-            private PushBodyRig _rig;
+            private PayloadPushBodyRig _rig;
+            // #1071: the observer's mirror of the pusher's locomotion state. Resolved with the rig and
+            // restored when the presentation stops, so an observer never leaves a remote body walking.
+            private Animator _bodyAnimator;
+            private bool _bodyAnimatorHasLocomotion;
+            // #1071 follow-up: the observer's own copy of the four owned secondary bools. A remote body
+            // runs a different controller asset, so what it declares is resolved against THIS animator.
+            private readonly PayloadPushLocomotion.SecondaryFlags _bodySecondary = new PayloadPushLocomotion.SecondaryFlags();
+            private float _savedBodyAnimatorSpeed = 1f;
+            private float _smoothedSpeed;
+            private float _smoothedForwardSpeed;
+            // #1071 follow-up: the latched side of the pelvis-fit gate, mirrored from the pusher's.
+            private bool _pelvisFitWalking;
             private Vector3 _lastPosition;
             private bool _lastPositionValid;
-            private float _lastInstantSpeed;
-            private float _leanImpulse;
-            private float _leanImpulseVelocity;
             private float _beginTime;
             private bool _resolveWarned;
             private bool _poseStartLogged;
@@ -1617,17 +1503,21 @@ namespace Y4NGZCompany.Contracts.Payload
 
             private void Reset()
             {
+                // #1071: the locomotion flags ARE cached state and must come off here. The IK rotations
+                // need no restore, but the rig also drops the pelvis from a cached original local position
+                // (#1305), so release that before the rig reference goes.
+                _rig?.ReleaseReachShift();
+                if (_bodyAnimator != null)
+                {
+                    PayloadPushLocomotion.Clear(_bodyAnimator, _bodyAnimatorHasLocomotion, _bodySecondary);
+                    _bodyAnimator.speed = _savedBodyAnimatorSpeed;
+                }
+
+                // Begin and LateApply's rig rebuild re-initialise the rest before anything reads it.
                 _clientId = NoPlayer;
                 _player = null;
                 _rig = null;
-                _lastPositionValid = false;
-                _lastInstantSpeed = 0f;
-                _leanImpulse = 0f;
-                _leanImpulseVelocity = 0f;
-                _resolveWarned = false;
-                _poseStartLogged = false;
-                // Nothing to restore: the IK writes bone rotations every LateUpdate and never caches
-                // originals, so the vanilla animator owns the body again from the next frame on.
+                _bodyAnimator = null;
             }
 
             internal void LateApply(PayloadCartController cart)
@@ -1641,12 +1531,17 @@ namespace Y4NGZCompany.Contracts.Payload
                 cart.EnsureGripAnchors();
                 if (_rig == null || !_rig.IsFor(_player))
                 {
-                    _rig = PushBodyRig.Resolve(_player, PushLeanDegrees, verboseLog: false);
+                    _rig = PayloadPushBodyRig.Resolve(_player, PushLeanDegrees, verboseLog: false);
                     _lastPositionValid = false;
+                    _smoothedSpeed = 0f;
+                    _smoothedForwardSpeed = 0f;
+                    _pelvisFitWalking = false;
+                    ResolveBodyAnimator();
                 }
 
-                UpdateObservedLean();
-                _rig.ApplyLate(_player, cart._leftGripAnchor, cart._rightGripAnchor, _leanImpulse);
+                UpdateObservedSpeed();
+                bool walking = ApplyObservedLocomotion();
+                _rig.ApplyLate(_player, cart._leftGripAnchor, cart._rightGripAnchor, walking);
 
                 if (!_poseStartLogged)
                 {
@@ -1654,6 +1549,7 @@ namespace Y4NGZCompany.Contracts.Payload
                     ContractsBootstrap.Log?.LogInfo(
                         $"[MoonContracts.Payload] Remote push presentation started for playerClientId={_clientId}: " +
                         $"usableArms={_rig.HasUsableArms}, cart={cart.NetworkObjectId}, " +
+                        $"locomotionParams={_bodyAnimatorHasLocomotion}, " +
                         $"grips=({cart._leftGripAnchor?.name},{cart._rightGripAnchor?.name}).");
                 }
             }
@@ -1704,527 +1600,72 @@ namespace Y4NGZCompany.Contracts.Payload
             }
 
             /// <summary>
-            /// Same start/stop lean kick the pusher sees, derived from the remote body's observed horizontal
-            /// speed. The animator speed override is deliberately NOT mirrored: vanilla already drives a
-            /// remote player's walk cycle from replicated movement, and scaling it again would double-slow it.
+            /// The smoothed horizontal and forward speeds the locomotion mirror below runs off, derived
+            /// from the remote body's observed position.
             /// </summary>
-            private void UpdateObservedLean()
+            private void UpdateObservedSpeed()
             {
                 float dt = Mathf.Max(Time.deltaTime, 0.0001f);
                 Vector3 position = _player.transform.position;
                 float instantSpeed = 0f;
+                float instantForwardSpeed = 0f;
                 if (_lastPositionValid)
                 {
                     Vector3 delta = position - _lastPosition;
                     delta.y = 0f;
                     instantSpeed = delta.magnitude / dt;
+                    instantForwardSpeed = Vector3.Dot(delta / dt, PushBodyForward(_player));
                 }
 
                 _lastPosition = position;
                 _lastPositionValid = true;
-                _leanImpulse = AccumulateLeanImpulse(_leanImpulse, instantSpeed - _lastInstantSpeed);
-                _lastInstantSpeed = instantSpeed;
-                _leanImpulse = DecayLeanImpulse(_leanImpulse, ref _leanImpulseVelocity, dt);
+                float blend = 1f - Mathf.Exp(-PushAnimatorVelocitySmooth * dt);
+                _smoothedSpeed = Mathf.Lerp(_smoothedSpeed, instantSpeed, blend);
+                _smoothedForwardSpeed = Mathf.Lerp(_smoothedForwardSpeed, instantForwardSpeed, blend);
             }
-        }
 
-        private sealed class PushBodyRig
-        {
-            private readonly PlayerControllerB _player;
-            private readonly ArmRig _leftArm;
-            private readonly ArmRig _rightArm;
-            private readonly Transform[] _spineBones;
-            private readonly float _leanDegrees;
-            private bool _solveLogged;
-
-            private PushBodyRig(PlayerControllerB player, ArmRig leftArm, ArmRig rightArm, Transform[] spineBones, float leanDegrees)
+            private void ResolveBodyAnimator()
             {
-                _player = player;
-                _leftArm = leftArm;
-                _rightArm = rightArm;
-                _spineBones = spineBones ?? new Transform[0];
-                _leanDegrees = leanDegrees;
-            }
+                if (_bodyAnimator != null)
+                {
+                    PayloadPushLocomotion.Clear(_bodyAnimator, _bodyAnimatorHasLocomotion, _bodySecondary);
+                    _bodyAnimator.speed = _savedBodyAnimatorSpeed;
+                }
 
-            internal bool IsFor(PlayerControllerB player)
-            {
-                return player != null && player == _player;
+                _bodyAnimator = _player != null ? _player.playerBodyAnimator : null;
+                _bodyAnimatorHasLocomotion = PayloadPushLocomotion.HasLocomotionParameters(_bodyAnimator);
+                _savedBodyAnimatorSpeed = _bodyAnimator != null ? _bodyAnimator.speed : 1f;
             }
-
-            /// <summary>At least one arm chain resolved, so the IK solve can actually reach a grip.</summary>
-            internal bool HasUsableArms => _leftArm.IsUsable || _rightArm.IsUsable;
 
             /// <summary>
-            /// Resolve the two-arm IK chains + spine lean bones for ANY player's third-person body.
-            /// <paramref name="verboseLog"/> gates the one-shot hierarchy/bone dumps: the local attach keeps
-            /// them, the observer-side remote presentation (#441) only logs the summary line so a lobby of
-            /// observers does not each dump 512 transforms per grab.
+            /// #1071: the observer's mirror of the pusher's locomotion state, run through the SAME rule
+            /// the pusher uses so host and clients agree on both the flags and the rate.
+            ///
+            /// It has to be computed here rather than received: vanilla replicates a remote body's
+            /// animation as a state hash plus the "animationSpeed" float
+            /// (PlayerControllerB.UpdatePlayerAnimation*Rpc), and neither the two bools nor
+            /// Animator.speed - which is what carries the push rate - travels with it. The walk
+            /// reference is the remote body's own movementSpeed, the same field the pusher saved on
+            /// their machine before the cart zeroed it.
+            ///
+            /// Returns whether a walk cycle is playing on the observed body, on the same rule the
+            /// pusher's own machine uses, so the IK crouch-to-reach is gated identically on every peer
+            /// (#1071 follow-up). An observer that kept driving the standing solve under the mirrored
+            /// walk cycle would see the knees invert while the pusher's own screen did not.
             /// </summary>
-            internal static PushBodyRig Resolve(PlayerControllerB player, float leanDegrees, bool verboseLog = true)
+            private bool ApplyObservedLocomotion()
             {
-                Transform bodyRoot = FindThirdPersonBodyRoot(player);
-                if (bodyRoot == null)
-                {
-                    ContractsBootstrap.Log?.LogWarning("[MoonContracts.Payload.IK] Could not find third-person ScavengerModel body root; push IK disabled for this attach.");
-                    return new PushBodyRig(player, ArmRig.Empty, ArmRig.Empty, new Transform[0], leanDegrees);
-                }
-
-                Transform rigRoot = FindMetarig(bodyRoot) ?? bodyRoot;
-                if (verboseLog)
-                    LogHierarchy(bodyRoot);
-
-                Transform[] bones = rigRoot.GetComponentsInChildren<Transform>(includeInactive: true);
-                ArmRig left = ArmRig.Resolve(bones, ArmSide.Left);
-                ArmRig right = ArmRig.Resolve(bones, ArmSide.Right);
-                Transform[] spine = ResolveSpineBones(bones);
-
-                if (verboseLog)
-                {
-                    LogArm("left", left);
-                    LogArm("right", right);
-                    ContractsBootstrap.Log?.LogInfo(
-                        "[MoonContracts.Payload.IK] Spine lean bones: " +
-                        (spine.Length > 0 ? string.Join(", ", TransformNames(spine)) : "none matched"));
-                }
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Payload.IK] IK resolve summary: playerClientId={(player != null ? player.actualClientId.ToString() : "none")}, " +
-                    $"root='{bodyRoot.name}', metarig='{rigRoot.name}', " +
-                    $"leftUsable={left.IsUsable}, rightUsable={right.IsUsable}, leanDegrees={leanDegrees:0.##}, verbose={verboseLog}.");
-
-                return new PushBodyRig(player, left, right, spine, leanDegrees);
-            }
-
-            internal void ApplyLate(PlayerControllerB player, Transform leftGrip, Transform rightGrip, float extraLeanDegrees)
-            {
-                if (player == null || player != _player)
-                    return;
-
-                ApplyLean(player, extraLeanDegrees);
-                bool leftOk = SolveArm(_leftArm, leftGrip, player, -1f);
-                bool rightOk = SolveArm(_rightArm, rightGrip, player, 1f);
-
-                if (!_solveLogged)
-                {
-                    _solveLogged = true;
-                    ContractsBootstrap.Log?.LogInfo(
-                        $"[MoonContracts.Payload.IK] First LateUpdate solve: leftOk={leftOk}, rightOk={rightOk}, " +
-                        $"leftGrip={(leftGrip != null ? leftGrip.position.ToString("F3") : "null")}, " +
-                        $"rightGrip={(rightGrip != null ? rightGrip.position.ToString("F3") : "null")}.");
-                }
-            }
-
-            private void ApplyLean(PlayerControllerB player, float extraLeanDegrees)
-            {
-                float totalLean = _leanDegrees + extraLeanDegrees;
-                if (_spineBones.Length == 0 || Mathf.Abs(totalLean) < 0.01f)
-                    return;
-
-                Vector3 axis = player.transform.right;
-                if (axis.sqrMagnitude < 0.0001f)
-                    axis = Vector3.right;
-
-                Quaternion lean = Quaternion.AngleAxis(totalLean / _spineBones.Length, axis.normalized);
-                for (int i = 0; i < _spineBones.Length; i++)
-                {
-                    Transform spine = _spineBones[i];
-                    if (spine != null)
-                        spine.rotation = lean * spine.rotation;
-                }
-            }
-
-            private static bool SolveArm(ArmRig arm, Transform grip, PlayerControllerB player, float sideSign)
-            {
-                if (arm == null || !arm.IsUsable || grip == null)
+                if (_bodyAnimator == null)
                     return false;
 
-                Transform upper = arm.UpperArm;
-                Transform forearm = arm.Forearm;
-                Transform hand = arm.Hand;
-
-                Vector3 shoulderPos = upper.position;
-                Vector3 elbowPos = forearm.position;
-                Vector3 handPos = hand.position;
-                float upperLen = Vector3.Distance(shoulderPos, elbowPos);
-                float foreLen = Vector3.Distance(elbowPos, handPos);
-                if (upperLen < 0.01f || foreLen < 0.01f)
-                    return false;
-
-                Vector3 targetPos = grip.position;
-                Vector3 toTarget = targetPos - shoulderPos;
-                float targetDist = toTarget.magnitude;
-                if (targetDist < 0.001f)
-                    return false;
-
-                Vector3 targetDir = toTarget / targetDist;
-                float maxReach = Mathf.Max(0.01f, upperLen + foreLen - 0.001f);
-                float minReach = Mathf.Max(0.001f, Mathf.Abs(upperLen - foreLen) + 0.001f);
-                float solveDist = Mathf.Clamp(targetDist, minReach, maxReach);
-                Vector3 solveTarget = shoulderPos + targetDir * solveDist;
-
-                Vector3 pole = Vector3.ProjectOnPlane(elbowPos - shoulderPos, targetDir);
-                if (pole.sqrMagnitude < 0.0001f)
-                {
-                    Vector3 playerSide = player != null ? player.transform.right * sideSign : Vector3.right * sideSign;
-                    pole = Vector3.ProjectOnPlane(playerSide, targetDir);
-                }
-                if (pole.sqrMagnitude < 0.0001f)
-                    pole = Vector3.Cross(targetDir, Vector3.up);
-                if (pole.sqrMagnitude < 0.0001f)
-                    pole = Vector3.Cross(targetDir, Vector3.forward);
-                pole.Normalize();
-
-                float along = (upperLen * upperLen - foreLen * foreLen + solveDist * solveDist) / (2f * solveDist);
-                float heightSq = Mathf.Max(0f, upperLen * upperLen - along * along);
-                Vector3 desiredElbow = shoulderPos + targetDir * along + pole * Mathf.Sqrt(heightSq);
-
-                Vector3 currentUpperDir = elbowPos - shoulderPos;
-                Vector3 desiredUpperDir = desiredElbow - shoulderPos;
-                if (currentUpperDir.sqrMagnitude > 0.0001f && desiredUpperDir.sqrMagnitude > 0.0001f)
-                    upper.rotation = Quaternion.FromToRotation(currentUpperDir, desiredUpperDir) * upper.rotation;
-
-                Vector3 currentForeDir = hand.position - forearm.position;
-                Vector3 desiredForeDir = solveTarget - forearm.position;
-                if (currentForeDir.sqrMagnitude > 0.0001f && desiredForeDir.sqrMagnitude > 0.0001f)
-                    forearm.rotation = Quaternion.FromToRotation(currentForeDir, desiredForeDir) * forearm.rotation;
-
-                hand.rotation = grip.rotation;
-                return Vector3.Distance(hand.position, targetPos) <= 0.12f;
-            }
-
-            private static Transform FindThirdPersonBodyRoot(PlayerControllerB player)
-            {
-                if (player == null)
-                    return null;
-
-                Transform root = FindDeep(player.transform, t =>
-                    string.Equals(t.name, "ScavengerModel", System.StringComparison.OrdinalIgnoreCase)
-                    && !IsFirstPersonArmsName(t.name));
-                if (root != null)
-                    return root;
-
-                Transform animatorRoot = player.playerBodyAnimator != null ? player.playerBodyAnimator.transform : null;
-                if (animatorRoot != null && !IsFirstPersonArmsName(animatorRoot.name))
-                    return animatorRoot;
-
-                return null;
-            }
-
-            private static Transform FindMetarig(Transform bodyRoot)
-            {
-                return FindDeep(bodyRoot, t =>
-                    t != null
-                    && t.name != null
-                    && t.name.IndexOf("metarig", System.StringComparison.OrdinalIgnoreCase) >= 0
-                    && !IsFirstPersonArmsName(t.name));
-            }
-
-            private static Transform FindDeep(Transform root, System.Func<Transform, bool> predicate)
-            {
-                if (root == null || predicate == null)
-                    return null;
-                if (predicate(root))
-                    return root;
-
-                for (int i = 0; i < root.childCount; i++)
-                {
-                    Transform found = FindDeep(root.GetChild(i), predicate);
-                    if (found != null)
-                        return found;
-                }
-
-                return null;
-            }
-
-            private static void LogHierarchy(Transform root)
-            {
-                var sb = new StringBuilder(4096);
-                sb.AppendLine($"[MoonContracts.Payload.IK] Third-person body hierarchy under '{root.name}':");
-                AppendHierarchy(root, sb, 0, 0, 512);
-                ContractsBootstrap.Log?.LogInfo(sb.ToString());
-            }
-
-            private static int AppendHierarchy(Transform t, StringBuilder sb, int depth, int count, int limit)
-            {
-                if (t == null || count >= limit)
-                    return count;
-
-                sb.Append(' ', depth * 2);
-                sb.AppendLine(t.name);
-                count++;
-                for (int i = 0; i < t.childCount && count < limit; i++)
-                    count = AppendHierarchy(t.GetChild(i), sb, depth + 1, count, limit);
-                if (depth == 0 && count >= limit)
-                    sb.AppendLine("... hierarchy dump truncated at 512 transforms ...");
-                return count;
-            }
-
-            private static Transform[] ResolveSpineBones(Transform[] bones)
-            {
-                var matches = new List<Transform>();
-                for (int i = 0; i < bones.Length; i++)
-                {
-                    Transform t = bones[i];
-                    if (t == null || string.IsNullOrEmpty(t.name))
-                        continue;
-
-                    string name = Normalize(t.name);
-                    if (name.Contains("spine") || name.Contains("chest") || name.Contains("torso"))
-                    {
-                        if (!IsFirstPersonArmsName(t.name))
-                            matches.Add(t);
-                    }
-                }
-
-                if (matches.Count > 3)
-                    matches.RemoveRange(3, matches.Count - 3);
-                return matches.ToArray();
-            }
-
-            private static void LogArm(string label, ArmRig arm)
-            {
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Payload.IK] {label} arm matches: " +
-                    $"shoulder={arm.ShoulderMatch}, upper={arm.UpperArmMatch}, forearm={arm.ForearmMatch}, hand={arm.HandMatch}.");
-            }
-
-            private static string[] TransformNames(Transform[] transforms)
-            {
-                string[] names = new string[transforms.Length];
-                for (int i = 0; i < transforms.Length; i++)
-                    names[i] = transforms[i] != null ? transforms[i].name : "null";
-                return names;
-            }
-
-            private static bool IsFirstPersonArmsName(string name)
-            {
-                if (string.IsNullOrEmpty(name))
-                    return false;
-
-                string lower = name.ToLowerInvariant();
-                return lower.Contains("armsonly")
-                    || lower.Contains("player-model-arms")
-                    || lower.Contains("playermodelarms")
-                    || lower.Contains("armsmetarig")
-                    || lower.Contains("arms_only");
-            }
-
-            private static string Normalize(string name)
-            {
-                return (name ?? string.Empty)
-                    .Replace(" ", string.Empty)
-                    .Replace("-", string.Empty)
-                    .ToLowerInvariant();
-            }
-
-            private enum ArmSide
-            {
-                Left,
-                Right
-            }
-
-            private enum BoneRole
-            {
-                Shoulder,
-                UpperArm,
-                Forearm,
-                Hand
-            }
-
-            private sealed class ArmRig
-            {
-                internal static readonly ArmRig Empty = new ArmRig();
-
-                internal Transform Shoulder;
-                internal Transform UpperArm;
-                internal Transform Forearm;
-                internal Transform Hand;
-                internal string ShoulderMatch = "none";
-                internal string UpperArmMatch = "none";
-                internal string ForearmMatch = "none";
-                internal string HandMatch = "none";
-
-                internal bool IsUsable => UpperArm != null && Forearm != null && Hand != null;
-
-                internal static ArmRig Resolve(Transform[] bones, ArmSide side)
-                {
-                    var rig = new ArmRig();
-                    BoneMatch shoulder = FindBestBone(bones, side, BoneRole.Shoulder, null);
-                    BoneMatch upper = FindBestBone(bones, side, BoneRole.UpperArm, shoulder.Transform);
-                    BoneMatch forearm = FindBestBone(bones, side, BoneRole.Forearm, upper.Transform);
-                    BoneMatch hand = FindBestBone(bones, side, BoneRole.Hand, forearm.Transform);
-
-                    rig.Shoulder = shoulder.Transform;
-                    rig.UpperArm = upper.Transform;
-                    rig.Forearm = forearm.Transform;
-                    rig.Hand = hand.Transform;
-                    rig.ShoulderMatch = shoulder.Description;
-                    rig.UpperArmMatch = upper.Description;
-                    rig.ForearmMatch = forearm.Description;
-                    rig.HandMatch = hand.Description;
-                    return rig;
-                }
-            }
-
-            private struct BoneMatch
-            {
-                internal Transform Transform;
-                internal string Description;
-                internal int Score;
-            }
-
-            private static BoneMatch FindBestBone(Transform[] bones, ArmSide side, BoneRole role, Transform preferredAncestor)
-            {
-                BoneMatch best = new BoneMatch { Description = "none", Score = int.MinValue };
-                for (int i = 0; i < bones.Length; i++)
-                {
-                    Transform t = bones[i];
-                    if (t == null || string.IsNullOrEmpty(t.name) || IsFirstPersonArmsName(t.name))
-                        continue;
-
-                    if (!TryMatchSide(t.name, side, out string sidePattern))
-                        continue;
-                    if (!TryMatchRole(t.name, role, out string rolePattern, out int roleScore))
-                        continue;
-
-                    int score = roleScore;
-                    if (preferredAncestor != null && IsDescendantOf(t, preferredAncestor))
-                        score += 100;
-                    if (t.name.IndexOf(".L", System.StringComparison.OrdinalIgnoreCase) >= 0
-                        || t.name.IndexOf(".R", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        score += 8;
-                    }
-
-                    if (score > best.Score)
-                    {
-                        best.Transform = t;
-                        best.Score = score;
-                        best.Description = $"{t.name} ({rolePattern} + {sidePattern})";
-                    }
-                }
-
-                return best;
-            }
-
-            private static bool TryMatchRole(string rawName, BoneRole role, out string pattern, out int score)
-            {
-                string name = Normalize(rawName);
-                pattern = null;
-                score = 0;
-
-                switch (role)
-                {
-                    case BoneRole.Shoulder:
-                        if (name.Contains("shoulder"))
-                        {
-                            pattern = "name contains shoulder";
-                            score = 60;
-                            return true;
-                        }
-                        if (name.Contains("clavicle"))
-                        {
-                            pattern = "name contains clavicle";
-                            score = 55;
-                            return true;
-                        }
-                        break;
-
-                    case BoneRole.UpperArm:
-                        if ((name.Contains("upper") && name.Contains("arm")) || name.Contains("uparm"))
-                        {
-                            pattern = "upper arm";
-                            score = 70;
-                            return true;
-                        }
-                        if (name.Contains("arm") && !name.Contains("fore") && !name.Contains("lower") && !name.Contains("hand"))
-                        {
-                            pattern = "arm without fore/lower/hand";
-                            score = 45;
-                            return true;
-                        }
-                        break;
-
-                    case BoneRole.Forearm:
-                        if (name.Contains("forearm"))
-                        {
-                            pattern = "name contains forearm";
-                            score = 70;
-                            return true;
-                        }
-                        if (name.Contains("lower") && name.Contains("arm"))
-                        {
-                            pattern = "lower arm";
-                            score = 65;
-                            return true;
-                        }
-                        break;
-
-                    case BoneRole.Hand:
-                        if (name.Contains("hand"))
-                        {
-                            pattern = "name contains hand";
-                            score = 70;
-                            return true;
-                        }
-                        if (name.Contains("wrist"))
-                        {
-                            pattern = "name contains wrist";
-                            score = 55;
-                            return true;
-                        }
-                        break;
-                }
-
-                return false;
-            }
-
-            private static bool TryMatchSide(string rawName, ArmSide side, out string pattern)
-            {
-                string name = Normalize(rawName);
-                string leftRight = side == ArmSide.Left ? "left" : "right";
-                string dot = side == ArmSide.Left ? ".l" : ".r";
-                string underscore = side == ArmSide.Left ? "_l" : "_r";
-                string suffix = side == ArmSide.Left ? "l" : "r";
-
-                if (name.Contains(leftRight))
-                {
-                    pattern = $"contains {leftRight}";
-                    return true;
-                }
-                string lower = rawName.ToLowerInvariant();
-                if (lower.Contains(dot))
-                {
-                    pattern = $"contains {dot}";
-                    return true;
-                }
-                if (lower.Contains(underscore))
-                {
-                    pattern = $"contains {underscore}";
-                    return true;
-                }
-                if (name.EndsWith(suffix, System.StringComparison.Ordinal)
-                    && (rawName.EndsWith("." + suffix, System.StringComparison.OrdinalIgnoreCase)
-                        || rawName.EndsWith("_" + suffix, System.StringComparison.OrdinalIgnoreCase)
-                        || rawName.EndsWith("-" + suffix, System.StringComparison.OrdinalIgnoreCase)))
-                {
-                    pattern = $"ends with side suffix {suffix}";
-                    return true;
-                }
-
-                pattern = null;
-                return false;
-            }
-
-            private static bool IsDescendantOf(Transform child, Transform ancestor)
-            {
-                Transform current = child;
-                while (current != null)
-                {
-                    if (current == ancestor)
-                        return true;
-                    current = current.parent;
-                }
-                return false;
+                float walkReference = _player != null ? _player.movementSpeed * RiskSettings.PushSpeedMultiplier.Value : 0f;
+                bool walking = ResolvePushWalkRate(
+                    _smoothedSpeed, _smoothedForwardSpeed, walkReference, out float speed, out float direction);
+                PayloadPushLocomotion.Apply(_bodyAnimator, _bodyAnimatorHasLocomotion, walking, direction, _bodySecondary);
+                _bodyAnimator.speed = speed;
+                _pelvisFitWalking = ResolvePushPelvisFitWalking(
+                    _smoothedSpeed, _bodyAnimatorHasLocomotion, _pelvisFitWalking);
+                return _pelvisFitWalking;
             }
         }
 
@@ -2244,9 +1685,6 @@ namespace Y4NGZCompany.Contracts.Payload
         /// </summary>
         private void ApplyVisualScale()
         {
-            if (VisualScale <= 0f || Mathf.Approximately(VisualScale, 1f))
-                return;
-
             Transform visual = transform.Find("PayloadCart_Visual");
             if (visual == null && transform.childCount > 0)
                 visual = transform.GetChild(0);
@@ -2286,28 +1724,41 @@ namespace Y4NGZCompany.Contracts.Payload
 
         private void ResolveMarkers()
         {
-            _handleGrab = FindDeep(transform, HandleGrabChildName);
-            _magnetPoint = FindDeep(transform, MagnetPointChildName);
+            _handleGrab = PayloadThirdPersonView.FindChildDeep(transform, HandleGrabChildName);
+            _magnetPoint = PayloadThirdPersonView.FindChildDeep(transform, MagnetPointChildName);
             if (_handleGrab == null)
                 ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Payload] Cart '{name}' is missing a '{HandleGrabChildName}' child transform.");
             if (_magnetPoint == null)
                 ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Payload] Cart '{name}' is missing a '{MagnetPointChildName}' child transform.");
         }
+    }
 
-        private static Transform FindDeep(Transform root, string childName)
+    /// <summary>
+    /// #1305 C2: vanilla moves a player through an EntranceTeleport, and the cart he pushes crosses with
+    /// him (<see cref="PayloadCartController.CrossPortalWithPlayerServer"/>). <c>TeleportPlayer</c> is the
+    /// host's own player, whose inside-factory flag it flips as its last statement; <c>TeleportPlayerClientRpc</c>
+    /// moves the host's copy of a remote player.
+    /// </summary>
+    [HarmonyPatch(typeof(EntranceTeleport))]
+    internal static class PayloadCartEntranceTeleportPatch
+    {
+        [HarmonyPatch("TeleportPlayer")]
+        [HarmonyPostfix]
+        private static void TeleportPlayerPostfix(EntranceTeleport __instance)
         {
-            if (root == null || string.IsNullOrEmpty(childName))
-                return null;
+            PayloadCartController cart = PayloadContract.ActiveCart;
+            if (cart != null && GameNetworkManager.Instance != null)
+                cart.CrossPortalWithPlayerServer(GameNetworkManager.Instance.localPlayerController, __instance);
+        }
 
-            Transform[] transforms = root.GetComponentsInChildren<Transform>(includeInactive: true);
-            for (int i = 0; i < transforms.Length; i++)
-            {
-                Transform t = transforms[i];
-                if (t != null && string.Equals(t.name, childName, System.StringComparison.Ordinal))
-                    return t;
-            }
-
-            return null;
+        [HarmonyPatch("TeleportPlayerClientRpc")]
+        [HarmonyPostfix]
+        private static void TeleportPlayerClientRpcPostfix(EntranceTeleport __instance, int playerObj)
+        {
+            PayloadCartController cart = PayloadContract.ActiveCart;
+            PlayerControllerB[] players = StartOfRound.Instance != null ? StartOfRound.Instance.allPlayerScripts : null;
+            if (cart != null && players != null && playerObj >= 0 && playerObj < players.Length)
+                cart.CrossPortalWithPlayerServer(players[playerObj], __instance);
         }
     }
 }

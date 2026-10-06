@@ -10,13 +10,16 @@ namespace Y4NGZCompany.Contracts._Shared
     {
         internal static void ShowCompleted(MonoBehaviour host, string contractName, int rewardAmount, int newQuota)
         {
+            // #716 (audit E6): every line on this card is ledger telemetry - uppercase, one
+            // fact per line, middle dot between label and value (docs/UI_PRESENTATION_GUIDELINES.md,
+            // "Contract copy"). A prose sentence in the middle of that read as a different screen.
             string body = rewardAmount > 0
                 ? $"QUOTA REDUCED \u00B7 ${rewardAmount}\nNEW QUOTA \u00B7 ${newQuota}"
-                : "OBLIGATION DISCHARGED";
+                : "CONTRACT SETTLED \u00B7 NO QUOTA CHANGE";
 
             ShowCompanyReport(
                 host,
-                $"{contractName.ToUpperInvariant()} FULFILLED",
+                $"{contractName.ToUpperInvariant()} \u00B7 SUCCESSFUL",
                 body,
                 isWarning: false);
         }
@@ -25,8 +28,8 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             ShowCompanyReport(
                 host,
-                $"{contractName.ToUpperInvariant()} VOIDED",
-                "Contract voided. Salvage what remains.",
+                $"{contractName.ToUpperInvariant()} \u00B7 FAILURE",
+                "CONTRACT FAILURE \u00B7 RECOVER SCRAP AND EXTRACT",
                 isWarning: true);
         }
 
@@ -35,26 +38,9 @@ namespace Y4NGZCompany.Contracts._Shared
             if (HUDManager.Instance == null)
                 return;
 
-            PlaySound(isWarning);
             ContractHUDManager.EnsureInstance();
             ContractHUDManager.Instance?.ShowResult(title, body, isWarning);
         }
 
-        private static void PlaySound(bool isWarning)
-        {
-            HUDManager hud = HUDManager.Instance;
-            if (hud == null || hud.UIAudio == null)
-                return;
-
-            AudioClip[] clips = isWarning ? hud.warningSFX : hud.tipsSFX;
-            if (clips != null && clips.Length > 0 && clips[0] != null)
-            {
-                hud.UIAudio.PlayOneShot(clips[0], 0.85f);
-                return;
-            }
-
-            if (hud.finishAddingToTotalSFX != null)
-                hud.UIAudio.PlayOneShot(hud.finishAddingToTotalSFX, 0.75f);
-        }
     }
 }

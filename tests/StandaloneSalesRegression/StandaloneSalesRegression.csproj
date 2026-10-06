@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Match the installed HarmonyX detour runtime; 2.10.2 predates .NET 8. -->
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="HarmonyX" Version="2.10.2" />
+    <Compile Include="../../src/Y4NGZCore/CorePlugin.cs" Link="CorePlugin.cs" />
+    <Compile Include="../../src/Y4NGZCore/Runtime/Sales/*.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Sales/SalesCapacityContracts.cs" Link="SalesCapacityContracts.cs" />
+  </ItemGroup>
+</Project>

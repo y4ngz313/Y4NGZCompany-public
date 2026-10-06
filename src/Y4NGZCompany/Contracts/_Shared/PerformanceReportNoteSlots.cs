@@ -81,11 +81,18 @@ namespace Y4NGZCompany.Contracts._Shared
 
             string trimmed = slotText.Trim();
             int newline = trimmed.IndexOf('\n');
-            if (newline >= 0
-                && trimmed.Substring(0, newline).TrimEnd().EndsWith("Notes:", StringComparison.OrdinalIgnoreCase))
+            // #654: vanilla seeds each slot with a bare "Notes: " header and no body. After
+            // Trim that is a single line with no newline, and treating it as body text made
+            // FormatHudText stack a second header on top of it.
+            if (newline < 0)
             {
-                trimmed = trimmed.Substring(newline + 1);
+                return trimmed.EndsWith("Notes:", StringComparison.OrdinalIgnoreCase)
+                    ? string.Empty
+                    : trimmed;
             }
+
+            if (trimmed.Substring(0, newline).TrimEnd().EndsWith("Notes:", StringComparison.OrdinalIgnoreCase))
+                trimmed = trimmed.Substring(newline + 1);
 
             return trimmed.Trim();
         }

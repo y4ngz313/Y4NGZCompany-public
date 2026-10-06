@@ -111,7 +111,8 @@ namespace WasteDisposalRegression
                 "A running incinerator must support periodic and Masked/Bundy malfunctions plus server-authoritative repair.");
             Assert(rig.Contains("RepairTrigger.holdInteraction = true", StringComparison.Ordinal)
                    && rig.Contains("RepairTrigger.timeToHold", StringComparison.Ordinal)
-                   && rig.Contains("Repair incinerator : Hold [E]", StringComparison.Ordinal)
+                   // #716 E7: [LMB] is vanilla's interact-key token, rewritten per binding.
+                   && rig.Contains("Repair incinerator : Hold [LMB]", StringComparison.Ordinal)
                    && balance.Contains("RepairHoldSeconds", StringComparison.Ordinal)
                    && balance.Contains("MalfunctionIntervalMinSeconds", StringComparison.Ordinal),
                 "A malfunction must expose a configurable hold-E repair interaction.");

@@ -7,388 +7,419 @@ using UnityEngine.AI;
 using Y4NGZCompany.Bootstrap;
 namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
 {
+    /// <summary>
+    /// #1233 S5 (rule 6): the hand. The navigator routes; this operates whatever gate stands on
+    /// that route within reach, and never holds a destination, a lease or a clock of its own.
+    /// When the BODY is held on its route (<see cref="BlacksiteSoldierAI.BlacksiteNavigator.BodyHeldOnRoute"/>)
+    /// the navigator asks once per frame for an operable gate along the agent's own path or, on a
+    /// partial route, beside its end in any direction (#1305 E3: a lock is not a wall); one found is
+    /// operated through vanilla's own replicated API and the task ends on that tick. Whether the body
+    /// then passes is the route's fact, re-read by the navigator. Soldiers may crowd one door: every
+    /// held body operates the same gate, and vanilla's own state (unlocked, open, boolValue) makes the
+    /// second and later operations no-ops.
+    /// </summary>
     internal sealed class BlacksiteDoorInteraction
     {
         private const float PathProbeRadius = 0.34f;
         private const float PathProbeHeight = 1.05f;
-        private const float PartialPathProbeExtension = 6f;
-        private const float DoorUseRange = 1.75f;
-        private const float ApproachRefreshSeconds = 0.22f;
-        private const float AlignSeconds = 0.38f;
-        private const float ConfirmTimeoutSeconds = 3f;
-        private const float DoorStoppingDistance = 0.28f;
-        private const float LockedDoorLogCooldown = 8f;
+        // #1305 E3: the probe reach past a partial route's end that the hand's reach budget adds:
+        // one probe sphere plus one body. A locked door CARVES the navmesh (DoorLock.LockDoor arms
+        // its NavMeshObstacle), so the route ends at the carve boundary beside the leaf.
+        private const float PartialPathProbeExtension =
+            PathProbeRadius + BlacksiteArrivalPolicy.AgentRadius;
+        private const int MaxPathCorners = 32;
         private static readonly RaycastHit[] PathHits = new RaycastHit[24];
-        private static readonly Dictionary<int, float> LockedDoorLogTimes =
-            new Dictionary<int, float>();
+        private static readonly Collider[] TailHits = new Collider[64];
+        private static readonly Vector3[] PathCorners = new Vector3[MaxPathCorners];
 
         private static bool _compatibilityResolved;
         private static bool _loggedMissingDoorState;
         private static FieldInfo _doorOpenedField;
         private static PropertyInfo _doorOpenedProperty;
+        // #1305 G1 (R14): the round's doors, found once a round for the route service's door legs. Keyed
+        // like the entrance hand's round cache (the RoundManager and BlacksiteEntranceInteraction.GetRoundKey),
+        // so a new round refreshes it on its first question.
+        private static readonly List<DoorLock> RoundDoors = new List<DoorLock>();
+        private static RoundManager _doorsRound;
+        private static int _doorsRoundKey = int.MinValue;
+        // A door leg's two sides: this far either side of the leaf, sampled within this radius at the frontier's height.
+        private const float DoorSideMetres = 1.25f;
+        private const float DoorSideSample = .75f;
 
-        private readonly BlacksiteInteractionCoordinator _coordinator;
         private readonly BlacksiteSoldierAI _soldier;
         private readonly NavMeshAgent _agent;
-        private readonly NavMeshPath _probePath = new NavMeshPath();
-        private readonly NavMeshPath _confirmPath = new NavMeshPath();
-        private float _nextApproachRefreshAt;
+        // The gate this hand operated on the held episode it is still in and that has not read open
+        // since. Not a blacklist and not a clock: it is forgotten the frame the gate reads open (so a
+        // gate a player closes again while the body is still held by the crowd is a gate again) and
+        // the frame the body is no longer held on its route (BlacksiteInteractionCoordinator
+        // .TickGateInReach), while a gate whose leaf never reads open - a non-bool trigger, a DoorLock
+        // whose open flag this build cannot read - costs one vanilla operation per approach instead
+        // of one per frame.
+        private Component _gateInHand;
 
         private sealed class DoorContext
         {
             internal DoorLock Door;
             internal AnimatedObjectTrigger AnimatedTrigger;
+            // #1179 P03: this member's task performed the vanilla no-key unlock on this door.
+            internal bool Unlocked;
+            // #1305 E3: why IssueOpen returned false - noTrigger, stillLocked or error:<Type>.
+            internal string Failure;
         }
 
-        internal BlacksiteDoorInteraction(
-            BlacksiteInteractionCoordinator coordinator,
-            BlacksiteSoldierAI soldier,
-            NavMeshAgent agent)
+        internal BlacksiteDoorInteraction(BlacksiteSoldierAI soldier, NavMeshAgent agent)
         {
-            _coordinator = coordinator;
             _soldier = soldier;
             _agent = agent;
             EnsureCompatibilityResolved();
         }
 
-        internal bool TryCreatePathTask(
-            Vector3 finalDestination,
-            out BlacksiteInteractionTask task,
-            out bool blockedByLockedDoor,
-            out Vector3 blockedRouteDestination)
+        /// <summary>The body is no longer held on its route; whatever it operated is behind it.</summary>
+        internal void ReleaseHand() => _gateInHand = null;
+
+        /// <summary>
+        /// #1305 G1 (R14): the route service's door leg. The nearest door this hand can operate - locked with a
+        /// trigger to unlock it, or unlocked and shut - within <paramref name="radius"/> of a route's frontier, and a
+        /// standable point either side of it: <paramref name="near"/> on the frontier's side, <paramref name="far"/>
+        /// straight through the leaf. A locked door carves the navmesh, so its frontier stands beside it.
+        /// </summary>
+        internal static bool TryGetOperableDoor(Vector3 frontier, float radius, out DoorLock door, out Vector3 near, out Vector3 far)
+        {
+            door = null;
+            near = far = frontier;
+            RoundManager round = RoundManager.Instance;
+            int roundKey = BlacksiteEntranceInteraction.GetRoundKey();
+            if (!ReferenceEquals(round, _doorsRound) || roundKey != _doorsRoundKey)
+            {
+                _doorsRound = round;
+                _doorsRoundKey = roundKey;
+                RoundDoors.Clear();
+                RoundDoors.AddRange(UnityEngine.Object.FindObjectsOfType<DoorLock>());
+            }
+            float best = radius * radius;
+            for (int i = 0; i < RoundDoors.Count; i++)
+            {
+                DoorLock candidate = RoundDoors[i];
+                if (candidate == null) continue;
+                float metres = (candidate.transform.position - frontier).sqrMagnitude;
+                if (metres > best || !(candidate.isLocked ? CanUnlockDoor(candidate) : !DoorIsOpen(candidate))) continue;
+                best = metres;
+                door = candidate;
+            }
+            if (door == null) return false;
+            Vector3 centre = door.transform.position;
+            Vector3 through = Vector3.ProjectOnPlane(centre - frontier, Vector3.up);
+            if (through.sqrMagnitude < .01f) through = Vector3.ProjectOnPlane(door.transform.forward, Vector3.up);
+            through.Normalize();
+            return DoorSide(centre - through * DoorSideMetres, frontier.y, out near)
+                && DoorSide(centre + through * DoorSideMetres, frontier.y, out far);
+        }
+
+        private static bool DoorSide(Vector3 point, float height, out Vector3 side)
+        {
+            point.y = height;
+            bool found = NavMesh.SamplePosition(point, out NavMeshHit hit, DoorSideSample, NavMesh.AllAreas);
+            side = hit.position;
+            return found;
+        }
+
+        /// <summary>
+        /// A closed, operable gate within reach, or false. Reach is the walked metres from the body:
+        /// the stop it settles at short of its route's end (stoppingDistance plus the arrival table's
+        /// settle slack) plus <see cref="PartialPathProbeExtension"/>. On the path the gate must stand
+        /// across the route; past a partial route's end it may stand in any direction, because the
+        /// door whose carve ended the route is beside that end, not necessarily toward the goal. A
+        /// gate that reads open is walked through.
+        /// </summary>
+        internal bool TryCreatePathTask(Vector3 goal, out BlacksiteInteractionTask task)
         {
             task = null;
-            blockedByLockedDoor = false;
-            blockedRouteDestination = Vector3.zero;
-            if (_soldier == null || _agent == null || !_agent.enabled || !_agent.isOnNavMesh)
-                return false;
-
-            _probePath.ClearCorners();
-            bool pathCalculated;
-            try
-            {
-                pathCalculated = _agent.CalculatePath(finalDestination, _probePath);
-            }
-            catch
+            if (_soldier == null || _agent == null || !_agent.enabled || !_agent.isOnNavMesh
+                || !_agent.hasPath || _agent.pathPending)
             {
                 return false;
             }
 
-            if (!pathCalculated || _probePath.corners == null || _probePath.corners.Length == 0)
-                return false;
-
-            if (!TryFindInteractionOnPath(
-                    _probePath,
-                    finalDestination,
-                    out DoorLock door,
-                    out AnimatedObjectTrigger animated))
+            float reach = _agent.stoppingDistance + BlacksiteArrivalPolicy.SettleSlack + PartialPathProbeExtension;
+            if (!TryFindGateOnRoute(reach, out DoorLock door, out AnimatedObjectTrigger animated))
             {
+                _gateInHand = null;
                 return false;
             }
 
-            if (door != null && DoorIsOpen(door))
+            Component gate = (Component)door ?? animated;
+            if (ReferenceEquals(gate, _gateInHand))
                 return false;
-            if (door == null && animated != null && animated.isBool && animated.boolValue)
-                return false;
+            _gateInHand = null;
 
-            if (door != null && door.isLocked)
-            {
-                blockedByLockedDoor = true;
-                TryResolveLockedDoorDetour(door, finalDestination, out blockedRouteDestination);
-                LogLockedDoorRepath(door, blockedRouteDestination);
-                return false;
-            }
-
-            object target = (object)door ?? animated;
-            if (target == null)
-                return false;
-
-            Vector3 anchor = ResolveInteractionAnchor(door, animated);
-            Vector3 approach = ResolveApproachPoint(anchor, target);
-            Vector3 confirm = ResolveConfirmPoint(anchor, finalDestination);
             string label = door != null
                 ? $"door '{door.gameObject.name}'"
                 : $"path gate '{animated.gameObject.name}'";
             task = new BlacksiteInteractionTask(
                 BlacksiteInteractionKind.Door,
-                target,
-                approach,
-                finalDestination,
+                gate,
+                _soldier.transform.position,
+                goal,
                 label)
             {
-                AlignPosition = anchor,
-                ConfirmPosition = confirm,
                 Context = new DoorContext
                 {
                     Door = door,
                     AnimatedTrigger = animated ?? ResolveAnimatedTrigger(door)
-                },
-                Deadline = Time.time + 12f
+                }
             };
             return true;
         }
 
+        /// <summary>
+        /// The one act: unlock if locked, open if closed, through vanilla's own replicated calls.
+        /// Complete on the tick the operation ran; Failed only when vanilla could not run it. No
+        /// confirm wait and no re-issue: the route the navigator holds is what the body follows.
+        /// </summary>
         internal BlacksiteInteractionTickResult Tick(
             BlacksiteInteractionTask task,
             out Vector3 issuedDestination)
         {
-            issuedDestination = task != null ? task.ApproachPosition : _soldier.transform.position;
+            issuedDestination = _soldier != null ? _soldier.transform.position : Vector3.zero;
             if (task == null || !(task.Context is DoorContext context))
                 return BlacksiteInteractionTickResult.Failed;
+
+            Component gate = (Component)context.Door ?? context.AnimatedTrigger;
+            bool wasLocked = context.Door != null && context.Door.isLocked;
+            string result;
+            // A dead or stunned host member can still be held on its route; the failure names itself.
             if (_soldier == null || _soldier.IsWorldInteractionInterrupted)
+                result = "interrupted";
+            else
+            {
+                task.TransitionTo(BlacksiteInteractionPhase.Perform);
+                _gateInHand = gate;
+                result = IssueOpen(context, task.Label) ? "ok" : context.Failure;
+                // #1305 E3: one line per attempted use, whatever its outcome.
+                if (BlacksiteDiagnostics.Enabled)
+                    BlacksiteDiagnostics.Log("Door",
+                        $"member={_soldier.MemberIndex}, door={gate.name}, at={BlacksiteDiagnosticFormat.V(gate.transform.position)}"
+                        + $", locked={wasLocked}, action={(wasLocked ? "unlock" : "open")}, result={result}");
+            }
+            if (result != "ok")
+            {
+                task.FailureReason = result;
+                task.TransitionTo(BlacksiteInteractionPhase.Failed);
                 return BlacksiteInteractionTickResult.Failed;
-            if (context.Door != null && context.Door.isLocked)
-            {
-                task.TransitionTo(BlacksiteInteractionPhase.Repath);
-                return BlacksiteInteractionTickResult.Repath;
             }
 
-            if (!_coordinator.TryAcquireReservation(task, out Vector3 queuePosition))
-            {
-                task.TransitionTo(BlacksiteInteractionPhase.Queued);
-                issuedDestination = queuePosition;
-                _soldier.IssueRawAgentDestination(queuePosition);
-                return BlacksiteInteractionTickResult.Running;
-            }
-
-            _coordinator.RenewReservation(task);
-            if (task.Phase == BlacksiteInteractionPhase.Reserved
-                || task.Phase == BlacksiteInteractionPhase.Queued)
-            {
-                task.TransitionTo(BlacksiteInteractionPhase.Approach);
-            }
-
-            switch (task.Phase)
-            {
-                case BlacksiteInteractionPhase.Approach:
-                    _soldier.OverrideWorldInteractionStoppingDistance(DoorStoppingDistance);
-                    issuedDestination = task.ApproachPosition;
-                    if (Time.time >= _nextApproachRefreshAt)
-                    {
-                        _nextApproachRefreshAt = Time.time + ApproachRefreshSeconds;
-                        _soldier.IssueRawAgentDestination(task.ApproachPosition);
-                    }
-
-                    if (HorizontalDistance(_soldier.transform.position, task.ApproachPosition) > DoorUseRange)
-                    {
-                        if (Time.time >= task.Deadline)
-                        {
-                            task.TransitionTo(BlacksiteInteractionPhase.Failed);
-                            return BlacksiteInteractionTickResult.Failed;
-                        }
-                        return BlacksiteInteractionTickResult.Running;
-                    }
-
-                    _soldier.StopForWorldInteraction(AlignSeconds);
-                    _soldier.FaceWorldInteraction(task.AlignPosition);
-                    task.TransitionTo(BlacksiteInteractionPhase.Align);
-                    return BlacksiteInteractionTickResult.Running;
-
-                case BlacksiteInteractionPhase.Align:
-                    _soldier.StopForWorldInteraction(0.12f);
-                    _soldier.FaceWorldInteraction(task.AlignPosition);
-                    if (!task.GesturePlayed)
-                    {
-                        task.GesturePlayed = true;
-                        _soldier.PlayWorldInteractionGesture();
-                    }
-                    if (Time.time - task.PhaseStartedAt < AlignSeconds)
-                        return BlacksiteInteractionTickResult.Running;
-                    task.TransitionTo(BlacksiteInteractionPhase.Perform);
-                    return BlacksiteInteractionTickResult.Running;
-
-                case BlacksiteInteractionPhase.Perform:
-                    _soldier.StopForWorldInteraction(0.35f);
-                    if (!IssueOpen(context, task.Label))
-                    {
-                        task.TransitionTo(BlacksiteInteractionPhase.Failed);
-                        return BlacksiteInteractionTickResult.Failed;
-                    }
-
-                    task.OperationIssued = true;
-                    task.Deadline = Time.time + ConfirmTimeoutSeconds;
-                    task.TransitionTo(BlacksiteInteractionPhase.Confirm);
-                    return BlacksiteInteractionTickResult.Running;
-
-                case BlacksiteInteractionPhase.Confirm:
-                    _soldier.StopForWorldInteraction(0.12f);
-                    bool logicalOpen = context.Door != null
-                        ? DoorIsOpen(context.Door)
-                        : context.AnimatedTrigger != null
-                            && (!context.AnimatedTrigger.isBool || context.AnimatedTrigger.boolValue);
-                    bool pathOpen = logicalOpen && HasTraversablePath(task.ConfirmPosition);
-                    if (logicalOpen && pathOpen)
-                    {
-                        task.TransitionTo(BlacksiteInteractionPhase.Complete);
-                        return BlacksiteInteractionTickResult.Complete;
-                    }
-
-                    if (Time.time < task.Deadline)
-                        return BlacksiteInteractionTickResult.Running;
-
-                    task.FailureCount++;
-                    if (!logicalOpen && task.FailureCount < 2)
-                    {
-                        IssueOpen(context, task.Label + " confirm retry");
-                        task.Deadline = Time.time + ConfirmTimeoutSeconds;
-                        return BlacksiteInteractionTickResult.Running;
-                    }
-
-                    task.TransitionTo(BlacksiteInteractionPhase.Repath);
-                    return BlacksiteInteractionTickResult.Repath;
-            }
-
-            return BlacksiteInteractionTickResult.Failed;
+            task.OperationIssued = true;
+            task.TransitionTo(BlacksiteInteractionPhase.Complete);
+            return BlacksiteInteractionTickResult.Complete;
         }
 
-        private bool TryFindInteractionOnPath(
-            NavMeshPath path,
-            Vector3 finalDestination,
-            out DoorLock door,
-            out AnimatedObjectTrigger animated)
+        /// <summary>
+        /// The first operable gate along the agent's live path within <paramref name="reach"/>
+        /// walked metres of the body or, on a partial path, the nearest one beside its end.
+        /// </summary>
+        private bool TryFindGateOnRoute(float reach, out DoorLock door, out AnimatedObjectTrigger animated)
         {
             door = null;
             animated = null;
-            Vector3[] corners = path.corners;
-            for (int i = 1; i < corners.Length; i++)
-            {
-                if (TryProbeSegment(corners[i - 1], corners[i], out door, out animated))
-                    return true;
-            }
-
-            Vector3 last = corners[corners.Length - 1];
-            Vector3 extension = finalDestination - last;
-            extension.y = 0f;
-            if (extension.sqrMagnitude < 0.04f)
+            int count = _agent.path.GetCornersNonAlloc(PathCorners);
+            if (count == 0)
                 return false;
-            if (extension.magnitude > PartialPathProbeExtension)
-                extension = extension.normalized * PartialPathProbeExtension;
-            return TryProbeSegment(last, last + extension, out door, out animated);
+            float walked = 0f;
+            for (int i = 1; i < count && walked <= reach; i++)
+            {
+                if (TryProbeSegment(PathCorners[i - 1], PathCorners[i], out door, out animated, out float along))
+                    return walked + along <= reach;
+                walked += Vector3.Distance(PathCorners[i - 1], PathCorners[i]);
+            }
+            if (walked > reach || _agent.pathStatus != NavMeshPathStatus.PathPartial)
+                return false;
+
+            // #1305 E3: the same surface reach past the end, in every direction. No ClosestPoint: it
+            // is unsupported on non-convex MeshColliders.
+            Vector3 centre = PathCorners[count - 1] + Vector3.up * PathProbeHeight;
+            int interactableLayer = InteractableObjectLayer;
+            int hits = Physics.OverlapSphereNonAlloc(
+                centre,
+                reach - walked + PathProbeRadius,
+                TailHits,
+                PhysicalMask | (1 << interactableLayer),
+                QueryTriggerInteraction.Ignore);
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < hits; i++)
+            {
+                Collider collider = TailHits[i];
+                if (collider == null)
+                    continue;
+                float distance = collider.bounds.SqrDistance(centre);
+                if (distance >= best
+                    || !TryOwnGate(collider, interactableLayer, out DoorLock candidateDoor, out AnimatedObjectTrigger candidateAnimated))
+                    continue;
+                door = candidateDoor;
+                animated = candidateAnimated;
+                best = distance;
+            }
+            return door != null || animated != null;
         }
 
         private static bool TryProbeSegment(
             Vector3 from,
             Vector3 to,
             out DoorLock door,
-            out AnimatedObjectTrigger animated)
+            out AnimatedObjectTrigger animated,
+            out float along)
         {
             door = null;
             animated = null;
+            along = 0f;
             Vector3 delta = to - from;
             float distance = delta.magnitude;
             if (distance < 0.05f)
                 return false;
 
             Vector3 origin = from + Vector3.up * PathProbeHeight;
+            // #874 S8.7: the physical mask, solid bodies only - a thing that cannot block a body
+            // cannot be the thing blocking this one. #874 (asylum door): PLUS the InteractableObject
+            // layer, where every DoorLock prefab puts its one solid leaf collider and which
+            // collidersAndRoomMaskAndDefault (0x42000901) does not contain.
+            int interactableLayer = InteractableObjectLayer;
+            int mask = PhysicalMask | (1 << interactableLayer);
             int count = Physics.SphereCastNonAlloc(
                 origin,
                 PathProbeRadius,
                 delta / distance,
                 PathHits,
                 distance,
-                ~0,
-                QueryTriggerInteraction.Collide);
+                mask,
+                QueryTriggerInteraction.Ignore);
             float bestDistance = float.PositiveInfinity;
             for (int i = 0; i < count; i++)
             {
                 Collider collider = PathHits[i].collider;
-                if (collider == null)
+                if (collider == null || PathHits[i].distance >= bestDistance
+                    || !TryOwnGate(collider, interactableLayer, out DoorLock candidateDoor, out AnimatedObjectTrigger candidateAnimated))
                     continue;
-
-                DoorLock candidateDoor = collider.GetComponentInParent<DoorLock>();
-                if (candidateDoor != null && PathHits[i].distance < bestDistance)
-                {
-                    door = candidateDoor;
-                    animated = ResolveAnimatedTrigger(candidateDoor);
-                    bestDistance = PathHits[i].distance;
-                    continue;
-                }
-
-                AnimatedObjectTrigger candidateAnimated =
-                    collider.GetComponentInParent<AnimatedObjectTrigger>();
-                if (candidateAnimated == null
-                    || !IsUsablePathGate(candidateAnimated)
-                    || PathHits[i].distance >= bestDistance)
-                {
-                    continue;
-                }
-
-                door = null;
+                door = candidateDoor;
                 animated = candidateAnimated;
                 bestDistance = PathHits[i].distance;
             }
 
+            along = bestDistance;
             return door != null || animated != null;
         }
 
-        private bool TryResolveLockedDoorDetour(
-            DoorLock door,
-            Vector3 finalDestination,
-            out Vector3 detour)
+        /// <summary>
+        /// #1233 S5 (rule 8): the gate that owns a collider the probe met, read off the collider
+        /// whatever the leaf is named and however deep the prefab nests it. A DoorLock lives only on
+        /// a door, so any DoorLock above the collider owns it, locked or not. A gate that already reads
+        /// open is walked through, not a gate in the way. #874 (asylum door): on the InteractableObject
+        /// layer only a DoorLock is a gate - the solid layer-9 things that are not doors (the Rubber
+        /// Rooms trap triggers, TheDoorOfFUCK/Trigger1|2) are not ours to operate.
+        /// </summary>
+        private static bool TryOwnGate(Collider collider, int interactableLayer, out DoorLock door, out AnimatedObjectTrigger animated)
         {
-            detour = Vector3.zero;
-            if (door == null || _agent == null || !_agent.enabled || !_agent.isOnNavMesh)
-                return false;
-
-            Vector3 through = door.transform.position - _soldier.transform.position;
-            through.y = 0f;
-            if (through.sqrMagnitude < 0.01f)
-                through = door.transform.forward;
-            through.Normalize();
-            Vector3 side = Vector3.Cross(Vector3.up, through);
-            Vector3[] candidates =
+            door = collider.GetComponentInParent<DoorLock>();
+            if (door != null)
             {
-                door.transform.position + side * 4f + through * 2.5f,
-                door.transform.position - side * 4f + through * 2.5f,
-                door.transform.position + side * 5.5f,
-                door.transform.position - side * 5.5f
-            };
-
-            float bestLength = float.PositiveInfinity;
-            for (int i = 0; i < candidates.Length; i++)
-            {
-                if (!NavMesh.SamplePosition(candidates[i], out NavMeshHit hit, 3f, NavMesh.AllAreas))
-                    continue;
-
-                var first = new NavMeshPath();
-                var second = new NavMeshPath();
-                if (!NavMesh.CalculatePath(
-                        _soldier.transform.position,
-                        hit.position,
-                        NavMesh.AllAreas,
-                        first)
-                    || first.status != NavMeshPathStatus.PathComplete
-                    || !NavMesh.CalculatePath(
-                        hit.position,
-                        finalDestination,
-                        NavMesh.AllAreas,
-                        second)
-                    || second.status != NavMeshPathStatus.PathComplete)
-                {
-                    continue;
-                }
-
-                float length = EstimatePathLength(first) + EstimatePathLength(second);
-                if (length >= bestLength)
-                    continue;
-                bestLength = length;
-                detour = hit.position;
+                animated = ResolveAnimatedTrigger(door);
+                return door.isLocked || !DoorIsOpen(door);
             }
-
-            return detour != Vector3.zero;
+            animated = collider.gameObject.layer == interactableLayer ? null : AnimatedOwnerOf(collider);
+            if (animated != null && (!IsUsablePathGate(animated) || animated.isBool && animated.boolValue))
+                animated = null;
+            return animated != null;
         }
 
+        /// <summary>
+        /// #874 S8.7 / #1233 S5: the trigger that owns a hit collider is the one whose ANIMATED
+        /// BODY the collider belongs to - the nearest AnimatedObjectTrigger above it whose
+        /// <c>triggerAnimator</c> transform is the collider's ancestor. A trigger further up the
+        /// same scene branch that animates something else (the Experimentation exterior slab of the
+        /// 2026-09-09 run, operated 22 times through a trigger above it) does not own the slab, and
+        /// a trigger whose animator is a sibling (the Rubber Rooms trap) does not own its own solid
+        /// body either. Depth is not the test; the physical link is.
+        /// </summary>
+        private static AnimatedObjectTrigger AnimatedOwnerOf(Collider collider)
+        {
+            Transform leaf = collider.transform;
+            for (Transform t = leaf; t != null; t = t.parent)
+            {
+                AnimatedObjectTrigger candidate = t.GetComponent<AnimatedObjectTrigger>();
+                if (candidate == null)
+                    continue;
+                Animator animator = candidate.triggerAnimator;
+                return animator != null && leaf.IsChildOf(animator.transform) ? candidate : null;
+            }
+            return null;
+        }
+
+        private static int PhysicalMask => StartOfRound.Instance != null
+            ? StartOfRound.Instance.collidersAndRoomMaskAndDefault
+            : ~0;
+
+        private const int InteractableObjectLayerFallback = 9;
+        private static int _interactableObjectLayer = -1;
+
+        /// <summary>
+        /// #874 (asylum door). The layer vanilla puts door leaves on, resolved by name once; 9 when
+        /// the name is missing (it is layer 9 in every shipped build).
+        /// </summary>
+        private static int InteractableObjectLayer
+        {
+            get
+            {
+                if (_interactableObjectLayer < 0)
+                {
+                    int resolved = LayerMask.NameToLayer("InteractableObject");
+                    _interactableObjectLayer = resolved >= 0 ? resolved : InteractableObjectLayerFallback;
+                }
+                return _interactableObjectLayer;
+            }
+        }
+
+        /// <summary>
+        /// #1179 P03 (F03). The one authoritative gate operation: unlock a key-locked ordinary
+        /// facility door, then open it. Authority belongs to the caller - <see cref="Tick"/> only
+        /// reaches this while <c>BlacksiteSoldierAI.IsWorldInteractionInterrupted</c> is false,
+        /// and that property's first clause is <c>!IsServerAuthority()</c>, so this is host-only.
+        ///
+        /// Every mutation below is a vanilla one that replicates itself to connected peers:
+        ///   <c>DoorLock.UnlockDoorSyncWithServer</c> runs <c>UnlockDoor()</c> locally and sends
+        ///     <c>UnlockDoorServerRpc</c>, which the host executes into <c>UnlockDoorClientRpc</c>
+        ///     and therefore <c>UnlockDoor()</c> on every peer. It is the same sentence
+        ///     <c>DoorLock.Update</c> runs when a lock-pick finishes.
+        ///   <c>AnimatedObjectTrigger.TriggerAnimationNonPlayer</c> sends <c>UpdateAnimServerRpc</c>
+        ///     -> <c>UpdateAnimClientRpc</c>, which moves the leaf on every peer.
+        ///   <c>DoorLock.OpenDoorAsEnemyServerRpc</c> -> <c>OpenDoorAsEnemyClientRpc</c> ->
+        ///     <c>OpenDoorAsEnemy()</c>, which sets the open state and the obstacle on every peer.
+        /// No key item is consumed, nothing is faked, and no unlocked flag is written client-side.
+        /// </summary>
         private static bool IssueOpen(DoorContext context, string label)
         {
             if (context == null)
                 return false;
-            if (context.Door != null && context.Door.isLocked)
-                return false;
 
             try
             {
+                if (context.Door != null && context.Door.isLocked)
+                {
+                    if (!CanUnlockDoor(context.Door))
+                    {
+                        context.Failure = "noTrigger";
+                        return false;
+                    }
+                    context.Door.UnlockDoorSyncWithServer();
+                    // The vanilla call clears isLocked itself. If something else on this
+                    // installation kept it locked, the door was not opened and must not be claimed.
+                    if (context.Door.isLocked)
+                    {
+                        context.Failure = "stillLocked";
+                        return false;
+                    }
+                    context.Unlocked = true;
+                }
+
                 AnimatedObjectTrigger animated = context.AnimatedTrigger;
-                if (animated != null)
+                if (animated != null && (!animated.isBool || !animated.boolValue))
                 {
                     animated.TriggerAnimationNonPlayer(
                         playSecondaryAudios: false,
@@ -396,102 +427,29 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                         setBoolFalse: false);
                 }
 
-                if (context.Door != null)
+                if (context.Door != null && !DoorIsOpen(context.Door))
                 {
                     context.Door.OpenDoorAsEnemyServerRpc();
                     if (!DoorIsOpen(context.Door))
                         context.Door.OpenDoorAsEnemy();
                 }
-
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Blacksite] Operated {label} through vanilla non-player animation and enemy-open RPC.");
-                return context.Door != null || animated != null;
+                return true;
             }
             catch (Exception e)
             {
-                ContractsBootstrap.Log?.LogWarning(
-                    $"[MoonContracts.Blacksite] Could not operate {label}: {e.Message}");
+                // Vanilla's own call decides what a door can take: UnlockDoor throws at
+                // doorLockSFX.Stop() before it mutates anything, and the throw is reported.
+                context.Failure = "error:" + e.GetType().Name;
                 return false;
             }
         }
 
-        private bool HasTraversablePath(Vector3 confirmPosition)
-        {
-            if (_agent == null || !_agent.enabled || !_agent.isOnNavMesh)
-                return false;
-
-            Vector3 resolved = confirmPosition;
-            if (NavMesh.SamplePosition(confirmPosition, out NavMeshHit hit, 3f, NavMesh.AllAreas))
-                resolved = hit.position;
-            _confirmPath.ClearCorners();
-            return _agent.CalculatePath(resolved, _confirmPath)
-                && _confirmPath.status == NavMeshPathStatus.PathComplete;
-        }
-
-        private Vector3 ResolveApproachPoint(Vector3 anchor, object target)
-        {
-            Vector3 away = _soldier.transform.position - anchor;
-            away.y = 0f;
-            if (away.sqrMagnitude < 0.01f)
-            {
-                Transform transform = ResolveTargetTransform(target);
-                away = transform != null ? -transform.forward : -_soldier.transform.forward;
-            }
-            away.Normalize();
-
-            Vector3[] candidates =
-            {
-                anchor + away * 0.8f,
-                anchor + away * 1.15f,
-                anchor + away * 1.5f,
-                anchor
-            };
-            for (int i = 0; i < candidates.Length; i++)
-            {
-                if (NavMesh.SamplePosition(candidates[i], out NavMeshHit hit, 2f, NavMesh.AllAreas))
-                    return hit.position;
-            }
-            return anchor;
-        }
-
-        private Vector3 ResolveConfirmPoint(Vector3 anchor, Vector3 finalDestination)
-        {
-            Vector3 through = anchor - _soldier.transform.position;
-            through.y = 0f;
-            if (through.sqrMagnitude < 0.01f)
-                through = finalDestination - anchor;
-            if (through.sqrMagnitude < 0.01f)
-                through = _soldier.transform.forward;
-            through.Normalize();
-            Vector3 candidate = anchor + through * 2.4f;
-            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 3f, NavMesh.AllAreas))
-                return hit.position;
-            return candidate;
-        }
-
-        private static Vector3 ResolveInteractionAnchor(
-            DoorLock door,
-            AnimatedObjectTrigger animated)
-        {
-            if (door != null)
-            {
-                if (door.lockPickerPosition != null)
-                    return door.lockPickerPosition.position;
-                if (door.doorTrigger != null)
-                    return door.doorTrigger.transform.position;
-                return door.transform.position;
-            }
-            return animated != null ? animated.transform.position : Vector3.zero;
-        }
-
-        private static Transform ResolveTargetTransform(object target)
-        {
-            if (target is Component component)
-                return component.transform;
-            if (target is GameObject gameObject)
-                return gameObject.transform;
-            return target as Transform;
-        }
+        /// <summary>
+        /// #1305 E3: the one guard before vanilla's own <c>DoorLock.UnlockDoor</c>, which un-carves
+        /// the obstacle before it writes <c>doorTrigger</c>, so a trigger-less door would be left
+        /// half-unlocked. Every vanilla door has one; anything else vanilla's call decides.
+        /// </summary>
+        private static bool CanUnlockDoor(DoorLock door) => door != null && door.doorTrigger != null;
 
         private static AnimatedObjectTrigger ResolveAnimatedTrigger(DoorLock door)
         {
@@ -512,8 +470,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             return trigger != null
                 && trigger.interactable
                 && !trigger.holdInteraction
-                && !trigger.isLadder
-                && (!animated.isBool || !animated.boolValue);
+                && !trigger.isLadder;
         }
 
         private static bool DoorIsOpen(DoorLock door)
@@ -567,41 +524,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                     "[MoonContracts.Blacksite] Door interaction adapter disabled logical-state confirmation: " +
                     "DoorLock open state member is missing.");
             }
-        }
-
-        private static void LogLockedDoorRepath(DoorLock door, Vector3 detour)
-        {
-            if (door == null)
-                return;
-
-            int id = door.GetInstanceID();
-            if (LockedDoorLogTimes.TryGetValue(id, out float nextLogAt)
-                && Time.time < nextLogAt)
-            {
-                return;
-            }
-
-            LockedDoorLogTimes[id] = Time.time + LockedDoorLogCooldown;
-            ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts.Blacksite] Locked ordinary door '{door.gameObject.name}' blocked the route; " +
-                $"unlock was refused and detour={(detour != Vector3.zero ? detour.ToString() : "unavailable")}.");
-        }
-
-        private static float EstimatePathLength(NavMeshPath path)
-        {
-            if (path?.corners == null || path.corners.Length < 2)
-                return 0f;
-            float length = 0f;
-            for (int i = 1; i < path.corners.Length; i++)
-                length += Vector3.Distance(path.corners[i - 1], path.corners[i]);
-            return length;
-        }
-
-        private static float HorizontalDistance(Vector3 a, Vector3 b)
-        {
-            float dx = a.x - b.x;
-            float dz = a.z - b.z;
-            return Mathf.Sqrt(dx * dx + dz * dz);
         }
     }
 }

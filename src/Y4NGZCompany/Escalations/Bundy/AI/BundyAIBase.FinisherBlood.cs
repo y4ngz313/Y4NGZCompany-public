@@ -17,8 +17,13 @@ public abstract partial class BundyAIBase
         "spine_01"
     };
 
-    private Material _bloodyChainsawMaterial;
-    private bool _bloodyChainsawMaterialAttempted;
+    // #716 G6: the bloody-chainsaw material was resolved per Bundy instance, so every new Bundy's
+    // first cut paid a synchronous AssetBundle.LoadAsset (and, on a miss, a GetAllAssetNames scan)
+    // mid-finisher. The bundle is a process-wide static, so one resolved material serves the
+    // session; the null check re-resolves if the asset is ever destroyed under us.
+    private static Material _bloodyChainsawMaterial;
+    private static bool _bloodyChainsawMaterialUnavailable;
+    private static bool _bloodyChainsawBundleWarned;
     private bool _bloodyChainsawApplied;
 
     /// <summary>Client-local persistent aftermath of a successful BloodFX finisher start.</summary>
@@ -130,14 +135,22 @@ public abstract partial class BundyAIBase
 
     private Material ResolveBloodyChainsawMaterial()
     {
-        if (_bloodyChainsawMaterialAttempted)
+        if (_bloodyChainsawMaterial != null)
             return _bloodyChainsawMaterial;
 
-        _bloodyChainsawMaterialAttempted = true;
+        if (_bloodyChainsawMaterialUnavailable)
+            return null;
+
         AssetBundle bundle = BundyPlugin.ModAssets;
         if (bundle == null)
         {
-            LogWarning("Bloody chainsaw material unavailable: Bundy's asset bundle is not loaded.");
+            // Not latched: the bundle can still finish loading, but the warning is once per session.
+            if (!_bloodyChainsawBundleWarned)
+            {
+                _bloodyChainsawBundleWarned = true;
+                LogWarning("Bloody chainsaw material unavailable: Bundy's asset bundle is not loaded.");
+            }
+
             return null;
         }
 
@@ -162,6 +175,9 @@ public abstract partial class BundyAIBase
 
         if (_bloodyChainsawMaterial == null)
         {
+            // The bundle is loaded and does not contain the asset: latch so no later cut repeats
+            // the load attempt or the warning.
+            _bloodyChainsawMaterialUnavailable = true;
             LogWarning(
                 $"Bloody chainsaw material unavailable: '{BloodyChainsawMaterialAssetPath}' was not in the bundle.");
         }

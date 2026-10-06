@@ -6,6 +6,7 @@ using System.Reflection;
 using DunGen;
 using GameNetcodeStuff;
 using Y4NGZCompany.Facility.Cameras;
+using Y4NGZCompany.Core;
 using Y4NGZCompany.Core.Compat;
 using LethalCompanyInputUtils.Api;
 using LethalCompanyInputUtils.BindingPathEnums;
@@ -47,7 +48,20 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             }
 
             CCTVCamera camera = GetActiveCamera();
-            if (camera == null)
+            GameObject target;
+            bool flip;
+            if (camera != null)
+            {
+                target = camera.Cam != null ? camera.Cam.gameObject : camera.gameObject;
+                flip = IngamePlayerSettings.Instance != null && IngamePlayerSettings.Instance.flipCamera;
+            }
+            else if (OpenBodyCamsCompat.TryGetFocusAudioTarget(out Transform bodycamTarget))
+            {
+                target = bodycamTarget != null ? bodycamTarget.gameObject : null;
+                // OpenBodyCams' camera transform already owns the selected perspective.
+                flip = false;
+            }
+            else
             {
                 RestoreAudioListenerToPlayer();
                 return;
@@ -62,7 +76,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             }
 
             EnsureCameraAudioProxy();
-            GameObject target = camera.Cam != null ? camera.Cam.gameObject : camera.gameObject;
             if (target == null)
             {
                 RestoreAudioListenerToPlayer();
@@ -75,7 +88,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 _audioListenerPlayer = player;
             }
 
-            bool flip = IngamePlayerSettings.Instance != null && IngamePlayerSettings.Instance.flipCamera;
             bool bindingChanged =
                 _audioProxyCamera != camera ||
                 _audioProxyTarget != target ||
@@ -320,6 +332,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             EnsureFocusMachineLoopSource();
             if (_focusMachineLoopSource == null) return;
 
+            // #716 E13: re-focusing inside the wind-down ramp has to claim the source back, or
+            // the ramp still in flight would stop the loop this call just restarted.
+            CctvAudioFade.CancelFade(_focusMachineLoopSource);
             _focusMachineLoopSource.clip = _machineLoopSfx;
             _focusMachineLoopSource.volume = FOCUS_MACHINE_LOOP_VOLUME;
             _focusMachineLoopSource.loop = true;
@@ -331,9 +346,11 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         private static void StopFocusMachineLoop()
         {
+            // #716 E13: sustained hum, so it ramps out instead of clicking off when the
+            // operator leaves the monitor.
             if (_focusMachineLoopSource != null && _focusMachineLoopSource.isPlaying)
             {
-                _focusMachineLoopSource.Stop();
+                CctvAudioFade.StopLoop(_focusMachineLoopSource);
             }
         }
 
@@ -459,7 +476,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 return;
             }
             _overlayRawImages[slot].texture = tex;
-            if (OpenBodyCamsCompat.IsFocusSlot(slot))
+            if (slot == 0 && IsBodycamFeedActive)
                 RefreshBodycamFocusSlot();
         }
     }

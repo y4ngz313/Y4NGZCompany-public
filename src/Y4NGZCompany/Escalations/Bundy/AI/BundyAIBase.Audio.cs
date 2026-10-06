@@ -736,6 +736,14 @@ public abstract partial class BundyAIBase
 
     private void PlayBundyAudioLocal(BundyAudioCue cue, int clipIndex, float volume, float pitch)
     {
+        // #761: the vanilla-friendly Stranger is mute. Gate here, at the one point every vocal
+        // cue passes through on every client, so the server keeps sending the same RPCs and a
+        // peer with the setting off still hears him. Returning before the reservation, the
+        // speech duck and the audible-noise event means a muted line leaves no trace at all —
+        // the saw does not let off the throttle for words nobody hears.
+        if (IsVocalCue(cue) && BundyStrangerSack.VoicelinesMuted)
+            return;
+
         AudioClip clip = BundyAudioCatalog.GetClip(cue, clipIndex);
         if (clip == null)
             return;

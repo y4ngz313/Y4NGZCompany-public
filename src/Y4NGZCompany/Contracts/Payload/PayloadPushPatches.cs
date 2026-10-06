@@ -21,7 +21,6 @@ namespace Y4NGZCompany.Contracts.Payload
         private static bool _applied;
         private static PlayerControllerB _steerPlayer;
         private static bool _lookLogged;
-        private static bool _steeringLogged;
         private static bool _moveClampLogged;
 
         internal static float LastPayloadSteerInput { get; private set; }
@@ -30,8 +29,8 @@ namespace Y4NGZCompany.Contracts.Payload
         /// Applies the payload control patches. Called once from <see cref="ContractsBootstrap"/> at
         /// plugin init so the PlayerControllerB.Update transpiler is never paid on the Payload
         /// activation frame (#299); the cart-side calls remain as idempotent safety nets.
-        /// Both patch bodies early-out unless the local player is pushing a cart, so applying them
-        /// unconditionally is behaviour-neutral.
+        /// Each patch body early-outs unless the local player is pushing a cart (the damage prefix
+        /// only records health), so applying them unconditionally is behaviour-neutral.
         /// </summary>
         internal static void EnsureApplied()
         {
@@ -41,8 +40,10 @@ namespace Y4NGZCompany.Contracts.Payload
             _applied = true;
             long patchStart = System.Diagnostics.Stopwatch.GetTimestamp();
             _harmony = new Harmony(ContractsBootstrap.PLUGIN_GUID + ".payloadpush");
-            TryPatch(typeof(PayloadMoveInputPatch), "PlayerControllerB.Update moveInputVector no-strafe transpiler");
+            TryPatch(typeof(PayloadMoveInputPatch), "PlayerControllerB.Update moveInputVector cart-owned movement transpiler");
             TryPatch(typeof(PayloadLookInputPatch), "PlayerControllerB.PlayerLookInput payload look suppression prefix");
+            TryPatch(typeof(PayloadSecondaryUsePatch), "PlayerControllerB.ItemSecondaryUse_performed payload view prefix");
+            TryPatch(typeof(PayloadDamageDropPatch), "PlayerControllerB.DamagePlayer payload damage drop postfix");
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Timing] Payload push patches applied in {ToMilliseconds(System.Diagnostics.Stopwatch.GetTimestamp() - patchStart):0.00}ms.");
         }
@@ -57,7 +58,6 @@ namespace Y4NGZCompany.Contracts.Payload
             _steerPlayer = null;
             LastPayloadSteerInput = 0f;
             _lookLogged = false;
-            _steeringLogged = false;
             _moveClampLogged = false;
         }
 
@@ -93,9 +93,9 @@ namespace Y4NGZCompany.Contracts.Payload
             }
 
             if (injected > 0)
-                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Patches] Injected payload no-strafe clamp after {injected} moveInputVector write(s).");
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Patches] Injected payload cart-owned movement clamp after {injected} moveInputVector write(s).");
             else
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Payload.Patches] PlayerControllerB.Update no-strafe transpiler found no moveInputVector writes; strafe clamp inactive.");
+                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Payload.Patches] PlayerControllerB.Update cart-owned movement transpiler found no moveInputVector writes; cart movement suppression inactive.");
         }
 
         private static void ClampMoveInputForPayload(PlayerControllerB player)
@@ -111,11 +111,10 @@ namespace Y4NGZCompany.Contracts.Payload
             if (Mathf.Abs(input.x) > 0.001f && !_moveClampLogged)
             {
                 _moveClampLogged = true;
-                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Controls] No-strafe clamp engaged; rawMove={input}.");
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Controls] Vanilla movement suppressed for cart motor; rawMove={input}.");
             }
 
-            input.x = 0f;
-            player.moveInputVector = input;
+            player.moveInputVector = Vector2.zero;
         }
 
         private static bool HandlePayloadLook(PlayerControllerB player)
@@ -134,6 +133,11 @@ namespace Y4NGZCompany.Contracts.Payload
                 return true;
 
             if (ShouldLetVanillaHandleLook(player))
+                return true;
+
+            // First person keeps vanilla mouse look and pitch; ApplyPayloadSteering then clamps the
+            // body yaw to PayloadPushLook.FreeLookMaxYaw either side of facing the cart.
+            if (!PayloadCartController.LocalAttachedCart.IsThirdPersonView)
                 return true;
 
             if ((player.quickMenuManager != null && player.quickMenuManager.isMenuOpen)
@@ -200,32 +204,19 @@ namespace Y4NGZCompany.Contracts.Payload
                 return;
             }
 
-            float steer = _steerPlayer == player ? LastPayloadSteerInput : 0f;
-            if (Mathf.Abs(steer) < SteeringInputDeadzone)
-                return;
-
-            float currentYaw = CurrentYaw(player);
-            float forwardInput = Mathf.Abs(player.moveInputVector.y);
-            float turnRate = forwardInput > SteeringMovingInputThreshold
-                ? SteeringMoveDegreesPerSecond
-                : SteeringPivotDegreesPerSecond;
-            float nextYaw = Mathf.Repeat(currentYaw + steer * turnRate * Time.deltaTime, 360f);
-
-            SetYaw(player, nextYaw);
-
-            if (player.playerHudUIContainer != null)
+            // The motor's A/D steering is view-independent. One look rule (PayloadPushLook) holds the
+            // body yaw for both views: first person turns at most FreeLookMaxYaw either side of
+            // facing the cart, the orbit view stays square to the handle, and neither corrects while
+            // the handle is out of follow reach (stale cart yaw). Pitch stays vanilla.
+            PayloadCartController cart = PayloadCartController.LocalAttachedCart;
+            if (cart != null)
             {
-                float appliedYaw = Mathf.DeltaAngle(currentYaw, nextYaw);
-                player.playerHudUIContainer.Rotate(
-                    new Vector3(0f, -appliedYaw / 8f, 0f) * Mathf.Clamp(Time.deltaTime * 15f, 0.02f, 4f));
-            }
-
-            if (!_steeringLogged)
-            {
-                _steeringLogged = true;
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Payload.Controls] A/D steering engaged: movingRate={SteeringMoveDegreesPerSecond:0.#}deg/s, " +
-                    $"pivotRate={SteeringPivotDegreesPerSecond:0.#}deg/s, firstInput={steer:0.##}.");
+                Transform yawTransform = player.thisPlayerBody != null ? player.thisPlayerBody : player.transform;
+                Vector3 euler = yawTransform.eulerAngles;
+                float yaw = PayloadPushLook.BodyYaw(euler.y, cart.transform.eulerAngles.y, cart.IsThirdPersonView,
+                    cart.TryGetDriverHandleOffset(player, out _));
+                if (yaw != euler.y)
+                    yawTransform.eulerAngles = new Vector3(euler.x, yaw, euler.z);
             }
 
             SyncPayloadLook(player);
@@ -251,19 +242,6 @@ namespace Y4NGZCompany.Contracts.Payload
             }
         }
 
-        private static float CurrentYaw(PlayerControllerB player)
-        {
-            Transform yawTransform = player != null && player.thisPlayerBody != null ? player.thisPlayerBody : player?.transform;
-            return yawTransform != null ? yawTransform.eulerAngles.y : 0f;
-        }
-
-        private static void SetYaw(PlayerControllerB player, float yaw)
-        {
-            Transform yawTransform = player.thisPlayerBody != null ? player.thisPlayerBody : player.transform;
-            Vector3 euler = yawTransform.eulerAngles;
-            yawTransform.eulerAngles = new Vector3(euler.x, yaw, euler.z);
-        }
-
         [HarmonyPatch(typeof(PlayerControllerB), "Update")]
         private static class PayloadMoveInputPatch
         {
@@ -281,6 +259,51 @@ namespace Y4NGZCompany.Contracts.Payload
             private static bool Prefix(PlayerControllerB __instance)
             {
                 return HandlePayloadLook(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerControllerB), nameof(PlayerControllerB.DamagePlayer))]
+        private static class PayloadDamageDropPatch
+        {
+            [HarmonyPrefix]
+            private static void Prefix(PlayerControllerB __instance, out int __state)
+            {
+                __state = __instance != null ? __instance.health : 0;
+            }
+
+            // Vanilla DamagePlayer only lowers health on the owner, so this fires on the pusher's own
+            // machine; the server's sender check decides the detach. A lethal hit is left to the
+            // server's dead-pusher detach (the pusher is no longer pushing once dead).
+            [HarmonyPostfix]
+            private static void Postfix(PlayerControllerB __instance, int __state)
+            {
+                if (__instance == null || __instance.health >= __state
+                    || !PayloadCartController.IsLocalPlayerPushingPayload(__instance))
+                    return;
+
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Controls] Local pusher took damage (health {__state}->{__instance.health}); requesting cart detach.");
+                PayloadCartController.LocalAttachedCart.RequestDetach();
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerControllerB), "ItemSecondaryUse_performed")]
+        private static class PayloadSecondaryUsePatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(PlayerControllerB __instance, InputAction.CallbackContext context)
+            {
+                if (!PayloadCartController.IsLocalPlayerPushingPayload(__instance))
+                    return true;
+
+                // Intercept the action callback, not a raw key or a second subscriber. The held
+                // item's secondary use never sees a performed event while the handle owns it.
+                if (context.performed
+                    && !__instance.isTypingChat && !__instance.inTerminalMenu
+                    && !__instance.inSpecialMenu && !__instance.inSpecialInteractAnimation
+                    && !__instance.disableLookInput
+                    && (__instance.quickMenuManager == null || !__instance.quickMenuManager.isMenuOpen))
+                    PayloadCartController.LocalAttachedCart.ToggleLocalView();
+                return false;
             }
         }
     }

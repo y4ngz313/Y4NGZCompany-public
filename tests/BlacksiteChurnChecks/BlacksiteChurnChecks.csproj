@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- The linked production files below are nullable-oblivious (the mod builds without nullable
+         annotations); these are the three warnings they raise under this project's context. -->
+    <NoWarn>$(NoWarn);CS8603;CS8625;CS8765</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #1233 S2: the MissionWorld and round-1 replay sections drive the mission-world rules
+         (BlacksiteMissionWorld) and the focus rank they read (BlacksiteSquadFocusPolicy). The phase and
+         kind enums live in BlacksiteObjectiveManifest.cs, which needs Unity, so the job-lifecycle
+         suite's stubs are linked; BlacksiteDutyChecks pins them against the real enums natively. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMissionWorld.cs" Link="MissionWorld.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadFocusPolicy.cs" Link="SquadFocusPolicy.cs" />
+    <Compile Include="../BlacksiteJobLifecycleRegression/ObjectivePhaseStub.cs" Link="ObjectivePhaseStub.cs" />
+    <Compile Include="../BlacksiteJobLifecycleRegression/ObjectiveKindStub.cs" Link="ObjectiveKindStub.cs" />
+  </ItemGroup>
+</Project>

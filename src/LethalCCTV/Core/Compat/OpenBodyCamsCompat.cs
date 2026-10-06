@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using BepInEx.Bootstrap;
 using GameNetcodeStuff;
@@ -11,20 +12,33 @@ namespace Y4NGZCompany.Core.Compat
 {
     // Soft-dependency bridge for Zaggy1024/OpenBodyCams.
     //
-    // First-pass LGU integration rules:
-    // - OpenBodyCams must not draw to the vanilla large ship monitor.
-    // - The Bodycams ShipSystems upgrade unlocks one bodycam feed inside CCTV focus view.
-    // - Audio is deliberately not routed yet; MonitorFocus keeps the local listener for this slot.
+    // LethalCCTV owns the integration whenever both plugins are installed:
+    // - OpenBodyCams must not draw to the ship monitor or sell a second receiver.
+    // - Purchasing LethalCCTV's CCTV Terminal unlocks one focus feed per connected player.
+    // - Player bodycams lead the unified feed roster; facility CCTV cameras follow them.
+    // - Ship Systems may sell that terminal, but it does not own a separate Bodycams entitlement.
+    // - Focus audio follows OpenBodyCams' selected target through LethalCCTV's one listener proxy.
     public static class OpenBodyCamsCompat
     {
         public const string PLUGIN_GUID = "Zaggy1024.OpenBodyCams";
-        internal const int FocusSlotIndex = 3;
 
         private const float OverlaySuppressIntervalSeconds = 1.5f;
         private const float StoreSuppressIntervalSeconds = 2.0f;
         private const float ShipSystemsRebindIntervalSeconds = 2.5f;
+        private const float PlayerFeedRefreshIntervalSeconds = 0.5f;
+
+        private sealed class PlayerBodyCamFeed
+        {
+            internal int PlayerSlot;
+            internal PlayerControllerB Player;
+            internal GameObject Host;
+            internal object BodyCam;
+            internal bool WasSelected;
+        }
 
         private static readonly bool _isLoaded = Chainloader.PluginInfos.ContainsKey(PLUGIN_GUID);
+        private static readonly List<PlayerBodyCamFeed> _playerFeeds = new List<PlayerBodyCamFeed>();
+        private static readonly HashSet<int> _playerFeedCreationFailuresLogged = new HashSet<int>();
 
         private static bool _resolved;
         private static Type _apiBodyCamType;
@@ -36,10 +50,14 @@ namespace Y4NGZCompany.Core.Compat
         private static Type _shipUpgradesType;
         private static PropertyInfo _forceEnableCameraProperty;
         private static PropertyInfo _framerateProperty;
+        private static MethodInfo _createBodyCamMethod;
+        private static MethodInfo _setTargetToPlayerMethod;
         private static MethodInfo _getCameraMethod;
         private static MethodInfo _updateSettingsMethod;
         private static MethodInfo _ensureMaterialsExistMethod;
         private static FieldInfo _cameraField;
+        private static PropertyInfo _currentTargetProperty;
+        private static FieldInfo _currentActualTargetField;
         private static FieldInfo _monitorRendererField;
         private static FieldInfo _monitorMaterialIndexField;
         private static FieldInfo _monitorDisabledMaterialField;
@@ -53,9 +71,12 @@ namespace Y4NGZCompany.Core.Compat
         private static Material _capturedMonitorMaterial;
         private static bool _capturedMonitorBinding;
         private static bool _suppressionLogged;
+        private static bool _restoreSkippedForOwnedSlotLogged;
         private static bool _storeSuppressionLogged;
         private static bool _focusLogged;
         private static bool _missingLogged;
+        private static bool _focusAudioLogged;
+        private static bool _audioTargetFailureLogged;
         private static float _nextOverlaySuppressAt;
         private static float _nextStoreSuppressAt;
         private static float _nextShipSystemsRebindAt;
@@ -79,11 +100,32 @@ namespace Y4NGZCompany.Core.Compat
         private static float _lastAppliedBodycamRenderHz = -1f;
         private static float _lastScreenMaterialSuppressLogAt;
         private static int _lastTickFrame = -1;
+        private static float _nextPlayerFeedRefreshAt;
+        private static int _playerFeedRosterRevision;
+        private static bool _playerFeedFactoryUnavailableLogged;
         private static Transform _monitorWallTransform;
         private static Terminal _cachedTerminal;
         private static bool _storeEntriesClean;
 
         public static bool IsLoaded => _isLoaded;
+
+        internal static int PlayerFeedCount
+        {
+            get
+            {
+                Tick();
+                return _playerFeeds.Count;
+            }
+        }
+
+        internal static int RosterRevision
+        {
+            get
+            {
+                Tick();
+                return _playerFeedRosterRevision;
+            }
+        }
 
         internal static void Initialize()
         {
@@ -95,14 +137,51 @@ namespace Y4NGZCompany.Core.Compat
             EnsureHarmonyPatch();
         }
 
-        internal static bool IsFocusSlot(int slot)
-        {
-            return slot == FocusSlotIndex;
-        }
-
         internal static bool ShouldShowFocusSlot()
         {
-            return IsLoaded && CCTVShipSystemsBridge.HasBodycamsUpgrade();
+            return IsLoaded && CCTVTerminalUnlockable.IsPurchased();
+        }
+
+        internal static bool TryGetPlayerSlotAtFeedIndex(int feedIndex, out int playerSlot)
+        {
+            Tick();
+            if (feedIndex < 0 || feedIndex >= _playerFeeds.Count)
+            {
+                playerSlot = -1;
+                return false;
+            }
+
+            playerSlot = _playerFeeds[feedIndex].PlayerSlot;
+            return true;
+        }
+
+        internal static int IndexOfPlayerSlot(int playerSlot)
+        {
+            for (int index = 0; index < _playerFeeds.Count; index++)
+            {
+                if (_playerFeeds[index].PlayerSlot == playerSlot)
+                    return index;
+            }
+            return -1;
+        }
+
+        internal static bool TryGetPlayerName(int feedIndex, out string playerName)
+        {
+            Tick();
+            playerName = null;
+            if (feedIndex < 0 || feedIndex >= _playerFeeds.Count)
+                return false;
+
+            PlayerBodyCamFeed feed = _playerFeeds[feedIndex];
+            PlayerControllerB player = feed.Player;
+            if (player == null)
+                return false;
+
+            string resolved = player.playerUsername;
+            if (string.IsNullOrWhiteSpace(resolved))
+                resolved = $"PLAYER {feed.PlayerSlot + 1}";
+            playerName = resolved.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            return playerName.Length > 0;
         }
 
         internal static void Tick()
@@ -115,13 +194,14 @@ namespace Y4NGZCompany.Core.Compat
             Resolve();
             EnsureHarmonyPatch();
 
-            bool ownsBodycams = ShouldShowFocusSlot();
+            bool bodycamRouteAvailable = ShouldShowFocusSlot();
             SuppressOpenBodyCamsStoreEntries();
-            SetOpenBodyCamsReceiverAvailable(ownsBodycams);
+            SetOpenBodyCamsReceiverAvailable(bodycamRouteAvailable);
 
             object bodyCam = GetMainBodyCam();
             if (bodyCam == null)
             {
+                ReconcilePlayerFeeds(allowFeeds: false);
                 SetLastFocusTexture(null);
                 LogMissingOnce();
                 return;
@@ -131,42 +211,26 @@ namespace Y4NGZCompany.Core.Compat
             SuppressShipMonitor(bodyCam);
             ApplyBodyCamRenderBudget(bodyCam);
 
-            bool shouldRenderInFocus = ownsBodycams
-                && MonitorFocus.IsFocused
-                && IsFocusSlot(MonitorFocus.ActiveSlot);
-            SetForceEnableCamera(bodyCam, shouldRenderInFocus);
-            SetBodyCamBehaviourEnabled(bodyCam, shouldRenderInFocus);
+            // The native MainBodyCam remains the ship-monitor implementation that CCTV owns
+            // and suppresses. LethalCCTV creates its own unbound OBC components below so each
+            // connected player has an independently addressable focus feed.
+            SetForceEnableCamera(bodyCam, false);
+            SetBodyCamBehaviourEnabled(bodyCam, false);
+            SetBodyCamCameraEnabled(bodyCam, false);
 
-            if (!shouldRenderInFocus)
-            {
-                // The component's own enable/disable logic never runs while we keep it
-                // suppressed, so the Camera we enabled for focus view must be shut off
-                // here or it keeps rendering every frame for the rest of the round. The
-                // disable path deliberately does not call GetCamera(), which creates it.
-                SetBodyCamCameraEnabled(bodyCam, false);
-                SetLastFocusTexture(null);
-                LogOwnershipGateOnce(ownsBodycams);
-                return;
-            }
-
-            Camera camera = EnsureBodyCamCamera(bodyCam);
-            Texture texture = camera != null ? camera.targetTexture : null;
-            SetLastFocusTexture(texture);
-
-            if (!_focusLogged && texture != null)
-            {
-                _focusLogged = true;
-                SurveillanceBootstrap.Log?.LogInfo(
-                    $"[LethalCCTV] OpenBodyCams feed routed to CCTV focus slot {FocusSlotIndex} " +
-                    $"({texture.width}x{texture.height}).");
-            }
+            ReconcilePlayerFeeds(bodycamRouteAvailable);
+            ApplySelectedPlayerFeedRendering(
+                bodycamRouteAvailable && MonitorFocus.IsFocused && MonitorFocus.IsBodycamFeedActive
+                    ? MonitorFocus.ActiveBodycamFeedIndex
+                    : -1);
+            LogOwnershipGateOnce(bodycamRouteAvailable);
         }
 
         internal static bool TryGetFocusTexture(out Texture texture)
         {
             Tick();
             texture = _lastFocusTexture;
-            return ShouldShowFocusSlot() && texture != null;
+            return ShouldShowFocusSlot() && MonitorFocus.IsBodycamFeedActive && texture != null;
         }
 
         internal static void SetFocusRenderingActive(bool active)
@@ -174,16 +238,17 @@ namespace Y4NGZCompany.Core.Compat
             if (!IsLoaded) return;
 
             object bodyCam = GetMainBodyCam();
-            if (bodyCam == null) return;
-            bool shouldRender = active && ShouldShowFocusSlot()
-                && MonitorFocus.IsFocused
-                && IsFocusSlot(MonitorFocus.ActiveSlot);
-            SetForceEnableCamera(bodyCam, shouldRender);
-            if (!shouldRender)
+            if (bodyCam != null)
             {
+                SetForceEnableCamera(bodyCam, false);
+                SetBodyCamBehaviourEnabled(bodyCam, false);
                 SetBodyCamCameraEnabled(bodyCam, false);
-                SetLastFocusTexture(null);
             }
+
+            ApplySelectedPlayerFeedRendering(
+                active && ShouldShowFocusSlot() && MonitorFocus.IsFocused && MonitorFocus.IsBodycamFeedActive
+                    ? MonitorFocus.ActiveBodycamFeedIndex
+                    : -1);
         }
 
         private static object GetMainBodyCam()
@@ -215,11 +280,274 @@ namespace Y4NGZCompany.Core.Compat
             _capturedMonitorBinding = false;
             _suppressionLogged = false;
             _focusLogged = false;
+            _focusAudioLogged = false;
+            _audioTargetFailureLogged = false;
             _nextShipSystemsRebindAt = 0f;
             _lastShipSystemsRebindRenderer = null;
             _lastShipSystemsRebindMaterialIndex = -1;
             _lastShipSystemsRebindMaterial = null;
             ResolveBodyCamMembers(bodyCam.GetType());
+        }
+
+        private static void ReconcilePlayerFeeds(bool allowFeeds)
+        {
+            StartOfRound round = StartOfRound.Instance;
+            if (!allowFeeds || round == null)
+            {
+                DestroyAllPlayerFeeds();
+                return;
+            }
+            if (_createBodyCamMethod == null || _setTargetToPlayerMethod == null)
+            {
+                DestroyAllPlayerFeeds();
+                if (!_playerFeedFactoryUnavailableLogged)
+                {
+                    _playerFeedFactoryUnavailableLogged = true;
+                    SurveillanceBootstrap.Log?.LogWarning(
+                        "[LethalCCTV] OpenBodyCams player-feed factory unavailable; " +
+                        "CreateBodyCam or SetTargetToPlayer could not be resolved.");
+                }
+                return;
+            }
+
+            if (Time.unscaledTime < _nextPlayerFeedRefreshAt)
+                return;
+            _nextPlayerFeedRefreshAt = Time.unscaledTime + PlayerFeedRefreshIntervalSeconds;
+
+            var playerSlots = new List<int>();
+            var players = new List<PlayerControllerB>();
+            PlayerControllerB[] allPlayers = round.allPlayerScripts;
+            if (allPlayers != null)
+            {
+                for (int slot = 0; slot < allPlayers.Length; slot++)
+                {
+                    PlayerControllerB player = allPlayers[slot];
+                    if (player == null || (!player.isPlayerControlled && !player.isHostPlayerObject))
+                        continue;
+                    playerSlots.Add(slot);
+                    players.Add(player);
+                }
+            }
+
+            bool rosterChanged = players.Count != _playerFeeds.Count;
+            if (!rosterChanged)
+            {
+                for (int index = 0; index < players.Count; index++)
+                {
+                    PlayerBodyCamFeed current = _playerFeeds[index];
+                    if (current.PlayerSlot != playerSlots[index]
+                        || !ReferenceEquals(current.Player, players[index])
+                        || current.Host == null
+                        || !IsUnityObjectAlive(current.BodyCam))
+                    {
+                        rosterChanged = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!rosterChanged)
+                return;
+
+            var previousOrder = new List<PlayerBodyCamFeed>(_playerFeeds);
+            var unusedFeeds = new List<PlayerBodyCamFeed>(_playerFeeds);
+            var nextFeeds = new List<PlayerBodyCamFeed>(players.Count);
+            for (int index = 0; index < players.Count; index++)
+            {
+                PlayerBodyCamFeed feed = FindReusablePlayerFeed(
+                    unusedFeeds,
+                    playerSlots[index],
+                    players[index]);
+                if (feed != null)
+                    unusedFeeds.Remove(feed);
+                else
+                    feed = CreatePlayerFeed(playerSlots[index], players[index]);
+                if (feed != null)
+                    nextFeeds.Add(feed);
+            }
+
+            for (int index = 0; index < unusedFeeds.Count; index++)
+                DestroyPlayerFeed(unusedFeeds[index]);
+
+            bool feedListChanged = previousOrder.Count != nextFeeds.Count;
+            if (!feedListChanged)
+            {
+                for (int index = 0; index < previousOrder.Count; index++)
+                {
+                    if (!ReferenceEquals(previousOrder[index], nextFeeds[index]))
+                    {
+                        feedListChanged = true;
+                        break;
+                    }
+                }
+            }
+
+            _playerFeeds.Clear();
+            _playerFeeds.AddRange(nextFeeds);
+            if (feedListChanged)
+            {
+                _playerFeedRosterRevision++;
+                _focusLogged = false;
+                SurveillanceBootstrap.Log?.LogInfo(
+                    $"[LethalCCTV] OpenBodyCams player roster rebuilt with {_playerFeeds.Count} independent feed(s).");
+            }
+        }
+
+        private static PlayerBodyCamFeed FindReusablePlayerFeed(
+            List<PlayerBodyCamFeed> candidates,
+            int playerSlot,
+            PlayerControllerB player)
+        {
+            for (int index = 0; index < candidates.Count; index++)
+            {
+                PlayerBodyCamFeed candidate = candidates[index];
+                if (candidate.PlayerSlot == playerSlot
+                    && ReferenceEquals(candidate.Player, player)
+                    && candidate.Host != null
+                    && IsUnityObjectAlive(candidate.BodyCam))
+                    return candidate;
+            }
+            return null;
+        }
+
+        private static PlayerBodyCamFeed CreatePlayerFeed(int playerSlot, PlayerControllerB player)
+        {
+            GameObject host = null;
+            try
+            {
+                host = new GameObject($"LethalCCTV_PlayerBodyCam_{playerSlot}");
+                if (SurveillanceBootstrap.Instance != null)
+                    host.transform.SetParent(SurveillanceBootstrap.Instance.transform, worldPositionStays: false);
+                else
+                    UnityEngine.Object.DontDestroyOnLoad(host);
+
+                object bodyCam = _createBodyCamMethod.Invoke(
+                    null,
+                    new object[] { host, null, -1, null });
+                if (!IsUnityObjectAlive(bodyCam))
+                    throw new InvalidOperationException("CreateBodyCam returned no live component.");
+
+                _setTargetToPlayerMethod.Invoke(bodyCam, new object[] { player });
+                ApplyBodyCamRenderBudget(bodyCam);
+                SetForceEnableCamera(bodyCam, false);
+                // Start dormant. Selection enables exactly one component before its
+                // next LateUpdate, avoiding target/weather setup and update work for
+                // feeds that have never been viewed.
+                SetBodyCamBehaviourEnabled(bodyCam, false);
+                SetBodyCamCameraEnabled(bodyCam, false);
+                _playerFeedCreationFailuresLogged.Remove(playerSlot);
+
+                return new PlayerBodyCamFeed
+                {
+                    PlayerSlot = playerSlot,
+                    Player = player,
+                    Host = host,
+                    BodyCam = bodyCam,
+                };
+            }
+            catch (Exception ex)
+            {
+                if (host != null)
+                    UnityEngine.Object.Destroy(host);
+                Exception cause = ex is TargetInvocationException invocation && invocation.InnerException != null
+                    ? invocation.InnerException
+                    : ex;
+                if (_playerFeedCreationFailuresLogged.Add(playerSlot))
+                {
+                    SurveillanceBootstrap.Log?.LogWarning(
+                    $"[LethalCCTV] Could not create OpenBodyCams feed for player slot {playerSlot}: " +
+                    $"{cause.GetType().Name}: {cause.Message}");
+                }
+                return null;
+            }
+        }
+
+        private static void DestroyAllPlayerFeeds(bool incrementRevision = true)
+        {
+            bool hadFeeds = _playerFeeds.Count > 0;
+            for (int index = 0; index < _playerFeeds.Count; index++)
+                DestroyPlayerFeed(_playerFeeds[index]);
+            _playerFeeds.Clear();
+            SetLastFocusTexture(null);
+            if (hadFeeds && incrementRevision)
+                _playerFeedRosterRevision++;
+        }
+
+        private static void DestroyPlayerFeed(PlayerBodyCamFeed feed)
+        {
+            if (feed == null)
+                return;
+            SetForceEnableCamera(feed.BodyCam, false);
+            SetBodyCamBehaviourEnabled(feed.BodyCam, false);
+            SetBodyCamCameraEnabled(feed.BodyCam, false);
+            if (feed.Host != null)
+                UnityEngine.Object.Destroy(feed.Host);
+        }
+
+        private static bool IsUnityObjectAlive(object value)
+        {
+            if (value == null)
+                return false;
+            return !(value is UnityEngine.Object unityObject) || unityObject != null;
+        }
+
+        private static bool TryGetPlayerFeed(int feedIndex, out PlayerBodyCamFeed feed)
+        {
+            feed = null;
+            if (feedIndex < 0 || feedIndex >= _playerFeeds.Count)
+                return false;
+            PlayerBodyCamFeed candidate = _playerFeeds[feedIndex];
+            if (candidate == null || candidate.Player == null || !IsUnityObjectAlive(candidate.BodyCam))
+                return false;
+            feed = candidate;
+            return true;
+        }
+
+        private static void ApplySelectedPlayerFeedRendering(int selectedFeedIndex)
+        {
+            Texture selectedTexture = null;
+            for (int index = 0; index < _playerFeeds.Count; index++)
+            {
+                PlayerBodyCamFeed feed = _playerFeeds[index];
+                if (feed == null || !IsUnityObjectAlive(feed.BodyCam))
+                    continue;
+
+                bool selected = index == selectedFeedIndex;
+                bool wasSelected = feed.WasSelected;
+                // Only the selected feed runs OpenBodyCams' LateUpdate. Keeping every
+                // player component active made each one perform target/weather work on
+                // every gameplay frame even though only one feed can be observed.
+                // Selection re-enables the component before its next LateUpdate.
+                SetBodyCamBehaviourEnabled(feed.BodyCam, selected);
+                SetForceEnableCamera(feed.BodyCam, selected);
+                feed.WasSelected = selected;
+                if (!selected)
+                {
+                    SetBodyCamCameraEnabled(feed.BodyCam, false);
+                    continue;
+                }
+
+                ApplyBodyCamRenderBudget(feed.BodyCam);
+                Camera camera = EnsureBodyCamCamera(feed.BodyCam);
+                // Selection can happen after OpenBodyCams' LateUpdate. Request one
+                // immediate warm frame on the transition; subsequent frames remain
+                // governed by OpenBodyCams' configured Framerate cadence.
+                if (!wasSelected && camera != null)
+                    SetBodyCamCameraEnabled(feed.BodyCam, true);
+                selectedTexture = camera != null ? camera.targetTexture : null;
+                if (!_focusLogged && selectedTexture != null)
+                {
+                    _focusLogged = true;
+                    string playerName = !string.IsNullOrWhiteSpace(feed.Player.playerUsername)
+                        ? feed.Player.playerUsername
+                        : $"PLAYER {feed.PlayerSlot + 1}";
+                    SurveillanceBootstrap.Log?.LogInfo(
+                        $"[LethalCCTV] OpenBodyCams player feed '{playerName}' routed to CCTV focus " +
+                        $"({selectedTexture.width}x{selectedTexture.height}).");
+                }
+            }
+
+            SetLastFocusTexture(selectedTexture);
         }
 
         private static void SuppressShipMonitor(object bodyCam)
@@ -246,17 +574,30 @@ namespace Y4NGZCompany.Core.Compat
                 Material restoreMaterial = disabledMaterial ?? _capturedMonitorMaterial;
                 Material currentMaterial = TryReadRendererMaterial(targetRenderer, targetIndex);
                 bool currentIsBodyCam = MaterialLooksLikeBodyCam(currentMaterial);
+
+                // #776 (public y4ngz313/LethalCCTV#1). This restore exists to undo a bodycam
+                // paint OBC already made. It used to run whenever Ship Systems was not
+                // driving the power monitor, i.e. on every suppressed UpdateScreenMaterial
+                // call, and it wrote OBC's pre-OBC material into whatever slot OBC was bound
+                // to. Under GeneralImprovements OBC's default monitor index resolves to the
+                // last GI screen, the big right one, which is exactly where CCTV's automatic
+                // radar lives, so each restore blanked the radar back to the exterior camera
+                // until the next reassert: the "flickering map". Restore only what OBC
+                // actually painted, and never into a slot a CCTV binding owns.
                 if (targetRenderer != null
                     && restoreMaterial != null
-                    && (!shipSystemsOwnsMonitor || currentIsBodyCam))
+                    && currentIsBodyCam)
                 {
-                    TrySetRendererMaterial(targetRenderer, targetIndex, restoreMaterial);
+                    if (CCTVVanillaMonitorDisplay.TryDescribeOwnedScreenSlot(targetRenderer, targetIndex, out string ownerLabel))
+                        LogRestoreSkippedForOwnedSlotOnce(targetRenderer, targetIndex, ownerLabel);
+                    else
+                        TrySetRendererMaterial(targetRenderer, targetIndex, restoreMaterial);
                 }
 
-                if (renderer != null)
-                {
-                    _monitorRendererField.SetValue(bodyCam, null);
-                }
+                // Keep OBC's renderer reference intact until its OverlayManager.Start has
+                // consumed the source geometry. Nulling it here caused the observed startup
+                // exception. The UpdateScreenMaterial prefix plus the disabled native
+                // component already prevent any monitor write or render ownership leak.
 
                 if (shipSystemsOwnsMonitor &&
                     currentIsBodyCam &&
@@ -283,6 +624,11 @@ namespace Y4NGZCompany.Core.Compat
 
         internal static void Shutdown()
         {
+            DestroyAllPlayerFeeds();
+            _nextPlayerFeedRefreshAt = 0f;
+            _playerFeedRosterRevision = 0;
+            _playerFeedFactoryUnavailableLogged = false;
+            _playerFeedCreationFailuresLogged.Clear();
             try
             {
                 _harmony?.UnpatchSelf();
@@ -303,6 +649,8 @@ namespace Y4NGZCompany.Core.Compat
             _mainBodyCamMaterialGuardFailureLogged = false;
             _ownershipGateLogged = false;
             _framerateUnavailableLogged = false;
+            _focusAudioLogged = false;
+            _audioTargetFailureLogged = false;
             _lastAppliedBodycamRenderHz = -1f;
             _lastTickFrame = -1;
             _lastShipSystemsRebindRenderer = null;
@@ -338,7 +686,8 @@ namespace Y4NGZCompany.Core.Compat
                 if (removed > 0 && !_storeSuppressionLogged)
                 {
                     _storeSuppressionLogged = true;
-                    SurveillanceBootstrap.Log?.LogInfo("[LethalCCTV] OpenBodyCams terminal store entry hidden; Bodycams is owned by Ship Upgrades.");
+                    SurveillanceBootstrap.Log?.LogInfo(
+                        "[LethalCCTV] OpenBodyCams terminal store entry hidden; bodycam routing is included with the CCTV Terminal.");
                 }
 
                 // Entries only reappear when the Terminal itself is rebuilt; the
@@ -608,6 +957,57 @@ namespace Y4NGZCompany.Core.Compat
             }
         }
 
+        internal static bool TryGetFocusAudioTarget(out Transform target)
+        {
+            target = null;
+            if (!IsLoaded ||
+                !ShouldShowFocusSlot() ||
+                !MonitorFocus.IsFocused ||
+                !MonitorFocus.IsBodycamFeedActive)
+            {
+                return false;
+            }
+
+            Tick();
+            if (!TryGetPlayerFeed(MonitorFocus.ActiveBodycamFeedIndex, out PlayerBodyCamFeed feed))
+                return false;
+            object bodyCam = feed.BodyCam;
+
+            if (_bodyCamType == null || !_bodyCamType.IsInstanceOfType(bodyCam))
+                ResolveBodyCamMembers(bodyCam.GetType());
+
+            try
+            {
+                Transform currentTarget = _currentTargetProperty?.GetValue(bodyCam) as Transform
+                    ?? _currentActualTargetField?.GetValue(bodyCam) as Transform;
+                if (currentTarget == null)
+                    return false;
+
+                Camera camera = EnsureBodyCamCamera(bodyCam);
+                target = camera != null ? camera.transform : currentTarget;
+                if (target == null)
+                    return false;
+
+                if (!_focusAudioLogged)
+                {
+                    _focusAudioLogged = true;
+                    SurveillanceBootstrap.Log?.LogInfo(
+                        "[LethalCCTV] OpenBodyCams positional audio routed through the CCTV focus proxy.");
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (!_audioTargetFailureLogged)
+                {
+                    _audioTargetFailureLogged = true;
+                    SurveillanceBootstrap.Log?.LogWarning(
+                        $"[LethalCCTV] OpenBodyCams audio target resolve failed: {ex.Message}");
+                }
+                return false;
+            }
+        }
+
         private static void SetBodyCamBehaviourEnabled(object bodyCam, bool enabled)
         {
             try
@@ -669,7 +1069,7 @@ namespace Y4NGZCompany.Core.Compat
                     _lastAppliedBodycamRenderHz = renderHz;
                     SurveillanceBootstrap.Log?.LogInfo(
                         $"[LethalCCTV] OpenBodyCams focus rendering capped at {renderHz:0.#} Hz; " +
-                        "camera remains disabled outside the active owned Bodycams slot.");
+                        "camera remains disabled outside the active CCTV-owned bodycam feed.");
                 }
             }
             catch (Exception ex)
@@ -709,14 +1109,29 @@ namespace Y4NGZCompany.Core.Compat
                 if (_monitorWallTransform == null) return;
             }
 
-            foreach (Transform child in _monitorWallTransform)
-            {
-                if (child == null || child.name == null) continue;
-                if (!child.name.StartsWith("BodyCamOverlayMesh", StringComparison.OrdinalIgnoreCase)) continue;
+            // #599: OBC parents the overlay next to the screen it is bound to.
+            // Under GeneralImprovements' UseBetterMonitors that screen sits at
+            // MonitorWall/MonitorGroup(Clone)/Monitors/..., so the overlay is a
+            // grandchild and the old direct-children loop walked straight past
+            // it. Recurse instead — the MonitorWall subtree is small either way.
+            SuppressOverlayMeshesUnder(_monitorWallTransform);
+        }
 
-                MeshRenderer renderer = child.GetComponent<MeshRenderer>();
-                if (renderer != null) renderer.enabled = false;
-                if (child.gameObject.activeSelf) child.gameObject.SetActive(false);
+        private static void SuppressOverlayMeshesUnder(Transform parent)
+        {
+            foreach (Transform child in parent)
+            {
+                if (child == null) continue;
+                if (child.name != null &&
+                    child.name.StartsWith("BodyCamOverlayMesh", StringComparison.OrdinalIgnoreCase))
+                {
+                    MeshRenderer renderer = child.GetComponent<MeshRenderer>();
+                    if (renderer != null) renderer.enabled = false;
+                    if (child.gameObject.activeSelf) child.gameObject.SetActive(false);
+                    continue;
+                }
+
+                SuppressOverlayMeshesUnder(child);
             }
         }
 
@@ -808,6 +1223,17 @@ namespace Y4NGZCompany.Core.Compat
                 && texture.name.IndexOf("BodyCam", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        private static void LogRestoreSkippedForOwnedSlotOnce(Renderer renderer, int materialIndex, string ownerLabel)
+        {
+            if (_restoreSkippedForOwnedSlotLogged)
+                return;
+
+            _restoreSkippedForOwnedSlotLogged = true;
+            string path = renderer != null ? GetTransformPath(renderer.transform) : "<null>";
+            SurveillanceBootstrap.Log?.LogInfo(
+                $"[LethalCCTV] OpenBodyCams restore write skipped: {path} slot {materialIndex} is owned by the CCTV {ownerLabel} binding (#776).");
+        }
+
         private static void TrySetRendererMaterial(Renderer renderer, int materialIndex, Material material)
         {
             if (renderer == null || material == null || materialIndex < 0) return;
@@ -852,6 +1278,7 @@ namespace Y4NGZCompany.Core.Compat
 
             BindingFlags staticFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
             _mainBodyCamProperty = _apiBodyCamType?.GetProperty("MainBodyCam", staticFlags);
+            _createBodyCamMethod = ResolveCreateBodyCamMethod(_apiBodyCamType, staticFlags);
             _shipObjectsMainBodyCamField = _shipObjectsType?.GetField("MainBodyCam", staticFlags);
             _bodyCamUnlockableIsPlacedField = _shipUpgradesType?.GetField("BodyCamUnlockableIsPlaced", staticFlags);
             if (_bodyCamType != null)
@@ -867,16 +1294,40 @@ namespace Y4NGZCompany.Core.Compat
             BindingFlags instanceFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
             _forceEnableCameraProperty = bodyCamType.GetProperty("ForceEnableCamera", instanceFlags);
             _framerateProperty = bodyCamType.GetProperty("Framerate", instanceFlags);
+            _setTargetToPlayerMethod = bodyCamType.GetMethod("SetTargetToPlayer", instanceFlags, null, new[] { typeof(PlayerControllerB) }, null);
             _getCameraMethod = bodyCamType.GetMethod("GetCamera", instanceFlags);
             _updateSettingsMethod = bodyCamType.GetMethod("UpdateSettings", instanceFlags);
             _ensureMaterialsExistMethod = bodyCamType.GetMethod("EnsureMaterialsExist", instanceFlags);
             _cameraField = bodyCamType.GetField("Camera", instanceFlags);
+            _currentTargetProperty = bodyCamType.GetProperty("CurrentTarget", instanceFlags);
+            _currentActualTargetField = bodyCamType.GetField("currentActualTarget", instanceFlags);
             _monitorRendererField = bodyCamType.GetField("MonitorRenderer", instanceFlags);
             _monitorMaterialIndexField = bodyCamType.GetField("MonitorMaterialIndex", instanceFlags);
             _monitorDisabledMaterialField = bodyCamType.GetField("MonitorDisabledMaterial", instanceFlags);
             _monitorOnMaterialField = bodyCamType.GetField("MonitorOnMaterial", instanceFlags);
             _monitorOnMaterialProperty = bodyCamType.GetProperty("MonitorOnMaterial", instanceFlags);
             EnsureHarmonyPatch();
+        }
+
+        private static MethodInfo ResolveCreateBodyCamMethod(Type apiType, BindingFlags staticFlags)
+        {
+            if (apiType == null)
+                return null;
+
+            MethodInfo[] methods = apiType.GetMethods(staticFlags);
+            for (int index = 0; index < methods.Length; index++)
+            {
+                MethodInfo candidate = methods[index];
+                if (!string.Equals(candidate.Name, "CreateBodyCam", StringComparison.Ordinal))
+                    continue;
+                ParameterInfo[] parameters = candidate.GetParameters();
+                if (parameters.Length == 4
+                    && parameters[0].ParameterType == typeof(GameObject)
+                    && parameters[1].ParameterType == typeof(Renderer))
+                    return candidate;
+            }
+
+            return null;
         }
 
         private static void EnsureHarmonyPatch()
@@ -932,13 +1383,34 @@ namespace Y4NGZCompany.Core.Compat
         }
 
         private static ManualCameraRenderer _headMountedRenderer;
+        private static UnityEngine.UI.RawImage _cachedHeadMountedCamUI;
 
-        // #303 — vanilla v70's HeadMountedCamera is driven by its own
+        // #1139 — the vanilla HeadMountedCamera renders ~3 ms/frame even when
+        // nothing consumes its output. A visible consumer is either the vanilla
+        // right-monitor headMountedCamUI RawImage or OBC's active bodycam focus slot.
+        // Checks are cheap: cached component references and static property reads,
+        // with no scene searches per call.
+        internal static bool HasVisibleConsumer()
+        {
+            if (IsLoaded && MonitorFocus.IsFocused && MonitorFocus.IsBodycamFeedActive)
+                return true;
+
+            if (_cachedHeadMountedCamUI == null)
+            {
+                StartOfRound sor = StartOfRound.Instance;
+                if (sor == null || sor.mapScreen == null) return false;
+                _cachedHeadMountedCamUI = sor.mapScreen.headMountedCamUI;
+                if (_cachedHeadMountedCamUI == null) return false;
+            }
+            return _cachedHeadMountedCamUI.isActiveAndEnabled;
+        }
+
+        // #303 / #1139 — vanilla v70's HeadMountedCamera is driven by its own
         // ManualCameraRenderer manual-render path, so cam.enabled sweeps never see
         // it (the 2026-08-05 follow-up session still showed 67-166 renders per
-        // ~700-frame window after the enabled-state guard landed). While the
-        // Bodycams upgrade is unowned the OBC integration must be inert and the
-        // rig has no visible consumer; refuse the render at the source.
+        // ~700-frame window after the enabled-state guard landed). The postfix
+        // now refuses the render whenever HasVisibleConsumer() is false, not
+        // merely when the terminal is unpurchased.
         private static bool IsHeadMountedRenderer(ManualCameraRenderer renderer)
         {
             if (_headMountedRenderer != null)
@@ -960,7 +1432,7 @@ namespace Y4NGZCompany.Core.Compat
             if (!__result || __instance == null)
                 return;
 
-            if (IsHeadMountedRenderer(__instance) && !CCTVShipSystemsBridge.HasBodycamsUpgrade())
+            if (IsHeadMountedRenderer(__instance) && !HasVisibleConsumer())
             {
                 __result = false;
                 return;
@@ -1026,7 +1498,7 @@ namespace Y4NGZCompany.Core.Compat
                 _harmony = _harmony ?? new Harmony(SurveillancePluginInfo.PLUGIN_GUID + ".OpenBodyCamsCompat");
                 _harmony.Patch(target, prefix: new HarmonyMethod(prefix));
                 _screenMaterialPatched = true;
-                SurveillanceBootstrap.Log?.LogInfo("[LethalCCTV] OpenBodyCams monitor material writer patched for CCTV-only Bodycams routing.");
+                SurveillanceBootstrap.Log?.LogInfo("[LethalCCTV] OpenBodyCams monitor material writer patched for LethalCCTV-owned routing.");
             }
             catch (Exception ex)
             {
@@ -1096,14 +1568,14 @@ namespace Y4NGZCompany.Core.Compat
                 if (!TryGetMainBodyCamForInitializationGuard(out object bodyCam) || bodyCam == null)
                     return;
 
-                bool ownsBodycams = ShouldShowFocusSlot();
-                SetOpenBodyCamsReceiverAvailable(ownsBodycams);
-                if (!ownsBodycams)
+                bool bodycamRouteAvailable = ShouldShowFocusSlot();
+                SetOpenBodyCamsReceiverAvailable(bodycamRouteAvailable);
+                if (!bodycamRouteAvailable)
                 {
                     SetForceEnableCamera(bodyCam, false);
                     SetBodyCamBehaviourEnabled(bodyCam, false);
                     SetBodyCamCameraEnabled(bodyCam, false);
-                    LogOwnershipGateOnce(ownsBodycams: false);
+                    LogOwnershipGateOnce(bodycamRouteAvailable: false);
                 }
 
                 if (_bodyCamType == null || !_bodyCamType.IsInstanceOfType(bodyCam))
@@ -1175,12 +1647,12 @@ namespace Y4NGZCompany.Core.Compat
             }
         }
 
-        private static void LogOwnershipGateOnce(bool ownsBodycams)
+        private static void LogOwnershipGateOnce(bool bodycamRouteAvailable)
         {
-            if (ownsBodycams || _ownershipGateLogged) return;
+            if (bodycamRouteAvailable || _ownershipGateLogged) return;
             _ownershipGateLogged = true;
             SurveillanceBootstrap.Log?.LogInfo(
-                "[LethalCCTV] OpenBodyCams receiver is unpurchased; component and render camera forced off.");
+                "[LethalCCTV] CCTV Terminal is unpurchased; OpenBodyCams component and render camera forced off.");
         }
 
         private static bool TryGetMainBodyCamForInitializationGuard(out object bodyCam)
@@ -1325,6 +1797,31 @@ namespace Y4NGZCompany.Core.Compat
             if (ReferenceEquals(mainBodyCam, bodyCam))
                 return true;
 
+            // Ask OBC which renderer it is actually bound to. OBC has native
+            // GeneralImprovements support: with UseBetterMonitors on it rebinds
+            // MonitorRenderer to one of GI's replacement screens, whose
+            // GameObject is not named "Cube.001" — so the legacy name check
+            // below silently stopped suppressing and OBC kept writing over the
+            // ship monitor CCTV owns (#599). GI parents its group under the same
+            // MonitorWall, so the ancestor test covers vanilla and GI alike.
+            if (_monitorRendererField != null)
+            {
+                try
+                {
+                    if (_monitorRendererField.GetValue(bodyCam) is Renderer bound
+                        && bound != null
+                        && IsUnderMonitorWall(bound.transform))
+                    {
+                        return true;
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            // Fallback for an OBC build whose MonitorRenderer we could not read,
+            // or a bound renderer already cleared by a previous suppression pass.
             if (bodyCam is Component component)
             {
                 string name = component.gameObject != null ? component.gameObject.name : string.Empty;
@@ -1333,8 +1830,23 @@ namespace Y4NGZCompany.Core.Compat
                 {
                     return true;
                 }
+
+                if (IsUnderMonitorWall(component.transform))
+                    return true;
             }
 
+            return false;
+        }
+
+        private static bool IsUnderMonitorWall(Transform transform)
+        {
+            Transform cursor = transform;
+            while (cursor != null)
+            {
+                if (string.Equals(cursor.name, "MonitorWall", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                cursor = cursor.parent;
+            }
             return false;
         }
 

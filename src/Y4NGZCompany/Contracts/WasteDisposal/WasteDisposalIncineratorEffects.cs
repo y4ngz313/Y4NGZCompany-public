@@ -11,6 +11,16 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
     /// </summary>
     internal sealed class WasteDisposalIncineratorEffects
     {
+        private static readonly int EmissiveColorId = Shader.PropertyToID("_EmissiveColor");
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly int EmissiveColorLdrId = Shader.PropertyToID("_EmissiveColorLDR");
+        private static readonly int EmissiveIntensityId = Shader.PropertyToID("_EmissiveIntensity");
+        private static readonly Color EmberColor = new Color(1f, 0.13f, 0.015f, 1f);
+        private static readonly Color EmberColorLdr = new Color(1f, 0.13f, 0.015f);
+
+        private static ParticleSystem _cachedLandmineParticle;
+        private static ParticleSystem _cachedThrusterParticle;
+
         private readonly ParticleSystem _flame;
         private readonly ParticleSystem _burst;
         private readonly ParticleSystem _smoke;
@@ -21,6 +31,11 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private readonly Material _burstMaterial;
         private readonly Material _smokeMaterial;
         private Material _emberMaterial;
+        private bool _emberHasEmissiveColor;
+        private bool _emberHasEmissionColor;
+        private bool _emberHasEmissiveColorLdr;
+        private bool _emberHasEmissiveIntensity;
+        private float _emberIntensity = float.NaN;
         private bool _burning = true;
         private float _burstUntil;
 
@@ -120,8 +135,14 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         {
             if (_emberRenderer == null)
                 return;
+            // #716 A4: read the shared array so only the single assignment below instantiates.
             Material[] materials;
-            try { materials = _emberRenderer.materials; }
+            try
+            {
+                Material[] shared = _emberRenderer.sharedMaterials;
+                materials = new Material[shared.Length];
+                Array.Copy(shared, materials, shared.Length);
+            }
             catch { return; }
             int index = -1;
             for (int i = 0; i < materials.Length; i++)
@@ -139,32 +160,60 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             try { _emberRenderer.materials = materials; } catch { }
             _emberMaterial.EnableKeyword("_EMISSION");
             _emberMaterial.EnableKeyword("_MATERIAL_FEATURE_EMISSION");
+            _emberHasEmissiveColor = _emberMaterial.HasProperty(EmissiveColorId);
+            _emberHasEmissionColor = _emberMaterial.HasProperty(EmissionColorId);
+            _emberHasEmissiveColorLdr = _emberMaterial.HasProperty(EmissiveColorLdrId);
+            _emberHasEmissiveIntensity = _emberMaterial.HasProperty(EmissiveIntensityId);
         }
 
+        /// <summary>
+        /// #716 B9: called from Tick, so the four name-keyed HasProperty lookups and their
+        /// setters ran every frame on every peer. Property presence and ids resolve once at
+        /// bind time and an unchanged intensity writes nothing.
+        /// </summary>
         private void ApplyEmberEmission(float intensity)
         {
             if (_emberMaterial == null)
                 return;
-            Color color = new Color(1f, 0.13f, 0.015f, 1f) * Mathf.Max(0f, intensity);
-            if (_emberMaterial.HasProperty("_EmissiveColor")) _emberMaterial.SetColor("_EmissiveColor", color);
-            if (_emberMaterial.HasProperty("_EmissionColor")) _emberMaterial.SetColor("_EmissionColor", color);
-            if (_emberMaterial.HasProperty("_EmissiveColorLDR")) _emberMaterial.SetColor("_EmissiveColorLDR", new Color(1f, 0.13f, 0.015f));
-            if (_emberMaterial.HasProperty("_EmissiveIntensity")) _emberMaterial.SetFloat("_EmissiveIntensity", intensity);
+            intensity = Mathf.Max(0f, intensity);
+            if (!float.IsNaN(_emberIntensity) && Mathf.Abs(_emberIntensity - intensity) < 0.01f)
+                return;
+            _emberIntensity = intensity;
+            Color color = EmberColor * intensity;
+            if (_emberHasEmissiveColor) _emberMaterial.SetColor(EmissiveColorId, color);
+            if (_emberHasEmissionColor) _emberMaterial.SetColor(EmissionColorId, color);
+            if (_emberHasEmissiveColorLdr) _emberMaterial.SetColor(EmissiveColorLdrId, EmberColorLdr);
+            if (_emberHasEmissiveIntensity) _emberMaterial.SetFloat(EmissiveIntensityId, intensity);
         }
 
+        /// <summary>
+        /// #716 A4: both prototype searches are whole-registry scans that ran on the spawn
+        /// frame. They are cached for as long as the found object lives; Unity's null overload
+        /// reports a destroyed reference as null, so a scene unload re-runs the search by
+        /// itself and no explicit scene-change hook is needed.
+        /// </summary>
         private static ParticleSystem FindLandmineParticle()
         {
+            if (_cachedLandmineParticle != null)
+                return _cachedLandmineParticle;
+
             Landmine[] mines = Resources.FindObjectsOfTypeAll<Landmine>();
             for (int i = 0; i < mines.Length; i++)
             {
                 if (mines[i] != null && mines[i].explosionParticle != null)
-                    return mines[i].explosionParticle;
+                {
+                    _cachedLandmineParticle = mines[i].explosionParticle;
+                    return _cachedLandmineParticle;
+                }
             }
             return null;
         }
 
         private static ParticleSystem FindVanillaThrusterParticle()
         {
+            if (_cachedThrusterParticle != null)
+                return _cachedThrusterParticle;
+
             ParticleSystem best = null;
             int bestScore = int.MinValue;
             ParticleSystem[] candidates = StartOfRound.Instance != null
@@ -175,28 +224,42 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 ParticleSystem candidate = candidates[i];
                 if (candidate == null || candidate.name.StartsWith("Incinerator", StringComparison.OrdinalIgnoreCase))
                     continue;
-                string path = HierarchyPath(candidate.transform).ToLowerInvariant();
-                int score = 0;
-                if (path.Contains("thruster")) score += 100;
-                if (path.Contains("ship")) score += 35;
-                if (path.Contains("engine")) score += 30;
-                if (path.Contains("flame") || path.Contains("fire")) score += 24;
-                if (path.Contains("smoke")) score -= 15;
+                int score = ScoreHierarchy(candidate.transform);
                 if (score > bestScore)
                 {
                     bestScore = score;
                     best = candidate;
                 }
             }
-            return bestScore >= 24 ? best : null;
+            _cachedThrusterParticle = bestScore >= 24 ? best : null;
+            return _cachedThrusterParticle;
         }
 
-        private static string HierarchyPath(Transform value)
+        /// <summary>
+        /// #716 A4: scores the candidate's ancestry in one walk. This used to concatenate the
+        /// whole hierarchy path and lowercase it for every candidate in the ship, which is two
+        /// string allocations per particle system on the spawn frame.
+        /// </summary>
+        private static int ScoreHierarchy(Transform value)
         {
-            string result = string.Empty;
+            bool thruster = false, ship = false, engine = false, flame = false, smoke = false;
             for (Transform current = value; current != null; current = current.parent)
-                result = current.name + "/" + result;
-            return result;
+            {
+                string name = current.name;
+                if (!thruster && name.IndexOf("thruster", StringComparison.OrdinalIgnoreCase) >= 0) thruster = true;
+                if (!ship && name.IndexOf("ship", StringComparison.OrdinalIgnoreCase) >= 0) ship = true;
+                if (!engine && name.IndexOf("engine", StringComparison.OrdinalIgnoreCase) >= 0) engine = true;
+                if (!flame && (name.IndexOf("flame", StringComparison.OrdinalIgnoreCase) >= 0
+                               || name.IndexOf("fire", StringComparison.OrdinalIgnoreCase) >= 0)) flame = true;
+                if (!smoke && name.IndexOf("smoke", StringComparison.OrdinalIgnoreCase) >= 0) smoke = true;
+            }
+            int score = 0;
+            if (thruster) score += 100;
+            if (ship) score += 35;
+            if (engine) score += 30;
+            if (flame) score += 24;
+            if (smoke) score -= 15;
+            return score;
         }
 
         private static ParticleSystem CloneParticle(

@@ -34,6 +34,32 @@ namespace Y4NGZCompany.Bootstrap
             Harmony harmony)
         {
             Log = logger;
+            Y4NGZCore.Diagnostics.ModuleLog.Bundy = logger;
+
+            // #374 / #612 task 1.4: forced-critical windows normally expire from the owning
+            // Bundy's Update; the host outlives every Bundy instance, so this is the backstop
+            // that frees a player whose Bundy died or despawned mid-window. Registered as the
+            // first thing this bootstrap does, matching the pre-split host's unconditional
+            // per-frame call — everything below can throw without losing the backstop.
+            Y4NGZCore.Lifecycle.ModuleTickRegistry.RegisterTick(
+                Y4NGZCore.Lifecycle.ModuleHarmonyIds.Contracted,
+                Y4NGZCore.Lifecycle.ModuleTickOrder.BundyForcedCriticalBackstop,
+                "BundyForcedCriticalFinisherBackstop",
+                Y4NGZCompany.Escalations.Bundy.AI.BundyAIBase.TickForcedCriticalFinisherBackstop);
+
+            // #453: Bundy's three known writers of the local player's interact-gating flags.
+            // These used to be typeof entries inside LocalInputStateWatchdog's static table,
+            // which made that one array a compile-time edge to all three future DLLs at once.
+            Y4NGZCore.Diagnostics.InputWatchdogWriterRegistry.Register(
+                typeof(Y4NGZCompany.Escalations.Bundy.BundyVictimInteractionsBridge),
+                "Bundy",
+                "ClearVictimSpecialAnimationForDeath");
+            Y4NGZCore.Diagnostics.InputWatchdogWriterRegistry.Register(
+                typeof(Y4NGZCompany.Escalations.Bundy.BundyVictimPlayableController),
+                "Bundy",
+                "RefreshPlayerLockState",
+                "RestorePlayerState",
+                "ClearBundyLocks");
 
             // TEMP unique build marker (warning level) so we can confirm THIS DLL is the one loaded.
             // Search BepInEx for: "BundyBuildMarker"

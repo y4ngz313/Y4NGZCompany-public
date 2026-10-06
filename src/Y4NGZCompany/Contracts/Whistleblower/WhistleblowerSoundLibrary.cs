@@ -28,6 +28,13 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             "blunt_hit_body_ufx_4.ogg",
         };
 
+        // #982: the punch landing on a player. It plays at the victim, not at him, so it
+        // is its own pool rather than a reuse of the blunt-hit foley he takes himself.
+        private static readonly string[] PunchImpactFiles =
+        {
+            "impact_body_ufx_2.ogg",
+        };
+
         private static readonly string[] FootstepFiles =
         {
             "footstep_concrete_ufx_1.ogg",
@@ -38,9 +45,17 @@ namespace Y4NGZCompany.Contracts.Whistleblower
 
         private static readonly List<AudioClip> SwingMiss = new List<AudioClip>();
         private static readonly List<AudioClip> BluntHits = new List<AudioClip>();
+        private static readonly List<AudioClip> PunchImpacts = new List<AudioClip>();
         private static readonly List<AudioClip> Footsteps = new List<AudioClip>();
         private static bool _loadStarted;
 
+        /// <summary>
+        /// Starts the one-time load. #984: called from plugin bootstrap against the plugin's
+        /// own persistent host (ContractsBootstrap.Initialize), because loading eleven .ogg
+        /// files over UnityWebRequest from WhistleblowerEnemyAI.Start left the first seconds
+        /// after he spawned silent — the first swing and the first hit had no clip yet. The
+        /// Start call stays as the fallback for a pool that never warmed.
+        /// </summary>
         internal static void EnsureLoaded(MonoBehaviour host)
         {
             if (_loadStarted || host == null)
@@ -53,6 +68,9 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         internal static AudioClip RandomSwingMiss() => RandomFrom(SwingMiss);
 
         internal static AudioClip RandomFootstep() => RandomFrom(Footsteps);
+
+        /// <summary>#982: the body impact for a landed punch, played at the victim on every client.</summary>
+        internal static AudioClip RandomPunchImpact() => RandomFrom(PunchImpacts);
 
         internal static AudioClip DeterministicBluntHit(int seed)
         {
@@ -73,16 +91,25 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             string directory = ResolveAudioDirectory();
             if (directory == null)
             {
+                // #984: the preload now runs at plugin init, long before a round exists, so a
+                // directory that cannot be resolved there must not permanently disable the
+                // foley. Release the latch and let the in-round Start call try again.
+                _loadStarted = false;
                 ContractsBootstrap.Log?.LogWarning(
-                    "[MoonContracts] Whistleblower sound directory not found; combat foley disabled.");
+                    "[MoonContracts] Whistleblower sound directory not found; retrying on first spawn.");
                 yield break;
             }
 
             yield return LoadPool(directory, SwingMissFiles, SwingMiss);
             yield return LoadPool(directory, BluntHitFiles, BluntHits);
+            yield return LoadPool(directory, PunchImpactFiles, PunchImpacts);
             yield return LoadPool(directory, FootstepFiles, Footsteps);
+            // #984: same reasoning — a load that produced nothing at all (files missing at
+            // init, storage not ready) stays retryable rather than latching silence in.
+            if (SwingMiss.Count == 0 && BluntHits.Count == 0 && PunchImpacts.Count == 0 && Footsteps.Count == 0)
+                _loadStarted = false;
             ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts] Whistleblower foley loaded: {SwingMiss.Count} swing, {BluntHits.Count} blunt, {Footsteps.Count} footstep clips.");
+                $"[MoonContracts] Whistleblower foley loaded: {SwingMiss.Count} swing, {BluntHits.Count} blunt, {PunchImpacts.Count} punch impact, {Footsteps.Count} footstep clips.");
         }
 
         private static IEnumerator LoadPool(string directory, string[] files, List<AudioClip> target)

@@ -901,6 +901,11 @@ namespace Y4NGZCompany.Facility.Stash
             trigger.interactCooldown = true;
             trigger.cooldownTime = 0.08f;
             trigger.disableTriggerMesh = true;
+            // #1066 U1: a null disabledHoverTip throws inside vanilla
+            // PlayerControllerB.SetHoverTipAndCurrentInteractTrigger (it assigns cursorTip.text from
+            // the field and then calls .Replace on it). AddComponent leaves both fields null.
+            trigger.hoverTip ??= string.Empty;
+            trigger.disabledHoverTip ??= string.Empty;
             ApplyInteractionIcons(trigger);
 
             if (trigger.onInteract == null)

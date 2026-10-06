@@ -11,5 +11,10 @@
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractDefinition.cs" Link="MoonContractDefinition.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractCatalog.cs" Link="MoonContractCatalog.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractConfigRules.cs" Link="ContractConfigRules.cs" />
+    <!-- #803. The real section-name table, so the five LGU-backed contracts are checked
+         against the names players actually see in the config file. Pure BCL, like the rest
+         of this closure. ContractEligibility.cs, which maps contract -> section, needs
+         BepInEx and cannot be linked here. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Core\ContractedConfigSections.cs" Link="ContractedConfigSections.cs" />
   </ItemGroup>
 </Project>

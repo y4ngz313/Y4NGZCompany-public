@@ -23,35 +23,21 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private const float FallbackPickupRootGroundOffset = MinimumRootPickupHeight * 0.5f;
         private const float VisualFloorClearance = 0.03f;
 
-        // --- Carry pose knobs (visual iteration) -------------------------------------------------
-        // These are the only three vectors that decide how the drill reads in hand and on the floor.
-        // They follow the vanilla GrabbableObject contract, so they behave exactly like any other
-        // piece of scrap:
-        //   * CarryPositionOffset  -> Item.positionOffset, applied in the held-item anchor's space
-        //                             (x = player right, y = up, z = player forward) after the item
-        //                             is snapped onto the hand anchor.
-        //   * CarryRotationOffset  -> Item.rotationOffset, local euler applied on top of the anchor
-        //                             rotation.
-        //   * DrillRestingRotation -> Item.restingRotation, the x/z euler vanilla forces once the
-        //                             item has settled on the floor (y stays free).
-        // Geometry the values are derived from: the visual is now centred on the pickup root, its
-        // long axis is +Z (the pickup collider minimums are 1.7 x 1.35 x 2.05, i.e. depth dominant)
-        // and its authored identity pose is the drilling pose - standing on its base with the bit
-        // pointing horizontally forward, which is exactly what AlignToContainer assumes when it only
-        // ever yaws the drill into the container. The build-time log below prints the measured mesh
-        // bounds so these numbers can be re-derived against real dimensions.
-        //   * Forward push  (z): roughly 0.55m so the ~1.6m long body mostly sits ahead of the
-        //                        carrier instead of half of it intersecting the torso.
-        //   * Drop          (y): -0.35m so the centred mesh rides at hip height rather than in front
-        //                        of the camera; with a ~0.5m half height that spans knee to chest.
-        //   * Inboard shift (x): -0.15m because the held-item anchor is the right hand, and a
-        //                        two-handed carry should read as centred on the body.
-        //   * Pitch         (x): +8 degrees noses the bit slightly down, like a carried tool.
-        //   * Yaw           (y): -10 degrees angles the rig across the body so it does not read as a
-        //                        crate held dead ahead. Flip to +170 if the bit turns out to point
-        //                        along -Z instead of +Z.
-        private static readonly Vector3 CarryPositionOffset = new Vector3(-0.15f, -0.35f, 0.55f);
-        private static readonly Vector3 CarryRotationOffset = new Vector3(8f, -10f, 0f);
+        // --- Resting pose ------------------------------------------------------------------------
+        // The visual is centred on the pickup root, its long axis is +Z (the pickup collider
+        // minimums are 1.7 x 1.35 x 2.05, i.e. depth dominant) and its authored identity pose is
+        // the drilling pose: standing on its base with the bit pointing horizontally forward, which
+        // is exactly what AlignToContainer assumes when it only ever yaws the drill into the
+        // container. DrillRestingRotation is the x/z euler vanilla forces once the item has settled
+        // on the floor (y stays free); Item.verticalOffset lifts the root by half the mesh height.
+        //
+        // BreachDrillItem centres the drill between HoldForward's animated hands in each view,
+        // bit forward. UpdateCarriedRepresentation scales
+        // the visual root down while a player carries it so the ~1.5 m body does not swallow the
+        // camera (#455). Blind hand-frame offsets (2026-09-02, -0.15/-0.35/0.55: mesh off screen)
+        // and a camera-frame pose (2026-09-03: "floats in front of the player") both failed for a
+        // full-size body; HeldItemFrameDiagnostics now logs the anchor frame so any future offset
+        // is authored from a measurement.
         private static readonly Vector3 DrillRestingRotation = Vector3.zero;
         // ------------------------------------------------------------------------------------------
 
@@ -61,6 +47,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         internal static Item ItemProperties { get; private set; }
         internal static bool Registered { get; private set; }
         internal static float GroundVerticalOffset { get; private set; } = 0.7f;
+
+        /// <summary>Name of the visual root instantiated under the pickup root; the carried representation scales this transform.</summary>
+        internal const string VisualRootName = "BreachDrillVisual";
+
+        /// <summary>Full-size renderer bounds of the centred visual in the pickup root's frame (#455: sizes the carried representation).</summary>
+        internal static Vector3 VisualSize { get; private set; } = new Vector3(1.7f, 1.35f, 2.05f);
 
         internal static bool Register()
         {
@@ -195,9 +187,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             Item item = ScriptableObject.CreateInstance<Item>();
             item.name = "LGU Shadow Raid Drill Item";
             item.itemName = ItemName;
+            item.itemIcon = ShadowRaidItemIcons.Drill;
             item.spawnPositionTypes = new List<ItemGroup>();
             item.twoHanded = true;
             item.twoHandedAnimation = true;
+            item.grabAnim = "HoldForward";
+            item.disableHandsOnWall = true;
             item.canBeGrabbedBeforeGameStart = true;
             item.disallowUtilitySlot = true;
             item.weight = 1.2f;
@@ -220,11 +215,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             item.verticalOffset = GroundVerticalOffset;
             item.floorYOffset = 0;
             item.allowDroppingAheadOfPlayer = true;
-            // Vanilla mechanism only: the mesh stays centred on the pickup root and verticalOffset is
-            // what lifts the root so the drill rests on the floor instead of through it.
+            // Resting: the mesh stays centred on the pickup root and verticalOffset is what lifts the
+            // root so the drill rests on the floor instead of through it. Carried: zero hand-frame
+            // offsets; BreachDrillItem owns both held poses (see the note above).
             item.restingRotation = DrillRestingRotation;
-            item.rotationOffset = CarryRotationOffset;
-            item.positionOffset = CarryPositionOffset;
+            item.rotationOffset = Vector3.zero;
+            item.positionOffset = Vector3.zero;
             item.meshOffset = false;
             item.canBeInspected = true;
             return item;
@@ -249,12 +245,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             // resting pose, so a tilted restingRotation stays correct) above the floor for the drill to
             // look like it is standing on the ground rather than sunk into it.
             GroundVerticalOffset = Mathf.Max(0.05f, GetRestingHalfHeight(bounds) + VisualFloorClearance);
+            VisualSize = bounds.size;
 
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.ShadowRaid] Shadow Raid drill visual centred on pickup root: size={FormatVector(bounds.size)}, " +
                 $"center={FormatVector(bounds.center)}, verticalOffset={GroundVerticalOffset:0.00}, " +
-                $"positionOffset={FormatVector(CarryPositionOffset)}, rotationOffset={FormatVector(CarryRotationOffset)}, " +
-                $"restingRotation={FormatVector(DrillRestingRotation)}.");
+                $"restingRotation={FormatVector(DrillRestingRotation)}; carried representation is scaled by BreachDrillItem.UpdateCarriedRepresentation.");
         }
 
         // Half height of the centred mesh once DrillRestingRotation is applied about the root pivot.

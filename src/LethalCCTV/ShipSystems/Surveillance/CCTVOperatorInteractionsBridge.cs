@@ -1,4 +1,6 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using GameNetcodeStuff;
@@ -31,6 +33,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private const string ViewmodelPrefabName = "Y4NGZ_CCTV_LocalViewmodel";
         private const string ViewmodelControllerName = "Y4NGZ_CCTV_LocalViewmodel";
         private const float RegistrationRetrySeconds = 5f;
+        /// <summary>#716 C5 / MINOR 3. Ceiling for the transient-failure backoff: the delay
+        /// doubles from RegistrationRetrySeconds (5, 10, 20, 40) and then holds here.</summary>
+        private const float MaxRegistrationBackoffSeconds = 60f;
 
         private static readonly BindingFlags ApiFlags = BindingFlags.Public | BindingFlags.Static;
 
@@ -40,6 +45,15 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static bool _packFailureLogged;
         private static bool _transientRegistrationLogged;
         private static float _nextRegistrationRetryAt;
+        /// <summary>#716 C5. Set once a registration attempt fails for a reason that cannot
+        /// change while the process runs (assets absent from disk, manifest contract mismatch,
+        /// the Interactions API missing outright). Before this latch existed the 5s retry kept
+        /// walking every loaded assembly and stat-ing four files forever on installs without
+        /// Y4NGZInteractions, which the audit measured at 6.19ms on a zero-camera LateUpdate.</summary>
+        private static bool _registrationAbandoned;
+        private static bool _assemblyLoadHookInstalled;
+        /// <summary>#716 C5 / MINOR 3. Current transient-failure delay; 0 until the first one.</summary>
+        private static float _registrationBackoffSeconds;
 
         private static Type _apiType;
         private static Type _packDefinitionType;
@@ -57,9 +71,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static MethodInfo _trySetInteractionInt;
         private static MethodInfo _tryFireInteractionTrigger;
 
-        internal static bool ConfigEnabled =>
-            SurveillanceBootstrap.Config?.UseInteractionsApiOperatorSession == null ||
-            SurveillanceBootstrap.Config.UseInteractionsApiOperatorSession.Value;
+        internal static bool ConfigEnabled => true;
 
         internal static void Initialize()
         {
@@ -69,7 +81,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         internal static void Tick()
         {
-            if (ConfigEnabled && !_packRegistered)
+            if (ConfigEnabled && !_packRegistered && !_registrationAbandoned)
                 TryRegisterPack(forceRetry: false, out _);
         }
 
@@ -81,6 +93,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _packFailureLogged = false;
             _transientRegistrationLogged = false;
             _nextRegistrationRetryAt = 0f;
+            _registrationAbandoned = false;
+            _registrationBackoffSeconds = 0f;
             _apiType = null;
             _packDefinitionType = null;
             _interactionDefinitionType = null;
@@ -280,7 +294,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             }
             if (!TryResolveApi(out reason))
             {
-                ScheduleRegistrationRetry();
+                // #716 C5: the only way this becomes true later is Y4NGZInteractions loading,
+                // which the assembly-load hook reports for free.
+                AbandonRegistration(rearmOnAssemblyLoad: true);
                 return false;
             }
 
@@ -302,7 +318,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 {
                     reason = "pack_asset_missing:" + requiredFiles[i];
                     LogPackFailureOnce(reason);
-                    ScheduleRegistrationRetry();
+                    AbandonRegistration(rearmOnAssemblyLoad: false);
                     return false;
                 }
             }
@@ -311,33 +327,32 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             {
                 string worldManifestJson = File.ReadAllText(worldManifestPath);
                 string viewmodelManifestJson = File.ReadAllText(viewmodelManifestPath);
-                CctvOperatorManifest worldManifest =
-                    JsonUtility.FromJson<CctvOperatorManifest>(worldManifestJson);
-                CctvOperatorManifest viewmodelManifest =
-                    JsonUtility.FromJson<CctvOperatorManifest>(viewmodelManifestJson);
-                if (worldManifest == null ||
-                    !string.Equals(worldManifest.interactionId, WorldInteractionId, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(worldManifest.bundleInternalName, WorldBundleInternalName, StringComparison.OrdinalIgnoreCase) ||
-                    worldManifest.body == null || !worldManifest.body.enabled ||
-                    !string.Equals(worldManifest.body.bundleFileName, WorldBundleFileName, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(worldManifest.body.controllerAssetName, WorldControllerName, StringComparison.Ordinal))
+                if (!TryParseManifest(worldManifestJson, out CctvOperatorManifest worldManifest, out string manifestDetail))
                 {
-                    reason = "manifest_contract_mismatch:" + worldManifestPath;
+                    reason = $"manifest_parse_failed:{worldManifestPath} {manifestDetail}";
                     LogPackFailureOnce(reason);
-                    ScheduleRegistrationRetry();
+                    AbandonRegistration(rearmOnAssemblyLoad: false);
                     return false;
                 }
-                if (viewmodelManifest == null ||
-                    !string.Equals(viewmodelManifest.interactionId, ViewmodelInteractionId, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(viewmodelManifest.bundleInternalName, ViewmodelBundleInternalName, StringComparison.OrdinalIgnoreCase) ||
-                    viewmodelManifest.localViewmodel == null ||
-                    !string.Equals(viewmodelManifest.localViewmodel.bundleFileName, ViewmodelBundleFileName, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(viewmodelManifest.localViewmodel.prefabAssetName, ViewmodelPrefabName, StringComparison.Ordinal) ||
-                    !string.Equals(viewmodelManifest.localViewmodel.controllerAssetName, ViewmodelControllerName, StringComparison.Ordinal))
+                if (!TryParseManifest(viewmodelManifestJson, out CctvOperatorManifest viewmodelManifest, out manifestDetail))
                 {
-                    reason = "manifest_contract_mismatch:" + viewmodelManifestPath;
+                    reason = $"manifest_parse_failed:{viewmodelManifestPath} {manifestDetail}";
                     LogPackFailureOnce(reason);
-                    ScheduleRegistrationRetry();
+                    AbandonRegistration(rearmOnAssemblyLoad: false);
+                    return false;
+                }
+                if (!ValidateWorldManifest(worldManifest, out manifestDetail))
+                {
+                    reason = $"manifest_contract_mismatch:{worldManifestPath} {manifestDetail}";
+                    LogPackFailureOnce(reason);
+                    AbandonRegistration(rearmOnAssemblyLoad: false);
+                    return false;
+                }
+                if (!ValidateViewmodelManifest(viewmodelManifest, out manifestDetail))
+                {
+                    reason = $"manifest_contract_mismatch:{viewmodelManifestPath} {manifestDetail}";
+                    LogPackFailureOnce(reason);
+                    AbandonRegistration(rearmOnAssemblyLoad: false);
                     return false;
                 }
 
@@ -370,7 +385,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 {
                     if (reason.IndexOf("not_initialized", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        _nextRegistrationRetryAt = Time.realtimeSinceStartup + RegistrationRetrySeconds;
+                        ScheduleRegistrationRetry();
                         if (!_transientRegistrationLogged)
                         {
                             _transientRegistrationLogged = true;
@@ -382,7 +397,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                     }
 
                     LogPackFailureOnce("registration_failed:" + reason);
-                    ScheduleRegistrationRetry();
+                    // MINOR 3: might be transient, so back off rather than latch permanently.
+                    ScheduleRegistrationBackoff();
                     return false;
                 }
 
@@ -397,7 +413,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             {
                 reason = "registration_exception:" + Unwrap(e);
                 LogPackFailureOnce(reason);
-                ScheduleRegistrationRetry();
+                // MINOR 3: a one-off throw must be able to self-heal.
+                ScheduleRegistrationBackoff();
                 return false;
             }
         }
@@ -515,6 +532,58 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _nextRegistrationRetryAt = Time.realtimeSinceStartup + RegistrationRetrySeconds;
         }
 
+        /// <summary>#716 C5 / MINOR 3. Backoff for failures that MIGHT be transient - the
+        /// registration call itself returning false, or throwing. A permanent latch would stop
+        /// a one-off throw from ever self-healing, and the pre-patch flat 5s retry re-ran the
+        /// assembly walk and four File.Exists calls forever. This doubles the delay from 5s to
+        /// a 60s ceiling, so a transient fault recovers within seconds while a permanent one
+        /// costs one attempt a minute instead of twelve.</summary>
+        private static void ScheduleRegistrationBackoff()
+        {
+            _registrationBackoffSeconds = _registrationBackoffSeconds <= 0f
+                ? RegistrationRetrySeconds
+                : Mathf.Min(_registrationBackoffSeconds * 2f, MaxRegistrationBackoffSeconds);
+            _nextRegistrationRetryAt = Time.realtimeSinceStartup + _registrationBackoffSeconds;
+        }
+
+        /// <summary>#716 C5. Stops the 5s retry for a failure that cannot resolve itself.
+        /// <paramref name="rearmOnAssemblyLoad"/> is only true for "the Interactions assembly is
+        /// not loaded yet": that one genuinely can change later, so a single AppDomain.AssemblyLoad
+        /// subscription (installed once, never per attempt) lifts the latch instead of polling.
+        /// Asset and manifest failures never re-arm - the files are read from the plugin
+        /// directory at a fixed path and do not appear mid-session.</summary>
+        private static void AbandonRegistration(bool rearmOnAssemblyLoad)
+        {
+            _registrationAbandoned = true;
+            if (!rearmOnAssemblyLoad || _assemblyLoadHookInstalled)
+                return;
+
+            try
+            {
+                AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoadedWhileAbandoned;
+                _assemblyLoadHookInstalled = true;
+            }
+            catch
+            {
+                // Subscribing is best-effort; without it the pack simply stays unregistered
+                // for the session, which is the same outcome the retry loop reached anyway.
+            }
+        }
+
+        private static void OnAssemblyLoadedWhileAbandoned(object sender, AssemblyLoadEventArgs args)
+        {
+            if (!_registrationAbandoned || _packRegistered)
+                return;
+
+            string name = args?.LoadedAssembly?.GetName()?.Name;
+            if (name == null || name.IndexOf("Y4NGZInteractions", StringComparison.OrdinalIgnoreCase) < 0)
+                return;
+
+            _registrationAbandoned = false;
+            _resolutionFailureLogged = false;
+            _nextRegistrationRetryAt = 0f;
+        }
+
         private static Type FindType(string fullName)
         {
             Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
@@ -572,29 +641,408 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 $"[LethalCCTV][ApiPort] pack_unavailable reason='{reason}'.");
         }
 
-        [Serializable]
+        // #593: the manifest gate no longer goes through
+        // JsonUtility.FromJson<CctvOperatorManifest>. Unity's serializer only
+        // populates nested [Serializable] classes while
+        // FixPluginTypesSerialization is present and healthy; where it is not,
+        // `body`/`localViewmodel` came back null and the pack was rejected as
+        // `manifest_contract_mismatch` against a file that matched the
+        // constants exactly - taking the whole API session down to the legacy
+        // fallback. The reader below is local, dependency-free, and covers only
+        // the small shape these two manifests use. Migrate it to Y4NGZCore's
+        // Y4NGZJson helper (#591) once that ships.
+        private static bool TryParseManifest(
+            string json,
+            out CctvOperatorManifest manifest,
+            out string detail)
+        {
+            manifest = null;
+            if (!ManifestJson.TryParseObject(json, out Dictionary<string, object> root, out detail))
+                return false;
+
+            manifest = new CctvOperatorManifest
+            {
+                interactionId = ManifestJson.ReadString(root, "interactionId"),
+                bundleInternalName = ManifestJson.ReadString(root, "bundleInternalName"),
+            };
+            if (ManifestJson.TryReadObject(root, "body", out Dictionary<string, object> body))
+            {
+                manifest.body = new CctvBodyManifest
+                {
+                    enabled = ManifestJson.ReadBool(body, "enabled"),
+                    bundleFileName = ManifestJson.ReadString(body, "bundleFileName"),
+                    controllerAssetName = ManifestJson.ReadString(body, "controllerAssetName"),
+                };
+            }
+            if (ManifestJson.TryReadObject(root, "localViewmodel", out Dictionary<string, object> viewmodel))
+            {
+                manifest.localViewmodel = new CctvLocalViewmodelManifest
+                {
+                    bundleFileName = ManifestJson.ReadString(viewmodel, "bundleFileName"),
+                    prefabAssetName = ManifestJson.ReadString(viewmodel, "prefabAssetName"),
+                    controllerAssetName = ManifestJson.ReadString(viewmodel, "controllerAssetName"),
+                };
+            }
+
+            detail = string.Empty;
+            return true;
+        }
+
+        /// <summary>
+        /// #593: reports the FIRST failing comparison with expected vs actual.
+        /// The old all-in-one boolean said only that something mismatched,
+        /// which is unactionable when the on-disk file matches the constants
+        /// and the real fault is upstream of the comparison (a null section).
+        /// </summary>
+        private static bool ValidateWorldManifest(
+            CctvOperatorManifest manifest,
+            out string detail)
+        {
+            if (!RequireSection(manifest, "manifest", out detail))
+                return false;
+            if (!RequireField(manifest.interactionId, WorldInteractionId, "interactionId", ignoreCase: true, detail: out detail))
+                return false;
+            if (!RequireField(manifest.bundleInternalName, WorldBundleInternalName, "bundleInternalName", ignoreCase: true, detail: out detail))
+                return false;
+            if (!RequireSection(manifest.body, "body", out detail))
+                return false;
+            if (!manifest.body.enabled)
+            {
+                detail = "field=body.enabled expected='True' actual='False'";
+                return false;
+            }
+            if (!RequireField(manifest.body.bundleFileName, WorldBundleFileName, "body.bundleFileName", ignoreCase: true, detail: out detail))
+                return false;
+            return RequireField(
+                manifest.body.controllerAssetName,
+                WorldControllerName,
+                "body.controllerAssetName",
+                ignoreCase: false,
+                detail: out detail);
+        }
+
+        private static bool ValidateViewmodelManifest(
+            CctvOperatorManifest manifest,
+            out string detail)
+        {
+            if (!RequireSection(manifest, "manifest", out detail))
+                return false;
+            if (!RequireField(manifest.interactionId, ViewmodelInteractionId, "interactionId", ignoreCase: true, detail: out detail))
+                return false;
+            if (!RequireField(manifest.bundleInternalName, ViewmodelBundleInternalName, "bundleInternalName", ignoreCase: true, detail: out detail))
+                return false;
+            if (!RequireSection(manifest.localViewmodel, "localViewmodel", out detail))
+                return false;
+            if (!RequireField(manifest.localViewmodel.bundleFileName, ViewmodelBundleFileName, "localViewmodel.bundleFileName", ignoreCase: true, detail: out detail))
+                return false;
+            if (!RequireField(manifest.localViewmodel.prefabAssetName, ViewmodelPrefabName, "localViewmodel.prefabAssetName", ignoreCase: false, detail: out detail))
+                return false;
+            return RequireField(
+                manifest.localViewmodel.controllerAssetName,
+                ViewmodelControllerName,
+                "localViewmodel.controllerAssetName",
+                ignoreCase: false,
+                detail: out detail);
+        }
+
+        private static bool RequireSection(object section, string field, out string detail)
+        {
+            if (section != null)
+            {
+                detail = string.Empty;
+                return true;
+            }
+
+            detail = $"field={field} expected='object' actual='<null>'";
+            return false;
+        }
+
+        private static bool RequireField(
+            string actual,
+            string expected,
+            string field,
+            bool ignoreCase,
+            out string detail)
+        {
+            StringComparison comparison = ignoreCase
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (string.Equals(actual, expected, comparison))
+            {
+                detail = string.Empty;
+                return true;
+            }
+
+            detail =
+                $"field={field} expected='{expected}' actual='{(actual ?? "<null>")}' " +
+                $"comparison={(ignoreCase ? "OrdinalIgnoreCase" : "Ordinal")}";
+            return false;
+        }
+
         private sealed class CctvOperatorManifest
         {
-            public string interactionId = string.Empty;
-            public string bundleInternalName = string.Empty;
-            public CctvLocalViewmodelManifest localViewmodel = new CctvLocalViewmodelManifest();
-            public CctvBodyManifest body = new CctvBodyManifest();
+            public string interactionId;
+            public string bundleInternalName;
+            public CctvLocalViewmodelManifest localViewmodel;
+            public CctvBodyManifest body;
         }
 
-        [Serializable]
         private sealed class CctvLocalViewmodelManifest
         {
-            public string bundleFileName = string.Empty;
-            public string prefabAssetName = string.Empty;
-            public string controllerAssetName = string.Empty;
+            public string bundleFileName;
+            public string prefabAssetName;
+            public string controllerAssetName;
         }
 
-        [Serializable]
         private sealed class CctvBodyManifest
         {
-            public bool enabled = false;
-            public string bundleFileName = string.Empty;
-            public string controllerAssetName = string.Empty;
+            public bool enabled;
+            public string bundleFileName;
+            public string controllerAssetName;
+        }
+
+        /// <summary>
+        /// Minimal JSON object reader for the two CCTV operator manifests
+        /// (#593). Objects, arrays, strings, booleans, numbers and null parse;
+        /// numbers are kept as text because nothing in the gate compares them.
+        /// This is deliberately not a general-purpose parser - it exists so the
+        /// pack gate cannot be taken down by a broken Unity serializer. Replace
+        /// with Y4NGZCore's Y4NGZJson helper (#591) when it lands.
+        /// </summary>
+        private static class ManifestJson
+        {
+            internal static bool TryParseObject(
+                string json,
+                out Dictionary<string, object> value,
+                out string error)
+            {
+                value = null;
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    error = "detail='empty document'";
+                    return false;
+                }
+
+                try
+                {
+                    int index = 0;
+                    object parsed = ParseValue(json, ref index);
+                    SkipWhitespace(json, ref index);
+                    if (index != json.Length)
+                        throw new FormatException($"trailing content at offset {index}");
+
+                    value = parsed as Dictionary<string, object>;
+                    if (value == null)
+                    {
+                        error = "detail='document root is not a JSON object'";
+                        return false;
+                    }
+
+                    error = string.Empty;
+                    return true;
+                }
+                catch (Exception e)
+                {
+                    error = $"detail='{e.GetType().Name}: {e.Message}'";
+                    return false;
+                }
+            }
+
+            internal static bool TryReadObject(
+                Dictionary<string, object> owner,
+                string key,
+                out Dictionary<string, object> value)
+            {
+                value = owner != null && owner.TryGetValue(key, out object raw)
+                    ? raw as Dictionary<string, object>
+                    : null;
+                return value != null;
+            }
+
+            internal static string ReadString(Dictionary<string, object> owner, string key)
+            {
+                return owner != null && owner.TryGetValue(key, out object raw)
+                    ? raw as string
+                    : null;
+            }
+
+            internal static bool ReadBool(Dictionary<string, object> owner, string key)
+            {
+                return owner != null && owner.TryGetValue(key, out object raw) &&
+                    raw is bool parsed && parsed;
+            }
+
+            private static object ParseValue(string json, ref int index)
+            {
+                SkipWhitespace(json, ref index);
+                if (index >= json.Length)
+                    throw new FormatException("unexpected end of document");
+
+                char c = json[index];
+                switch (c)
+                {
+                    case '{':
+                        return ParseObject(json, ref index);
+                    case '[':
+                        return ParseArray(json, ref index);
+                    case '"':
+                        return ParseString(json, ref index);
+                    default:
+                        return ParseLiteral(json, ref index);
+                }
+            }
+
+            private static Dictionary<string, object> ParseObject(string json, ref int index)
+            {
+                var result = new Dictionary<string, object>(StringComparer.Ordinal);
+                index++; // '{'
+                SkipWhitespace(json, ref index);
+                if (index < json.Length && json[index] == '}')
+                {
+                    index++;
+                    return result;
+                }
+
+                while (true)
+                {
+                    SkipWhitespace(json, ref index);
+                    if (index >= json.Length || json[index] != '"')
+                        throw new FormatException($"expected a member name at offset {index}");
+
+                    string name = ParseString(json, ref index);
+                    SkipWhitespace(json, ref index);
+                    if (index >= json.Length || json[index] != ':')
+                        throw new FormatException($"expected ':' after member '{name}'");
+
+                    index++;
+                    result[name] = ParseValue(json, ref index);
+                    SkipWhitespace(json, ref index);
+                    if (index >= json.Length)
+                        throw new FormatException("unterminated object");
+                    if (json[index] == ',')
+                    {
+                        index++;
+                        continue;
+                    }
+                    if (json[index] == '}')
+                    {
+                        index++;
+                        return result;
+                    }
+
+                    throw new FormatException($"expected ',' or '}}' at offset {index}");
+                }
+            }
+
+            private static List<object> ParseArray(string json, ref int index)
+            {
+                var result = new List<object>();
+                index++; // '['
+                SkipWhitespace(json, ref index);
+                if (index < json.Length && json[index] == ']')
+                {
+                    index++;
+                    return result;
+                }
+
+                while (true)
+                {
+                    result.Add(ParseValue(json, ref index));
+                    SkipWhitespace(json, ref index);
+                    if (index >= json.Length)
+                        throw new FormatException("unterminated array");
+                    if (json[index] == ',')
+                    {
+                        index++;
+                        continue;
+                    }
+                    if (json[index] == ']')
+                    {
+                        index++;
+                        return result;
+                    }
+
+                    throw new FormatException($"expected ',' or ']' at offset {index}");
+                }
+            }
+
+            private static string ParseString(string json, ref int index)
+            {
+                index++; // opening quote
+                var builder = new System.Text.StringBuilder();
+                while (index < json.Length)
+                {
+                    char c = json[index++];
+                    if (c == '"')
+                        return builder.ToString();
+                    if (c != '\\')
+                    {
+                        builder.Append(c);
+                        continue;
+                    }
+
+                    if (index >= json.Length)
+                        break;
+                    char escape = json[index++];
+                    switch (escape)
+                    {
+                        case '"': builder.Append('"'); break;
+                        case '\\': builder.Append('\\'); break;
+                        case '/': builder.Append('/'); break;
+                        case 'b': builder.Append('\b'); break;
+                        case 'f': builder.Append('\f'); break;
+                        case 'n': builder.Append('\n'); break;
+                        case 'r': builder.Append('\r'); break;
+                        case 't': builder.Append('\t'); break;
+                        case 'u':
+                            if (index + 4 > json.Length)
+                                throw new FormatException($"truncated \\u escape at offset {index}");
+                            builder.Append((char)ushort.Parse(
+                                json.Substring(index, 4),
+                                NumberStyles.HexNumber,
+                                CultureInfo.InvariantCulture));
+                            index += 4;
+                            break;
+                        default:
+                            throw new FormatException($"unsupported escape '\\{escape}' at offset {index}");
+                    }
+                }
+
+                throw new FormatException("unterminated string");
+            }
+
+            private static object ParseLiteral(string json, ref int index)
+            {
+                int start = index;
+                while (index < json.Length && !IsLiteralTerminator(json[index]))
+                    index++;
+
+                string token = json.Substring(start, index - start).Trim();
+                if (token.Length == 0)
+                    throw new FormatException($"expected a value at offset {start}");
+                if (string.Equals(token, "true", StringComparison.Ordinal))
+                    return true;
+                if (string.Equals(token, "false", StringComparison.Ordinal))
+                    return false;
+                if (string.Equals(token, "null", StringComparison.Ordinal))
+                    return null;
+
+                // Numbers are irrelevant to the pack gate; keep the raw text so
+                // an exotic value can never fail the parse for the fields that
+                // do matter.
+                return token;
+            }
+
+            private static bool IsLiteralTerminator(char c)
+            {
+                return c == ',' || c == '}' || c == ']' || char.IsWhiteSpace(c);
+            }
+
+            private static void SkipWhitespace(string json, ref int index)
+            {
+                while (index < json.Length && char.IsWhiteSpace(json[index]))
+                    index++;
+            }
         }
     }
 }

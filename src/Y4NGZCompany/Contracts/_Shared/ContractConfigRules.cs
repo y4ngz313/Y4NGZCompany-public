@@ -9,7 +9,10 @@ namespace Y4NGZCompany.Contracts._Shared
     public static class ContractConfigRules
     {
         internal const string DefaultContractWeights =
-            "None=2,Whistleblower=1,BlackoutAudit=1,ShadowRaid=1,ContainmentBreach=1,Survey=1,Defuse=1,Payload=1,PestControl=1,WasteDisposal=1";
+            "None=2,Whistleblower=1,BlackoutAudit=1,ShadowRaid=1,ContainmentBreach=1,Survey=1,Defuse=1,Payload=1,PestControl=1,WasteDisposal=1," +
+            // #803: the LGU-backed directives roll at the same base weight; the LGU capability
+            // gate, not the weight, is what keeps them out of the pool without that mod.
+            "LguDataRetrieval=1,LguExtermination=1,LguExtraction=1,LguExorcism=1,LguDefusal=1";
         internal const string DefaultRewardPenaltyPercentByTier = "D=15,C=15,B=20,A=25,S=30";
         internal const string DefaultBlackoutBreakerCountByTier = "D=1,C=1,B=2,A=3,S=3";
         internal const string DefaultBlackoutAmbientFlickerIntervalSecondsByTier = "D=30,C=30,B=45,A=60,S=60";
@@ -278,6 +281,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 case "defuse":
                 case "deadrop":
                 case "deaddrop":
+                case "deaddropcontract":
                     contract = MoonContractType.Defuse;
                     return true;
                 case "wastedisposal":
@@ -289,8 +293,94 @@ namespace Y4NGZCompany.Contracts._Shared
                 case "pest":
                     contract = MoonContractType.PestControl;
                     return true;
+                // #803: the LGU-backed directives. Each accepts its enum name, its display
+                // name, its short name and the bare noun a player is most likely to type.
+                // "defusal" is deliberately the LGU one and "defuse" stays Contracted's own -
+                // the two are mutually exclusive at selection time, but they are separate
+                // config sections and a weight string has to be able to name either.
+                case "lgudataretrieval":
+                case "dataretrieval":
+                case "lgudata":
+                case "data":
+                    contract = MoonContractType.LguDataRetrieval;
+                    return true;
+                case "lguextermination":
+                case "extermination":
+                case "lguexterm":
+                case "exterm":
+                case "exterminator":
+                    contract = MoonContractType.LguExtermination;
+                    return true;
+                case "lguextraction":
+                case "extraction":
+                case "lguextract":
+                case "extract":
+                    contract = MoonContractType.LguExtraction;
+                    return true;
+                case "lguexorcism":
+                case "exorcism":
+                    contract = MoonContractType.LguExorcism;
+                    return true;
+                // #804: the longer spellings are here so this parser and
+                // MoonContractState.NormalizeContractName accept exactly the same set of words
+                // for the same contract. They disagreed on "defusal" until then.
+                case "lgudefusal":
+                case "defusal":
+                case "defusalcontract":
+                case "bombdefusal":
+                    contract = MoonContractType.LguDefusal;
+                    return true;
                 default:
                     return Enum.TryParse(value, true, out contract);
+            }
+        }
+
+        /// <summary>
+        /// #804. The save-file and terminal spellings of a contract, resolved to an enum member
+        /// name for <c>Enum.TryParse</c>. It lived in <c>MoonContractState</c>, where nothing
+        /// could hold it to <see cref="TryParseContract"/> - and the two had drifted: "defusal"
+        /// meant Contracted's own Defuse here and Lategame Upgrades' Defusal there. Both tables
+        /// live in this file now, and ContractCatalogRegression asserts they agree.
+        ///
+        /// Unrecognised input is returned trimmed, so a plain enum name still parses.
+        /// </summary>
+        internal static string NormalizeContractName(string contractName)
+        {
+            if (string.IsNullOrWhiteSpace(contractName))
+                return string.Empty;
+
+            string trimmed = contractName.Trim();
+            string key = trimmed
+                .Replace("_", string.Empty)
+                .Replace("-", string.Empty)
+                .Replace(" ", string.Empty)
+                .ToLowerInvariant();
+
+            switch (key)
+            {
+                case "blacksite":
+                case "shippingcontainer":
+                case "shippingcontainercontract":
+                case "shadowraid":
+                    return nameof(MoonContractType.ShadowRaid);
+                // "defuse" and "dead drop" are Contracted's own case; "defusal" and its longer
+                // spellings are LGU's. The two are separate contracts with separate config
+                // sections, so the same word must not reach both.
+                case "deaddrop":
+                case "deaddropcontract":
+                case "defuse":
+                    return nameof(MoonContractType.Defuse);
+                case "defusal":
+                case "defusalcontract":
+                case "bombdefusal":
+                    return nameof(MoonContractType.LguDefusal);
+                case "wastedisposal":
+                case "wastedisposalcontract":
+                case "incinerator":
+                case "scrapincineration":
+                    return nameof(MoonContractType.WasteDisposal);
+                default:
+                    return trimmed;
             }
         }
 

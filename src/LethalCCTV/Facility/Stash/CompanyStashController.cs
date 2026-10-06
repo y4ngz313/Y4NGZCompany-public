@@ -12,14 +12,17 @@ namespace Y4NGZCompany.Facility.Stash
     public sealed class CompanyStashController : NetworkBehaviour, ICompanyStashKeypadClient
     {
         public const int CodeDigits = 4;
+        internal const float BodyHeightMultiplier = 1.15f;
+        internal const float BodyHeight = 2f * BodyHeightMultiplier;
 
         private const int ScanNodeLayer = 22;
         private const float ResultDisplaySeconds = 1.15f;
         private const float LootSpawnDelaySeconds = 0.65f;
         private const float LootLateralOffsetStep = 0.25f;
+        private const float AuthoredCabinetScaleY = 1.0035087f;
         private const string AccessDeniedText = "Denied";
         private const string AccessGrantedText = "Granted";
-        private static readonly Vector3 KeypadMountedRootLocalPosition = new Vector3(-0.17f, 1.28f, 0.26f);
+        private static readonly Vector3 KeypadMountedRootLocalPosition = new Vector3(-0.17f, 1.45f, 0.26f);
         private static readonly Vector3 GoldBarStableRootLocalPosition = new Vector3(0f, 0.75f, -0.08f);
 
         private readonly NetworkVariable<bool> _isUnlocked = new NetworkVariable<bool>(
@@ -34,6 +37,7 @@ namespace Y4NGZCompany.Facility.Stash
 
         private CompanyStashKeypadInteractor _keypad;
         private Transform _keypadVisualRoot;
+        private bool _keypadScanNodeCleanupComplete;
         private Animator _animator;
         private Animation _legacyAnimation;
         private Transform _leftDoor;
@@ -46,21 +50,24 @@ namespace Y4NGZCompany.Facility.Stash
         private float _fallbackOpenProgress;
         private bool _openVisualStarted;
         private bool _lootSpawned;
+        private bool _bodySizeInitialized;
         private bool _keypadMounted;
         private bool _localSubmitPending;
         private Coroutine _lootSpawnRoutine;
 
-        private sealed class AmmoLootEntry
+        private sealed class StashLootEntry
         {
             internal readonly string ItemName;
             internal readonly int Weight;
             internal readonly int Count;
+            internal readonly Item Item;
 
-            internal AmmoLootEntry(string itemName, int weight, int count)
+            internal StashLootEntry(string itemName, int weight, int count, Item item)
             {
                 ItemName = itemName;
                 Weight = weight;
                 Count = count;
+                Item = item;
             }
         }
 
@@ -255,6 +262,8 @@ namespace Y4NGZCompany.Facility.Stash
         {
             if (!IsServer || _isUnlocked.Value)
                 return;
+            if (SurveillanceBootstrap.Config != null && !SurveillanceBootstrap.Config.AllowRemoteHacking.Value)
+                return;
 
             if (!IsSenderWithinRemoteHackRange(rpcParams.Receive.SenderClientId))
                 return;
@@ -335,6 +344,8 @@ namespace Y4NGZCompany.Facility.Stash
 
         private void EnsureRuntimeComponents()
         {
+            EnsureBodySize();
+
             if (_keypadVisualRoot == null)
                 _keypadVisualRoot = FindKeypadVisualRoot();
 
@@ -375,6 +386,36 @@ namespace Y4NGZCompany.Facility.Stash
             EnsureScanNodes();
         }
 
+        private void EnsureBodySize()
+        {
+            if (_bodySizeInitialized)
+                return;
+
+            _bodySizeInitialized = true;
+            Transform cabinet = transform.Find("Cabinet");
+            if (cabinet == null)
+                return; // Generated fallback geometry is already sized by the spawner.
+
+            // The shipped Cabinet is floor-pivoted and authored at 2 m with this
+            // normalization scale. Assign absolutely: prefab preparation and a
+            // clone (or a replacement controller) must never compound the resize.
+            Vector3 scale = cabinet.localScale;
+            scale.y = AuthoredCabinetScaleY * BodyHeightMultiplier;
+            cabinet.localScale = scale;
+
+            BoxCollider collider = GetComponent<BoxCollider>();
+            if (collider != null)
+            {
+                // Preserve the root's X/Z extent and the spawner's 0.08 m padding.
+                Vector3 center = collider.center;
+                Vector3 size = collider.size;
+                center.y = BodyHeight * 0.5f;
+                size.y = BodyHeight + 0.08f;
+                collider.center = center;
+                collider.size = size;
+            }
+        }
+
         private void BeginSpawnGoldBarLootServer()
         {
             if (!IsServer || _lootSpawned || _lootSpawnRoutine != null)
@@ -391,11 +432,11 @@ namespace Y4NGZCompany.Facility.Stash
 
             try
             {
-                SpawnExtraAmmoLootServer();
+                SpawnExtraStashLootServer();
             }
             catch (Exception exception)
             {
-                CctvModuleConfig.Log?.LogWarning($"[MoonContracts] Company Stash '{DisplayName}' extra ammo loot rolls failed: {exception}");
+                CctvModuleConfig.Log?.LogWarning($"[MoonContracts] Company Stash '{DisplayName}' extra stash loot rolls failed: {exception}");
             }
         }
 
@@ -427,35 +468,30 @@ namespace Y4NGZCompany.Facility.Stash
             CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' spawned Gold bar loot value={spawned.GetComponent<GrabbableObject>()?.scrapValue ?? 0}.");
         }
 
-        private void SpawnExtraAmmoLootServer()
+        private void SpawnExtraStashLootServer()
         {
             if (!IsServer || !_lootSpawned)
                 return;
 
-            int rollCount = Mathf.Max(0, CctvModuleConfig.StashExtraAmmoRolls?.Value ?? 0);
+            int rollCount = Mathf.Max(0, CctvModuleConfig.StashLootRolls?.Value ?? 0);
             if (rollCount == 0)
                 return;
 
-            List<AmmoLootEntry> entries = ParseAmmoLootEntries(CctvModuleConfig.StashAmmoItems?.Value);
+            List<StashLootEntry> entries = ParseStashLootEntries(CctvModuleConfig.StashLootPool?.Value);
             if (entries.Count == 0)
             {
-                CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' has no valid ammo loot entries; skipping {rollCount} extra roll(s).");
+                CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' has no available stash loot entries; skipping {rollCount} extra roll(s).");
                 return;
             }
 
             int lateralOffsetStep = 1;
             for (int rollIndex = 0; rollIndex < rollCount; rollIndex++)
             {
-                AmmoLootEntry entry = PickWeightedAmmoLootEntry(entries);
+                StashLootEntry entry = PickWeightedStashLootEntry(entries);
                 if (entry == null)
                     continue;
 
-                Item item = ResolveAmmoLootItem(entry.ItemName);
-                if (item == null)
-                {
-                    CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' skipped ammo loot roll {rollIndex + 1}/{rollCount}: item '{entry.ItemName}' was not found or is not network-spawnable.");
-                    continue;
-                }
+                Item item = entry.Item;
 
                 int spawnedCount = 0;
                 for (int instanceIndex = 0; instanceIndex < entry.Count; instanceIndex++)
@@ -466,7 +502,7 @@ namespace Y4NGZCompany.Facility.Stash
                         spawnedCount++;
                 }
 
-                CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' spawned {spawnedCount}x '{item.itemName}' ammo loot for roll {rollIndex + 1}/{rollCount}.");
+                CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' spawned {spawnedCount}x '{item.itemName}' stash loot for roll {rollIndex + 1}/{rollCount}.");
             }
         }
 
@@ -588,9 +624,9 @@ namespace Y4NGZCompany.Facility.Stash
             return named;
         }
 
-        private List<AmmoLootEntry> ParseAmmoLootEntries(string configuredItems)
+        private List<StashLootEntry> ParseStashLootEntries(string configuredItems)
         {
-            var entries = new List<AmmoLootEntry>();
+            var entries = new List<StashLootEntry>();
             if (string.IsNullOrWhiteSpace(configuredItems))
                 return entries;
 
@@ -609,17 +645,25 @@ namespace Y4NGZCompany.Facility.Stash
                     || !int.TryParse(fields[2].Trim(), out int count)
                     || count <= 0)
                 {
-                    CctvModuleConfig.Log?.LogWarning($"[MoonContracts] Company Stash '{DisplayName}' ignored malformed ammo loot entry '{rawEntry}'; expected name|positive weight|positive count.");
+                    CctvModuleConfig.Log?.LogWarning($"[MoonContracts] Company Stash '{DisplayName}' ignored malformed stash loot entry '{rawEntry}'; expected name|positive rarity|positive count.");
                     continue;
                 }
 
-                entries.Add(new AmmoLootEntry(fields[0].Trim(), weight, count));
+                string itemName = fields[0].Trim();
+                Item item = ResolveStashLootItem(itemName);
+                if (item == null)
+                {
+                    CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' ignored unavailable stash loot item '{itemName}'.");
+                    continue;
+                }
+
+                entries.Add(new StashLootEntry(itemName, weight, count, item));
             }
 
             return entries;
         }
 
-        private static AmmoLootEntry PickWeightedAmmoLootEntry(List<AmmoLootEntry> entries)
+        private static StashLootEntry PickWeightedStashLootEntry(List<StashLootEntry> entries)
         {
             if (entries == null || entries.Count == 0)
                 return null;
@@ -643,7 +687,7 @@ namespace Y4NGZCompany.Facility.Stash
             return entries[entries.Count - 1];
         }
 
-        private static Item ResolveAmmoLootItem(string itemName)
+        private static Item ResolveStashLootItem(string itemName)
         {
             var items = StartOfRound.Instance?.allItemsList?.itemsList;
             if (items == null || items.Count == 0 || string.IsNullOrWhiteSpace(itemName))
@@ -686,10 +730,38 @@ namespace Y4NGZCompany.Facility.Stash
 
         private void EnsureScanNodes()
         {
-            EnsureScanNode(transform, "CompanyStashScanNode", "Company Stash", IsUnlocked ? "access granted" : "secured", new Vector3(0f, 1.05f, 0f), 0.52f, 32);
+            RemoveKeypadScanNodes();
+            EnsureScanNode(transform, "CompanyStashScanNode", "Company Stash", IsUnlocked ? "access granted" : "secured", new Vector3(0f, 1.05f * BodyHeightMultiplier, 0f), 0.52f, 12);
+        }
 
-            Transform keypadRoot = _keypadVisualRoot != null ? _keypadVisualRoot : (_keypad != null && _keypad.transform != transform ? _keypad.transform : transform);
-            EnsureScanNode(keypadRoot, "CompanyStashKeypadScanNode", "Keypad", IsUnlocked ? "granted" : "locked", Vector3.zero, 0.22f, 18);
+        private void RemoveKeypadScanNodes()
+        {
+            if (_keypadScanNodeCleanupComplete)
+                return;
+
+            _keypadScanNodeCleanupComplete = true;
+            Transform legacy = FindChildByExactName(transform, "CompanyStashKeypadScanNode");
+            if (legacy != null)
+                Destroy(legacy.gameObject);
+
+            ScanNodeProperties[] scanNodes = GetComponentsInChildren<ScanNodeProperties>(true);
+            for (int i = 0; i < scanNodes.Length; i++)
+            {
+                ScanNodeProperties scanNode = scanNodes[i];
+                if (scanNode == null || (legacy != null && scanNode.transform == legacy))
+                    continue;
+                if (!IsKeypadDescendant(scanNode.transform)
+                    || !string.Equals(scanNode.headerText, "Keypad", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                Transform keypadRoot = _keypadVisualRoot != null ? _keypadVisualRoot : _keypad?.transform;
+                if (scanNode.transform == keypadRoot)
+                    Destroy(scanNode);
+                else
+                    Destroy(scanNode.gameObject);
+            }
         }
 
         private void UpdateLockerScanNode()
@@ -702,8 +774,6 @@ namespace Y4NGZCompany.Facility.Stash
                     continue;
                 if (string.Equals(scanNode.headerText, "Company Stash", StringComparison.OrdinalIgnoreCase))
                     scanNode.subText = IsUnlocked ? "access granted" : "secured";
-                else if (string.Equals(scanNode.headerText, "Keypad", StringComparison.OrdinalIgnoreCase))
-                    scanNode.subText = IsUnlocked ? "granted" : "locked";
             }
         }
 

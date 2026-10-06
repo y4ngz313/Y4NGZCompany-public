@@ -1,4 +1,5 @@
 using System;
+using Y4NGZCompany.Facility.Cameras.Placement;
 using Y4NGZCompany.Facility.Interior.Placement;
 using UnityEngine;
 
@@ -25,6 +26,18 @@ namespace InteriorPlacementReservationChecks
             Run("compound release clears every member", CompoundReleaseClearsEveryMember);
             Run("compound members may overlap each other", CompoundMembersMayOverlap);
             Run("pest compound blocks late facility claims", PestCompoundBlocksLateFacilityClaims);
+            Run("nearest distance is infinite with no reservations", NearestDistanceInfiniteWithNoReservations);
+            Run("nearest distance keeps a co-located claim distinct from empty", NearestDistanceAtClaimIsZero);
+            Run("nearest distance is horizontal only", NearestDistanceIsHorizontalOnly);
+            Run("nearest distance picks the closest claim", NearestDistancePicksClosestClaim);
+            Run("nearest distance straddles the separation threshold", NearestDistanceStraddlesSeparationThreshold);
+            Run("nearest distance tracks release", NearestDistanceTracksRelease);
+            Run("doorway overload keeps the bounds hallway verdict", DoorwayOverloadKeepsBoundsHallwayVerdict);
+            Run("doorway overload flags a square junction", DoorwayOverloadFlagsSquareJunction);
+            Run("doorway overload spares a large three-door room", DoorwayOverloadSparesLargeThreeDoorRoom);
+            Run("rubber rooms padded cells never become candidates", RubberRoomsPaddedCellsNeverCandidates);
+            Run("rubber tile names stay eligible under another flow", RubberTileNamesEligibleUnderOtherFlow);
+            Run("authored record on a padded cell is skipped", AuthoredRecordOnPaddedCellSkipped);
 
             if (_failed == 0)
             {
@@ -272,6 +285,178 @@ namespace InteriorPlacementReservationChecks
             }
 
             Assert(FixtureReservationRegistry.Release(trapGroup), "Pest trap compound release failed.");
+        }
+
+        private static void NearestDistanceInfiniteWithNoReservations()
+        {
+            FixtureReservationRegistry.ResetRunState();
+            Assert(
+                float.IsPositiveInfinity(FixtureReservationRegistry.GetNearestReservationCenterDistance(new Vector3(10f, 0f, 10f))),
+                "Empty registry did not report an infinite nearest distance.");
+        }
+
+        private static void NearestDistanceAtClaimIsZero()
+        {
+            FixtureReservationRegistry.ResetRunState();
+            Assert(FixtureReservationRegistry.TryReserve("at-origin", Box(Vector3.one), Vector3.zero, Quaternion.identity, out _), "Reservation failed.");
+            Assert(FixtureReservationRegistry.GetNearestReservationCenterDistance(new Vector3(0f, 10f, 0f)) == 0f,
+                "A fixture above/below the query was confused with an empty registry.");
+        }
+
+        private static void NearestDistanceIsHorizontalOnly()
+        {
+            FixtureReservationRegistry.ResetRunState();
+            FixtureFootprint footprint = Box(Vector3.one);
+            Assert(
+                FixtureReservationRegistry.TryReserve(
+                    "tall-claim", footprint, new Vector3(0f, 12f, 0f), Quaternion.identity, out _),
+                "Elevated reservation failed.");
+
+            // 3-4-5 triangle in XZ; the 12 m vertical offset (plus the OBB's half-height climb)
+            // must not contribute.
+            float distance = FixtureReservationRegistry.GetNearestReservationCenterDistance(new Vector3(3f, 0f, 4f));
+            Assert(Math.Abs(distance - 5f) < 0.0001f, $"Horizontal distance was {distance}, expected 5.");
+        }
+
+        private static void NearestDistancePicksClosestClaim()
+        {
+            FixtureReservationRegistry.ResetRunState();
+            FixtureFootprint footprint = Box(Vector3.one);
+            Assert(
+                FixtureReservationRegistry.TryReserve(
+                    "far-claim", footprint, new Vector3(40f, 0f, 0f), Quaternion.identity, out _),
+                "Far reservation failed.");
+            Assert(
+                FixtureReservationRegistry.TryReserve(
+                    "near-claim", footprint, new Vector3(7f, 0f, 0f), Quaternion.identity, out _),
+                "Near reservation failed.");
+
+            float distance = FixtureReservationRegistry.GetNearestReservationCenterDistance(Vector3.zero);
+            Assert(Math.Abs(distance - 7f) < 0.0001f, $"Nearest distance was {distance}, expected 7.");
+        }
+
+        private static void NearestDistanceStraddlesSeparationThreshold()
+        {
+            // Mirrors InteriorPlacementRequest.DefaultMinSeparationFromOtherFixturesMeters,
+            // which cannot compile into this harness because the request type references DunGen.
+            const float defaultSeparation = 25f;
+
+            FixtureReservationRegistry.ResetRunState();
+            FixtureFootprint footprint = Box(Vector3.one);
+            Assert(
+                FixtureReservationRegistry.TryReserve(
+                    "spread-anchor", footprint, Vector3.zero, Quaternion.identity, out _),
+                "Anchor reservation failed.");
+
+            float inside = FixtureReservationRegistry.GetNearestReservationCenterDistance(new Vector3(24f, 0f, 0f));
+            float outside = FixtureReservationRegistry.GetNearestReservationCenterDistance(new Vector3(26f, 0f, 0f));
+            Assert(inside > 0f && inside < defaultSeparation, "A candidate 24 m out did not read as inside the separation radius.");
+            Assert(outside >= defaultSeparation, "A candidate 26 m out did not read as outside the separation radius.");
+        }
+
+        private static void NearestDistanceTracksRelease()
+        {
+            FixtureReservationRegistry.ResetRunState();
+            FixtureFootprint footprint = Box(Vector3.one);
+            Assert(
+                FixtureReservationRegistry.TryReserve(
+                    "released-claim",
+                    "source",
+                    footprint,
+                    new Vector3(6f, 0f, 0f),
+                    Quaternion.identity,
+                    out FixtureReservationHandle handle,
+                    out _),
+                "Reservation before release failed.");
+            Assert(
+                FixtureReservationRegistry.GetNearestReservationCenterDistance(Vector3.zero) > 0f,
+                "Live reservation was invisible to the nearest-distance query.");
+            Assert(FixtureReservationRegistry.Release(handle), "Release failed.");
+            Assert(
+                float.IsPositiveInfinity(FixtureReservationRegistry.GetNearestReservationCenterDistance(Vector3.zero)),
+                "Released reservation still contributed to the nearest distance.");
+        }
+
+        private static void DoorwayOverloadKeepsBoundsHallwayVerdict()
+        {
+            // A 20 x 4 corridor fails the bounds rule in both overloads regardless of doorways.
+            var corridor = new Bounds(Vector3.zero, new Vector3(20f, 4f, 4f));
+            Assert(
+                TileShapeClassifier.LooksHallwayLike(corridor, 80f, true),
+                "Bounds rule stopped flagging a long thin corridor.");
+            Assert(
+                TileShapeClassifier.LooksHallwayLike(corridor, 80f, true, 2),
+                "Doorway overload lost the bounds hallway verdict.");
+        }
+
+        private static void DoorwayOverloadFlagsSquareJunction()
+        {
+            // 8 x 8 AABB, 64 m2: a room to the bounds rule at any doorway count. Three used
+            // doorways under 70 m2 is the corridor-junction signature the overload adds.
+            var junction = new Bounds(Vector3.zero, new Vector3(8f, 4f, 8f));
+            Assert(
+                !TileShapeClassifier.LooksHallwayLike(junction, 64f, true),
+                "Bounds rule started flagging a square tile.");
+            Assert(
+                !TileShapeClassifier.LooksHallwayLike(junction, 64f, true, 2),
+                "Two-door square tile read as a junction.");
+            Assert(
+                TileShapeClassifier.LooksHallwayLike(junction, 64f, true, 3),
+                "Three-door 64 m2 tile did not read as a junction.");
+            Assert(
+                TileShapeClassifier.LooksHallwayLike(junction, 64f, false, 4),
+                "Junction verdict did not survive the relaxed tier.");
+        }
+
+        private static void DoorwayOverloadSparesLargeThreeDoorRoom()
+        {
+            // 10 x 10 AABB, 100 m2: genuine rooms with three doors are usually this large, so
+            // the junction rule must not fire above its 70 m2 cap.
+            var room = new Bounds(Vector3.zero, new Vector3(10f, 4f, 10f));
+            Assert(
+                !TileShapeClassifier.LooksHallwayLike(room, 100f, true, 3),
+                "Large three-door room read as a junction.");
+        }
+
+        private static readonly string[] RubberRoomsTileSet =
+        {
+            "RubberRoomLarge(Clone)",
+            "RubberTiniestRoom(Clone)",
+            "MorgueRoom(Clone)",
+            "HallwayTile(Clone)",
+        };
+
+        private static void RubberRoomsPaddedCellsNeverCandidates()
+        {
+            string[] eligible = EligibleTiles("RubberRoomsFlow", RubberRoomsTileSet);
+            Assert(Array.IndexOf(eligible, "RubberRoomLarge(Clone)") < 0, "RubberRoomLarge stayed a candidate in RubberRoomsFlow.");
+            Assert(Array.IndexOf(eligible, "RubberTiniestRoom(Clone)") < 0, "RubberTiniestRoom stayed a candidate in RubberRoomsFlow.");
+            Assert(eligible.Length == 2, "An ordinary Rubber Rooms tile was excluded along with the padded cells.");
+        }
+
+        private static void RubberTileNamesEligibleUnderOtherFlow()
+        {
+            string[] eligible = EligibleTiles("Level2Flow", RubberRoomsTileSet);
+            Assert(eligible.Length == RubberRoomsTileSet.Length, "A Rubber-named tile was excluded outside RubberRoomsFlow.");
+        }
+
+        private static string[] EligibleTiles(string flowName, string[] tileNames)
+        {
+            return Array.FindAll(tileNames, name => !InteriorTileExclusionPolicy.IsExcluded(flowName, name));
+        }
+
+        private static void AuthoredRecordOnPaddedCellSkipped()
+        {
+            // Flow and tile names exactly as the authoring tool persists them in a record.
+            Assert(
+                InteriorTileExclusionPolicy.IsExcluded("RubberRoomsFlow", "RubberRoomLargeTransition(Clone)"),
+                "An authored record on a padded cell would still resolve.");
+            Assert(
+                !InteriorTileExclusionPolicy.IsExcluded("RubberRoomsFlow", "MorgueTile(Clone)"),
+                "An authored record on an ordinary Rubber Rooms tile was skipped.");
+            Assert(
+                !InteriorTileExclusionPolicy.IsExcluded(null, "RubberRoomLarge(Clone)"),
+                "An authored record with no flow was treated as a padded cell.");
         }
 
         private static void ResetClearsReservations()

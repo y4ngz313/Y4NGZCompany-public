@@ -23,10 +23,13 @@ using Y4NGZCompany.Contracts.Defuse;
 using Y4NGZCompany.Contracts.Payload;
 using Y4NGZCompany.Contracts.WasteDisposal;
 using Y4NGZCompany.Contracts.PestControl;
+using Y4NGZCompany.Contracts.Lgu;
+using Y4NGZCompany.Contracts.ObjectiveHints;
 using Y4NGZCompany.Contracts.ShadowRaid;
 using Y4NGZCompany.Escalations._Shared;
 using Y4NGZCompany.Facility.Interior;
 using Y4NGZCompany.Core.Compat;
+using Y4NGZCompany.Core.Compatibility;
 namespace Y4NGZCompany.Contracts._Shared
 {
     internal static class MoonContractState
@@ -50,8 +53,15 @@ namespace Y4NGZCompany.Contracts._Shared
             new Dictionary<int, MoonContractType>();
         private static readonly Dictionary<int, MoonContractType> LockedAssignments =
             new Dictionary<int, MoonContractType>();
+        /// <summary>#716/F5: previous roll, kept so the "Refreshed assignments" line can be
+        /// Info only when the assignment set actually moved. Reused, never re-allocated.</summary>
+        private static readonly Dictionary<int, MoonContractType> PreviousAssignments =
+            new Dictionary<int, MoonContractType>();
         private const string AssignmentSnapshotMessage = "Y4NGZCompany.ContractAssignments.v2";
         private const string BlackoutZoneSnapshotMessage = "Y4NGZCompany.BlackoutZones.v1";
+        // #172 item 4: the ambient surge is scheduled on the host and broadcast, so every
+        // machine pulses the same zone at the same moment with the same stutter.
+        private const string BlackoutSurgeMessage = "Y4NGZCompany.BlackoutSurge.v1";
         // #435: latch the CustomMessagingManager, not the NetworkManager. NGO builds a fresh
         // messaging manager on every StartHost/StartClient while NetworkManager.Singleton lives
         // for the whole process, so a NetworkManager-keyed guard skips registration entirely in
@@ -64,13 +74,56 @@ namespace Y4NGZCompany.Contracts._Shared
         private static int _assignmentCycleKey = int.MinValue;
         private static int _assignmentSeed = int.MinValue;
         private static MoonContractType _lastRuntimeContract = MoonContractType.None;
+        /// <summary>Vanilla's powered-light animator bool. Hashed once so the 1 Hz zone
+        /// re-apply does not pay a string lookup per fixture (#716/B4).</summary>
+        private static readonly int BlackoutFixturePoweredParameter = Animator.StringToHash("on");
         private const float WhistleblowerGuardSweepIntervalSeconds = 2f;
         private static float _nextWhistleblowerGuardSweepAt;
         private static readonly List<EnemyAI> WhistleblowerEnemySweepBuffer = new List<EnemyAI>();
         private static WhistleblowerEnemyAI _whistleblowerEnemy;
         private static int _whistleblowerEscapeCount;
         private static bool _whistleblowerNeutralized;
+        /// <summary>
+        /// #964 S14 U2: latched once a Blacksite ship has departed with the witness aboard. It is
+        /// the contract's first real failure and it is one-way for the round: nothing un-extracts
+        /// a man who has left the moon. Stage 14 U4 reads it to build the failed card row; this
+        /// unit only raises it.
+        ///
+        /// #1076: it used to be raised ONLY by the host, in NotifyWhistleblowerExtractedServer, so
+        /// a client's card never showed the failure at all. The host still raises it there (and
+        /// logs the custody terminal); every other peer raises it from the
+        /// BlacksiteObjectiveDeparted progression event that NotifyBlacksiteObjectiveDepartedServer
+        /// publishes in the same departure branch, and a late joiner from that event's round-keyed
+        /// replay (#406). One-way per round; cleared by ResetRunState.
+        /// </summary>
+        private static bool _whistleblowerExtracted;
+        /// <summary>
+        /// #1076: the departure tokens this round's host has already put on the progression
+        /// channel. This is the publish dedupe, kept SEPARATE from the three contract latches on
+        /// purpose: the witness latch is raised by NotifyWhistleblowerExtractedServer one line
+        /// before the departure terminal runs, so a dedupe that read the latch would never publish
+        /// the witness at all (the reworked #1076's first cut did exactly that).
+        /// </summary>
+        private static readonly HashSet<string> _blacksiteDepartedPublished = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>
+        /// #964 S14 U2: the live witness, or null. BlacksiteObjectiveManifestController.Discover
+        /// needs him to register the escort objective at all, and there was no accessor: the field
+        /// is private and every existing reader is inside this class.
+        /// </summary>
+        internal static WhistleblowerEnemyAI ActiveWhistleblower => _whistleblowerEnemy;
+        /// <summary>#964 S14 U2: whether the Blacksite ship left with the witness aboard.</summary>
+        internal static bool WhistleblowerExtracted => _whistleblowerExtracted;
+        // #716/B3: the spawned-enemy scan used to run twice per frame with a GetComponent
+        // plus a GetComponentInChildren per live enemy. It only has to notice a spawn, so
+        // it runs on a 0.5 s window and remembers the enemies it has already rejected.
+        private const float WhistleblowerEnemyScanIntervalSeconds = 0.5f;
+        private static float _nextWhistleblowerEnemyScanAt;
+        private static readonly HashSet<int> WhistleblowerScanRejectedEnemies = new HashSet<int>();
         private static bool _blackoutInitialized;
+        /// <summary>#716/B16: latched once an interior is confirmed to expose powered
+        /// lights with no powered-light animators, so RefreshLightsList is not re-entered
+        /// on every pass for the rest of the round.</summary>
+        private static bool _poweredLightAnimatorsAbsentThisRound;
         private static BlackoutAuditLever _blackoutLever;
         private static BreakerBox _blackoutBreaker;
         private const string BlackoutFallbackBreakerNamePrefix = "BlackoutAuditFallbackBreakerBox";
@@ -131,10 +184,17 @@ namespace Y4NGZCompany.Contracts._Shared
         private static float _containmentLockdownWarningTime;
         private static float _containmentLockdownStartTime;
         private static float _containmentNextPowerRestoreTime;
+        private static BreakerBox _containmentBreakerBox;
         // Fixed length of the wave-start alarm pulse (blackout + fixture/lens
         // strobe); presentation only, never detection-driven.
         private const float ContainmentWaveAlarmPulseSeconds = 7f;
         private static int _containmentWave;
+        // #705: a wave's enemies spawn one per containment tick instead of all in the
+        // wave-start frame; SpawnEnemyGameObject on a modded enemy prefab was the owner
+        // of 20-60ms ContractBranch stalls.
+        private static int _containmentPendingWaveSpawns;
+        private static int _containmentPendingWaveNumber;
+        private static int _containmentPendingWaveSpawned;
         // #406: highest wave already credited as survived, so a wave pays exactly once.
         private static int _containmentCreditedWave;
         private static System.Random _containmentRandom;
@@ -152,6 +212,7 @@ namespace Y4NGZCompany.Contracts._Shared
         private static bool _surveyTargetsInitialized;
         private static bool _surveyDeliveryRequested;
         private static bool _surveyDronesDelivered;
+        private static bool _surveyBeaconGrabbed;
         private static Item _surveyDroneItemProperties;
         private static MethodInfo _surveyDropshipLandMethod;
 
@@ -187,6 +248,10 @@ namespace Y4NGZCompany.Contracts._Shared
             if (clearLocks)
                 LockedAssignments.Clear();
 
+            PreviousAssignments.Clear();
+            foreach (var entry in Assignments)
+                PreviousAssignments[entry.Key] = entry.Value;
+
             Assignments.Clear();
             _assignmentCycleKey = cycleKey;
             _assignmentSeed = BuildAssignmentSeed(start, cycleKey);
@@ -209,11 +274,32 @@ namespace Y4NGZCompany.Contracts._Shared
             foreach (var locked in LockedAssignments)
                 Assignments[locked.Key] = locked.Value;
 
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Refreshed assignments ({reason}, cycle={cycleKey}, seed={_assignmentSeed}, mapSeed={start.randomMapSeed}).");
+            // #716/F5: a re-roll that lands on the same assignment set is not news. The
+            // terminal catalogue drives this on every render, so the unchanged case drops to
+            // Debug and only a real change stays at Info.
+            string refreshed = $"[MoonContracts] Refreshed assignments ({reason}, cycle={cycleKey}, seed={_assignmentSeed}, mapSeed={start.randomMapSeed}).";
+            if (AssignmentsChangedFromPrevious())
+                ContractsBootstrap.Log?.LogInfo(refreshed);
+            else
+                ContractsBootstrap.Log?.LogDebug(refreshed);
             LogAssignmentSnapshot(start, reason);
             if (NetworkManager.Singleton?.IsServer == true)
                 SendAssignmentSnapshot();
             MoonContractShipMonitor.RefreshCurrent();
+        }
+
+        private static bool AssignmentsChangedFromPrevious()
+        {
+            if (PreviousAssignments.Count != Assignments.Count)
+                return true;
+
+            foreach (var entry in Assignments)
+            {
+                if (!PreviousAssignments.TryGetValue(entry.Key, out MoonContractType previous) || previous != entry.Value)
+                    return true;
+            }
+
+            return false;
         }
 
         private static void LogAssignmentSnapshot(StartOfRound start, string reason)
@@ -245,8 +331,69 @@ namespace Y4NGZCompany.Contracts._Shared
         /// passed straight through to the escalations (#540): at ship-leave their spawned entities
         /// stay standing until vanilla's own end-of-round sweep clears the moon, while every flag,
         /// timer and ledger here still resets on the spot.</summary>
+        // #716/G4: round end reaches this method two to four times (ShipLeave,
+        // ShipLeaveAutomatically, SetShipReadyToLand, EndOfGameClientRpc, and now Disconnect),
+        // and every pass re-runs ResetBlackoutRuntimeState -> RestoreBlackoutPower over the
+        // whole fixture list and re-tears-down every escalation. Only the first pass of a
+        // round has anything to do. The guard is keyed on the round's identity rather than a
+        // bare flag so a lobby that never reaches PrimeCurrentContractForRound still recovers:
+        // a new seed or level is by itself enough to release it.
+        //
+        // The deferral mode is part of the key, because within one round the two calls are not
+        // interchangeable. MoonContractPatches' ShipLeave_Postfix calls
+        // ResetRunState(deferEntityTeardown: true), which sets MoonEscalationState's
+        // _departureTeardownPending and deliberately leaves the escalation entities standing
+        // (#540); the EndOfGameClientRpc prefix then calls ResetRunState() with defer=false,
+        // and THAT call is the only teardown a client ever gets - vanilla's
+        // UnloadSceneObjectsEarly sweep, which MoonContractEscalationDepartureSweepPatch rides,
+        // is server-only - as well as the safety net on the host when the sweep never runs
+        // (host disconnect, aborted departure). Collapsing it into the deferred pass would
+        // strand a client's escalation entities for the rest of the session.
+        //
+        // So: a defer=false pass always runs after a defer=true one for the same round, and
+        // clears the mirrored pending flag; a defer=true pass after a defer=false one is the
+        // no-op. _runResetDeferralPending mirrors MoonEscalationState._departureTeardownPending
+        // (which is private to that type), and the guard never skips while it is set.
+        private static long _lastRunResetRoundKey = long.MinValue;
+        private static bool _runResetDeferralPending;
+
+        private static long GetRunResetRoundKey()
+        {
+            StartOfRound start = StartOfRound.Instance;
+            int seed = start != null ? start.randomMapSeed : 0;
+            int level = start?.currentLevel != null ? start.currentLevel.levelID : -1;
+            return ((long)seed << 32) ^ (uint)level;
+        }
+
+        /// <summary>Releases the <see cref="ResetRunState"/> per-round guard. Called when a
+        /// round starts, so the next round end resets for real.</summary>
+        private static void ReleaseRunResetGuard()
+        {
+            _lastRunResetRoundKey = long.MinValue;
+            _runResetDeferralPending = false;
+        }
+
         internal static void ResetRunState(bool deferEntityTeardown = false)
         {
+            // #1197: the objective hint is local presentation, so it is torn down on every reset
+            // call, ahead of the once-per-round dedupe below: an open blink window must never
+            // outlive the round, a disconnect or a lobby change.
+            ObjectiveHintRuntime.ResetRunState();
+            _locateTileBoundsCount = 0;
+            _locateTileBoundsDungeon = null;
+            long roundKey = GetRunResetRoundKey();
+            // A non-deferred pass owes the escalations an entity teardown that the deferred
+            // pass explicitly did not do, so it is never skipped while that debt is open.
+            bool owesEntityTeardown = !deferEntityTeardown && _runResetDeferralPending;
+            if (roundKey == _lastRunResetRoundKey && !owesEntityTeardown)
+            {
+                ContractsBootstrap.Log?.LogDebug(
+                    $"[MoonContracts] Contract run state already reset for this round (deferEntityTeardown={deferEntityTeardown}); skipping duplicate reset.");
+                return;
+            }
+
+            _lastRunResetRoundKey = roundKey;
+            _runResetDeferralPending = deferEntityTeardown;
             // #406: the progression replay ledger is deliberately NOT cleared here. This method is
             // called from ShipLeave_Postfix immediately after the round's ContractCompleted /
             // ContractFailed events are published, so clearing it here would delete exactly the
@@ -261,9 +408,15 @@ namespace Y4NGZCompany.Contracts._Shared
             _lastRuntimeContract = MoonContractType.None;
             _nextWhistleblowerGuardSweepAt = 0f;
             WhistleblowerEnemySweepBuffer.Clear();
+            WhistleblowerScanRejectedEnemies.Clear();
+            _nextWhistleblowerEnemyScanAt = 0f;
             ClearWhistleblowerEnemyReference();
             _whistleblowerEscapeCount = 0;
             _whistleblowerNeutralized = false;
+            // #964 S14 U2: the extraction latch dies with the run it belongs to, beside the two
+            // latches it sits next to.
+            _whistleblowerExtracted = false;
+            _blacksiteDepartedPublished.Clear();
             ResetBlackoutRuntimeState("run reset");
             _salvageKnownTotalValue = 0;
             _containmentStarted = false;
@@ -276,7 +429,11 @@ namespace Y4NGZCompany.Contracts._Shared
             _containmentLockdownWarningTime = 0f;
             _containmentLockdownStartTime = 0f;
             _containmentNextPowerRestoreTime = 0f;
+            _containmentBreakerBox = null;
             _containmentWave = 0;
+            _containmentPendingWaveSpawns = 0;
+            _containmentPendingWaveNumber = 0;
+            _containmentPendingWaveSpawned = 0;
             _containmentRandom = null;
             _containmentEnemyPool = null;
             _containmentVents = null;
@@ -295,14 +452,26 @@ namespace Y4NGZCompany.Contracts._Shared
             ShadowRaidContract.ResetRunState();
             AuthoredInteriorTileInjectionService.ResetRunState();
             AuthoredPlacementRoundReport.ResetRound();
+            _cachedEntrances = null;
+            ResetSurveyTargetScan();
+            ResetWhistleblowerPlacementScan();
             _surveyTargets = null;
             _surveyTargetsInitialized = false;
             _surveyDeliveryRequested = false;
             _surveyDronesDelivered = false;
+            _surveyBeaconGrabbed = false;
             _surveyDroneItemProperties = null;
             DefuseContract.ResetRunState();
+            // #804: clears the LGU objective latches, the cached LGU components and the
+            // hoarding-bug cull count. A component cached across a round would be a destroyed
+            // Unity object that only the overloaded null operator rejects.
+            LguContractRuntime.ResetRunState();
             ContractSpatialAudio.ResetRunState();
+            // #929: the scaled shot copies belong to the round whose clips they were built from.
+            Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteAudioPolicy.ResetRunState();
             CodeRebirthCrashedShipObjectiveState.ResetRunState();
+            // #1195: the Wesley side objective, its reveal latch and its cached controller and props.
+            SideObjectiveState.ResetRunState();
             ShipPowerEscalationObjectiveState.ResetRunState();
         }
 
@@ -328,8 +497,12 @@ namespace Y4NGZCompany.Contracts._Shared
 
             DestroyBlackoutLever();
             ClearBlackoutZoneState(destroySpawnedBreakers: true);
+            // #716/A4: a sliced build or a parked client rebuild must not survive the round.
+            ResetBlackoutFixtureBuild();
+            ClearBlackoutSnapshotRebuild();
             _blackoutBreaker = null;
             _blackoutInitialized = false;
+            _poweredLightAnimatorsAbsentThisRound = false;
             _blackoutCompleted = false;
             _blackoutUnsupportedThisRound = false;
             _blackoutPowerForced = false;
@@ -339,6 +512,12 @@ namespace Y4NGZCompany.Contracts._Shared
             _blackoutNightVisionSweepCursor = 0;
             ResetBlackoutLightAuditPass();
             _blackoutZoneEnforceUntil = 0f;
+            // #172 item 4: the surge timer used to survive the reset, so a client rebuild
+            // started with a stale deadline and fired its first pulse immediately.
+            _blackoutNextAmbientPulseTime = 0f;
+            _blackoutAmbientPulseStartTime = 0f;
+            _blackoutAmbientPulseEndTime = 0f;
+            _blackoutAmbientPulseZoneIndex = -1;
             _blackoutBreakerMapObjectMarkerCount = -1;
             _blackoutBreakerSyncedSourceCount = -1;
             RestoreBlackoutVanillaBreakerSpawnCurves(RoundManager.Instance);
@@ -355,17 +534,63 @@ namespace Y4NGZCompany.Contracts._Shared
             return GetContractForLevel(start.currentLevel);
         }
 
+        /// <summary>
+        /// #1075: is this peer's reading of the round's contract final, as opposed to merely
+        /// untold? <see cref="GetCurrentContract"/> returns <see cref="MoonContractType.None"/> for
+        /// both "this round has no contract" and "this machine has not been told yet", and a caller
+        /// that may commit something on a no-contract round (Blacksite's selection gate) has to
+        /// tell them apart.
+        ///
+        /// The answer is read from the two dictionaries <see cref="GetContractForLevel"/> already
+        /// reads, so it can never disagree with the value that method returns and no new state is
+        /// introduced. A peer that receives assignments from the host
+        /// (<see cref="IsAssignmentAuthorityRemote"/>) is resolved only once the host snapshot has
+        /// covered the current level - that snapshot is exactly what fills these dictionaries on a
+        /// client, and a late joiner therefore reads false until it arrives. The host and solo play
+        /// roll the table themselves (GetContractForLevel falls back to a local roll), so a current
+        /// level is by itself enough there.
+        /// </summary>
+        internal static bool IsCurrentContractResolved()
+        {
+            var start = StartOfRound.Instance;
+            SelectableLevel level = start?.currentLevel;
+            if (level == null)
+                return false;
+
+            int key = GetAssignmentKey(level);
+            if (key >= 0 && (LockedAssignments.ContainsKey(key) || Assignments.ContainsKey(key)))
+                return true;
+
+            return !IsAssignmentAuthorityRemote();
+        }
+
         internal static char GetCurrentRiskTier()
         {
             return GetRiskTier(StartOfRound.Instance?.currentLevel);
         }
 
-        internal static float GetRewardPenaltyFractionForCurrentMoon()
+        // #694: the shared risk-tier table can be overridden per contract from that
+        // contract's own config section (-1 keeps the table value).
+        internal static float GetContractRewardFractionForCurrentMoon()
         {
-            int percent = ContractConfigRules.GetTierInt(
-                ContractConfigRules.ParseTierIntMap(ContractsBootstrap.ContractRewardPenaltyPercentByTier?.Value),
-                GetCurrentRiskTier(),
-                25);
+            return GetRewardPenaltyFraction(
+                ContractsBootstrap.ContractSelection?.Get(GetCurrentContract())?.RewardPercentOverride?.Value ?? -1);
+        }
+
+        internal static float GetContractPenaltyFractionForCurrentMoon()
+        {
+            return GetRewardPenaltyFraction(
+                ContractsBootstrap.ContractSelection?.Get(GetCurrentContract())?.FailurePenaltyPercentOverride?.Value ?? -1);
+        }
+
+        private static float GetRewardPenaltyFraction(int overridePercent)
+        {
+            int percent = overridePercent >= 0
+                ? overridePercent
+                : ContractConfigRules.GetTierInt(
+                    ContractConfigRules.ParseTierIntMap(ContractsBootstrap.ContractRewardPenaltyPercentByTier?.Value),
+                    GetCurrentRiskTier(),
+                    25);
             return Mathf.Clamp(percent, 0, 100) / 100f;
         }
 
@@ -545,6 +770,14 @@ namespace Y4NGZCompany.Contracts._Shared
             int fallbackSpawned,
             IReadOnlyList<BreakerBox> breakers)
         {
+            // #716/A4: three Info lines nobody reads during play, each of which pays for
+            // itself in work: a RandomMapObject scan, a SpawnSyncedObject scan, a
+            // FindBlackoutTileForPosition tile walk and a TryResolveFloorPosition raycast per
+            // breaker and per marker — on the landed frame, on every machine. The whole audit
+            // now costs nothing unless the diagnostics switch asked for it.
+            if (ContractsBootstrap.PerformanceTimingLogging?.Value != true)
+                return;
+
             int markerCount = _blackoutBreakerMapObjectMarkerCount >= 0
                 ? _blackoutBreakerMapObjectMarkerCount
                 : CountBlackoutBreakerMapObjectMarkers();
@@ -553,11 +786,11 @@ namespace Y4NGZCompany.Contracts._Shared
                 : CountBlackoutBreakerSyncedSources();
             string flowName = GetCurrentBlackoutDungeonFlowName();
 
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 $"[MoonContracts] Blackout breaker capability audit: {GetCurrentContractDebugContext()}, flow='{flowName}', target={targetCount}, mapObjectMarkers={markerCount}, syncedSources={syncedSourceCount}, vanillaBreakers={vanillaCount}, fallbackSpawned={fallbackSpawned}, actualBreakers={actualCount}, effectiveZones={effectiveCount}, supportsTwo={effectiveCount >= 2}, supportsThree={effectiveCount >= 3}.");
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 $"[MoonContracts] Blackout breaker synced markers: {DescribeBlackoutBreakerSyncedMarkers(breakers)}.");
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 $"[MoonContracts] Blackout breaker boxes: {DescribeBlackoutBreakers(breakers)}.");
         }
 
@@ -1073,7 +1306,7 @@ namespace Y4NGZCompany.Contracts._Shared
             return new List<MoonContractObjective>
             {
                 new MoonContractObjective(
-                    $"SCRAP REMAINING \u00B7 ${Mathf.Max(0, total - shipValue)}",
+                    "Collect the scrap",
                     shipValue,
                     total,
                     kind: MoonContractObjectiveKind.Status,
@@ -1126,6 +1359,13 @@ namespace Y4NGZCompany.Contracts._Shared
         internal static IReadOnlyList<MoonContractObjectiveMarker> GetCctvObjectiveMarkers()
         {
             var markers = new List<MoonContractObjectiveMarker>();
+            // Escalation cargo is relevant even alongside a different contract.
+            foreach (ShadowRaidCargoCrate crate in UnityEngine.Object.FindObjectsOfType<ShadowRaidCargoCrate>())
+            {
+                if (crate == null || !crate.IsLiveThisRound || crate.Opened || crate.SuppressVisualRenderers) continue;
+                if (!crate.IsRetrievalCargo && GetCurrentContract() != MoonContractType.ShadowRaid) continue;
+                AddCctvMarker(markers, "BLACKSITE CRATE", crate.InteractionPosition, 0.8f, 0, target: crate);
+            }
             MoonContractType currentContract = GetCurrentContract();
             bool allowPreRuntime = currentContract == MoonContractType.ShadowRaid;
             if (!allowPreRuntime && !IsContractRuntimeActive())
@@ -1172,12 +1412,266 @@ namespace Y4NGZCompany.Contracts._Shared
                 case MoonContractType.PestControl:
                     AddPestControlCctvMarkers(markers);
                     break;
+                // #804: one blip per LGU-backed directive, on the object LGU spawned - the
+                // laptop, the nest, the scavenger, the pentagram, the device.
+                case MoonContractType.LguDataRetrieval:
+                case MoonContractType.LguExtermination:
+                case MoonContractType.LguExtraction:
+                case MoonContractType.LguExorcism:
+                case MoonContractType.LguDefusal:
+                    AddLguCctvMarkers(markers, currentContract);
+                    break;
             }
 
             return markers;
         }
 
+        private const string BlackoutLocateKey = "blackout.locate";
+
+        /// <summary>#1197. DunGen tile bounds for the pity timer's inside test. Filled by
+        /// <see cref="PrepareLocateTileBounds"/> once per generated dungeon, outside the collector, into
+        /// a buffer kept across rounds; only a dungeon larger than any before it grows the buffer.</summary>
+        private static Bounds[] _locateTileBounds = new Bounds[256];
+        private static int _locateTileBoundsCount;
+        private static Dungeon _locateTileBoundsDungeon;
+
+        /// <summary>
+        /// #1197. Snapshots the current dungeon's tile bounds for <see cref="CollectLocateTargets"/>
+        /// when the dungeon changed since the last snapshot; otherwise a reference compare. The
+        /// objective hint calls it before each sample, outside the collector, so the collector itself
+        /// never allocates; the only allocation is a buffer growth for a dungeon with more than 256
+        /// tiles (or more than any before it this session), once per such dungeon.
+        /// </summary>
+        internal static void PrepareLocateTileBounds()
+        {
+            Dungeon dungeon = ResolveCurrentDungeon();
+            if (dungeon == null || dungeon == _locateTileBoundsDungeon)
+                return;
+
+            _locateTileBoundsDungeon = dungeon;
+            _locateTileBoundsCount = 0;
+            var tiles = dungeon.AllTiles;
+            if (tiles == null)
+                return;
+
+            int count = tiles.Count;
+            if (_locateTileBounds.Length < count)
+                _locateTileBounds = new Bounds[Mathf.NextPowerOfTwo(count)];
+            for (int i = 0; i < count; i++)
+            {
+                Tile tile = tiles[i];
+                if (tile != null)
+                    _locateTileBounds[_locateTileBoundsCount++] = tile.Bounds;
+            }
+        }
+
+        private static Dungeon ResolveCurrentDungeon()
+        {
+            RoundManager round = RoundManager.Instance;
+            RuntimeDungeon generator = round != null ? round.dungeonGenerator : null;
+            return generator != null && generator.Generator != null ? generator.Generator.CurrentDungeon : null;
+        }
+
+        /// <summary>
+        /// #1197. The current contract's locate row, for the objective pity timer. Reads the same
+        /// target sources <see cref="GetCctvObjectiveMarkers"/> uses, but allocates nothing, runs no
+        /// scene search and calls no Ensure* entry point: it only reads what the contract runtime
+        /// and the card's own objective poll already maintain.
+        ///
+        /// <para>Returns false when the current contract has no locate row the timer may use:
+        /// no contract, Survey, Shadow Raid, Containment Breach, a failed or finished contract, a
+        /// Blackout without breaker zones. Wesley side objectives are never read here. Otherwise
+        /// <paramref name="rowKey"/> is the row's #520 key, <paramref name="rowFound"/> whether the
+        /// row reads found, <paramref name="foundCount"/> its found progress (found zones for
+        /// Blackout, 0 or 1 elsewhere), and <paramref name="insideTargets"/> receives every
+        /// unfound target inside the facility. Inside is the replicated entity flag where one
+        /// exists (Whistleblower <c>IsInsideFacility</c>; Payload's <c>IsOutside</c> side, and the
+        /// tile test as well, because that side only moves when the cart crosses an entrance) and
+        /// a test against the tile bounds <see cref="PrepareLocateTileBounds"/> took everywhere
+        /// else. Without a snapshot for the current dungeon nothing reads as inside.</para>
+        /// </summary>
+        internal static bool CollectLocateTargets(List<Component> insideTargets, out string rowKey, out bool rowFound, out int foundCount)
+        {
+            rowKey = null;
+            rowFound = false;
+            foundCount = 0;
+            if (insideTargets == null)
+                return false;
+            insideTargets.Clear();
+            if (!IsContractRuntimeActive())
+                return false;
+
+            MoonContractType contract = GetCurrentContract();
+            switch (contract)
+            {
+                case MoonContractType.Defuse:
+                {
+                    DefuseBombController bomb = DefuseContract.ActiveBomb;
+                    if (bomb == null || bomb.IsDefused || bomb.IsFailed)
+                        return false;
+                    rowKey = DefuseContract.LocateKey;
+                    rowFound = DefuseContract.Located;
+                    AddTileInsideTarget(insideTargets, bomb, rowFound);
+                    break;
+                }
+                case MoonContractType.WasteDisposal:
+                {
+                    WasteDisposalIncineratorController incinerator = WasteDisposalContract.ActiveIncinerator;
+                    if (incinerator == null || incinerator.IsComplete)
+                        return false;
+                    rowKey = WasteDisposalContract.LocateKey;
+                    rowFound = WasteDisposalContract.Located;
+                    AddTileInsideTarget(insideTargets, incinerator, rowFound);
+                    break;
+                }
+                case MoonContractType.PestControl:
+                {
+                    PestControlTrapController trap = PestControlContract.ActiveTrap;
+                    if (trap == null || trap.FootprintMeters <= 0f || trap.CapturedTotal > 0)
+                        return false;
+                    rowKey = PestControlContract.LocateKey;
+                    rowFound = PestControlContract.Located;
+                    AddTileInsideTarget(insideTargets, trap, rowFound);
+                    break;
+                }
+                case MoonContractType.Payload:
+                {
+                    PayloadCartController cart = PayloadContract.ActiveCart;
+                    if (cart == null || cart.IsDelivered || cart.IsFailed)
+                        return false;
+                    rowKey = PayloadContract.LocateKey;
+                    // The row's own term: the replicated one-way located flag, or already out. The
+                    // cart's own two-way side flag moves only when the cart crosses an entrance, so an
+                    // unfound cart is still tested against the tiles before it counts as inside.
+                    rowFound = cart.IsLocated || cart.IsOutside;
+                    AddTileInsideTarget(insideTargets, cart, rowFound);
+                    break;
+                }
+                case MoonContractType.BlackoutAudit:
+                    if (!CollectBlackoutLocateTargets(insideTargets, out foundCount))
+                        return false;
+                    rowKey = BlackoutLocateKey;
+                    rowFound = foundCount >= BlackoutBreakerZones.Count;
+                    return true;
+                case MoonContractType.Whistleblower:
+                {
+                    WhistleblowerEnemyAI witness = _whistleblowerEnemy;
+                    if (witness == null || witness.Neutralized || _whistleblowerNeutralized || _whistleblowerExtracted)
+                        return false;
+                    rowKey = WhistleblowerObjectiveLines.LocateKey;
+                    // The row reads Neutralize, not Locate, while he is in sight or held. It reads
+                    // Locate again once he slips away, which is a new unfound objective.
+                    rowFound = witness.IsObservedRecently || witness.IsInCustody;
+                    if (!rowFound && witness.IsInsideFacility)
+                        insideTargets.Add(witness);
+                    break;
+                }
+                case MoonContractType.LguDataRetrieval:
+                case MoonContractType.LguExtermination:
+                case MoonContractType.LguExtraction:
+                case MoonContractType.LguExorcism:
+                case MoonContractType.LguDefusal:
+                {
+                    if (!LguContractRuntime.TryGetLocateState(contract, out rowKey, out rowFound, out Component target))
+                        return false;
+                    if (target != null && target.gameObject.activeInHierarchy)
+                        AddTileInsideTarget(insideTargets, target, rowFound);
+                    break;
+                }
+                default:
+                    // Survey, Shadow Raid and Containment Breach carry no locate row (#1197).
+                    return false;
+            }
+
+            foundCount = rowFound ? 1 : 0;
+            return true;
+        }
+
+        /// <summary>#1197. Every unrestored, unfound breaker inside the facility. Reads the zone latches
+        /// the card's Blackout poll maintains; it never advances them.</summary>
+        private static bool CollectBlackoutLocateTargets(List<Component> insideTargets, out int foundCount)
+        {
+            foundCount = 0;
+            if (_blackoutUnsupportedThisRound || _blackoutCompleted || BlackoutBreakerZones.Count == 0)
+                return false;
+
+            for (int i = 0; i < BlackoutBreakerZones.Count; i++)
+            {
+                BlackoutBreakerZone zone = BlackoutBreakerZones[i];
+                if (zone == null)
+                    continue;
+                if (zone.Found || zone.Restored)
+                {
+                    foundCount++;
+                    continue;
+                }
+                if (zone.Breaker != null && IsInsideFacilityTiles(zone.Breaker.transform.position))
+                    insideTargets.Add(zone.Breaker);
+            }
+
+            return true;
+        }
+
+        private static void AddTileInsideTarget(List<Component> insideTargets, Component target, bool rowFound)
+        {
+            if (!rowFound && target != null && IsInsideFacilityTiles(target.transform.position))
+                insideTargets.Add(target);
+        }
+
+        /// <summary>#1197. Inside the generated dungeon's tile bounds, XYZ with the Blackout helpers'
+        /// 0.4 m slack. The facility sits far below the moon surface, so the height test is what
+        /// keeps an outdoor object over the facility's footprint outside. Reads the snapshot only:
+        /// one taken for another dungeon, or none, reads as outside.</summary>
+        private static bool IsInsideFacilityTiles(Vector3 position)
+        {
+            Dungeon dungeon = ResolveCurrentDungeon();
+            if (dungeon == null || dungeon != _locateTileBoundsDungeon)
+                return false;
+
+            for (int i = 0; i < _locateTileBoundsCount; i++)
+            {
+                Bounds bounds = _locateTileBounds[i];
+                if (position.x >= bounds.min.x - 0.4f && position.x <= bounds.max.x + 0.4f
+                    && position.z >= bounds.min.z - 0.4f && position.z <= bounds.max.z + 0.4f
+                    && position.y >= bounds.min.y - 0.4f && position.y <= bounds.max.y + 0.4f)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Text and key of the shared closing objective every contract ends on.</summary>
+        internal const string ReturnObjectiveText = "Return to Orbit";
+        internal const string ReturnObjectiveKey = "contract.return";
+
+        /// <summary>
+        /// The contract's objective list plus the shared closing line. Every contract ends on
+        /// <see cref="ReturnObjectiveText"/> (Lawson's 2026-09-04 decision under #725): it
+        /// completes once the rest of the list is complete and the ship is on its way out,
+        /// which is the same <c>shipIsLeaving</c> gate the round-end outcome capture runs on.
+        /// Survey and Pest Control used to carry their own departure rows in two different
+        /// wordings and the card appended a third; this is the one place that line lives now.
+        /// Salvage (no contract) has its own scrap telemetry and takes no closing line.
+        /// </summary>
         internal static List<MoonContractObjective> GetObjectives(MoonContractType contractType)
+        {
+            List<MoonContractObjective> objectives = GetContractObjectives(contractType);
+            if (contractType == MoonContractType.None || objectives == null || objectives.Count == 0)
+                return objectives;
+
+            bool othersComplete = true;
+            for (int i = 0; i < objectives.Count; i++)
+                othersComplete &= objectives[i].IsComplete;
+
+            StartOfRound start = StartOfRound.Instance;
+            bool departed = othersComplete && start != null && start.shipIsLeaving;
+            objectives.Add(new MoonContractObjective(ReturnObjectiveText, departed ? 1 : 0, 1, key: ReturnObjectiveKey));
+            return objectives;
+        }
+
+        private static List<MoonContractObjective> GetContractObjectives(MoonContractType contractType)
         {
             switch (contractType)
             {
@@ -1199,6 +1693,16 @@ namespace Y4NGZCompany.Contracts._Shared
                     return WasteDisposalContract.GetObjectives();
                 case MoonContractType.PestControl:
                     return PestControlContract.GetObjectives();
+                // #804: the LGU-backed directives derive every line from state Lategame Upgrades
+                // has already replicated. They must not fall through to the Salvage objectives
+                // below - that would put "Recover valuable scrap" on a contract that is not
+                // about scrap.
+                case MoonContractType.LguDataRetrieval:
+                case MoonContractType.LguExtermination:
+                case MoonContractType.LguExtraction:
+                case MoonContractType.LguExorcism:
+                case MoonContractType.LguDefusal:
+                    return LguContractRuntime.GetObjectives(contractType);
                 default:
                     return GetSalvageObjectives();
             }
@@ -1255,6 +1759,10 @@ namespace Y4NGZCompany.Contracts._Shared
             // replay request a client's first attempt may have raced. This is the only call
             // site: #503 removed the duplicate inside TryRegisterAssignmentSnapshotHandler,
             // which could only fire on a messaging-manager change this line already covers.
+            // #1076: the departure subscriber goes up BEFORE the transport, so a replayed
+            // departure event cannot land on a peer that has nothing listening for it. Both are
+            // idempotent and both run on clients, which is the point of this pair of lines.
+            EnsureBlacksiteDepartureHandler();
             ContractProgressionNetwork.EnsureNetworkHandlers();
             step = MarkMechanicsStep(MechanicsStepProgressionHandlers, step);
             // #438: runs above the runtime-active gate below - the round-end report has to be
@@ -1312,6 +1820,15 @@ namespace Y4NGZCompany.Contracts._Shared
                     break;
                 case MoonContractType.PestControl:
                     PestControlContract.UpdateRuntime();
+                    break;
+                // #804: LGU drives the contract itself; Contracted's tick only reads it. It runs
+                // on clients too, because every objective on these cards is derived locally.
+                case MoonContractType.LguDataRetrieval:
+                case MoonContractType.LguExtermination:
+                case MoonContractType.LguExtraction:
+                case MoonContractType.LguExorcism:
+                case MoonContractType.LguDefusal:
+                    LguContractRuntime.UpdateRuntime(currentContract);
                     break;
             }
 
@@ -1391,9 +1908,11 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 try { _assignmentMessaging.UnregisterNamedMessageHandler(AssignmentSnapshotMessage); } catch { }
                 try { _assignmentMessaging.UnregisterNamedMessageHandler(BlackoutZoneSnapshotMessage); } catch { }
+                try { _assignmentMessaging.UnregisterNamedMessageHandler(BlackoutSurgeMessage); } catch { }
             }
             messaging.RegisterNamedMessageHandler(AssignmentSnapshotMessage, OnAssignmentSnapshot);
             messaging.RegisterNamedMessageHandler(BlackoutZoneSnapshotMessage, OnBlackoutZoneSnapshot);
+            messaging.RegisterNamedMessageHandler(BlackoutSurgeMessage, OnBlackoutSurge);
             // #503: ContractProgressionNetwork.EnsureNetworkHandlers() used to run here too.
             // UpdateActiveContractMechanics calls it unconditionally on every pass immediately
             // after this method returns, so this call could never observe a state the caller
@@ -1408,7 +1927,9 @@ namespace Y4NGZCompany.Contracts._Shared
             StartOfRound start = StartOfRound.Instance;
             CustomMessagingManager manager = NetworkManager.Singleton?.CustomMessagingManager;
             if (start?.levels == null || manager == null || NetworkManager.Singleton?.IsServer != true) return;
-            using (var writer = new FastBufferWriter(sizeof(int) + start.levels.Length * (sizeof(int) * 2 + sizeof(byte)), Allocator.Temp))
+            using (var writer = new FastBufferWriter(
+                sizeof(int) + start.levels.Length * (sizeof(int) * 2 + sizeof(byte)) + LguProgressTrailerMaxBytes,
+                Allocator.Temp))
             {
                 writer.WriteValueSafe(start.levels.Length);
                 for (int i = 0; i < start.levels.Length; i++)
@@ -1417,8 +1938,121 @@ namespace Y4NGZCompany.Contracts._Shared
                     writer.WriteValueSafe((int)(Assignments.TryGetValue(i, out MoonContractType contract) ? contract : MoonContractType.None));
                     writer.WriteValueSafe(LockedAssignments.ContainsKey(i) ? (byte)1 : (byte)0);
                 }
+                WriteLguProgressTrailer(writer);
                 manager.SendNamedMessageToAll(AssignmentSnapshotMessage, writer);
             }
+        }
+
+        /// <summary>
+        /// #804. Worst-case size of the LGU progress trailer: the present-marker, the three
+        /// identity ints, the four state bytes, the has-serial marker, and a length-prefixed
+        /// serial. LGU's serials are six characters, so 64 bytes is a wide margin - and it has
+        /// to be a margin, because a <c>FastBufferWriter</c> built with a single capacity cannot
+        /// grow past it.
+        /// </summary>
+        private const int LguProgressTrailerMaxBytes = 1 + sizeof(int) * 3 + 5 + 64;
+
+        /// <summary>
+        /// #804. The round the trailer is stamped with, spelled exactly as the progression
+        /// ledger spells its round id: the map seed and the level. Both are host-owned values
+        /// the vanilla start sequence replicates before anyone lands, so the host and every
+        /// client derive the same pair without Contracted owning a counter of its own.
+        /// </summary>
+        private static void GetLguTrailerRound(out int seed, out int levelId)
+        {
+            StartOfRound start = StartOfRound.Instance;
+            seed = start != null ? start.randomMapSeed : 0;
+            levelId = start?.currentLevel != null ? start.currentLevel.levelID : -1;
+        }
+
+        /// <summary>
+        /// #804. Appends this round's LGU objective progress so a late joiner, who missed every
+        /// one of LGU's progress ClientRpcs, still gets a card that reflects the round.
+        ///
+        /// Appended rather than versioned, the way <c>QuotaRoundEndReport</c> appends
+        /// <c>QuotaOverhaulEnabled</c> (#748). A host without this build simply stops writing
+        /// after the level entries and the reader below finds no bytes left; a client without it
+        /// reads the entries it knows and ignores the tail. Neither direction needs a version
+        /// number, because the trailer is only ever read after a complete level table.
+        ///
+        /// The contract type and the round stamp lead the payload. The snapshot rebroadcasts
+        /// every five seconds and the payload only ever raises progress, so without an identity
+        /// a trailer written at the end of one round would fold into the next one - or into a
+        /// different directive - and close objectives nobody had touched.
+        /// </summary>
+        private static void WriteLguProgressTrailer(FastBufferWriter writer)
+        {
+            MoonContractType current = GetCurrentContract();
+            if (!LguContractRuntime.HasSnapshotPayload(current))
+            {
+                writer.WriteValueSafe((byte)0);
+                return;
+            }
+
+            LguContractRuntime.GetSnapshotPayload(
+                out byte flags,
+                out byte demonIndex,
+                out byte ritualRemaining,
+                out byte wiresRemaining,
+                out string serial);
+            GetLguTrailerRound(out int roundSeed, out int roundLevelId);
+
+            writer.WriteValueSafe((byte)1);
+            writer.WriteValueSafe((int)current);
+            writer.WriteValueSafe(roundSeed);
+            writer.WriteValueSafe(roundLevelId);
+            writer.WriteValueSafe(flags);
+            writer.WriteValueSafe(demonIndex);
+            writer.WriteValueSafe(ritualRemaining);
+            writer.WriteValueSafe(wiresRemaining);
+            writer.WriteValueSafe(string.IsNullOrEmpty(serial) ? (byte)0 : (byte)1);
+            if (!string.IsNullOrEmpty(serial))
+                writer.WriteValueSafe(serial);
+        }
+
+        /// <summary>
+        /// #804. Reads the trailer if the host sent one. Nothing is cleared on a miss: the
+        /// payload only ever adds progress this peer has not seen for itself.
+        ///
+        /// A trailer stamped with another contract or another round is dropped outright. A host
+        /// on an older build writes the level table and stops, or writes a trailer without the
+        /// stamp; both leave fewer bytes here than the header needs, so the guarded read simply
+        /// finds nothing and this peer keeps deriving its card locally.
+        /// </summary>
+        private static void ReadLguProgressTrailer(FastBufferReader reader)
+        {
+            if (!reader.TryBeginRead(sizeof(byte)))
+                return;
+
+            reader.ReadByte(out byte present);
+            if (present == 0)
+                return;
+
+            if (!reader.TryBeginRead(sizeof(int) * 3 + sizeof(byte) * 5))
+                return;
+
+            reader.ReadValueSafe(out int contractValue);
+            reader.ReadValueSafe(out int roundSeed);
+            reader.ReadValueSafe(out int roundLevelId);
+            reader.ReadByte(out byte flags);
+            reader.ReadByte(out byte demonIndex);
+            reader.ReadByte(out byte ritualRemaining);
+            reader.ReadByte(out byte wiresRemaining);
+            reader.ReadByte(out byte hasSerial);
+
+            string serial = null;
+            if (hasSerial != 0)
+                reader.ReadValueSafe(out serial);
+
+            MoonContractType current = GetCurrentContract();
+            if (current == MoonContractType.None || contractValue != (int)current)
+                return;
+
+            GetLguTrailerRound(out int seed, out int levelId);
+            if (!LguProgressRules.IsTrailerForCurrentRound(roundSeed, seed, roundLevelId, levelId))
+                return;
+
+            LguContractRuntime.ApplySnapshotPayload(flags, demonIndex, ritualRemaining, wiresRemaining, serial);
         }
 
         private static void OnAssignmentSnapshot(ulong senderClientId, FastBufferReader reader)
@@ -1450,6 +2084,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         LockedAssignments[level.levelID] = contract;
                 }
             }
+            ReadLguProgressTrailer(reader);
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Applied host assignment snapshot ({count} level entries).");
             MoonContractShipMonitor.RefreshCurrent();
         }
@@ -1543,34 +2178,105 @@ namespace Y4NGZCompany.Contracts._Shared
 
             if (!matches)
             {
-                ClearBlackoutZoneState(destroySpawnedBreakers: false);
-                if (!BuildBlackoutPoweredFixtures())
-                    return;
-                for (int i = 0; i < count; i++)
-                    RegisterBlackoutBreakerZone(breakers[i], i, spawnedByBlackout: false);
-                AssignBlackoutFixturesToZones();
-                _blackoutInitialized = true;
-                _blackoutBreaker = BlackoutBreakerZones.Count > 0 ? BlackoutBreakerZones[0].Breaker : null;
-                ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout zones rebuilt from host snapshot ({count} zone(s), {BlackoutPoweredFixtures.Count} fixture(s)).");
+                // #716/A4: the rebuild runs the same sliced fixture build the host-side init
+                // uses, so a mismatching client pays the same metered cost instead of a
+                // second full Light-versus-every-tile sweep in one frame. The restore flags
+                // ride along with the request and are applied when the build lands.
+                _blackoutSnapshotRebuildBreakers = breakers;
+                _blackoutSnapshotRebuildRestored = restoredFlags;
+                PumpBlackoutSnapshotRebuild();
+                return;
             }
 
             bool restoredChanged = false;
+            List<BlackoutBreakerZone> newlyRestored = null;
             for (int i = 0; i < BlackoutBreakerZones.Count && i < restoredFlags.Count; i++)
             {
                 if (BlackoutBreakerZones[i].Restored != restoredFlags[i])
                 {
                     BlackoutBreakerZones[i].Restored = restoredFlags[i];
                     restoredChanged = true;
+                    if (restoredFlags[i])
+                        (newlyRestored ??= new List<BlackoutBreakerZone>()).Add(BlackoutBreakerZones[i]);
                 }
             }
 
             if (restoredChanged || !matches)
             {
                 ApplyBlackoutZonePowerState();
+                // #775: clients see the restore only through this snapshot, so the
+                // power-on flicker has to start here or they never get one.
+                if (newlyRestored != null && !_blackoutCompleted)
+                {
+                    foreach (BlackoutBreakerZone zone in newlyRestored)
+                        BeginBlackoutRestoreFlicker(zone);
+                }
                 MarkBlackoutZoneStateDirty(1.25f);
                 if (restoredChanged)
                     ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout zone restore flags applied from host snapshot: {BlackoutBreakerZones.Count(z => z.Restored)}/{BlackoutBreakerZones.Count} restored.");
             }
+        }
+
+        // #716/A4: a client zone rebuild parked until the sliced fixture build finishes.
+        private static List<BreakerBox> _blackoutSnapshotRebuildBreakers;
+        private static List<bool> _blackoutSnapshotRebuildRestored;
+
+        private static bool IsBlackoutSnapshotRebuildPending => _blackoutSnapshotRebuildBreakers != null;
+
+        private static void ClearBlackoutSnapshotRebuild()
+        {
+            _blackoutSnapshotRebuildBreakers = null;
+            _blackoutSnapshotRebuildRestored = null;
+        }
+
+        /// <summary>Advances a parked client zone rebuild by one slice. Returns true while the
+        /// rebuild owns the fixture build, so the normal init pass stands aside.</summary>
+        private static bool PumpBlackoutSnapshotRebuild()
+        {
+            if (!IsBlackoutSnapshotRebuildPending)
+                return false;
+
+            List<BreakerBox> breakers = _blackoutSnapshotRebuildBreakers;
+            if (_blackoutCompleted || _blackoutUnsupportedThisRound
+                || GetCurrentContract() != MoonContractType.BlackoutAudit
+                || breakers.Count == 0
+                || breakers.Any(breaker => breaker == null))
+            {
+                // A breaker despawned mid-rebuild, or the contract moved on: drop the request
+                // rather than registering a diverged zone list. The next snapshot retries.
+                ResetBlackoutFixtureBuild();
+                ClearBlackoutSnapshotRebuild();
+                return false;
+            }
+
+            if (!IsBlackoutFixtureBuildInProgress)
+                ClearBlackoutZoneState(destroySpawnedBreakers: false);
+
+            switch (PumpBlackoutPoweredFixtureBuild())
+            {
+                case BlackoutFixtureBuildResult.Pending:
+                    return true;
+                case BlackoutFixtureBuildResult.Failed:
+                    ClearBlackoutSnapshotRebuild();
+                    return false;
+            }
+
+            List<bool> restoredFlags = _blackoutSnapshotRebuildRestored;
+            ClearBlackoutSnapshotRebuild();
+
+            for (int i = 0; i < breakers.Count; i++)
+                RegisterBlackoutBreakerZone(breakers[i], i, spawnedByBlackout: false);
+            AssignBlackoutFixturesToZones();
+            _blackoutInitialized = true;
+            _blackoutBreaker = BlackoutBreakerZones.Count > 0 ? BlackoutBreakerZones[0].Breaker : null;
+
+            for (int i = 0; i < BlackoutBreakerZones.Count && restoredFlags != null && i < restoredFlags.Count; i++)
+                BlackoutBreakerZones[i].Restored = restoredFlags[i];
+
+            ApplyBlackoutZonePowerState();
+            MarkBlackoutZoneStateDirty(1.25f);
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout zones rebuilt from host snapshot ({breakers.Count} zone(s), {BlackoutPoweredFixtures.Count} fixture(s)).");
+            return false;
         }
 
         private static void HandleRuntimeContractTransition(MoonContractType currentContract)
@@ -1642,7 +2348,11 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 return new List<MoonContractObjective>
                 {
-                    new MoonContractObjective("Recover salvage and extract", 0, 0, key: "blackout.fallback")
+                    // #725: Total 1, never 0. A zero total reads as "already complete" to the
+                    // card, so the fallback used to render ticked from the first frame.
+                    // "Scrap" is the word the rest of the card uses; the shared closing
+                    // objective covers the extraction.
+                    new MoonContractObjective("Collect the scrap", 0, 1, key: "blackout.fallback")
                 };
             }
 
@@ -1651,25 +2361,29 @@ namespace Y4NGZCompany.Contracts._Shared
                 DisableBlackoutForCurrentRound("generated interior has no switchable powered lights");
                 return new List<MoonContractObjective>
                 {
-                    new MoonContractObjective("Recover salvage and extract", 0, 0, key: "blackout.fallback")
+                    new MoonContractObjective("Collect the scrap", 0, 1, key: "blackout.fallback")
                 };
             }
 
             EnsureBlackoutAudit();
             bool complete = IsBlackoutAuditComplete();
             int breakerTotal = BlackoutBreakerZones.Count;
+            // Locate and Reset share the card once the first breaker is found.
+            int found = GetBlackoutFoundBreakerCount();
+            int restored = complete ? Mathf.Max(1, breakerTotal) : GetBlackoutRestoredBreakerCount();
+            var objectives = new List<MoonContractObjective>();
             if (breakerTotal > 1)
             {
-                return new List<MoonContractObjective>
-                {
-                    new MoonContractObjective("Restore the breaker boxes", GetBlackoutRestoredBreakerCount(), breakerTotal, key: "blackout.breakers")
-                };
+                objectives.Add(new MoonContractObjective("Locate the breaker boxes", found, breakerTotal, key: BlackoutLocateKey));
+                objectives.Add(new MoonContractObjective("Reset the breaker boxes", restored, breakerTotal, key: "blackout.breakers"));
+            }
+            else
+            {
+                objectives.Add(new MoonContractObjective("Locate the breaker box", found > 0 ? 1 : 0, 1, key: BlackoutLocateKey));
+                objectives.Add(new MoonContractObjective("Reset the breaker box", complete ? 1 : 0, 1, key: "blackout.breakers"));
             }
 
-            return new List<MoonContractObjective>
-            {
-                new MoonContractObjective("Restore the breaker box", complete ? 1 : 0, 1, key: "blackout.breakers")
-            };
+            return objectives;
         }
 
         private static void EnsureBlackoutAudit()
@@ -1689,42 +2403,54 @@ namespace Y4NGZCompany.Contracts._Shared
             if (RoundManager.Instance == null)
                 return;
 
-            if (TryInitializeBlackoutZones(out string reason))
+            switch (TryInitializeBlackoutZones(out string reason))
             {
-                _blackoutInitialized = true;
-                ForceBlackoutPowerOff(playEffects: false, syncBreaker: true);
-                ApplyBlackoutZonePowerState();
-                MarkBlackoutZoneStateDirty();
-                SendBlackoutZoneSnapshot();
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts] Blackout Audit initialized breaker zones and forced facility power offline.");
-                return;
+                case BlackoutFixtureBuildResult.Pending:
+                    // The fixture sweep is still being metered out; nothing to disable and
+                    // nothing to announce until it lands.
+                    return;
+                case BlackoutFixtureBuildResult.Ready:
+                    _blackoutInitialized = true;
+                    ForceBlackoutPowerOff(playEffects: false, syncBreaker: true);
+                    ApplyBlackoutZonePowerState();
+                    MarkBlackoutZoneStateDirty();
+                    SendBlackoutZoneSnapshot();
+                    ContractsBootstrap.Log?.LogInfo("[MoonContracts] Blackout Audit initialized breaker zones and forced facility power offline.");
+                    return;
+                default:
+                    DisableBlackoutForCurrentRound(reason);
+                    return;
             }
-
-            DisableBlackoutForCurrentRound(reason);
         }
 
-        private static bool TryInitializeBlackoutZones(out string reason)
+        private static BlackoutFixtureBuildResult TryInitializeBlackoutZones(out string reason)
         {
             reason = string.Empty;
             if (BlackoutBreakerZones.Count > 0 && BlackoutPoweredFixtures.Count > 0)
-                return true;
-
-            ClearBlackoutZoneState(destroySpawnedBreakers: false);
+                return BlackoutFixtureBuildResult.Ready;
 
             var round = RoundManager.Instance;
             if (round == null)
             {
                 reason = "round manager unavailable";
-                return false;
+                return BlackoutFixtureBuildResult.Failed;
             }
 
-            if (round.allPoweredLightsAnimators == null || round.allPoweredLightsAnimators.Count == 0)
-                round.RefreshLightsList();
-
-            if (!BuildBlackoutPoweredFixtures())
+            // #716/A4: only the opening pass clears; later passes are resuming a build that
+            // already owns the (empty) zone list.
+            if (!IsBlackoutFixtureBuildInProgress)
             {
-                reason = "no powered-light fixtures could be grouped";
-                return false;
+                ClearBlackoutZoneState(destroySpawnedBreakers: false);
+                EnsurePoweredLightListsRefreshed(round);
+            }
+
+            switch (PumpBlackoutPoweredFixtureBuild())
+            {
+                case BlackoutFixtureBuildResult.Pending:
+                    return BlackoutFixtureBuildResult.Pending;
+                case BlackoutFixtureBuildResult.Failed:
+                    reason = "no powered-light fixtures could be grouped";
+                    return BlackoutFixtureBuildResult.Failed;
             }
 
             int targetCount = Mathf.Clamp(GetBlackoutBreakerCountForCurrentMoon(), 1, 3);
@@ -1745,7 +2471,7 @@ namespace Y4NGZCompany.Contracts._Shared
             if (existingBreakers.Count == 0)
             {
                 reason = $"vanilla spawned 0/{targetCount} breaker boxes and fallback placement spawned none";
-                return false;
+                return BlackoutFixtureBuildResult.Failed;
             }
             if (effectiveTargetCount < targetCount)
             {
@@ -1773,20 +2499,20 @@ namespace Y4NGZCompany.Contracts._Shared
             if (BlackoutBreakerZones.Count == 0)
             {
                 reason = "no breaker boxes could be registered";
-                return false;
+                return BlackoutFixtureBuildResult.Failed;
             }
 
             AssignBlackoutFixturesToZones();
             if (BlackoutBreakerZones.All(zone => zone.Fixtures.Count == 0))
             {
                 reason = "no powered-light fixtures could be assigned";
-                return false;
+                return BlackoutFixtureBuildResult.Failed;
             }
 
             _blackoutBreaker = BlackoutBreakerZones[0].Breaker;
             ScheduleNextBlackoutAmbientFlicker();
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout Audit initialized {BlackoutBreakerZones.Count} breaker zone(s) for {BlackoutPoweredFixtures.Count} powered fixture(s).");
-            return true;
+            return BlackoutFixtureBuildResult.Ready;
         }
 
         private static int TrySpawnBlackoutFallbackBreakers(List<BreakerBox> breakers, int targetCount)
@@ -2655,13 +3381,109 @@ namespace Y4NGZCompany.Contracts._Shared
             return null;
         }
 
-        private static bool BuildBlackoutPoweredFixtures()
+        /// <summary>#716/A4: the fixture build is the expensive half of the blackout zone
+        /// init, and it runs on the landed frame on every machine. It is now resumable: the
+        /// vanilla powered-light lists are folded in on the opening pass, and the untagged
+        /// interior sweep — one <c>FindObjectsOfType&lt;Light&gt;</c> tested against every
+        /// dungeon tile — is metered out over subsequent passes against one Light snapshot
+        /// and one tile-bounds snapshot taken at the start of the build. Same inputs, same
+        /// iteration order, same fixture list; only the frame it finishes on moves.</summary>
+        private enum BlackoutFixtureBuildResult
         {
-            BlackoutPoweredFixtures.Clear();
+            Pending,
+            Ready,
+            Failed
+        }
 
+        private const int BlackoutFixtureSweepLightsPerPass = 64;
+        private static Light[] _blackoutFixtureSweepLights;
+        private static Bounds[] _blackoutFixtureSweepTileBounds;
+        private static HashSet<Light> _blackoutFixtureSweepSeenLights;
+        private static int _blackoutFixtureSweepCursor;
+        private static int _blackoutFixtureSweepAdded;
+
+        private static void ResetBlackoutFixtureBuild()
+        {
+            _blackoutFixtureSweepLights = null;
+            _blackoutFixtureSweepTileBounds = null;
+            _blackoutFixtureSweepSeenLights = null;
+            _blackoutFixtureSweepCursor = 0;
+            _blackoutFixtureSweepAdded = 0;
+        }
+
+        private static bool IsBlackoutFixtureBuildInProgress => _blackoutFixtureSweepLights != null;
+
+        private static BlackoutFixtureBuildResult PumpBlackoutPoweredFixtureBuild()
+        {
             var round = RoundManager.Instance;
             if (round == null)
-                return false;
+            {
+                ResetBlackoutFixtureBuild();
+                return BlackoutFixtureBuildResult.Failed;
+            }
+
+            if (!IsBlackoutFixtureBuildInProgress)
+            {
+                if (!BeginBlackoutPoweredFixtureBuild(round))
+                {
+                    ResetBlackoutFixtureBuild();
+                    return BlackoutFixtureBuildResult.Failed;
+                }
+
+                return BlackoutFixtureBuildResult.Pending;
+            }
+
+            Light[] lights = _blackoutFixtureSweepLights;
+            int end = Mathf.Min(lights.Length, _blackoutFixtureSweepCursor + BlackoutFixtureSweepLightsPerPass);
+            for (; _blackoutFixtureSweepCursor < end; _blackoutFixtureSweepCursor++)
+                ExamineBlackoutFixtureSweepLight(lights[_blackoutFixtureSweepCursor]);
+
+            if (_blackoutFixtureSweepCursor < lights.Length)
+                return BlackoutFixtureBuildResult.Pending;
+
+            if (_blackoutFixtureSweepAdded > 0)
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout fixture sweep added {_blackoutFixtureSweepAdded} untagged interior light(s) beyond the vanilla PoweredLight lists.");
+
+            ResetBlackoutFixtureBuild();
+            return BlackoutPoweredFixtures.Count > 0
+                ? BlackoutFixtureBuildResult.Ready
+                : BlackoutFixtureBuildResult.Failed;
+        }
+
+        private static void ExamineBlackoutFixtureSweepLight(Light light)
+        {
+            // Interiors like CIDOM light most of their tiles with untagged Lights the
+            // vanilla PoweredLight lists never see — 51 of them stayed lit through a
+            // full blackout on Deadlock. Sweep every other enabled light inside the
+            // dungeon into its own fixture. Swept fixtures carry no Animator on
+            // purpose: their parent animators are not lighting rigs, and a stray
+            // SetBool("on") could drive anything.
+            if (light == null || _blackoutFixtureSweepSeenLights.Contains(light))
+                return;
+            if (!light.enabled || !light.gameObject.activeInHierarchy || light.intensity <= 0.0001f)
+                return;
+            if (light.CompareTag("IndirectLightSource"))
+                return;
+            if (!IsPositionInsideBlackoutTileBounds(light.transform.position, _blackoutFixtureSweepTileBounds))
+                return;
+            if (IsBlackoutSweepExemptLight(light))
+                return;
+
+            _blackoutFixtureSweepSeenLights.Add(light);
+            var fixture = new BlackoutPoweredFixture
+            {
+                Root = light.gameObject,
+                Animator = null,
+                Position = light.transform.position
+            };
+            fixture.Lights.Add(light);
+            BlackoutPoweredFixtures.Add(fixture);
+            _blackoutFixtureSweepAdded++;
+        }
+
+        private static bool BeginBlackoutPoweredFixtureBuild(RoundManager round)
+        {
+            BlackoutPoweredFixtures.Clear();
 
             var seenRoots = new HashSet<GameObject>();
             var seenLights = new HashSet<Light>();
@@ -2710,42 +3532,14 @@ namespace Y4NGZCompany.Contracts._Shared
                 }
             }
 
-            // Interiors like CIDOM light most of their tiles with untagged Lights the
-            // vanilla PoweredLight lists never see — 51 of them stayed lit through a
-            // full blackout on Deadlock. Sweep every other enabled light inside the
-            // dungeon into its own fixture. Swept fixtures carry no Animator on
-            // purpose: their parent animators are not lighting rigs, and a stray
-            // SetBool("on") could drive anything.
-            int sweptCount = 0;
-            foreach (Light light in UnityEngine.Object.FindObjectsOfType<Light>())
-            {
-                if (light == null || seenLights.Contains(light))
-                    continue;
-                if (!light.enabled || !light.gameObject.activeInHierarchy || light.intensity <= 0.0001f)
-                    continue;
-                if (light.CompareTag("IndirectLightSource"))
-                    continue;
-                if (!IsPositionInsideBlackoutDungeon(light.transform.position))
-                    continue;
-                if (IsBlackoutSweepExemptLight(light))
-                    continue;
-
-                seenLights.Add(light);
-                var fixture = new BlackoutPoweredFixture
-                {
-                    Root = light.gameObject,
-                    Animator = null,
-                    Position = light.transform.position
-                };
-                fixture.Lights.Add(light);
-                BlackoutPoweredFixtures.Add(fixture);
-                sweptCount++;
-            }
-
-            if (sweptCount > 0)
-                ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout fixture sweep added {sweptCount} untagged interior light(s) beyond the vanilla PoweredLight lists.");
-
-            return BlackoutPoweredFixtures.Count > 0;
+            // One Light scan and one tile-bounds snapshot for the whole build; the sweep
+            // itself is metered out by PumpBlackoutPoweredFixtureBuild.
+            _blackoutFixtureSweepSeenLights = seenLights;
+            _blackoutFixtureSweepTileBounds = SnapshotBlackoutDungeonTileBounds();
+            _blackoutFixtureSweepLights = UnityEngine.Object.FindObjectsOfType<Light>() ?? Array.Empty<Light>();
+            _blackoutFixtureSweepCursor = 0;
+            _blackoutFixtureSweepAdded = 0;
+            return true;
         }
 
         private static bool IsBlackoutSweepExemptLight(Light light)
@@ -2791,12 +3585,30 @@ namespace Y4NGZCompany.Contracts._Shared
             foreach (BlackoutBreakerZone zone in BlackoutBreakerZones)
                 zone.Fixtures.Clear();
 
+            // #172 item 2: zones follow the dungeon's tile graph, not straight-line distance.
+            // Straight-line put a corridor one wall away from breaker A into breaker B's zone
+            // when B happened to be nearer through the wall, so a restore lit rooms the crew
+            // could not see from the breaker they had just pulled. Each fixture now belongs to
+            // the breaker that is fewest tile hops away; straight-line only breaks ties, and
+            // is the whole rule when no dungeon graph is available.
+            BlackoutTileGraph graph = BlackoutTileGraph.TryBuild(BlackoutBreakerZones);
             foreach (BlackoutPoweredFixture fixture in BlackoutPoweredFixtures)
             {
-                BlackoutBreakerZone nearest = BlackoutBreakerZones
-                    .OrderBy(zone => (fixture.Position - zone.Position).sqrMagnitude)
-                    .ThenBy(zone => zone.Index)
-                    .FirstOrDefault();
+                BlackoutBreakerZone nearest = null;
+                int bestHops = int.MaxValue;
+                float bestDistance = float.MaxValue;
+                foreach (BlackoutBreakerZone zone in BlackoutBreakerZones)
+                {
+                    int hops = graph != null ? graph.HopsFromZone(zone.Index, fixture.Position) : 0;
+                    float distance = (fixture.Position - zone.Position).sqrMagnitude;
+                    if (hops < bestHops || (hops == bestHops && distance < bestDistance))
+                    {
+                        bestHops = hops;
+                        bestDistance = distance;
+                        nearest = zone;
+                    }
+                }
+
                 if (nearest == null)
                     continue;
 
@@ -2841,7 +3653,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 }
             }
 
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout zone fixture assignment: {string.Join(", ", BlackoutBreakerZones.Select(zone => $"zone {zone.Index + 1}={zone.Fixtures.Count}"))} (total {BlackoutPoweredFixtures.Count}).");
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout zone fixture assignment ({(graph != null ? graph.Method + ", " + graph.TileCount + " tiles" : "straight-line")}): {string.Join(", ", BlackoutBreakerZones.Select(zone => $"zone {zone.Index + 1}={zone.Fixtures.Count}"))} (total {BlackoutPoweredFixtures.Count}).");
         }
 
         private static void ApplyBlackoutZonePowerState()
@@ -2853,12 +3665,16 @@ namespace Y4NGZCompany.Contracts._Shared
             bool pulseActive = _blackoutAmbientPulseZoneIndex >= 0 && now < _blackoutAmbientPulseEndTime;
             if (_blackoutAmbientPulseZoneIndex >= 0 && !pulseActive)
                 _blackoutAmbientPulseZoneIndex = -1;
+            // #172 item 4: a surge is a stutter, not a steady second of light. The zone is
+            // sampled against a fixed on/off pattern over the pulse so it reads as a grid
+            // trying and failing to hold, which is what makes it noticeable from a corridor.
+            bool pulseLit = pulseActive && IsBlackoutSurgeLit(now - _blackoutAmbientPulseStartTime);
 
             foreach (BlackoutBreakerZone zone in BlackoutBreakerZones)
             {
                 bool on = _blackoutCompleted
                     || zone.Restored
-                    || (pulseActive && zone.Index == _blackoutAmbientPulseZoneIndex);
+                    || (pulseLit && zone.Index == _blackoutAmbientPulseZoneIndex);
                 foreach (BlackoutPoweredFixture fixture in zone.Fixtures)
                     SetBlackoutFixturePowered(fixture, on);
                 UpdateBlackoutBreakerDistressEffect(zone, distressed: !_blackoutCompleted && !zone.Restored);
@@ -2876,10 +3692,119 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 if (!distressed)
                     return;
-                zone.DistressEffect = BlackoutBreakerDistressEffect.Attach(zone.Breaker);
+                ResolveBlackoutBreakerDistressAnchor(zone.Breaker, out Vector3 anchor, out Vector3 faceForward);
+                zone.DistressEffect = BlackoutBreakerDistressEffect.Attach(zone.Breaker, anchor, faceForward);
+                ContractsBootstrap.Log?.LogDebug($"[MoonContracts] Blackout breaker zone {zone.Index + 1} distress anchored at {anchor:F2} facing {faceForward:F2} (pivot {zone.Breaker.transform.position:F2}).");
             }
 
             zone.DistressEffect?.SetDistressed(distressed);
+        }
+
+        /// <summary>
+        /// #775. Where the distress smoke and sparks leave the box: the renderer bounds
+        /// give the real panel regardless of where the Z-up prefab keeps its pivot, the
+        /// mounted-wall probe gives the direction the panel faces, and the emitter sits a
+        /// few centimetres off the face in the upper third where the lever bank is.
+        /// </summary>
+        private static void ResolveBlackoutBreakerDistressAnchor(BreakerBox breaker, out Vector3 anchor, out Vector3 faceForward)
+        {
+            faceForward = ResolveBlackoutBreakerFaceForward(breaker);
+            Vector3 pivot = breaker.transform.position;
+            // The mount pose puts the pivot 13 cm off the wall at lever height, so the
+            // panel face is about a box depth ahead of it and the lever bank a little above.
+            Vector3 fallback = pivot + faceForward * BlackoutBreakerDistressFallbackForward + Vector3.up * BlackoutBreakerDistressFallbackUp;
+
+            // Second pass on #775: the whole-hierarchy bounds put the emitter 0.8 m out in
+            // the room. The prefab carries renderers that are not the box (disabled trigger
+            // meshes, the door's swing envelope), so only enabled, box-sized mesh renderers
+            // count, and the result is clamped to the box footprint around the pivot.
+            if (!TryGetBlackoutBreakerBodyBounds(breaker.gameObject, out Bounds bounds, out string used))
+            {
+                ContractsBootstrap.Log?.LogDebug($"[MoonContracts] Blackout breaker distress anchor: no box-sized renderer under '{breaker.name}'; using pivot fallback.");
+                anchor = fallback;
+                return;
+            }
+
+            Vector3 extents = bounds.extents;
+            float depth = Mathf.Abs(extents.x * faceForward.x) + Mathf.Abs(extents.z * faceForward.z);
+            Vector3 candidate = bounds.center
+                + faceForward * (depth + 0.03f)
+                + Vector3.up * (extents.y * 0.45f);
+
+            Vector3 delta = candidate - pivot;
+            float forwardOffset = Mathf.Clamp(Vector3.Dot(delta, faceForward), 0.05f, BlackoutBreakerDistressMaxForward);
+            Vector3 lateralAxis = Vector3.Cross(Vector3.up, faceForward).normalized;
+            float lateralOffset = Mathf.Clamp(Vector3.Dot(delta, lateralAxis), -BlackoutBreakerDistressMaxLateral, BlackoutBreakerDistressMaxLateral);
+            float upOffset = Mathf.Clamp(delta.y, -BlackoutBreakerDistressMaxVertical, BlackoutBreakerDistressMaxVertical);
+            anchor = pivot + faceForward * forwardOffset + lateralAxis * lateralOffset + Vector3.up * upOffset;
+            ContractsBootstrap.Log?.LogDebug($"[MoonContracts] Blackout breaker distress anchor from renderers [{used}] bounds center {bounds.center:F2} size {bounds.size:F2}; candidate {candidate:F2} clamped to {anchor:F2}.");
+        }
+
+        private const float BlackoutBreakerDistressFallbackForward = 0.2f;
+        private const float BlackoutBreakerDistressFallbackUp = 0.25f;
+        private const float BlackoutBreakerDistressMaxForward = 0.4f;
+        private const float BlackoutBreakerDistressMaxLateral = 0.3f;
+        private const float BlackoutBreakerDistressMaxVertical = 0.5f;
+        private const float BlackoutBreakerBodyRendererMaxSize = 1.6f;
+
+        /// <summary>Bounds of the breaker's visible body only: enabled mesh renderers on
+        /// active objects whose own bounds are no larger than a breaker box.</summary>
+        private static bool TryGetBlackoutBreakerBodyBounds(GameObject root, out Bounds bounds, out string used)
+        {
+            bounds = default;
+            used = string.Empty;
+            if (root == null)
+                return false;
+
+            bool hasBounds = false;
+            var names = new List<string>(4);
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy)
+                    continue;
+                if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
+                    continue;
+
+                Bounds own = renderer.bounds;
+                Vector3 size = own.size;
+                if (size.x > BlackoutBreakerBodyRendererMaxSize || size.y > BlackoutBreakerBodyRendererMaxSize || size.z > BlackoutBreakerBodyRendererMaxSize)
+                    continue;
+
+                if (!hasBounds)
+                {
+                    bounds = own;
+                    hasBounds = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(own);
+                }
+
+                if (names.Count < 6)
+                    names.Add($"{renderer.name}:{size.x:0.00}x{size.y:0.00}x{size.z:0.00}");
+            }
+
+            used = string.Join(", ", names);
+            return hasBounds;
+        }
+
+        private static Vector3 ResolveBlackoutBreakerFaceForward(BreakerBox breaker)
+        {
+            if (FindBlackoutMountedWallNormal(breaker, out Vector3 wallNormal, out _))
+                return wallNormal;
+
+            // No wall found: fall back to the prefab's own out-of-wall axis. The vanilla
+            // mesh is authored Z-up, so its outward face is -up in local space; the
+            // horizontal forward only wins when the box was re-authored upright.
+            Quaternion rotation = breaker.transform.rotation;
+            Vector3 horizontalOut = -(rotation * Vector3.up);
+            horizontalOut.y = 0f;
+            Vector3 horizontalForward = rotation * Vector3.forward;
+            horizontalForward.y = 0f;
+            Vector3 pick = horizontalForward.sqrMagnitude >= horizontalOut.sqrMagnitude ? horizontalForward : horizontalOut;
+            return pick.sqrMagnitude > 1e-4f ? pick.normalized : Vector3.forward;
         }
 
         private static void SetBlackoutFixturePowered(BlackoutPoweredFixture fixture, bool on)
@@ -2887,11 +3812,21 @@ namespace Y4NGZCompany.Contracts._Shared
             if (fixture == null)
                 return;
 
-            if (fixture.Animator != null)
-                fixture.Animator.SetBool("on", on);
-            foreach (Light light in fixture.Lights)
+            // #716/B4: the zone re-apply runs at 1 Hz (0.1 s while a zone is being
+            // enforced) and used to rewrite every fixture whether or not anything had
+            // changed. The applied state is read back off the fixture itself rather than
+            // cached beside it, because reasserting over an outside change — a vanilla
+            // breaker flip, ship power, another mod — is exactly what this loop exists for,
+            // and a desired-state cache would make it stop doing that.
+            Animator animator = fixture.Animator;
+            if (animator != null && animator.GetBool(BlackoutFixturePoweredParameter) != on)
+                animator.SetBool(BlackoutFixturePoweredParameter, on);
+
+            List<Light> lights = fixture.Lights;
+            for (int i = 0; i < lights.Count; i++)
             {
-                if (light != null)
+                Light light = lights[i];
+                if (light != null && light.enabled != on)
                     light.enabled = on;
             }
         }
@@ -2906,6 +3841,76 @@ namespace Y4NGZCompany.Contracts._Shared
                 if (fixture?.Animator != null)
                     fixture.Animator.SetTrigger("Flicker");
             }
+        }
+
+        // #775. A restored zone used to fire the Flicker trigger in the same frame its
+        // fixtures went from off to on, and clients restoring off the host snapshot got
+        // no trigger at all, so the wing simply snapped on. Vanilla only ever flickers
+        // lights that are already lit (RoundManager.FlickerPoweredLights walks the
+        // animators in four staggered batches 50 ms apart), so the restore now powers
+        // the zone first and replays that stagger a beat later on every machine.
+        private const float BlackoutRestoreFlickerDelaySeconds = 0.2f;
+        private const float BlackoutRestoreFlickerBatchSeconds = 0.05f;
+        private const int BlackoutRestoreFlickerBatches = 4;
+        private static readonly List<int> _blackoutRestoreFlickerZones = new List<int>();
+        private static float _blackoutRestoreFlickerNextTime;
+        private static int _blackoutRestoreFlickerBatch;
+
+        private static void BeginBlackoutRestoreFlicker(BlackoutBreakerZone zone)
+        {
+            if (zone == null || zone.Fixtures.Count == 0 || _blackoutRestoreFlickerZones.Contains(zone.Index))
+                return;
+
+            if (_blackoutRestoreFlickerZones.Count == 0)
+            {
+                _blackoutRestoreFlickerBatch = 0;
+                _blackoutRestoreFlickerNextTime = Time.time + BlackoutRestoreFlickerDelaySeconds;
+            }
+
+            _blackoutRestoreFlickerZones.Add(zone.Index);
+        }
+
+        private static void ClearBlackoutRestoreFlicker()
+        {
+            _blackoutRestoreFlickerZones.Clear();
+            _blackoutRestoreFlickerBatch = 0;
+            _blackoutRestoreFlickerNextTime = 0f;
+        }
+
+        private static void PumpBlackoutRestoreFlicker()
+        {
+            if (_blackoutRestoreFlickerZones.Count == 0 || Time.time < _blackoutRestoreFlickerNextTime)
+                return;
+
+            int batch = _blackoutRestoreFlickerBatch;
+            foreach (int zoneIndex in _blackoutRestoreFlickerZones)
+            {
+                BlackoutBreakerZone zone = BlackoutBreakerZones.FirstOrDefault(z => z != null && z.Index == zoneIndex);
+                if (zone == null)
+                    continue;
+
+                // Same slicing as vanilla: batch n covers the fixtures from the previous
+                // batch's end up to count / (batches - n), so the last batch reaches the end.
+                int count = zone.Fixtures.Count;
+                int from = batch == 0 ? 0 : count / (BlackoutRestoreFlickerBatches - batch + 1);
+                int to = count / (BlackoutRestoreFlickerBatches - batch);
+                for (int i = from; i < to && i < count; i++)
+                {
+                    Animator animator = zone.Fixtures[i]?.Animator;
+                    if (animator != null)
+                        animator.SetTrigger("Flicker");
+                }
+            }
+
+            _blackoutRestoreFlickerBatch++;
+            if (_blackoutRestoreFlickerBatch >= BlackoutRestoreFlickerBatches)
+            {
+                ContractsBootstrap.Log?.LogDebug($"[MoonContracts] Blackout restore flicker played for zone(s) {string.Join(", ", _blackoutRestoreFlickerZones.Select(i => i + 1))}.");
+                ClearBlackoutRestoreFlicker();
+                return;
+            }
+
+            _blackoutRestoreFlickerNextTime = Time.time + BlackoutRestoreFlickerBatchSeconds;
         }
 
         private static void MarkBlackoutZoneStateDirty(float seconds = 0.75f)
@@ -2928,6 +3933,33 @@ namespace Y4NGZCompany.Contracts._Shared
             _blackoutNextAmbientPulseTime = Time.time + Mathf.Max(20f, interval);
         }
 
+        // #172 item 4. Surge stutter pattern in seconds from pulse start: lit, dark, lit,
+        // dark, lit-until-end. Three visible strikes inside two seconds, so a player who
+        // glances up during any of them sees the wing try to come back.
+        private static readonly float[] BlackoutSurgePatternEdges = { 0.22f, 0.34f, 0.80f, 0.95f };
+        private static float _blackoutAmbientPulseStartTime;
+        private const float BlackoutSurgePlayerBiasRadius = 14f;
+        private const float BlackoutSurgePlayerBiasChance = 0.75f;
+
+        private static bool IsBlackoutSurgeLit(float elapsed)
+        {
+            // Segment index 0 lit, 1 dark, 2 lit, 3 dark, 4 lit.
+            int segment = 0;
+            for (int i = 0; i < BlackoutSurgePatternEdges.Length; i++)
+            {
+                if (elapsed >= BlackoutSurgePatternEdges[i])
+                    segment = i + 1;
+            }
+
+            return (segment & 1) == 0;
+        }
+
+        /// <summary>
+        /// #172 item 4. Host-only scheduling. The old version ran on every machine with its
+        /// own random state, so host and clients surged different zones at different times
+        /// and no two players ever saw the same flicker. Clients now only expire the pulse
+        /// the host told them about.
+        /// </summary>
         private static void UpdateBlackoutAmbientFlicker()
         {
             if (BlackoutBreakerZones.Count == 0 || _blackoutCompleted)
@@ -2944,6 +3976,9 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
             }
 
+            if (NetworkManager.Singleton?.IsServer != true)
+                return;
+
             if (now < _blackoutNextAmbientPulseTime)
                 return;
 
@@ -2951,14 +3986,97 @@ namespace Y4NGZCompany.Contracts._Shared
             if (darkZones.Count == 0)
                 return;
 
-            BlackoutBreakerZone zone = darkZones[UnityEngine.Random.Range(0, darkZones.Count)];
+            // Bias toward a wing with a player in it: the surge is meant to be seen, and a
+            // pulse in an empty wing is a log line and nothing else.
+            BlackoutBreakerZone zone = null;
+            if (UnityEngine.Random.value < BlackoutSurgePlayerBiasChance)
+            {
+                var occupied = darkZones.Where(IsBlackoutZoneOccupied).ToList();
+                if (occupied.Count > 0)
+                    zone = occupied[UnityEngine.Random.Range(0, occupied.Count)];
+            }
+            zone ??= darkZones[UnityEngine.Random.Range(0, darkZones.Count)];
+
+            float duration = UnityEngine.Random.Range(1.4f, 2.2f);
+            BeginBlackoutSurge(zone.Index, duration, "host schedule");
+            SendBlackoutSurge(zone.Index, duration);
+            ScheduleNextBlackoutAmbientFlicker();
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout ambient surge pulsed zone {zone.Index + 1}/{BlackoutBreakerZones.Count} ({zone.Fixtures.Count} fixture(s)) for {duration:0.##}s; next window ~{_blackoutNextAmbientPulseTime - now:0}s.");
+        }
+
+        private static bool IsBlackoutZoneOccupied(BlackoutBreakerZone zone)
+        {
+            var players = StartOfRound.Instance?.allPlayerScripts;
+            if (players == null || zone == null)
+                return false;
+
+            float radiusSq = BlackoutSurgePlayerBiasRadius * BlackoutSurgePlayerBiasRadius;
+            foreach (var player in players)
+            {
+                if (player == null || !player.isPlayerControlled || player.isPlayerDead || !player.isInsideFactory)
+                    continue;
+
+                Vector3 position = player.transform.position;
+                foreach (BlackoutPoweredFixture fixture in zone.Fixtures)
+                {
+                    if ((fixture.Position - position).sqrMagnitude <= radiusSq)
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Starts a surge locally: same call on the host after scheduling and on a
+        /// client after the message lands. The zone's fixtures get the animator flicker and
+        /// the breaker plays its switch clip as the audible cue the old surge never had.</summary>
+        private static void BeginBlackoutSurge(int zoneIndex, float duration, string source)
+        {
+            BlackoutBreakerZone zone = BlackoutBreakerZones.FirstOrDefault(z => z != null && z.Index == zoneIndex);
+            if (zone == null || zone.Restored || _blackoutCompleted)
+                return;
+
+            float now = Time.time;
             _blackoutAmbientPulseZoneIndex = zone.Index;
-            _blackoutAmbientPulseEndTime = now + UnityEngine.Random.Range(1.0f, 2.0f);
+            _blackoutAmbientPulseStartTime = now;
+            _blackoutAmbientPulseEndTime = now + Mathf.Clamp(duration, 0.5f, 4f);
             TriggerBlackoutZoneFlicker(zone);
             ApplyBlackoutZonePowerState();
-            MarkBlackoutZoneStateDirty(2.1f);
-            ScheduleNextBlackoutAmbientFlicker();
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout ambient surge pulsed zone {zone.Index + 1}/{BlackoutBreakerZones.Count} ({zone.Fixtures.Count} fixture(s)) for {_blackoutAmbientPulseEndTime - now:0.##}s; next window ~{_blackoutNextAmbientPulseTime - now:0}s.");
+            MarkBlackoutZoneStateDirty(duration + 0.2f);
+
+            BreakerBox breaker = zone.Breaker;
+            if (breaker != null && breaker.thisAudioSource != null && breaker.switchPowerSFX != null)
+                breaker.thisAudioSource.PlayOneShot(breaker.switchPowerSFX, 0.9f);
+
+            if (!string.Equals(source, "host schedule", StringComparison.Ordinal))
+                ContractsBootstrap.Log?.LogDebug($"[MoonContracts] Blackout ambient surge applied from {source}: zone {zone.Index + 1}/{BlackoutBreakerZones.Count} for {duration:0.##}s.");
+        }
+
+        private static void SendBlackoutSurge(int zoneIndex, float duration)
+        {
+            CustomMessagingManager manager = NetworkManager.Singleton?.CustomMessagingManager;
+            if (manager == null || NetworkManager.Singleton?.IsServer != true)
+                return;
+
+            using (var writer = new FastBufferWriter(sizeof(int) + sizeof(float), Allocator.Temp))
+            {
+                writer.WriteValueSafe(zoneIndex);
+                writer.WriteValueSafe(duration);
+                manager.SendNamedMessageToAll(BlackoutSurgeMessage, writer);
+            }
+        }
+
+        private static void OnBlackoutSurge(ulong senderClientId, FastBufferReader reader)
+        {
+            if (senderClientId != NetworkManager.ServerClientId) return;
+            if (NetworkManager.Singleton?.IsServer == true) return;
+
+            reader.ReadValueSafe(out int zoneIndex);
+            reader.ReadValueSafe(out float duration);
+            if (GetCurrentContract() != MoonContractType.BlackoutAudit || _blackoutUnsupportedThisRound)
+                return;
+
+            BeginBlackoutSurge(zoneIndex, duration, "host surge message");
         }
 
         private static void UpdateBlackoutAudit()
@@ -2972,12 +4090,18 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
             }
 
+            // #716/A4: a parked client rebuild owns the sliced fixture build while it runs;
+            // the normal init pass must not start a second one over the same state.
+            if (PumpBlackoutSnapshotRebuild())
+                return;
+
             EnsureBlackoutAudit();
             if (_blackoutCompleted || _blackoutUnsupportedThisRound)
                 return;
 
             MaintainBlackoutPowerOff();
             MaintainBlackoutPlayerNightVisionOff();
+            PumpBlackoutRestoreFlicker();
             UpdateBlackoutAmbientFlicker();
             AuditBlackoutLocalLights();
         }
@@ -3065,6 +4189,18 @@ namespace Y4NGZCompany.Contracts._Shared
         // the cursor reaches the end. The 2 s window is measured from pass completion.
         private static void AuditBlackoutLocalLights()
         {
+            // #716/B4: this is a diagnostic, not gameplay. Every 2 s it ran
+            // FindObjectsOfType<Light> and then, per light, a transform-path string, eight
+            // IndexOf calls and three GetComponentInParent, to produce one Info line nobody
+            // reads during play. It now runs only while a diagnostics switch is on.
+            if (ContractsBootstrap.BlackoutLightAuditVerboseLogging?.Value != true
+                && ContractsBootstrap.PerformanceTimingLogging?.Value != true)
+            {
+                if (_blackoutLightAuditPending != null)
+                    ResetBlackoutLightAuditPass();
+                return;
+            }
+
             if (_blackoutLightAuditPending == null)
             {
                 if (Time.time < _blackoutNextLightAuditTime)
@@ -3280,32 +4416,6 @@ namespace Y4NGZCompany.Contracts._Shared
             return false;
         }
 
-        // Full 3D tile-bounds containment, unlike FindBlackoutTileForPosition's
-        // x/z footprint check: the y test is what keeps surface and ship lights
-        // above the dungeon from counting as interior.
-        private static bool IsPositionInsideBlackoutDungeon(Vector3 position)
-        {
-            Dungeon dungeon = RoundManager.Instance?.dungeonGenerator?.Generator?.CurrentDungeon;
-            if (dungeon?.AllTiles == null)
-                return false;
-
-            foreach (Tile tile in dungeon.AllTiles)
-            {
-                if (tile == null)
-                    continue;
-
-                Bounds bounds = tile.Bounds;
-                if (position.x >= bounds.min.x - 0.4f && position.x <= bounds.max.x + 0.4f
-                    && position.z >= bounds.min.z - 0.4f && position.z <= bounds.max.z + 0.4f
-                    && position.y >= bounds.min.y - 0.4f && position.y <= bounds.max.y + 0.4f)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
         private static int GetBlackoutLightPriority(
             bool cctv,
             bool playerAttached,
@@ -3491,6 +4601,8 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
 
             _blackoutBreaker = breaker;
+            // #794: the lone breaker is zone 1/1 for the report's per-breaker line.
+            ContractProgressionEvents.PublishBlackoutBreakerRestored(0, 1, 1, BlackoutBreakerActorLatch.ResolveActorClientId());
             CompleteBlackoutAudit("single breaker box");
         }
 
@@ -3524,7 +4636,13 @@ namespace Y4NGZCompany.Contracts._Shared
             if (zone == null)
                 return;
             if (breaker.leversSwitchedOff > 0)
+            {
+                // #172: this silent return is the "I flipped it and nothing happened" case.
+                // Every lever on the box must be up; say so in the log so a report can be
+                // told apart from a zone that restored nothing.
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout breaker zone {zone.Index + 1}/{BlackoutBreakerZones.Count} switched on with {breaker.leversSwitchedOff} lever(s) still down; waiting for the rest.");
                 return;
+            }
             if (zone.Restored)
             {
                 ApplyBlackoutZonePowerState();
@@ -3532,9 +4650,16 @@ namespace Y4NGZCompany.Contracts._Shared
             }
 
             zone.Restored = true;
-            MoonContractRoundStats.RecordBlackoutBreakerRestored(
-                BlackoutBreakerZones.Count(z => z != null && z.Restored),
-                BlackoutBreakerZones.Count);
+            int restoredZones = BlackoutBreakerZones.Count(z => z != null && z.Restored);
+            MoonContractRoundStats.RecordBlackoutBreakerRestored(restoredZones, BlackoutBreakerZones.Count);
+            // #794: per-zone credit to whoever flipped this box, so a partial restore on a
+            // failed round still reads back on the report and can be paid. Resolved from the
+            // same latch the completion publish below reads for the final zone.
+            ContractProgressionEvents.PublishBlackoutBreakerRestored(
+                zone.Index,
+                BlackoutBreakerZones.Count,
+                restoredZones,
+                BlackoutBreakerActorLatch.ResolveActorClientId());
             zone.Breaker.isPowerOn = true;
             if (zone.Breaker.breakerBoxHum != null && !zone.Breaker.breakerBoxHum.isPlaying)
                 zone.Breaker.breakerBoxHum.Play();
@@ -3556,8 +4681,8 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
             }
 
-            TriggerBlackoutZoneFlicker(zone);
             ApplyBlackoutZonePowerState();
+            BeginBlackoutRestoreFlicker(zone);
             MarkBlackoutZoneStateDirty(1.25f);
             ScheduleNextBlackoutAmbientFlicker();
             SendBlackoutZoneSnapshot();
@@ -3591,15 +4716,66 @@ namespace Y4NGZCompany.Contracts._Shared
             return BlackoutBreakerZones.Count(zone => zone.Found || zone.Restored);
         }
 
+        /// <summary>
+        /// #725. Share of powered fixtures currently sitting in a restored zone, 0-100. Ambient
+        /// pulses are deliberately excluded so the readout does not twitch every surge; it only
+        /// moves when a breaker comes back.
+        /// </summary>
+        private static int GetBlackoutGridOutputPercent(bool complete)
+        {
+            if (complete)
+                return 100;
+
+            int total = 0;
+            int restored = 0;
+            foreach (BlackoutBreakerZone zone in BlackoutBreakerZones)
+            {
+                int count = zone.Fixtures.Count;
+                total += count;
+                if (zone.Restored)
+                    restored += count;
+            }
+
+            if (total <= 0)
+                return 0;
+
+            return Mathf.Clamp(Mathf.RoundToInt(restored * 100f / total), 0, 100);
+        }
+
         private static int GetBlackoutRestoredBreakerCount()
         {
             SynchronizeBlackoutBreakerZonesFromBreakers();
             return BlackoutBreakerZones.Count(zone => zone.Restored);
         }
 
+        /// <summary>#716/A4: entrances do not move once the dungeon is generated, so the
+        /// blackout build's repeated <c>FindObjectsOfType&lt;EntranceTeleport&gt;</c> is one
+        /// scan per round. Re-scanned if any cached entry has been destroyed (a scene change
+        /// between rounds), and dropped when a round starts.</summary>
+        private static EntranceTeleport[] _cachedEntrances;
+
+        private static EntranceTeleport[] GetCachedEntrances()
+        {
+            if (_cachedEntrances != null)
+            {
+                bool stale = _cachedEntrances.Length == 0;
+                for (int i = 0; !stale && i < _cachedEntrances.Length; i++)
+                {
+                    if (_cachedEntrances[i] == null)
+                        stale = true;
+                }
+
+                if (!stale)
+                    return _cachedEntrances;
+            }
+
+            _cachedEntrances = UnityEngine.Object.FindObjectsOfType<EntranceTeleport>();
+            return _cachedEntrances;
+        }
+
         private static Vector3? GetMainEntranceReferencePosition()
         {
-            var entrances = UnityEngine.Object.FindObjectsOfType<EntranceTeleport>();
+            var entrances = GetCachedEntrances();
             if (entrances == null || entrances.Length == 0)
                 return null;
 
@@ -3626,6 +4802,9 @@ namespace Y4NGZCompany.Contracts._Shared
 
         internal static void PrimeCurrentContractForRound()
         {
+            // #716/G4: a round is starting, so the previous round's reset guard is spent.
+            ReleaseRunResetGuard();
+            _cachedEntrances = null;
             MoonContractType currentContract = GetCurrentContract();
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Priming round contract: {GetCurrentContractDebugContext()}.");
 
@@ -3810,8 +4989,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 if (round == null)
                     return;
 
-                if (round.allPoweredLightsAnimators == null || round.allPoweredLightsAnimators.Count == 0)
-                    round.RefreshLightsList();
+                EnsurePoweredLightListsRefreshed(round);
 
                 if (playEffects && round.IsServer)
                     round.SwitchPower(on: false);
@@ -3874,6 +5052,16 @@ namespace Y4NGZCompany.Contracts._Shared
                 ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Blackout Audit restored full facility power via {source}.");
         }
 
+        /// <summary>Round-lifetime BreakerBox cache for the Containment power keep-alive
+        /// (#716/B5). Unity's overloaded null check covers destruction, so a destroyed
+        /// breaker falls back to one fresh scan.</summary>
+        private static BreakerBox ResolveContainmentBreakerBox()
+        {
+            if (_containmentBreakerBox == null)
+                _containmentBreakerBox = UnityEngine.Object.FindObjectOfType<BreakerBox>();
+            return _containmentBreakerBox;
+        }
+
         private static void EnsureContainmentInteriorPowerOn(string reason)
         {
             if (GetCurrentContract() != MoonContractType.ContainmentBreach)
@@ -3899,11 +5087,7 @@ namespace Y4NGZCompany.Contracts._Shared
             if (round == null)
                 return;
 
-            if (round.allPoweredLights == null || round.allPoweredLights.Count == 0 ||
-                round.allPoweredLightsAnimators == null || round.allPoweredLightsAnimators.Count == 0)
-            {
-                round.RefreshLightsList();
-            }
+            EnsurePoweredLightListsRefreshed(round);
 
             int poweredLights = round.allPoweredLights != null ? round.allPoweredLights.Count : 0;
             int enabledLights = 0;
@@ -3917,13 +5101,22 @@ namespace Y4NGZCompany.Contracts._Shared
                 }
             }
 
+            // #716/B5: FindObjectOfType<BreakerBox> ran every second for the whole inside
+            // phase. There is one breaker per interior and it lives as long as the round,
+            // so it is resolved once and re-resolved only if it is destroyed.
+            BreakerBox breaker = ResolveContainmentBreakerBox();
+            bool breakerOff = breaker != null && (!breaker.isPowerOn || breaker.leversSwitchedOff > 0);
+            bool lightsOff = poweredLights > 0 && enabledLights < poweredLights;
+
+            // The animator sweep only decides whether to act; if the breaker or the light
+            // list already says power is off, the answer is settled and the sweep is skipped.
             bool hasAnimatorOff = false;
-            if (round.allPoweredLightsAnimators != null)
+            if (!breakerOff && !lightsOff && round.allPoweredLightsAnimators != null)
             {
                 for (int i = 0; i < round.allPoweredLightsAnimators.Count; i++)
                 {
                     Animator animator = round.allPoweredLightsAnimators[i];
-                    if (animator != null && !animator.GetBool("on"))
+                    if (animator != null && !animator.GetBool(BlackoutFixturePoweredParameter))
                     {
                         hasAnimatorOff = true;
                         break;
@@ -3931,9 +5124,6 @@ namespace Y4NGZCompany.Contracts._Shared
                 }
             }
 
-            BreakerBox breaker = UnityEngine.Object.FindObjectOfType<BreakerBox>();
-            bool breakerOff = breaker != null && (!breaker.isPowerOn || breaker.leversSwitchedOff > 0);
-            bool lightsOff = poweredLights > 0 && enabledLights < poweredLights;
             if (!breakerOff && !lightsOff && !hasAnimatorOff)
                 return;
 
@@ -3975,6 +5165,37 @@ namespace Y4NGZCompany.Contracts._Shared
             }
         }
 
+        /// <summary>#716/B16: refreshes vanilla's powered-light lists when they are empty,
+        /// at most once per round on interiors that simply have no powered-light animators.
+        /// Those interiors used to re-enter <c>RefreshLightsList</c> on every Blackout pass,
+        /// and its Harmony postfix then ran <c>ForceCurrentBlackoutPowerOff</c> plus
+        /// <c>LogInteriorPowerState</c> once per frame for the whole round.</summary>
+        private static void EnsurePoweredLightListsRefreshed(RoundManager round)
+        {
+            if (round == null)
+                return;
+
+            bool animatorsEmpty = round.allPoweredLightsAnimators == null || round.allPoweredLightsAnimators.Count == 0;
+            bool lightsEmpty = round.allPoweredLights == null || round.allPoweredLights.Count == 0;
+            if (!animatorsEmpty && !lightsEmpty)
+                return;
+            if (_poweredLightAnimatorsAbsentThisRound)
+                return;
+
+            round.RefreshLightsList();
+
+            // Latch only once the refresh has actually produced lights. Both lists empty
+            // means the dungeon is not built yet, and a later refresh can still fill them.
+            animatorsEmpty = round.allPoweredLightsAnimators == null || round.allPoweredLightsAnimators.Count == 0;
+            int lightCount = round.allPoweredLights != null ? round.allPoweredLights.Count : 0;
+            if (!animatorsEmpty || lightCount == 0)
+                return;
+
+            _poweredLightAnimatorsAbsentThisRound = true;
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts] Interior exposes {lightCount} powered light(s) with no powered-light animators; suppressing further RefreshLightsList calls for this round.");
+        }
+
         private static void SetPoweredLights(bool on)
         {
             var round = RoundManager.Instance;
@@ -3994,8 +5215,7 @@ namespace Y4NGZCompany.Contracts._Shared
             if (round == null)
                 return false;
 
-            if (round.allPoweredLightsAnimators == null || round.allPoweredLightsAnimators.Count == 0)
-                round.RefreshLightsList();
+            EnsurePoweredLightListsRefreshed(round);
 
             // #290: this runs every UpdateBlackoutAudit pass. Only "is there at least
             // one live entry" matters, so stop at the first hit instead of counting the
@@ -4036,6 +5256,8 @@ namespace Y4NGZCompany.Contracts._Shared
             DestroyBlackoutLever();
             RestoreBlackoutPower();
             ClearBlackoutZoneState(destroySpawnedBreakers: true);
+            ResetBlackoutFixtureBuild();
+            ClearBlackoutSnapshotRebuild();
             _blackoutBreaker = null;
 
             var level = StartOfRound.Instance?.currentLevel;
@@ -4153,6 +5375,7 @@ namespace Y4NGZCompany.Contracts._Shared
             _blackoutNextAmbientPulseTime = 0f;
             _blackoutAmbientPulseEndTime = 0f;
             _blackoutAmbientPulseZoneIndex = -1;
+            ClearBlackoutRestoreFlicker();
         }
 
         private static void ClearWhistleblowerEnemyReference()
@@ -4165,18 +5388,17 @@ namespace Y4NGZCompany.Contracts._Shared
             int required = GetContainmentRequiredSeconds();
             int interval = GetContainmentWaveDurationSecondsForCurrentMoon();
             int totalWaves = GetContainmentTotalWaves();
-            int visibleWaves = Mathf.Clamp(Mathf.FloorToInt(_containmentInsideSeconds / interval) + 1, 1, totalWaves);
-            if (_containmentCompleted || _containmentInsideSeconds >= required)
-                visibleWaves = totalWaves;
-
             var objectives = new List<MoonContractObjective>();
-            for (int wave = 1; wave <= visibleWaves; wave++)
+            for (int wave = 1; wave <= totalWaves; wave++)
             {
-                int waveTargetSeconds = Mathf.Min(required, wave * interval);
-                bool waveComplete = _containmentCompleted || _containmentInsideSeconds >= waveTargetSeconds;
-                objectives.Add(new MoonContractObjective($"Endure assessment wave {wave}", waveComplete ? 1 : 0, 1, key: "containment.wave." + wave));
+                int target = Mathf.Min(required, wave * interval);
+                bool complete = _containmentCompleted || _containmentInsideSeconds >= target;
+                int remaining = Mathf.Max(0, Mathf.CeilToInt(target - _containmentInsideSeconds));
+                string text = $"Survive wave {wave}";
+                if (!complete) text += $" \u00B7 {FormatCountdown(remaining)}";
+                objectives.Add(new MoonContractObjective(text, complete ? 1 : 0, 1,
+                    key: $"containment.wave.{wave}"));
             }
-
             return objectives;
         }
 
@@ -4184,17 +5406,52 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             bool delivered = ShadowRaidContract.DrillDelivered;
             bool attached = ShadowRaidContract.DrillAttached;
+            bool breached = ShadowRaidContract.DrillCompleted;
             bool hardDriveFound = ShadowRaidContract.HardDriveFound;
             int remaining = Mathf.CeilToInt(ShadowRaidContract.DrillRemainingSeconds);
 
-            var objectives = new List<MoonContractObjective>
-            {
-                new MoonContractObjective("Requisition the raid drill", delivered ? 1 : 0, 1, key: "shadow.drill.collect"),
-                new MoonContractObjective("Recover the hard drive", hardDriveFound ? 1 : 0, 1, key: "shadow.drive")
-            };
+            // #725: the drill run is the whole middle of this contract and used to be a single
+            // countdown between "get the drill" and "get the drive". Mounting and holding the
+            // container are real steps the crew performs, so they are milestones.
+            bool mounted = attached || breached || hardDriveFound;
+            bool held = breached || hardDriveFound;
+            // #1076: the Blacksite squad's hold on the drive, from the replicated manifest
+            // snapshots, and the one-way departure latch. Both read the same on host and clients.
+            var possession = ShadowRaidContract.RefreshBlacksitePossession();
+            bool driveExtracted = ShadowRaidContract.DriveExtracted;
+            bool squadHolds = !driveExtracted && possession.IsHeld;
+            bool squadAboard = squadHolds && possession.IsAboard;
+            var objectives = new List<MoonContractObjective>();
 
-            if (attached && remaining > 0)
-                objectives.Insert(1, new MoonContractObjective(
+            // #1076: this contract had no failure path at all - the card could not resolve once the
+            // drive left the moon. The lost row leads the list the way PayloadContract's does, is
+            // Failed so IsCurrentContractFailed's scan finds it, and is Lost so it renders dim.
+            // #1233 D6: its copy is the two words the belt's terminal status uses; the card strikes
+            // the title and writes no voided line for this row (ContractHudObjectivePresentation).
+            if (driveExtracted)
+                objectives.Add(new MoonContractObjective("DRIVE LOST", 0, 1, true, MoonContractObjectiveKind.Status, key: "shadow.blacksite", lost: true));
+
+            // #1076, amended by the 2026-09-16 playtest: possession leads the drill rows so the card
+            // selects this row while the squad has it. It is emitted only while it does, so
+            // recovering the drive reverts the card by itself. The status row that used to compose
+            // beside it is gone: the belt already says DRIVE TAKEN / HAULING THE DRIVE / DRIVE
+            // ABOARD, so the action row's lethal flag is the only card-side danger tint left.
+            if (squadHolds)
+            {
+                objectives.Add(new MoonContractObjective(
+                    "Recover the hard drive from the Blacksite team", 0, 1, false, key: "shadow.blacksite.recover", lethal: squadAboard));
+            }
+
+            objectives.Add(new MoonContractObjective("Collect the drill from the drop ship", delivered || mounted ? 1 : 0, 1, driveExtracted, key: "shadow.drill.collect"));
+            objectives.Add(new MoonContractObjective("Drop the drill in front of the container", mounted ? 1 : 0, 1, driveExtracted, key: "shadow.drill.mount"));
+            objectives.Add(new MoonContractObjective("Wait for the drill to finish", held ? 1 : 0, 1, driveExtracted, key: "shadow.drill.hold"));
+            objectives.Add(new MoonContractObjective("Recover the hard drive", hardDriveFound ? 1 : 0, 1, driveExtracted, key: "shadow.drive"));
+
+            // #1076: the timer sits directly above the row it counts down for. It used to be a
+            // literal index 2, which was that row's position in a fixed four-row list; the list can
+            // now start with the lost row or the possession row, so the slot is looked up.
+            if (attached && !held && remaining > 0)
+                objectives.Insert(IndexOfObjectiveKey(objectives, "shadow.drill.hold"), new MoonContractObjective(
                     $"DRILL \u00B7 {FormatCountdown(remaining)}",
                     0,
                     1,
@@ -4205,32 +5462,40 @@ namespace Y4NGZCompany.Contracts._Shared
             return objectives;
         }
 
+        /// <summary>
+        /// #1076: the position of the row with <paramref name="key"/>, or the end of the list when
+        /// it is not there. Used to place a status row beside the row it belongs to rather than at
+        /// a literal index that the rows above it can move.
+        /// </summary>
+        private static int IndexOfObjectiveKey(List<MoonContractObjective> objectives, string key)
+        {
+            for (int i = 0; i < objectives.Count; i++)
+                if (string.Equals(objectives[i].SignatureKey, key, StringComparison.Ordinal))
+                    return i;
+            return objectives.Count;
+        }
+
         private static List<MoonContractObjective> GetSurveyObjectives()
         {
             EnsureSurveyTargets();
             EnsureSurveyDelivery();
 
-            var objectives = new List<MoonContractObjective>();
-            bool acquired = _surveyDronesDelivered || (_surveyTargets != null && _surveyTargets.Any(target => target.Placed));
-            objectives.Add(new MoonContractObjective(
-                "Requisition the survey drones",
-                acquired ? 1 : 0,
-                1,
-                key: "survey.collect"));
+            // #774: beacons are interchangeable. Any beacon plants any open site, so the HUD
+            // counts sites rather than naming beacons. The departure line is the shared
+            // closing objective appended by GetObjectives, not a Survey row.
+            int siteCount = _surveyTargets != null && _surveyTargets.Count > 0
+                ? _surveyTargets.Count
+                : GetSurveyDroneCountForCurrentMoon();
+            int placedCount = _surveyTargets != null ? _surveyTargets.Count(target => target.Placed) : 0;
+            bool grabbed = _surveyBeaconGrabbed || placedCount > 0;
 
-            int droneCount = GetSurveyDroneCountForCurrentMoon();
-            for (int i = 0; i < droneCount; i++)
+            return new List<MoonContractObjective>
             {
-                bool placed = _surveyTargets != null && i < _surveyTargets.Count && _surveyTargets[i].Placed;
-
-                objectives.Add(new MoonContractObjective(
-                    $"Deploy survey drone {i + 1}",
-                    placed ? 1 : 0,
-                    1,
-                    key: "survey.deploy." + (i + 1)));
-            }
-
-            return objectives;
+                // "Collect": the beacons are supplied equipment, so the verb follows the
+                // contract-copy table rather than "Grab".
+                new MoonContractObjective("Collect the survey drones from the drop ship", grabbed ? 1 : 0, 1, key: "survey.collect"),
+                new MoonContractObjective("Plant the beacons", placedCount, siteCount, key: "survey.plant"),
+            };
         }
 
         private static void UpdateSurvey()
@@ -4250,7 +5515,17 @@ namespace Y4NGZCompany.Contracts._Shared
             if (_whistleblowerEnemy == null || _whistleblowerNeutralized)
                 return;
 
-            AddCctvMarker(markers, "WHISTLEBLOWER", _whistleblowerEnemy.MarkerPosition, 1.8f, 1);
+            // #966 S14 U4: colorKind 0 while a Blacksite escort has him, 1 otherwise. Zero is the
+            // hostile tier the attached payload cart already uses (AddPayloadCctvMarkers passes
+            // `cart.IsAttached ? 0 : 1`), so a witness being marched out reads on the monitor the
+            // same way a cart under a soldier's hands does. There is no MarkerPriority symbol: the
+            // plan's "marker priority 0" is this argument (orchestrator decision 3).
+            AddCctvMarker(
+                markers,
+                "WHISTLEBLOWER",
+                _whistleblowerEnemy.MarkerPosition,
+                1.8f,
+                _whistleblowerEnemy.IsInCustody ? 0 : 1, target: _whistleblowerEnemy);
         }
 
         private static void AddBlackoutCctvMarkers(List<MoonContractObjectiveMarker> markers)
@@ -4262,7 +5537,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 {
                     if (zone?.Breaker == null || zone.Restored)
                         continue;
-                    AddCctvMarker(markers, $"BREAKER {zone.Index + 1}", zone.Breaker.transform.position + Vector3.up * 1.0f, 1.45f, 0);
+                    AddCctvMarker(markers, $"BREAKER {zone.Index + 1}", zone.Breaker.transform.position + Vector3.up * 1.0f, 1.45f, 0, target: zone.Breaker);
                 }
 
                 return;
@@ -4270,14 +5545,14 @@ namespace Y4NGZCompany.Contracts._Shared
 
             if (_blackoutBreaker != null && !_blackoutCompleted)
             {
-                AddCctvMarker(markers, "BREAKER BOX", _blackoutBreaker.transform.position + Vector3.up * 1.0f, 1.45f, 0);
+                AddCctvMarker(markers, "BREAKER BOX", _blackoutBreaker.transform.position + Vector3.up * 1.0f, 1.45f, 0, target: _blackoutBreaker);
                 return;
             }
 
             if (_blackoutLever == null || _blackoutLever.Pulled)
                 return;
 
-            AddCctvMarker(markers, "AUDIT LEVER", _blackoutLever.transform.position + Vector3.up * 1.0f, 1.35f, 0);
+            AddCctvMarker(markers, "AUDIT LEVER", _blackoutLever.transform.position + Vector3.up * 1.0f, 1.35f, 0, target: _blackoutLever);
         }
 
         private static void AddShadowRaidCctvMarkers(List<MoonContractObjectiveMarker> markers)
@@ -4297,7 +5572,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 if (target.Placed)
                     continue;
 
-                AddCctvMarker(markers, $"SURVEY {i + 1}", target.Position + Vector3.up * 0.75f, Mathf.Clamp(target.Radius * 0.22f, 1.1f, 2.8f), 0);
+                AddCctvMarker(markers, $"SURVEY {i + 1}", target.Position + Vector3.up * 0.05f, target.Radius, 0, isArea: true, key: $"survey:{i}");
             }
         }
 
@@ -4307,7 +5582,7 @@ namespace Y4NGZCompany.Contracts._Shared
             if (bomb == null || bomb.IsDefused || bomb.IsFailed)
                 return;
 
-            AddCctvMarker(markers, "DEFUSE", bomb.transform.position + Vector3.up * 0.45f, 1.4f, bomb.WirePhaseComplete ? 0 : 1);
+            AddCctvMarker(markers, "DEFUSE", bomb.transform.position + Vector3.up * 0.45f, 1.4f, bomb.WirePhaseComplete ? 0 : 1, target: bomb);
         }
 
         private static void AddPayloadCctvMarkers(List<MoonContractObjectiveMarker> markers)
@@ -4316,7 +5591,7 @@ namespace Y4NGZCompany.Contracts._Shared
             if (cart == null || cart.IsDelivered)
                 return;
 
-            AddCctvMarker(markers, "PAYLOAD", cart.MarkerPosition, 1.6f, cart.IsAttached ? 0 : 1);
+            AddCctvMarker(markers, "PAYLOAD", cart.MarkerPosition, 1.6f, cart.IsAttached ? 0 : 1, target: cart);
         }
 
         private static void AddWasteDisposalCctvMarkers(List<MoonContractObjectiveMarker> markers)
@@ -4326,7 +5601,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
 
             int colorKind = incinerator.StagedValue >= incinerator.RequiredValue ? 0 : 1;
-            AddCctvMarker(markers, "INCINERATOR", incinerator.MarkerPosition, 1.8f, colorKind);
+            AddCctvMarker(markers, "INCINERATOR", incinerator.MarkerPosition, 1.8f, colorKind, target: incinerator);
         }
 
         private static void AddPestControlCctvMarkers(List<MoonContractObjectiveMarker> markers)
@@ -4335,10 +5610,29 @@ namespace Y4NGZCompany.Contracts._Shared
             if (trap == null || trap.CapturedTotal > 0)
                 return;
 
-            AddCctvMarker(markers, "PEST TRAP", trap.MarkerPosition, 1.8f, trap.SpecimenLured ? 0 : 1);
+            AddCctvMarker(markers, "PEST CONTROL RIG", trap.MarkerPosition, 1.8f, trap.SpecimenLured ? 0 : 1, target: trap);
         }
 
-        private static void AddCctvMarker(List<MoonContractObjectiveMarker> markers, string label, Vector3 position, float radius, int colorKind)
+        /// <summary>#804. The Lategame Upgrades-backed directives all blip one object. The
+        /// runtime owns the label and the position because it also owns the cached component;
+        /// this method only decides how it renders.</summary>
+        private static void AddLguCctvMarkers(List<MoonContractObjectiveMarker> markers, MoonContractType contract)
+        {
+            if (!LguContractRuntime.TryGetCctvMarker(contract, out string label, out Vector3 position, out bool isComplete, out Component target))
+                return;
+
+            bool area = contract == MoonContractType.LguExorcism;
+            if (area && target != null) position = target.transform.position + Vector3.up * 0.05f;
+            AddCctvMarker(markers, label, position, 1.6f, isComplete ? 0 : 1, isComplete, target, isArea: area);
+        }
+
+        private static void AddCctvMarker(
+            List<MoonContractObjectiveMarker> markers,
+            string label,
+            Vector3 position,
+            float radius,
+            int colorKind,
+            bool isComplete = false, Component target = null, bool isArea = false, string key = null)
         {
             if (markers == null)
                 return;
@@ -4347,11 +5641,14 @@ namespace Y4NGZCompany.Contracts._Shared
 
             markers.Add(new MoonContractObjectiveMarker
             {
+                Key = key ?? (target != null ? "object:" + target.GetInstanceID() : label),
+                Target = target,
+                IsArea = isArea,
                 Label = string.IsNullOrWhiteSpace(label) ? "OBJECTIVE" : label,
                 Position = position,
-                Radius = Mathf.Clamp(radius, 0.35f, 4f),
+                Radius = Mathf.Clamp(radius, 0.35f, isArea ? 30f : 4f),
                 ColorKind = colorKind,
-                IsComplete = false,
+                IsComplete = isComplete,
             });
         }
 
@@ -4441,6 +5738,8 @@ namespace Y4NGZCompany.Contracts._Shared
                 SpawnContainmentWave(_containmentWave);
                 _containmentNextWaveTime = Time.time + GetContainmentWaveDurationSecondsForCurrentMoon();
             }
+
+            SpawnPendingContainmentWaveEnemy();
         }
 
         /// <summary>
@@ -4461,6 +5760,7 @@ namespace Y4NGZCompany.Contracts._Shared
         private static void CompleteContainmentBreach()
         {
             _containmentCompleted = true;
+            _containmentPendingWaveSpawns = 0;
             // The final wave closes with the contract itself, so it is credited here rather than
             // by a successor that never spawns.
             CreditContainmentWavesUpTo(_containmentWave);
@@ -4523,26 +5823,43 @@ namespace Y4NGZCompany.Contracts._Shared
             if (_containmentVents == null || _containmentVents.Count == 0)
                 return;
 
-            int count = Mathf.Max(1, ContractsBootstrap.ContainmentBalance.ForRisk(GetCurrentRiskTier()).EnemiesPerWave.Value);
-            var spawnedEnemies = new List<EnemyAI>(count);
+            // #705: the wave only queues its spawns here. SpawnPendingContainmentWaveEnemy
+            // drains one enemy per containment tick, so a wave start pays the alarm/voice
+            // presentation and nothing else in its frame.
+            _containmentPendingWaveSpawns = Mathf.Max(1, ContractsBootstrap.ContainmentBalance.ForRisk(GetCurrentRiskTier()).EnemiesPerWave.Value);
+            _containmentPendingWaveNumber = waveNumber;
+            _containmentPendingWaveSpawned = 0;
+        }
 
-            for (int i = 0; i < count; i++)
+        private static readonly List<EnemyAI> ContainmentWaveSpawnBuffer = new List<EnemyAI>(4);
+
+        private static void SpawnPendingContainmentWaveEnemy()
+        {
+            if (_containmentPendingWaveSpawns <= 0)
+                return;
+
+            var round = RoundManager.Instance;
+            if (round == null || !round.IsServer)
             {
-                var vent = PickContainmentVent(round);
-                if (vent == null || vent.floorNode == null)
-                    continue;
-
-                int enemyIndex = PickContainmentEnemyIndex();
-                if (enemyIndex < 0)
-                    continue;
-
-                int beforeCount = round.SpawnedEnemies.Count;
-                round.SpawnEnemyGameObject(vent.floorNode.position, vent.floorNode.eulerAngles.y, enemyIndex);
-                CaptureContainmentEnemies(round, beforeCount, spawnedEnemies);
+                _containmentPendingWaveSpawns = 0;
+                return;
             }
 
-            ContainmentWaveHunter.RegisterSpawnedEnemies(spawnedEnemies);
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Containment Breach wave {waveNumber} spawned {spawnedEnemies.Count} enemy/enemies from the native weighted indoor pool.");
+            _containmentPendingWaveSpawns--;
+            var vent = PickContainmentVent(round);
+            int enemyIndex = PickContainmentEnemyIndex();
+            if (vent != null && vent.floorNode != null && enemyIndex >= 0)
+            {
+                ContainmentWaveSpawnBuffer.Clear();
+                int beforeCount = round.SpawnedEnemies.Count;
+                round.SpawnEnemyGameObject(vent.floorNode.position, vent.floorNode.eulerAngles.y, enemyIndex);
+                CaptureContainmentEnemies(round, beforeCount, ContainmentWaveSpawnBuffer);
+                ContainmentWaveHunter.RegisterSpawnedEnemies(ContainmentWaveSpawnBuffer);
+                _containmentPendingWaveSpawned += ContainmentWaveSpawnBuffer.Count;
+            }
+
+            if (_containmentPendingWaveSpawns <= 0)
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Containment Breach wave {_containmentPendingWaveNumber} spawned {_containmentPendingWaveSpawned} enemy/enemies from the native weighted indoor pool.");
         }
 
         private static void CacheContainmentSpawnData(RoundManager round)
@@ -4650,13 +5967,37 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
             if (_whistleblowerNeutralized)
                 return;
-            if (TryCacheActiveWhistleblowerEnemy())
+            // #716/B3: nothing below is meaningful before the ship is down, and the
+            // placement search underneath hits GameObject.FindGameObjectsWithTag("AINode")
+            // — which used to run every frame of the descent from the CCTV marker caller.
+            var start = StartOfRound.Instance;
+            if (start == null || !start.shipHasLanded || start.inShipPhase)
                 return;
 
             var round = RoundManager.Instance;
-            if (round == null || !round.IsServer)
+            bool canPlace = round != null
+                && round.IsServer
+                && WhistleblowerEnemyRegistry.Registered
+                && WhistleblowerEnemyRegistry.EnemyType != null;
+
+            // #716/A4 follow-up: the sliced placement scan has to advance on its own clock.
+            // Everything below this point is behind the 0.5 s enemy-scan window, so leaving
+            // the pump down there would hand it one 1.5 ms slice per half second — minutes
+            // to resolve a few hundred AI nodes, against one landed frame before slicing.
+            // The pump only measures and latches; it never spawns, so it cannot race the
+            // spawn decision below, which still requires a fresh "no whistleblower exists"
+            // verdict from the throttled scan. Once latched, the call below is a lookup.
+            if (canPlace)
+                TryGetWhistleblowerSpawnPlacement(out _, out _);
+
+            if (TryCacheActiveWhistleblowerEnemy(out bool scanned))
                 return;
-            if (!WhistleblowerEnemyRegistry.Registered || WhistleblowerEnemyRegistry.EnemyType == null)
+            // The scan is throttled; without fresh evidence that no whistleblower exists,
+            // spawning would risk a duplicate on the frames between scan windows.
+            if (!scanned)
+                return;
+
+            if (!canPlace)
                 return;
             if (!TryGetWhistleblowerSpawnPlacement(out Vector3 position, out Quaternion rotation))
                 return;
@@ -4670,6 +6011,97 @@ namespace Y4NGZCompany.Contracts._Shared
                 ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Whistleblower enemy spawned at {FormatVector(position)}.");
             else
                 ContractsBootstrap.Log?.LogWarning("[MoonContracts] Whistleblower spawn returned no WhistleblowerEnemyAI component.");
+
+            TrySpawnWhistleblowerEntranceShovelsServer();
+        }
+
+        // #765: the contract hands the crew its tools. Two vanilla shovels land on the
+        // navmesh just inside the interior main entrance, once per round, host-spawned and
+        // replicated like any other prop. A missing shovel item or entrance only logs.
+        private const int WhistleblowerEntranceShovelCount = 2;
+        private static bool _whistleblowerShovelsSpawned;
+
+        private static void TrySpawnWhistleblowerEntranceShovelsServer()
+        {
+            if (_whistleblowerShovelsSpawned)
+                return;
+
+            var round = RoundManager.Instance;
+            var start = StartOfRound.Instance;
+            if (round == null || !round.IsServer || start == null)
+                return;
+
+            _whistleblowerShovelsSpawned = true;
+
+            Item shovel = start.allItemsList?.itemsList?.FirstOrDefault(item =>
+                item != null
+                && item.spawnPrefab != null
+                && string.Equals(item.itemName, "Shovel", StringComparison.OrdinalIgnoreCase));
+            if (shovel == null)
+            {
+                ContractsBootstrap.Log?.LogWarning("[MoonContracts] Whistleblower entrance shovels skipped: no vanilla Shovel item in allItemsList.");
+                return;
+            }
+
+            EntranceTeleport entrance = UnityEngine.Object
+                .FindObjectsByType<EntranceTeleport>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+                .Where(candidate => candidate != null && !candidate.isEntranceToBuilding)
+                .OrderBy(candidate => candidate.entranceId)
+                .FirstOrDefault();
+            if (entrance == null)
+            {
+                ContractsBootstrap.Log?.LogWarning("[MoonContracts] Whistleblower entrance shovels skipped: no interior EntranceTeleport found.");
+                return;
+            }
+
+            Transform anchor = entrance.entrancePoint != null ? entrance.entrancePoint : entrance.transform;
+            int spawned = 0;
+            for (int i = 0; i < WhistleblowerEntranceShovelCount; i++)
+            {
+                float side = i % 2 == 0 ? -1f : 1f;
+                Vector3 wanted = anchor.position + anchor.forward * 1.4f + anchor.right * (0.7f * side);
+                if (NavMesh.SamplePosition(wanted, out NavMeshHit hit, 3f, NavMesh.AllAreas))
+                    wanted = hit.position;
+                else if (NavMesh.SamplePosition(anchor.position, out hit, 4f, NavMesh.AllAreas))
+                    wanted = hit.position + anchor.right * (0.5f * side);
+
+                GameObject obj = UnityEngine.Object.Instantiate(
+                    shovel.spawnPrefab,
+                    wanted + Vector3.up * 0.15f,
+                    Quaternion.Euler(shovel.restingRotation),
+                    start.propsContainer);
+                if (obj == null)
+                    continue;
+                if (!obj.activeSelf)
+                    obj.SetActive(true);
+
+                GrabbableObject grabbable = obj.GetComponent<GrabbableObject>();
+                if (grabbable != null)
+                {
+                    grabbable.fallTime = 0f;
+                    grabbable.isInFactory = true;
+                }
+
+                NetworkObject netObj = obj.GetComponent<NetworkObject>();
+                if (netObj == null)
+                {
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts] Whistleblower entrance shovel prefab has no NetworkObject; destroying the local copy.");
+                    UnityEngine.Object.Destroy(obj);
+                    continue;
+                }
+
+                if (!netObj.IsSpawned)
+                {
+                    netObj.Spawn();
+                    if (start.propsContainer != null)
+                        netObj.TrySetParent(start.propsContainer);
+                }
+
+                spawned++;
+            }
+
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts] Whistleblower entrance shovels: {spawned}/{WhistleblowerEntranceShovelCount} spawned at entrance {entrance.entranceId} ({FormatVector(anchor.position)}).");
         }
 
         internal static bool ShouldAllowWhistleblowerSpawn(EnemyType enemyType)
@@ -4802,8 +6234,12 @@ namespace Y4NGZCompany.Contracts._Shared
             return useActiveContractReason ? $"active contract is {activeContract}" : "unspecified reason";
         }
 
-        private static bool TryCacheActiveWhistleblowerEnemy()
+        /// <param name="scanned">True when the spawned-enemy list was actually walked on
+        /// this call. False means the 0.5 s scan window has not reopened, so a false return
+        /// is "unknown", not "no whistleblower exists".</param>
+        private static bool TryCacheActiveWhistleblowerEnemy(out bool scanned)
         {
+            scanned = false;
             if (_whistleblowerEnemy != null && !_whistleblowerEnemy.isEnemyDead)
             {
                 _whistleblowerEscapeCount = Mathf.Max(_whistleblowerEscapeCount, _whistleblowerEnemy.EscapeCount);
@@ -4814,6 +6250,17 @@ namespace Y4NGZCompany.Contracts._Shared
                 _whistleblowerNeutralized = true;
 
             _whistleblowerEnemy = null;
+
+            // #716/B3: two callers per frame each walked every spawned enemy with a
+            // GetComponent plus a GetComponentInChildren. Only a newly spawned enemy can
+            // change the answer, so the walk runs on a window and skips the enemies a
+            // previous window already ruled out.
+            float now = Time.time;
+            if (now < _nextWhistleblowerEnemyScanAt)
+                return false;
+            _nextWhistleblowerEnemyScanAt = now + WhistleblowerEnemyScanIntervalSeconds;
+            scanned = true;
+
             var spawned = RoundManager.Instance?.SpawnedEnemies;
             if (spawned == null)
                 return false;
@@ -4822,11 +6269,23 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 if (enemy == null)
                     continue;
+                int enemyId = enemy.GetInstanceID();
+                if (WhistleblowerScanRejectedEnemies.Contains(enemyId))
+                    continue;
 
                 var whistleblower = enemy as WhistleblowerEnemyAI
                     ?? enemy.GetComponent<WhistleblowerEnemyAI>()
                     ?? enemy.GetComponentInChildren<WhistleblowerEnemyAI>();
-                if (whistleblower == null || whistleblower.isEnemyDead)
+                if (whistleblower == null)
+                {
+                    // A plain enemy never grows a WhistleblowerEnemyAI later, so this is
+                    // a permanent rejection. A dead one is not cached: it can still be the
+                    // whistleblower and the escape/neutralised bookkeeping below needs it.
+                    WhistleblowerScanRejectedEnemies.Add(enemyId);
+                    continue;
+                }
+
+                if (whistleblower.isEnemyDead)
                     continue;
 
                 if (WhistleblowerEnemyRegistry.EnemyType != null && whistleblower.enemyType != WhistleblowerEnemyRegistry.EnemyType)
@@ -4870,17 +6329,189 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 ulong killerClientId = enemy.LastAttackerClientId;
                 if (killerClientId == ulong.MaxValue)
-                {
-                    foreach (ulong participant in ContractProgressionEvents.EnumerateParticipants())
-                        ContractProgressionEvents.PublishWhistleblowerNeutralized(participant, enemy.NetworkObjectId);
-                }
+                    ContractProgressionEvents.PublishWhistleblowerNeutralizedToAll(enemy.NetworkObjectId);
                 else
-                {
                     ContractProgressionEvents.PublishWhistleblowerNeutralized(killerClientId, enemy.NetworkObjectId);
-                }
+
+                // #944 S11 U6: the single emitter for this line, and it now sits on the transition
+                // rather than on every call. Outside this block the method is re-entered by the
+                // second caller (WhistleblowerEnemyAI.cs:1549) and by repeat notifications, which is
+                // half of the run 1 lines 35899-35900 pair; the other half was a duplicate emitter
+                // in WhistleblowerEnemyAI itself, now removed.
+                ContractsBootstrap.Log?.LogInfo("[MoonContracts] Whistleblower neutralized.");
+            }
+        }
+
+        /// <summary>
+        /// #964 S14 U2 owns this method. Pre-declared by #966 S14 U4 so the latch it raises and
+        /// the reads that consume it merge as one hunk. Raised by the manifest's departure
+        /// confirmation when a Blacksite ship leaves with the witness loaded: that is the failure
+        /// the catalog has promised since #694 and the only thing that voids this contract.
+        /// The one-line call to <see cref="LogWitnessExtractedServer"/> is #966 S14 U4's and is
+        /// listed as such in that unit's report.
+        /// </summary>
+        internal static void NotifyWhistleblowerExtractedServer(WhistleblowerEnemyAI enemy)
+        {
+            if (GetCurrentContract() != MoonContractType.Whistleblower)
+                return;
+            if (_whistleblowerExtracted)
+                return;
+
+            _whistleblowerExtracted = true;
+            LogWitnessExtractedServer(enemy);
+            ContractsBootstrap.Log?.LogInfo("[MoonContracts] Whistleblower extracted by the recovery team; contract voided.");
+        }
+
+        /// <summary>
+        /// #1076: the one departure terminal for all three contracts whose objective the squad can
+        /// carry off the moon, called once per extracted record from
+        /// <c>BlacksiteObjectiveManifestController.ConfirmDepartureServer</c>.
+        ///
+        /// Server only. It raises the host's own latch DIRECTLY - it must not depend on its own
+        /// subscriber being registered - and then puts the fact on the progression channel for
+        /// everybody else. That channel is the only carrier that works here: the whole departure is
+        /// one synchronous chain (<c>BlacksiteShipController.Update</c> -> this ->
+        /// <c>MoonEscalationState.NotifyBlacksiteShipDeparted</c> -> <c>TryDespawnObject</c>), so
+        /// the ship, the mission that is a component of it, the cart, the witness and the drive are
+        /// all despawned before NGO's PostLateUpdate flush; any NetworkVariable, NetworkList or
+        /// object RPC written here is dropped and only the destroy message reaches the client.
+        /// </summary>
+        internal static void NotifyBlacksiteObjectiveDepartedServer(
+            Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteObjectiveKind kind)
+        {
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening
+                && !NetworkManager.Singleton.IsServer)
+            {
+                return;
             }
 
-            ContractsBootstrap.Log?.LogInfo("[MoonContracts] Whistleblower neutralized.");
+            string token = BlacksiteDepartureToken(kind);
+            // Loot is scrap a raider pocketed on the way past; it voids no contract.
+            if (token == null)
+                return;
+            // Raise the host's own latch (a no-op when the witness path already raised it one
+            // line earlier in ConfirmDepartureServer), then publish exactly once per token per
+            // round. The dedupe is its own set, never the latch: see _blacksiteDepartedPublished.
+            NoteBlacksiteObjectiveDeparted(token);
+            if (!_blacksiteDepartedPublished.Add(token))
+                return;
+
+            ContractProgressionEvents.PublishBlacksiteObjectiveDeparted(token, BlacksiteDepartureContract(token));
+        }
+
+        /// <summary>
+        /// #1076: the wire token for the three objective kinds a departure can void a contract
+        /// with. The enum name is the token, so the two cannot drift; every other kind answers
+        /// null and is ignored.
+        /// </summary>
+        private static string BlacksiteDepartureToken(
+            Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteObjectiveKind kind)
+        {
+            switch (kind)
+            {
+                case Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteObjectiveKind.Payload:
+                case Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteObjectiveKind.Witness:
+                case Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteObjectiveKind.ShadowDrive:
+                    return kind.ToString();
+                default:
+                    return null;
+            }
+        }
+
+        private static string BlacksiteDepartureContract(string token)
+        {
+            return token == "Payload" ? "Payload"
+                : token == "Witness" ? "Whistleblower"
+                : "ShadowRaid";
+        }
+
+        /// <summary>
+        /// #1076: raise the per-peer one-way latch for one objective kind. Returns true on the
+        /// transition only. Identical on host and client, because the host reaches it from
+        /// <see cref="NotifyBlacksiteObjectiveDepartedServer"/> and every other peer reaches it
+        /// from the progression subscriber below - including a late joiner, whose copy arrives on
+        /// the round-keyed replay (#406) rather than live.
+        /// </summary>
+        private static bool NoteBlacksiteObjectiveDeparted(string token)
+        {
+            switch (token)
+            {
+                case "Witness":
+                    if (_whistleblowerExtracted)
+                        return false;
+                    _whistleblowerExtracted = true;
+                    return true;
+                case "Payload":
+                    return PayloadContract.NoteBlacksiteDeparted();
+                case "ShadowDrive":
+                    if (!ShadowRaidContract.NoteDriveDeparted())
+                        return false;
+                    // The hard drive's extraction tip. It is raised HERE rather than from a
+                    // ClientRpc on the mission so that the tip and the card row can never
+                    // disagree: both come off this one transition, on every peer, and a tip
+                    // announcing a departure the card had not registered was exactly the
+                    // contradiction the old carrier produced. The cart keeps its own shipped tip
+                    // (PayloadCartController.Blacksite.cs), which is why this is the only one.
+                    HUDManager.Instance?.DisplayTip("Hard drive extracted", "Blacksite departed with the hard drive.", true);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool _blacksiteDepartureHandlerRegistered;
+
+        /// <summary>
+        /// #1076: subscribe once per session to the progression funnel. The handler is a static
+        /// method on a static class, so there is nothing to unsubscribe and nothing to leak; the
+        /// latches it raises are the per-round state and they are cleared by ResetRunState.
+        /// </summary>
+        private static void EnsureBlacksiteDepartureHandler()
+        {
+            if (_blacksiteDepartureHandlerRegistered)
+                return;
+
+            _blacksiteDepartureHandlerRegistered = true;
+            ContractProgressionEvents.Published += OnContractProgressionEventPublished;
+        }
+
+        private static void OnContractProgressionEventPublished(ContractProgressionEvent progressionEvent)
+        {
+            if (progressionEvent == null
+                || progressionEvent.Kind != ContractProgressionEventKind.BlacksiteObjectiveDeparted)
+            {
+                return;
+            }
+
+            // The player id is deliberately ignored. A departure belongs to the crew, so the
+            // publisher fans one copy out per participant; a peer that joined afterwards receives
+            // copies addressed to players it never shared a lobby with, and any one of them is the
+            // same fact.
+            //
+            // The ROUND is not ignored. The #406 ledger replays this round's events to a joiner,
+            // and the only late-join window the game has is orbit, after the round has ended: the
+            // ledger still names the ended round until the next round's first event, so a joiner
+            // would otherwise inherit the departure (and the drive tip) and open the next moon's
+            // card already voided. Same fold-over the LGU trailer guards with its round stamp.
+            // A copy is honoured only while the round it was minted for is the live one.
+            StartOfRound start = StartOfRound.Instance;
+            bool roundLive = start != null && start.shipHasLanded && !start.inShipPhase;
+            if (!roundLive || !ContractProgressionEvents.IsBlacksiteDepartureForCurrentRound(progressionEvent.EventId))
+                return;
+            NoteBlacksiteObjectiveDeparted(progressionEvent.SourceLabel);
+        }
+
+        /// <summary>
+        /// #966 S14 U4. The terminal line of the <c>[UAT][Custody]</c> vocabulary. <c>aboard</c> is
+        /// emitted when the witness's escort completes his board crossing (#1219 C2); <c>extracted</c> is
+        /// emitted here, once, on the transition that voids the contract. Not rate-gated, because
+        /// it can happen at most once per round by construction.
+        /// </summary>
+        private static void LogWitnessExtractedServer(WhistleblowerEnemyAI enemy)
+        {
+            Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteDiagnostics.Log(
+                "Custody",
+                $"event=extracted, witness={(enemy != null ? enemy.NetworkObjectId : 0UL)}, member=-1");
         }
 
         private static List<MoonContractObjective> GetWhistleblowerObjectives()
@@ -4892,56 +6523,52 @@ namespace Y4NGZCompany.Contracts._Shared
                 _whistleblowerNeutralized = _whistleblowerNeutralized || _whistleblowerEnemy.Neutralized;
             }
 
-            bool killObjective = _whistleblowerNeutralized
-                || (_whistleblowerEnemy != null && _whistleblowerEnemy.IsObserved);
-            return new List<MoonContractObjective>
-            {
-                // Default (text) key on purpose: the locate -> neutralize wording change is a
-                // real state change the HUD should surface (#520).
-                new MoonContractObjective(
-                    killObjective ? "Neutralize the whistleblower" : "Locate the whistleblower",
-                    _whistleblowerNeutralized ? 1 : 0,
-                    1)
-            };
+            // #765 verdict round 2: "Neutralize" while any player has him in sight (held a few
+            // seconds so turning away does not flip it), "Locate" again once he has slipped out of
+            // sight, until he is dead. #725: the briefing calls him the witness, so the card does.
+            // #966 S14 U4: the row policy itself now lives in the Unity-free
+            // WhistleblowerObjectiveLines so the card is pinned headlessly, and the escort adds the
+            // one reading the shipped single row had no way to say: that the contract has voided
+            // when their ship leaves with him. Where he is while an escort holds him is the belt's.
+            bool inSight = _whistleblowerEnemy != null && _whistleblowerEnemy.IsObservedRecently;
+            bool inCustody = _whistleblowerEnemy != null && _whistleblowerEnemy.IsInCustody;
+            // Outside and still held is the failure clock running. The belt calls it EXTRACTING
+            // WITNESS; on the card it only turns the action row lethal.
+            bool beingExtracted = inCustody && !_whistleblowerEnemy.IsInsideFacility;
+            // #1076: aboard-their-ship comes from the replicated manifest snapshots, so it reads
+            // the same on host and clients and reverts if the crew takes him back. Departure does
+            // NOT come from there - the latch is raised by the progression channel, because every
+            // object that could carry the fact is despawned in the departure's own call stack.
+            bool aboard = !_whistleblowerExtracted
+                && Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksitePossessionReader
+                    .Read(Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteObjectiveKind.Witness).IsAboard;
+            return WhistleblowerObjectiveLines.Build(
+                inSight, inCustody, beingExtracted, _whistleblowerNeutralized, _whistleblowerExtracted, aboard);
         }
 
         private static bool TryGetWhistleblowerSpawnPlacement(out Vector3 position, out Quaternion rotation)
         {
+            // The scan runs once per round and is pumped every frame from
+            // EnsureWhistleblowerTarget; once it resolves, the answer is latched so the
+            // pump and the throttled spawn decision read the same placement and neither
+            // pays for it twice.
+            if (_whistleblowerPlacementResolved)
+            {
+                position = _whistleblowerPlacementPosition;
+                rotation = _whistleblowerPlacementRotation;
+                return true;
+            }
+
             position = Vector3.zero;
             rotation = Quaternion.identity;
 
-            var round = RoundManager.Instance;
-            GameObject[] nodes = round?.insideAINodes;
-            if (nodes == null || nodes.Length == 0 || nodes.All(node => node == null))
-                nodes = GameObject.FindGameObjectsWithTag("AINode");
-            if (nodes == null || nodes.Length == 0)
+            // #716/A4: one CalculatePath per inside AI node per entrance, a whole-dungeon tile
+            // walk per node for the depth term, and three LINQ sorts over the result — all on
+            // the host's landed frame. The scan is now metered by a per-frame millisecond
+            // budget, keeps only the best candidates through a single insertion pass instead
+            // of sorting the full node set, and reuses one tile snapshot for every node.
+            if (!AdvanceWhistleblowerCandidateScan(out List<WhistleblowerSpawnCandidate> allCandidates, out List<Vector3> entrancePoints))
                 return false;
-
-            List<Vector3> entrancePoints = InteriorAnchorService.GetInteriorEntrancePositions();
-            Vector3 entrance = entrancePoints.Count > 0 ? entrancePoints[0] : RoundManager.FindMainEntrancePosition();
-            var allCandidates = nodes
-                .Where(node => node != null)
-                .Select(node => new
-                {
-                    Node = node,
-                    Position = InteriorAnchorService.ResolveFloorPosition(node.transform.position),
-                    PathDistance = InteriorAnchorService.EstimateNearestPathDistance(entrancePoints, node.transform.position),
-                    StraightDistance = InteriorAnchorService.EstimateNearestHorizontalDistance(entrancePoints, node.transform.position),
-                    TileDepth = EstimateNearestTileDepth(node.transform.position)
-                })
-                .Select(candidate => new
-                {
-                    candidate.Node,
-                    candidate.Position,
-                    candidate.PathDistance,
-                    candidate.StraightDistance,
-                    candidate.TileDepth,
-                    Score = candidate.PathDistance
-                        + candidate.StraightDistance * 0.65f
-                        + candidate.TileDepth * 180f
-                })
-                .OrderByDescending(candidate => candidate.Score)
-                .ToList();
 
             if (allCandidates.Count == 0)
                 return false;
@@ -4986,6 +6613,9 @@ namespace Y4NGZCompany.Contracts._Shared
                 rotation = away.sqrMagnitude > 0.01f
                     ? Quaternion.LookRotation(away.normalized, Vector3.up)
                     : Quaternion.identity;
+                _whistleblowerPlacementPosition = position;
+                _whistleblowerPlacementRotation = rotation;
+                _whistleblowerPlacementResolved = true;
                 ContractsBootstrap.Log?.LogInfo(
                     $"[MoonContracts] Whistleblower deep spawn selected path={candidate.PathDistance:0.0}, horizontal={candidate.StraightDistance:0.0}, tileDepth={candidate.TileDepth:0.00}, score={candidate.Score:0.0}, candidates={candidates.Count}/{allCandidates.Count}.");
                 return true;
@@ -5001,15 +6631,171 @@ namespace Y4NGZCompany.Contracts._Shared
             return Mathf.Sqrt(dx * dx + dz * dz);
         }
 
-        private static float EstimateNearestTileDepth(Vector3 position)
+        /// <summary>#716/A4: one candidate row for the whistleblower spawn pick. It used to be
+        /// an anonymous type built by two chained Selects; it has to be a named type now so a
+        /// sliced scan can carry rows across frames.</summary>
+        private readonly struct WhistleblowerSpawnCandidate
         {
-            var dungeon = RoundManager.Instance?.dungeonGenerator?.Generator?.CurrentDungeon;
-            if (dungeon?.AllTiles == null || dungeon.AllTiles.Count == 0)
-                return 0f;
+            internal WhistleblowerSpawnCandidate(
+                GameObject node,
+                Vector3 position,
+                float pathDistance,
+                float straightDistance,
+                float tileDepth)
+            {
+                Node = node;
+                Position = position;
+                PathDistance = pathDistance;
+                StraightDistance = straightDistance;
+                TileDepth = tileDepth;
+                Score = pathDistance + straightDistance * 0.65f + tileDepth * 180f;
+            }
+
+            internal GameObject Node { get; }
+            internal Vector3 Position { get; }
+            internal float PathDistance { get; }
+            internal float StraightDistance { get; }
+            internal float TileDepth { get; }
+            internal float Score { get; }
+        }
+
+        // Only the highest-scoring candidates can ever win: every downstream branch either
+        // filters then takes the best by score, or falls back to the top eight. Keeping the
+        // best 96 by insertion replaces three full sorts over the whole node set (interiors
+        // routinely generate several hundred AI nodes) with one bounded pass.
+        private const int WhistleblowerCandidateRetainCount = 96;
+        private const float WhistleblowerScanBudgetMilliseconds = 1.5f;
+        private static GameObject[] _whistleblowerScanNodes;
+        private static List<WhistleblowerSpawnCandidate> _whistleblowerScanBest;
+        private static List<Vector3> _whistleblowerScanEntrances;
+        private static Tile[] _whistleblowerScanTiles;
+        private static int _whistleblowerScanCursor;
+        private static bool _whistleblowerPlacementResolved;
+        private static Vector3 _whistleblowerPlacementPosition;
+        private static Quaternion _whistleblowerPlacementRotation = Quaternion.identity;
+
+        private static void ResetWhistleblowerPlacementScan()
+        {
+            _whistleblowerShovelsSpawned = false;
+            _whistleblowerScanNodes = null;
+            _whistleblowerScanBest = null;
+            _whistleblowerScanEntrances = null;
+            _whistleblowerScanTiles = null;
+            _whistleblowerScanCursor = 0;
+            _whistleblowerPlacementResolved = false;
+            _whistleblowerPlacementPosition = Vector3.zero;
+            _whistleblowerPlacementRotation = Quaternion.identity;
+        }
+
+        /// <summary>Advances the candidate scan by one budgeted slice. Returns true only on
+        /// the pass that completes it.</summary>
+        private static bool AdvanceWhistleblowerCandidateScan(
+            out List<WhistleblowerSpawnCandidate> candidates,
+            out List<Vector3> entrancePoints)
+        {
+            candidates = null;
+            entrancePoints = _whistleblowerScanEntrances;
+
+            if (_whistleblowerScanNodes == null)
+            {
+                var round = RoundManager.Instance;
+                GameObject[] nodes = round?.insideAINodes;
+                if (nodes == null || nodes.Length == 0 || nodes.All(node => node == null))
+                    nodes = GameObject.FindGameObjectsWithTag("AINode");
+                if (nodes == null || nodes.Length == 0)
+                    return false;
+
+                _whistleblowerScanNodes = nodes;
+                _whistleblowerScanBest = new List<WhistleblowerSpawnCandidate>(WhistleblowerCandidateRetainCount + 1);
+                _whistleblowerScanEntrances = InteriorAnchorService.GetInteriorEntrancePositions();
+                _whistleblowerScanTiles = SnapshotBlackoutDungeonTiles();
+                _whistleblowerScanCursor = 0;
+                entrancePoints = _whistleblowerScanEntrances;
+            }
+
+            long budgetTicks = (long)(WhistleblowerScanBudgetMilliseconds
+                * (System.Diagnostics.Stopwatch.Frequency / 1000.0));
+            long sliceStart = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            while (_whistleblowerScanCursor < _whistleblowerScanNodes.Length)
+            {
+                GameObject node = _whistleblowerScanNodes[_whistleblowerScanCursor++];
+                if (node != null)
+                {
+                    Vector3 nodePosition = node.transform.position;
+                    Tile nodeTile = FindNearestTile(nodePosition, _whistleblowerScanTiles);
+                    // #874: a node inside a padded cell never becomes the witness spawn.
+                    if (!InteriorPlacementService.IsTileExcludedFromPlacement(nodeTile))
+                    {
+                        InsertWhistleblowerCandidate(new WhistleblowerSpawnCandidate(
+                            node,
+                            InteriorAnchorService.ResolveFloorPosition(nodePosition),
+                            InteriorAnchorService.EstimateNearestPathDistance(_whistleblowerScanEntrances, nodePosition),
+                            InteriorAnchorService.EstimateNearestHorizontalDistance(_whistleblowerScanEntrances, nodePosition),
+                            nodeTile != null ? InteriorAnchorService.GetTileDepth(nodeTile) : 0f));
+                    }
+                }
+
+                // At least one node per pass, then stop as soon as the budget is spent.
+                if (System.Diagnostics.Stopwatch.GetTimestamp() - sliceStart >= budgetTicks)
+                    break;
+            }
+
+            if (_whistleblowerScanCursor < _whistleblowerScanNodes.Length)
+                return false;
+
+            candidates = _whistleblowerScanBest;
+            entrancePoints = _whistleblowerScanEntrances;
+            _whistleblowerScanNodes = null;
+            _whistleblowerScanBest = null;
+            _whistleblowerScanTiles = null;
+            _whistleblowerScanCursor = 0;
+            return true;
+        }
+
+        /// <summary>Descending-score insertion into the retained best-N list.</summary>
+        private static void InsertWhistleblowerCandidate(WhistleblowerSpawnCandidate candidate)
+        {
+            List<WhistleblowerSpawnCandidate> best = _whistleblowerScanBest;
+            if (best.Count >= WhistleblowerCandidateRetainCount
+                && candidate.Score <= best[best.Count - 1].Score)
+            {
+                return;
+            }
+
+            int index = best.Count;
+            while (index > 0 && best[index - 1].Score < candidate.Score)
+                index--;
+
+            best.Insert(index, candidate);
+            if (best.Count > WhistleblowerCandidateRetainCount)
+                best.RemoveAt(best.Count - 1);
+        }
+
+        private static Tile[] SnapshotBlackoutDungeonTiles()
+        {
+            Dungeon dungeon = RoundManager.Instance?.dungeonGenerator?.Generator?.CurrentDungeon;
+            if (dungeon?.AllTiles == null)
+                return Array.Empty<Tile>();
+
+            var tiles = new List<Tile>(dungeon.AllTiles.Count);
+            foreach (Tile tile in dungeon.AllTiles)
+            {
+                if (tile != null)
+                    tiles.Add(tile);
+            }
+
+            return tiles.ToArray();
+        }
+
+        private static Tile FindNearestTile(Vector3 position, Tile[] tiles)
+        {
+            if (tiles == null || tiles.Length == 0)
+                return null;
 
             Tile bestTile = null;
             float bestDistance = float.MaxValue;
-            foreach (Tile tile in dungeon.AllTiles)
+            foreach (Tile tile in tiles)
             {
                 if (tile == null)
                     continue;
@@ -5023,7 +6809,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 bestTile = tile;
             }
 
-            return bestTile != null ? InteriorAnchorService.GetTileDepth(bestTile) : 0f;
+            return bestTile;
         }
 
         private static string FormatVector(Vector3 value)
@@ -5045,13 +6831,20 @@ namespace Y4NGZCompany.Contracts._Shared
             // list — which makes it the "deep route room" the crew is then asked to walk a drone
             // into. Gate the candidate pool on the tile-level reachability verdict; the area test
             // runs first because it is arithmetic and the verdict can cost a path query.
-            List<Vector3> surveyEntrances = InteriorAnchorService.GetInteriorEntrancePositions();
-            var allTiles = dungeon.AllTiles
-                .Where(tile => tile != null
-                               && InteriorAnchorService.GetTileArea(tile) >= 24f
-                               && InteriorAnchorService.IsTileReachableFromEntrance(tile, surveyEntrances))
-                .OrderByDescending(InteriorAnchorService.GetTileDepth)
-                .ToList();
+            //
+            // #716/A4: that verdict is one NavMesh.CalculatePath per qualifying tile per
+            // entrance, up to three probes each, and it used to run for every tile in the
+            // dungeon on the landed frame on every machine. It is metered out here instead.
+            // The pick stays byte-identical: qualifying tiles are appended in AllTiles order
+            // exactly as the Where produced them, and the stable OrderByDescending below sees
+            // the same sequence it saw before. Replicating a host-side pick was considered and
+            // rejected — the pick is already deterministic from the seeded dungeon, so a new
+            // network message would buy nothing but a late-join failure mode.
+            if (!AdvanceSurveyTileScan(dungeon, out List<Tile> allTiles))
+                return;
+            // Unchanged from before slicing: no qualifying tile means retry on a later
+            // frame (the interior can still be settling). The retry now costs one budgeted
+            // slice per frame instead of a whole-dungeon path sweep.
             if (allTiles.Count == 0)
                 return;
 
@@ -5115,6 +6908,63 @@ namespace Y4NGZCompany.Contracts._Shared
                 string.Join(", ", _surveyTargets.Select(target => target.Label)));
         }
 
+        // #716/A4: sliced survey tile qualification. Eight tiles per frame keeps the worst
+        // observed per-tile cost (three CalculatePath probes per entrance) inside a fraction
+        // of a frame; a 150-tile interior resolves in ~19 frames, roughly 0.3s at 60fps,
+        // entirely inside the walk from the ship to the entrance.
+        private const int SurveyTileScanTilesPerPass = 8;
+        private static List<Tile> _surveyScanSource;
+        private static List<Tile> _surveyScanQualified;
+        private static List<Vector3> _surveyScanEntrances;
+        private static int _surveyScanCursor;
+
+        private static void ResetSurveyTargetScan()
+        {
+            _surveyScanSource = null;
+            _surveyScanQualified = null;
+            _surveyScanEntrances = null;
+            _surveyScanCursor = 0;
+        }
+
+        /// <summary>Advances the qualifying-tile scan by one slice. Returns true only on the
+        /// pass that completes it, handing back the depth-sorted candidate list the eager
+        /// LINQ chain used to produce in one frame.</summary>
+        private static bool AdvanceSurveyTileScan(Dungeon dungeon, out List<Tile> qualified)
+        {
+            qualified = null;
+            if (_surveyScanSource == null)
+            {
+                _surveyScanSource = new List<Tile>(dungeon.AllTiles);
+                _surveyScanQualified = new List<Tile>();
+                _surveyScanEntrances = InteriorAnchorService.GetInteriorEntrancePositions();
+                _surveyScanCursor = 0;
+            }
+
+            int end = Mathf.Min(_surveyScanSource.Count, _surveyScanCursor + SurveyTileScanTilesPerPass);
+            for (; _surveyScanCursor < end; _surveyScanCursor++)
+            {
+                Tile tile = _surveyScanSource[_surveyScanCursor];
+                if (tile == null || InteriorPlacementService.IsTileExcludedFromPlacement(tile))
+                    continue;
+                if (InteriorAnchorService.GetTileArea(tile) < 24f)
+                    continue;
+                if (!InteriorAnchorService.IsTileReachableFromEntrance(tile, _surveyScanEntrances))
+                    continue;
+                _surveyScanQualified.Add(tile);
+            }
+
+            if (_surveyScanCursor < _surveyScanSource.Count)
+                return false;
+
+            // OrderByDescending is stable, so appending in AllTiles order above reproduces
+            // the pre-slicing ordering exactly.
+            qualified = _surveyScanQualified
+                .OrderByDescending(InteriorAnchorService.GetTileDepth)
+                .ToList();
+            ResetSurveyTargetScan();
+            return true;
+        }
+
         private static void AddSurveyTarget(List<SurveyTarget> targets, HashSet<Tile> selected, Tile tile, string label)
         {
             if (tile == null || targets == null || selected == null || selected.Contains(tile))
@@ -5151,8 +7001,16 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
             }
 
+            // #716/B2: a client has no delivery to request — the host owns the dropship —
+            // but the old early return left the poll unlatched, so this ran
+            // FindObjectOfType<ItemDropship> every RoundManager.Update plus twice per HUD
+            // poll for the whole round. Latch here: the client's drones arrive through the
+            // host's spawn/snapshot path, which does not read this flag.
             if (!dropship.IsServer)
+            {
+                _surveyDeliveryRequested = true;
                 return;
+            }
 
             _surveyDeliveryRequested = true;
 
@@ -5164,7 +7022,7 @@ namespace Y4NGZCompany.Contracts._Shared
 
             if (existingDelivery)
             {
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts] Survey drones will be added to the active dropship delivery.");
+                ContractsBootstrap.Log?.LogInfo("[MoonContracts] Survey beacons will be added to the active dropship delivery.");
                 return;
             }
 
@@ -5202,14 +7060,26 @@ namespace Y4NGZCompany.Contracts._Shared
             if (_surveyDronesDelivered)
                 return;
 
-            Item baseItem = FindSurveyDroneBaseItem();
-            if (baseItem?.spawnPrefab == null)
+            // #759: the authored Survey Beacon when the bundle has it; otherwise the renamed
+            // vanilla Radar Booster the contract shipped with.
+            Item surveyItem;
+            Item baseItem;
+            if (SurveyBeaconItemRegistry.TryGet(out Item beaconItem))
             {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts] Survey could not find a grabbable base item for drone delivery.");
-                return;
+                surveyItem = beaconItem;
+                baseItem = beaconItem;
             }
+            else
+            {
+                baseItem = FindSurveyDroneBaseItem();
+                if (baseItem?.spawnPrefab == null)
+                {
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts] Survey could not find a grabbable base item for beacon delivery.");
+                    return;
+                }
 
-            Item surveyItem = GetSurveyDroneItemProperties(baseItem);
+                surveyItem = GetSurveyDroneItemProperties(baseItem);
+            }
             Vector3 fallback = StartOfRound.Instance != null
                 ? StartOfRound.Instance.elevatorTransform.position + StartOfRound.Instance.elevatorTransform.forward * 1.5f
                 : Vector3.zero;
@@ -5241,7 +7111,7 @@ namespace Y4NGZCompany.Contracts._Shared
             }
 
             _surveyDronesDelivered = true;
-            ContractsBootstrap.Log?.LogInfo("[MoonContracts] Survey drones delivered.");
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Survey beacons delivered ({(surveyItem == _surveyDroneItemProperties ? "Radar Booster fallback" : "authored beacon")}).");
         }
 
         private static Item FindSurveyDroneBaseItem()
@@ -5272,8 +7142,8 @@ namespace Y4NGZCompany.Contracts._Shared
                 return _surveyDroneItemProperties;
 
             _surveyDroneItemProperties = UnityEngine.Object.Instantiate(baseItem);
-            _surveyDroneItemProperties.name = "LGU Survey Drone Item";
-            _surveyDroneItemProperties.itemName = "Survey Drone";
+            _surveyDroneItemProperties.name = "LGU Survey Beacon Item (fallback)";
+            _surveyDroneItemProperties.itemName = "Survey Beacon";
             _surveyDroneItemProperties.isScrap = false;
             _surveyDroneItemProperties.creditsWorth = 0;
             _surveyDroneItemProperties.minValue = 0;
@@ -5300,7 +7170,7 @@ namespace Y4NGZCompany.Contracts._Shared
             if (drone == null)
                 return;
 
-            drone.name = $"LGU Survey Drone {index + 1}";
+            drone.name = $"LGU Survey Beacon {index + 1}";
 
             var grabbable = drone.GetComponent<GrabbableObject>();
             if (grabbable != null)
@@ -5310,17 +7180,19 @@ namespace Y4NGZCompany.Contracts._Shared
                 grabbable.grabbable = true;
                 grabbable.grabbableToEnemies = false;
                 grabbable.scrapValue = 0;
-                grabbable.customGrabTooltip = $"Grab survey drone {index + 1}";
+                // #716/E7: vanilla grab tooltips end in the bound interact key, and the
+                // HUD substitutes the real binding for the literal "[LMB]" token. Without
+                // the suffix this drone is the only grabbable in the facility that never
+                // tells the player which key picks it up.
+                grabbable.customGrabTooltip = "Grab survey beacon : [LMB]";
                 grabbable.isInFactory = false;
             }
 
             var scan = drone.GetComponentInChildren<ScanNodeProperties>();
             if (scan != null)
             {
-                scan.headerText = $"Survey Drone {index + 1}";
-                scan.subText = _surveyTargets != null && index < _surveyTargets.Count
-                    ? $"Target: {_surveyTargets[index].Label}"
-                    : "Company survey equipment";
+                scan.headerText = "Survey Beacon";
+                scan.subText = "Company survey equipment";
                 scan.scrapValue = 0;
             }
 
@@ -5351,6 +7223,73 @@ namespace Y4NGZCompany.Contracts._Shared
             label = string.Empty;
             placed = false;
             return false;
+        }
+
+        internal static void NoteSurveyBeaconGrabbed()
+        {
+            _surveyBeaconGrabbed = true;
+        }
+
+        /// <summary>
+        /// #774: the survey site that contains <paramref name="position"/> (flat radius, same
+        /// floor) whose placed flag equals <paramref name="placed"/>. The nearest wins when
+        /// sites overlap.
+        /// </summary>
+        internal static bool TryFindSurveyTargetAt(Vector3 position, bool placed, out int targetIndex)
+        {
+            EnsureSurveyTargets();
+            targetIndex = -1;
+            if (_surveyTargets == null)
+                return false;
+
+            float best = float.MaxValue;
+            Vector2 flatPosition = new Vector2(position.x, position.z);
+            for (int i = 0; i < _surveyTargets.Count; i++)
+            {
+                SurveyTarget target = _surveyTargets[i];
+                if (target.Placed != placed)
+                    continue;
+
+                float flat = Vector2.Distance(flatPosition, new Vector2(target.Position.x, target.Position.z));
+                if (flat > Mathf.Max(2f, target.Radius) || Mathf.Abs(position.y - target.FloorY) > 7f || flat >= best)
+                    continue;
+
+                best = flat;
+                targetIndex = i;
+            }
+
+            return targetIndex >= 0;
+        }
+
+        /// <summary>
+        /// #774: the open site a beacon should guide toward from <paramref name="from"/>. Flat
+        /// distance plus a vertical penalty, so a same-floor site beats a closer one on another
+        /// floor.
+        /// </summary>
+        internal static bool TryGetNearestOpenSurveyTarget(Vector3 from, out int targetIndex)
+        {
+            EnsureSurveyTargets();
+            targetIndex = -1;
+            if (_surveyTargets == null)
+                return false;
+
+            float best = float.MaxValue;
+            for (int i = 0; i < _surveyTargets.Count; i++)
+            {
+                SurveyTarget target = _surveyTargets[i];
+                if (target.Placed)
+                    continue;
+
+                float flat = Vector2.Distance(new Vector2(from.x, from.z), new Vector2(target.Position.x, target.Position.z));
+                float score = flat + Mathf.Abs(from.y - target.FloorY) * 2.5f;
+                if (score >= best)
+                    continue;
+
+                best = score;
+                targetIndex = i;
+            }
+
+            return targetIndex >= 0;
         }
 
         internal static bool IsSurveyDroneInTarget(int index, Vector3 position)
@@ -5390,15 +7329,14 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 // Crew-wide payout: nobody is known to have placed this drone, so every id carries
                 // the '.crew.' segment and a consumer counting personal placements can reject it.
-                foreach (ulong participant in ContractProgressionEvents.EnumerateParticipants())
-                    ContractProgressionEvents.PublishSurveyDronePlaced(participant, index, placedCount, target.Label, attributed: false);
+                ContractProgressionEvents.PublishSurveyDronePlacedToAll(index, placedCount, target.Label);
             }
             else
             {
-                ContractProgressionEvents.PublishSurveyDronePlaced(placedByClientId, index, placedCount, target.Label, attributed: true);
+                ContractProgressionEvents.PublishSurveyDronePlaced(placedByClientId, index, placedCount, target.Label);
             }
 
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Survey drone {index + 1} deployed in {target.Label}.");
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts] Survey beacon {index + 1} deployed in {target.Label}.");
         }
 
         private static bool AnyPlayerInsideFactory()
@@ -5476,6 +7414,8 @@ namespace Y4NGZCompany.Contracts._Shared
             }
             if (contract == MoonContractType.BlackoutAudit)
                 return IsBlackoutAssignableForLevel(level);
+            // #992: native Defuse is suspended by the shared capability gate above.
+            // LGU Defusal follows ordinary eligibility, regardless of the saved preference.
             return true;
         }
 
@@ -5514,6 +7454,21 @@ namespace Y4NGZCompany.Contracts._Shared
 
             if (!weights.ContainsKey(MoonContractType.WasteDisposal))
                 weights[MoonContractType.WasteDisposal] = 1;
+
+            // #803: same additive migration for the five LGU-backed directives. A weight string
+            // saved before they existed must not silently exclude them; the LGU capability gate
+            // in IsContractCapabilityAvailable, not a zero weight, is what keeps them out of the
+            // pool for a profile without that mod.
+            if (!weights.ContainsKey(MoonContractType.LguDataRetrieval))
+                weights[MoonContractType.LguDataRetrieval] = 1;
+            if (!weights.ContainsKey(MoonContractType.LguExtermination))
+                weights[MoonContractType.LguExtermination] = 1;
+            if (!weights.ContainsKey(MoonContractType.LguExtraction))
+                weights[MoonContractType.LguExtraction] = 1;
+            if (!weights.ContainsKey(MoonContractType.LguExorcism))
+                weights[MoonContractType.LguExorcism] = 1;
+            if (!weights.ContainsKey(MoonContractType.LguDefusal))
+                weights[MoonContractType.LguDefusal] = 1;
 
             ApplyConstellationWeightOverrides(level, weights);
             ApplyMoonWeightOverrides(level, weights);
@@ -5585,7 +7540,10 @@ namespace Y4NGZCompany.Contracts._Shared
             string constellationPath = Path.Combine(Paths.ConfigPath, "com.github.darmuh.LethalConstellations.cfg");
             int completedQuotas = TimeOfDay.Instance != null ? Math.Max(0, TimeOfDay.Instance.timesFulfilledQuota) : 0;
 #if Y4NGZCOMPANY_CUSTOMPASS_PUBLIC
-            if (!Y4NGZCompany.Core.QuotaProgressionRegistry.IsContractUnlocked(contract, completedQuotas))
+            if (!Y4NGZCore.Modules.Quota.QuotaUnlockGates.IsFeatureUnlocked(
+                    Y4NGZCore.Modules.Quota.QuotaUnlockCategories.Assignment,
+                    contract.ToString(),
+                    completedQuotas))
                 return new ContractEligibilityDecision(false, ContractEligibilityReason.QuotaLocked, "quota progression milestone has not unlocked this contract");
 #endif
             return ContractEligibilityService.Evaluate(
@@ -5595,6 +7553,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 constellations,
                 File.Exists(constellationPath),
                 interiorName,
+                capabilityAvailable: MoonContractLguBridge.IsContractCapabilityAvailable(contract),
                 includeWeight: includeWeight);
         }
 
@@ -5767,48 +7726,15 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static MoonContractType ParseContractName(string contractName)
         {
-            string normalized = NormalizeContractName(contractName);
+            // #804: the save-file spellings live in ContractConfigRules now, beside the
+            // config-weight spellings they have to agree with, where a pure-BCL regression
+            // suite can hold the two to each other.
+            string normalized = ContractConfigRules.NormalizeContractName(contractName);
             if (string.IsNullOrWhiteSpace(normalized))
                 return MoonContractType.None;
             return Enum.TryParse(normalized, ignoreCase: true, out MoonContractType parsed)
                 ? parsed
                 : MoonContractType.None;
-        }
-
-        private static string NormalizeContractName(string contractName)
-        {
-            if (string.IsNullOrWhiteSpace(contractName))
-                return string.Empty;
-
-            string trimmed = contractName.Trim();
-            string key = trimmed
-                .Replace("_", string.Empty)
-                .Replace("-", string.Empty)
-                .Replace(" ", string.Empty)
-                .ToLowerInvariant();
-
-            switch (key)
-            {
-                case "blacksite":
-                case "shippingcontainer":
-                case "shippingcontainercontract":
-                case "shadowraid":
-                    return nameof(MoonContractType.ShadowRaid);
-                case "deaddrop":
-                case "deaddropcontract":
-                case "defuse":
-                case "defusal":
-                case "defusalcontract":
-                case "bombdefusal":
-                    return nameof(MoonContractType.Defuse);
-                case "wastedisposal":
-                case "wastedisposalcontract":
-                case "incinerator":
-                case "scrapincineration":
-                    return nameof(MoonContractType.WasteDisposal);
-                default:
-                    return trimmed;
-            }
         }
 
         internal static bool TryBuildBlackoutApprovedDungeonPool(RoundManager round, out IntWithRarity[] pool, out string reason)

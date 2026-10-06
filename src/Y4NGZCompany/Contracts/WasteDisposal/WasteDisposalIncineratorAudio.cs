@@ -5,6 +5,7 @@ using BepInEx;
 using UnityEngine;
 using UnityEngine.Networking;
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Assets;
 
 namespace Y4NGZCompany.Contracts.WasteDisposal
 {
@@ -14,9 +15,20 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private const string AudioFolder = "WasteDisposal";
         private const double BurnLoopStartAfterSeconds = 0.60d;
 
+        /// <summary>
+        /// #716 E13: the idle and burn loops used to cut dead on every state change. A short
+        /// ramp keeps the machine from clicking off mid-cycle.
+        /// </summary>
+        private const float LoopFadeSeconds = 0.22f;
+
         private AudioSource _idle;
         private AudioSource _burn;
         private AudioSource _oneShot;
+        private AudioSource _fault;
+        private float _idleVolume;
+        private float _burnVolume;
+        private Coroutine _idleFade;
+        private Coroutine _burnFade;
         private AudioClip _idleLoop;
         private AudioClip _burnStart;
         private AudioClip _burnLoop;
@@ -37,9 +49,16 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         internal void Initialize(Transform socket)
         {
             transform.position = socket != null ? socket.position : transform.position;
-            _idle = CreateSource("IdleLoop", loop: true, volume: 0.20f, maxDistance: 26f);
-            _burn = CreateSource("BurnLoop", loop: true, volume: 0.58f, maxDistance: 42f);
+            _idleVolume = 0.20f;
+            _burnVolume = 0.58f;
+            _idle = CreateSource("IdleLoop", loop: true, volume: _idleVolume, maxDistance: 26f);
+            _burn = CreateSource("BurnLoop", loop: true, volume: _burnVolume, maxDistance: 42f);
             _oneShot = CreateSource("IncineratorCues", loop: false, volume: 0.78f, maxDistance: 40f);
+            // #716 E13: the malfunction had no cue at all beyond screen text. The loaded set has
+            // no dedicated fault clip, so the stop cue is reused on its own detuned source,
+            // which reads as the machine tripping rather than as somebody pressing stop.
+            _fault = CreateSource("IncineratorFault", loop: false, volume: 0.95f, maxDistance: 46f);
+            _fault.pitch = 0.68f;
             StartCoroutine(LoadAll());
         }
 
@@ -53,9 +72,14 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             {
                 case WasteDisposalIncineratorController.IncineratorState.Loading:
                 case WasteDisposalIncineratorController.IncineratorState.Paused:
+                    StopBurn();
+                    PlayIdle();
+                    break;
                 case WasteDisposalIncineratorController.IncineratorState.Malfunctioned:
                     StopBurn();
                     PlayIdle();
+                    // Driven by the replicated state, so every peer hears the fault once.
+                    if (transition) PlayMalfunctionCue();
                     break;
                 case WasteDisposalIncineratorController.IncineratorState.Burning:
                     StopIdle();
@@ -121,9 +145,17 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             return source;
         }
 
+        private void PlayMalfunctionCue()
+        {
+            if (_fault != null && _buttonStop != null) _fault.PlayOneShot(_buttonStop, 0.95f);
+        }
+
         private void PlayIdle()
         {
-            if (_idle == null || _idleLoop == null || _idle.isPlaying)
+            if (_idle == null || _idleLoop == null)
+                return;
+            CancelFade(ref _idleFade, _idle, _idleVolume);
+            if (_idle.isPlaying)
                 return;
             _idle.clip = _idleLoop;
             _idle.Play();
@@ -131,12 +163,15 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
         private void StopIdle()
         {
-            if (_idle != null) _idle.Stop();
+            FadeOutAndStop(_idle, ref _idleFade, _idleVolume);
         }
 
         private void StartBurnTransition()
         {
-            StopBurn();
+            // The scheduled restart owns this source immediately, so it must be a hard stop:
+            // a fade here would still be ramping the volume down when the loop comes back.
+            CancelFade(ref _burnFade, _burn, _burnVolume);
+            if (_burn != null) _burn.Stop();
             if (_burnStart != null)
                 _oneShot.PlayOneShot(_burnStart, 0.92f);
             if (_burnLoop == null)
@@ -147,7 +182,10 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
         private void PlayBurnLoopNow()
         {
-            if (_burn == null || _burnLoop == null || _burn.isPlaying)
+            if (_burn == null || _burnLoop == null)
+                return;
+            CancelFade(ref _burnFade, _burn, _burnVolume);
+            if (_burn.isPlaying)
                 return;
             _burn.clip = _burnLoop;
             _burn.Play();
@@ -155,7 +193,51 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
         private void StopBurn()
         {
-            if (_burn != null) _burn.Stop();
+            FadeOutAndStop(_burn, ref _burnFade, _burnVolume);
+        }
+
+        private void CancelFade(ref Coroutine handle, AudioSource source, float restoreVolume)
+        {
+            if (handle != null)
+            {
+                StopCoroutine(handle);
+                handle = null;
+            }
+            if (source != null) source.volume = restoreVolume;
+        }
+
+        private void FadeOutAndStop(AudioSource source, ref Coroutine handle, float restoreVolume)
+        {
+            if (source == null)
+                return;
+            if (handle != null)
+            {
+                StopCoroutine(handle);
+                handle = null;
+            }
+            if (!source.isPlaying || !isActiveAndEnabled)
+            {
+                source.Stop();
+                source.volume = restoreVolume;
+                return;
+            }
+            handle = StartCoroutine(FadeOutRoutine(source, restoreVolume));
+        }
+
+        private IEnumerator FadeOutRoutine(AudioSource source, float restoreVolume)
+        {
+            float start = source.volume;
+            float elapsed = 0f;
+            while (elapsed < LoopFadeSeconds && source != null)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                source.volume = Mathf.Lerp(start, 0f, Mathf.Clamp01(elapsed / LoopFadeSeconds));
+                yield return null;
+            }
+            if (source == null)
+                yield break;
+            source.Stop();
+            source.volume = restoreVolume;
         }
 
         private IEnumerator LoadAll()
@@ -185,6 +267,13 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
         private IEnumerator LoadClip(string fileName, Action<AudioClip> assign)
         {
+            AudioClip bundled = CompressedContractAudio.Load("contracts/" + AudioFolder + "/" + fileName);
+            if (bundled != null)
+            {
+                assign?.Invoke(bundled);
+                yield break;
+            }
+
             string path = ResolveAudioPath(fileName);
             if (string.IsNullOrEmpty(path))
             {

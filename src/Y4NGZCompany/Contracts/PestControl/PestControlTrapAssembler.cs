@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using GameNetcodeStuff;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Rendering;
@@ -541,7 +542,29 @@ namespace Y4NGZCompany.Contracts.PestControl
             // playerPositionNode carries no meaning to vanilla on the plain path; we set it purely
             // as the anchor the hold reads back.
             trigger.playerPositionNode = BuildLeverStandNode(lever);
+            ApplyLeverHoverIcon(trigger);
             return trigger;
+        }
+
+        /// <summary>
+        /// #756. Gives the lever trigger the vanilla hand icon. A trigger with no <c>hoverIcon</c>
+        /// draws Unity's default white texture above the tip, which is the blank square that used
+        /// to hang over the lever. The icon is copied from the local player the way every other
+        /// code-built trigger in this mod does it; when the player is not up yet (a trap assembled
+        /// before the round is live) the preview re-applies it on its next tip refresh.
+        /// </summary>
+        internal static void ApplyLeverHoverIcon(InteractTrigger trigger)
+        {
+            if (trigger == null || trigger.hoverIcon != null)
+                return;
+
+            PlayerControllerB player = GameNetworkManager.Instance?.localPlayerController
+                                       ?? StartOfRound.Instance?.localPlayerController;
+            if (player?.grabItemIcon == null)
+                return;
+
+            trigger.hoverIcon = player.grabItemIcon;
+            trigger.disabledHoverIcon = player.grabItemIcon;
         }
 
         /// <summary>

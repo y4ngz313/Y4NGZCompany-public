@@ -1249,6 +1249,7 @@ public abstract partial class BundyAIBase : EnemyAI
             ResolveRuntimeReferences();
             RunSkinMaterialDiagnosticsForInstance();
             ApplyBodySkinTintForInstance();
+            BundyStrangerSack.ApplyToInstance(this);
             LogRuntimeDiagnosticsOnce();
             ConfigureAgent();
             ApplyVisualYawCorrection();
@@ -1267,6 +1268,14 @@ public abstract partial class BundyAIBase : EnemyAI
         {
             LogError($"Start setup exception: {e}");
         }
+    }
+
+    public override void EnableEnemyMesh(bool enable, bool overrideDoNotSet = false, bool tamperWithMeshes = false)
+    {
+        BundyStrangerEmployee.RefreshVisibilityCaches(this);
+        base.EnableEnemyMesh(enable, overrideDoNotSet, tamperWithMeshes);
+        // Vanilla may rebuild its renderer lists when tamperWithMeshes is requested.
+        BundyStrangerEmployee.RefreshVisibilityCaches(this);
     }
 
     public override void Update()

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #613 task 2.2. The real handshake sources, not copies. These files are plain BCL for
+         exactly this reason: the decision that refuses a mismatched lobby is the one piece of
+         this task that CAN be executed off-engine, and a test against a restatement of it would
+         prove nothing about the code that ships.
+
+         ModuleHandshakeService.cs is deliberately NOT linked - it names NetworkManager,
+         CustomMessagingManager, GameNetworkManager and HUDManager. Actual announcement,
+         registration, reconnect and disconnect behavior requires an NGO runtime check; source
+         spelling is not evidence of those effects. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleIds.cs" Link="ModuleIds.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Net\ModuleManifest.cs" Link="ModuleManifest.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Net\ModuleHandshake.cs" Link="ModuleHandshake.cs" />
+    <!-- #613 task 2.2 (V2). The verdict framing was split out of ModuleHandshakeService into its
+         own plain-BCL type for exactly this reason: the service builds the envelope and the
+         service reads it back, and getting that pair wrong is silent - the first version framed
+         with the same separator ModuleManifest.Encode uses internally, so every client decoded
+         the host's manifest as empty. Round-tripping the production envelope tests its framing,
+         not delivery through ModuleHandshakeService or a connected peer. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Net\ModuleHandshakeEnvelope.cs" Link="ModuleHandshakeEnvelope.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Net\NamedMessageLatch.cs" Link="NamedMessageLatch.cs" />
+  </ItemGroup>
+</Project>

@@ -42,7 +42,10 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
                 return flows;
 
-            AuthoredInteriorPlacementProfile profile = JsonUtility.FromJson<AuthoredInteriorPlacementProfile>(File.ReadAllText(path));
+            // #591: same file, same reader as the store that writes it. Reading it
+            // back through JsonUtility reported zero coverage on any profile where
+            // FixPluginTypesSerialization was not active.
+            AuthoredInteriorPlacementProfile profile = AuthoredInteriorPlacementStore.ReadProfile(File.ReadAllText(path));
             if (profile?.placements == null)
                 return flows;
 

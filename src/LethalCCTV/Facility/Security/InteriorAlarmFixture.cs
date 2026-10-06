@@ -49,7 +49,7 @@ namespace Y4NGZCompany.Facility.Security
         private const float AlarmVolumeScale = 0.85f;
         // #466: a further -20% on top of the above, for the same reason and by the same
         // route - the siren was still overbearing once alarms became frequent, and a
-        // constant reaches profiles that already store a hand-set AlarmAudioVolume.
+        // constant reaches profiles that already store a hand-set Wall Alarm Volume.
         private const float AlarmVolumeRebalance = 0.8f;
         // End-of-alarm ramp. The stop is allowed early at a loudness valley
         // (between beeps) once most of the ramp has elapsed, so the tail
@@ -423,9 +423,12 @@ namespace Y4NGZCompany.Facility.Security
             // so the bar sits solid through the lights' on-phase and drops out with them.
             bool strobeOn = meltdownActive
                 || (securityActive && Mathf.Repeat(Time.unscaledTime, AlarmStrobePeriodSeconds) < AlarmStrobePeriodSeconds * 0.5f);
+            float configuredLightScale = Mathf.Max(0f, CctvSecurityConfig.Current.AlarmLightIntensity) / 8f;
             // The cloned vanilla bar drives its emissive and light off the
             // strobe; the synthetic fallback keeps the loudness pulse.
-            float nativePulse = _scaleNativeEmissive ? (active ? (strobeOn ? 1f : 0.12f) : 0f) : pulse;
+            float nativePulse = _scaleNativeEmissive
+                ? (active ? (strobeOn ? 1f : 0.12f) : 0f)
+                : pulse;
 
             if (_usingNativeLight)
             {
@@ -434,7 +437,7 @@ namespace Y4NGZCompany.Facility.Security
                 float factor = active
                     ? (strobeOn ? NativeLightAlarmPeak : NativeLightAlarmFloor)
                     : NativeLightIdleFactor;
-                SetNativeLightIntensity(_nativeLightBaseIntensity * factor);
+                SetNativeLightIntensity(_nativeLightBaseIntensity * factor * configuredLightScale);
             }
             else if (_redLight != null)
             {
@@ -671,6 +674,7 @@ namespace Y4NGZCompany.Facility.Security
             float factor = clampedPulse > 0f
                 ? Mathf.Lerp(NativeEmissiveAlarmFloor, NativeEmissiveAlarmPeak, clampedPulse)
                 : NativeEmissiveIdleFactor;
+            factor *= Mathf.Max(0f, CctvSecurityConfig.Current.AlarmLightIntensity) / 8f;
 
             Material[] materials = _alarmMaterials ?? Array.Empty<Material>();
             for (int i = 0; i < materials.Length; i++)

@@ -3,6 +3,21 @@ using System.Collections.Generic;
 using System.Linq;
 using DunGen;
 using DunGen.Graph;
+// #612 task 1.4 item (b): this is NOT a Core -> Company dependency, despite how it reads.
+// Y4NGZCompany.* is a namespace, not an assembly. Y4NGZCore.csproj sets AssemblyName/RootNamespace
+// to Y4NGZCore (lines 5-6) but its sources declare Y4NGZCompany.* namespaces anyway — this very
+// file does it, declaring `namespace Y4NGZCompany.Facility.Interior` below while living in Core.
+// Every symbol this using resolves (AuthoredInteriorPlacementRecord/Pose/Store/Kinds) is compiled
+// into Y4NGZCore from src/Y4NGZCore/Facility/Interior/Placement/Authored/, and Y4NGZCore.csproj has
+// no ProjectReference at all — the dependency runs Company -> Core only
+// (Y4NGZCompany.csproj:129). The two Company-side files in that same namespace
+// (AuthoredInteriorPlacementDebugApi, AuthoredPlacementReadinessPolicy) are not referenced here and,
+// being internal to Y4NGZCompany, are not even visible from this assembly.
+//
+// Nothing to fix, so nothing was changed. If an architecture check flagged this, the check is
+// matching on namespace text where it must match on assembly identity — namespace prefix is
+// precisely the signal that misleads in this repository.
+using Y4NGZCompany.Facility.Interior.Placement;
 using Y4NGZCompany.Facility.Interior.Placement.Authored;
 using UnityEngine;
 using UnityEngine.AI;
@@ -10,12 +25,6 @@ using UnityEngine.AI;
 using Y4NGZCore;
 namespace Y4NGZCompany.Facility.Interior
 {
-    internal enum InteriorSelectionProfile
-    {
-        Generic,
-        ShadowRaid
-    }
-
     internal readonly struct InteriorTileSelection
     {
         internal readonly Tile Tile;
@@ -62,7 +71,6 @@ namespace Y4NGZCompany.Facility.Interior
 
     internal static class InteriorAnchorService
     {
-        private const float MinTileArea = 28f;
         private static readonly Dictionary<InteriorSelectionProfile, CachedSelection> CachedSelections =
             new Dictionary<InteriorSelectionProfile, CachedSelection>();
         private static readonly Dictionary<Tile, float> CachedTileEntrancePathDistances = new Dictionary<Tile, float>();
@@ -73,9 +81,21 @@ namespace Y4NGZCompany.Facility.Interior
         /// SamplePosition probe inside it succeeds and the euclidean path fallback reports a
         /// large, legitimate-looking distance — the only thing that separates it from a real
         /// room is path completeness. Populated alongside
-        /// <see cref="CachedTileEntrancePathDistances"/> from the same CalculatePath calls.
+        /// <see cref="CachedTileEntrancePathDistances"/> from the same CalculatePath calls, except
+        /// for the tiles in <see cref="CachedEntranceAnchorTiles"/>, which are true by definition.
         /// </summary>
         private static readonly Dictionary<Tile, bool> CachedTileEntranceReachable = new Dictionary<Tile, bool>();
+
+        /// <summary>
+        /// Tiles an entrance anchor stands in (<see cref="InteriorEntranceAnchorPolicy.HoldsEntranceAnchor"/>).
+        /// Their verdict is recorded in the caches above without a probe, and
+        /// <see cref="GetEntranceReachabilityTally"/> leaves them out: a definition is not
+        /// evidence about the gate.
+        /// </summary>
+        private static readonly HashSet<Tile> CachedEntranceAnchorTiles = new HashSet<Tile>();
+
+        /// <summary>Per-tile <see cref="InteriorTileExclusionPolicy"/> verdict for the current dungeon.</summary>
+        private static readonly Dictionary<Tile, bool> CachedTileExcluded = new Dictionary<Tile, bool>();
         private static List<Vector3> CachedEntrancePositions;
         private static int CachedDungeonHash;
 
@@ -127,8 +147,11 @@ namespace Y4NGZCompany.Facility.Interior
         internal static void ResetRunState()
         {
             CachedSelections.Clear();
+            TileRoomClassifierRuntime.ResetRunState();
             CachedTileEntrancePathDistances.Clear();
             CachedTileEntranceReachable.Clear();
+            CachedEntranceAnchorTiles.Clear();
+            CachedTileExcluded.Clear();
             CachedEntrancePositions = null;
             CachedDungeonHash = 0;
             LastEntranceResolutionWasProvisional = false;
@@ -228,6 +251,7 @@ namespace Y4NGZCompany.Facility.Interior
             {
                 CachedTileEntrancePathDistances.Clear();
                 CachedTileEntranceReachable.Clear();
+                CachedEntranceAnchorTiles.Clear();
                 LastEntranceResolutionWasProvisional = false;
                 if (ReachabilityVetoSuppressed)
                 {
@@ -515,16 +539,84 @@ namespace Y4NGZCompany.Facility.Interior
         }
 
         /// <summary>
+        /// Whether the current interior forbids every Y4NGZ placement in this tile (the Rubber
+        /// Rooms padded cells). Candidate enumeration in both placement services filters on it.
+        /// </summary>
+        internal static bool IsTileExcludedFromPlacement(Tile tile)
+        {
+            EnsureDungeonCacheFresh();
+            if (tile == null)
+                return false;
+
+            if (!CachedTileExcluded.TryGetValue(tile, out bool excluded))
+            {
+                excluded = InteriorTileExclusionPolicy.IsExcluded(ResolveCurrentFlowName(), tile.name);
+                CachedTileExcluded[tile] = excluded;
+            }
+            return excluded;
+        }
+
+        /// <summary>
+        /// Whether a candidate floor sits far enough outside the elevation band of the validated
+        /// facility entrance anchors that <see cref="IsTileReachableFromEntrance"/> is no longer
+        /// evidence enough to place on it. That verdict paths to the tile centre, and a cave tile
+        /// tens of metres tall can answer it from a NavMesh island the fixture's own interaction
+        /// point is not on — which is how the Shadow Raid mainframe landed 50 m below the
+        /// mineshaft's entrance storey and 13 m below the elevator's bottom landing on a tile the
+        /// centre probe called reachable (2026-09-20 round 4, PLAN_OK 70813). An off-band
+        /// candidate has to show a complete route from an entrance to the point the player stands
+        /// on; an in-band one — every pose in a facility interior, and every mineshaft storey that
+        /// carries its own fire exit — costs one comparison per anchor and no pathfinding.
+        /// The band is only evidence while the anchor set is validated: an unvalidated set can
+        /// still be sitting at surface level, and measuring the interior against that one would
+        /// call the whole dungeon off-band. The proof itself is
+        /// <see cref="TryGetEntrancePathDistance"/>, which passes unconditionally while the
+        /// round's reachability veto is suppressed, so this term cannot become a second veto the
+        /// recovery ladder does not know how to retire.
+        /// </summary>
+        internal static bool NeedsEntranceRouteProof(Vector3 floorPosition, IReadOnlyList<Vector3> fromPoints = null)
+        {
+            if (!AreEntranceAnchorsValidated)
+                return false;
+
+            IReadOnlyList<Vector3> anchors = fromPoints ?? CachedEntrancePositions;
+            if (anchors == null || anchors.Count == 0)
+                return false;
+
+            float minY = float.MaxValue;
+            float maxY = float.MinValue;
+            for (int i = 0; i < anchors.Count; i++)
+            {
+                float y = anchors[i].y;
+                if (y < minY)
+                    minY = y;
+                if (y > maxY)
+                    maxY = y;
+            }
+
+            return !InteriorEntranceAnchorPolicy.IsWithinElevationBand(
+                floorPosition.y,
+                minY,
+                maxY,
+                InteriorEntranceAnchorPolicy.ElevationBandToleranceMeters);
+        }
+
+        /// <summary>
         /// Verdicts recorded so far this round. The counters are what a caller weighs against
         /// <see cref="InteriorEntranceAnchorPolicy.ShouldFailOpen"/>; they only cover tiles a
-        /// scan actually asked about, which is the population the gate has evidence for.
+        /// scan actually asked about and the gate probed, which is the population it has
+        /// evidence for. Tiles in <see cref="CachedEntranceAnchorTiles"/> are left out.
         /// </summary>
         internal static void GetEntranceReachabilityTally(out int tilesEvaluated, out int tilesReachable)
         {
-            tilesEvaluated = CachedTileEntranceReachable.Count;
+            tilesEvaluated = 0;
             tilesReachable = 0;
             foreach (KeyValuePair<Tile, bool> entry in CachedTileEntranceReachable)
             {
+                if (CachedEntranceAnchorTiles.Contains(entry.Key))
+                    continue;
+
+                tilesEvaluated++;
                 if (entry.Value)
                     tilesReachable++;
             }
@@ -597,6 +689,7 @@ namespace Y4NGZCompany.Facility.Interior
                     // The tile verdicts were pathed from the anchors just replaced.
                     CachedTileEntrancePathDistances.Clear();
                     CachedTileEntranceReachable.Clear();
+                    CachedEntranceAnchorTiles.Clear();
                     CoreDiagnostics.Log?.LogWarning(
                         $"[Y4NGZ.InteriorAnchor] REACHABILITY_ANCHOR_REFRESH context={context} anchors={refreshed.Count} tilesEvaluated={tilesEvaluated} tilesReachable={tilesReachable}. Re-resolved the facility entrances and dropped every tile verdict pathed from the old set; re-scanning with the reachability veto still on.");
                     return step;
@@ -659,7 +752,17 @@ namespace Y4NGZCompany.Facility.Interior
 
             IReadOnlyList<Vector3> entrances = fromPoints ?? GetInteriorEntrancePositions();
             Bounds bounds = tile.Bounds;
-            Vector3 probePoint = ResolveFloorPosition(bounds.center);
+            // The crew arrives in the tile an entrance anchor stands in, so it is reachable by
+            // definition; probing it could only produce a false negative.
+            if (TileHoldsEntranceAnchor(bounds, entrances))
+            {
+                CachedTileEntrancePathDistances[tile] = 0f;
+                CachedTileEntranceReachable[tile] = true;
+                CachedEntranceAnchorTiles.Add(tile);
+                return;
+            }
+
+            Vector3 probePoint = ResolveTileProbe(bounds.center, bounds);
             bool reachable = TryEstimateNearestPathDistance(entrances, probePoint, out float path, out _);
             int probesTried = 1;
 
@@ -674,10 +777,7 @@ namespace Y4NGZCompany.Facility.Interior
                 Vector3[] retries = { bounds.center + offset, bounds.center - offset };
                 for (int i = 0; i < retries.Length && !reachable; i++)
                 {
-                    Vector3 retry = ResolveFloorPosition(retries[i]);
-                    if (NavMesh.SamplePosition(retry + Vector3.up * 0.05f, out NavMeshHit retryHit, 5f, NavMesh.AllAreas))
-                        retry = retryHit.position;
-
+                    Vector3 retry = ResolveTileProbe(retries[i], bounds);
                     probesTried++;
                     probePoint = retry;
                     if (TryEstimateNearestPathDistance(entrances, retry, out float retryPath, out _))
@@ -701,6 +801,61 @@ namespace Y4NGZCompany.Facility.Interior
                 CoreDiagnostics.Log?.LogInfo(
                     $"[Y4NGZ.InteriorAnchor] Tile '{tile.name}' is unreachable from the facility entrance: no complete NavMesh path from any of {probesTried} probe point(s) inside it, last tried {FormatVector(probePoint)} (nearest estimate {path:0.0}). Excluding it from interior placement.");
             }
+        }
+
+        /// <summary>
+        /// Whether any of <paramref name="entrances"/> stands inside <paramref name="bounds"/>;
+        /// see <see cref="InteriorEntranceAnchorPolicy.HoldsEntranceAnchor"/>.
+        /// </summary>
+        private static bool TileHoldsEntranceAnchor(Bounds bounds, IReadOnlyList<Vector3> entrances)
+        {
+            if (entrances == null)
+                return false;
+
+            Vector3 min = bounds.min;
+            Vector3 max = bounds.max;
+            for (int i = 0; i < entrances.Count; i++)
+            {
+                Vector3 anchor = entrances[i];
+                if (InteriorEntranceAnchorPolicy.HoldsEntranceAnchor(
+                        anchor.x, anchor.y, anchor.z, min.x, min.y, min.z, max.x, max.y, max.z))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// A reachability probe at <paramref name="point"/> inside a tile: the surface under it,
+        /// snapped onto the NavMesh. The ray starts 5 m above the probe, as
+        /// <see cref="TryResolveFloorPosition"/> does, so a walkway just above the probe in a pit
+        /// tile still wins, and runs down to half a metre under the tile's bounds instead of the
+        /// fixed 12 m, which misses a floor more than 7 m below the centre of a tall tile; a probe
+        /// left metres above the floor finds no complete path.
+        /// </summary>
+        private static Vector3 ResolveTileProbe(Vector3 point, Bounds bounds)
+        {
+            Vector3 floor = point;
+            var start = StartOfRound.Instance;
+            if (start != null)
+            {
+                Vector3 origin = point + Vector3.up * 5f;
+                RecordPhysicsQuery();
+                if (Physics.Raycast(
+                        origin,
+                        Vector3.down,
+                        out RaycastHit hit,
+                        origin.y - (bounds.min.y - 0.5f),
+                        start.collidersAndRoomMaskAndDefault,
+                        QueryTriggerInteraction.Ignore))
+                {
+                    floor = hit.point;
+                }
+            }
+
+            return NavMesh.SamplePosition(floor + Vector3.up * 0.05f, out NavMeshHit navHit, 5f, NavMesh.AllAreas)
+                ? navHit.position
+                : floor;
         }
 
         internal static float EstimateNearestHorizontalDistance(IReadOnlyList<Vector3> fromPoints, Vector3 to)
@@ -779,11 +934,14 @@ namespace Y4NGZCompany.Facility.Interior
                 if (TrySelectAuthoredBlacksiteTile(out selection))
                     return true;
 
+                // #874: a record on an excluded tile can never resolve, so it must not veto the
+                // heuristic room below either.
+                string flowName = ResolveCurrentFlowName();
                 IReadOnlyList<AuthoredInteriorPlacementRecord> configuredRecords =
                     AuthoredInteriorPlacementStore.GetRecordsForFlow(
                         AuthoredInteriorPlacementKinds.BlacksiteContainer,
-                        ResolveCurrentFlowName());
-                if (configuredRecords.Count > 0)
+                        flowName);
+                if (configuredRecords.Any(record => !InteriorTileExclusionPolicy.IsExcluded(flowName, record?.tileName)))
                 {
                     CoreDiagnostics.Log?.LogWarning(
                         "[MoonContracts.ShadowRaid] Authored Shadow Raid placements exist, but none matched the loaded interior. Skipping heuristic Shadow Raid room fallback so this contract only runs in authored interiors.");
@@ -793,9 +951,9 @@ namespace Y4NGZCompany.Facility.Interior
 
             List<Vector3> entrances = GetInteriorEntrancePositions();
             bool verbose = profile == InteriorSelectionProfile.ShadowRaid;
-            CandidateRules rules = CandidateRules.Create(profile);
+            InteriorCandidateRules rules = InteriorCandidateRules.Create(profile);
             var candidates = dungeon.AllTiles
-                .Where(tile => tile != null)
+                .Where(tile => tile != null && !IsTileExcludedFromPlacement(tile))
                 .Select(tile => BuildCandidate(profile, tile, entrances, rules))
                 .ToList();
 
@@ -804,18 +962,18 @@ namespace Y4NGZCompany.Facility.Interior
                 foreach (Candidate candidate in candidates)
                 {
                     CoreDiagnostics.Log?.LogInfo(
-                        $"[MoonContracts.ShadowRaid] Candidate '{candidate.Tile.name}' {(candidate.Valid ? "accepted" : "rejected")}: {candidate.DecisionReason} | depth={candidate.NormalizedDepth:0.00}, branch={candidate.NormalizedBranchDepth:0.00}, path={candidate.PathDistance:0.0}, horizontal={candidate.HorizontalDistance:0.0}, area={candidate.Area:0.0}, doorways={candidate.DoorwayCount}, mainPath={candidate.IsOnMainPath}, score={candidate.Score:0.0}.");
+                        $"[MoonContracts.ShadowRaid] Candidate '{candidate.Tile.name}' {candidate.Verdict.Tier}: {candidate.Verdict.Reason} | kind={candidate.Metrics.RoomVerdict}, depth={candidate.NormalizedDepth:0.00}, branch={candidate.NormalizedBranchDepth:0.00}, path={candidate.PathDistance:0.0}, horizontal={candidate.HorizontalDistance:0.0}, area={candidate.Area:0.0}, doorways={candidate.DoorwayCount}, mainPath={candidate.IsOnMainPath}, score={candidate.Score:0.0}, rank={candidate.Verdict.RankScore:0.0}.");
                 }
             }
 
+            // #686: ranked ladder instead of hard gates. Rooms that pass every gate first; rooms
+            // that miss a depth/distance/doorway gate next, closest-to-passing first; corridor,
+            // junction, stair, catwalk, and connector tiles only when the interior has no room
+            // that can host the fixture at all (the mineshaft, or a sealed-off layout).
             List<Candidate> validCandidates = candidates
-                .Where(candidate => candidate.Valid)
-                .OrderByDescending(candidate => candidate.Score)
-                .ThenByDescending(candidate => candidate.NormalizedDepth)
-                .ThenByDescending(candidate => candidate.NormalizedBranchDepth)
-                .ThenByDescending(candidate => candidate.Area)
-                .ThenBy(candidate => candidate.Tile.name, StringComparer.Ordinal)
+                .Where(candidate => candidate.Verdict.Selectable)
                 .ToList();
+            validCandidates.Sort(CompareCandidates);
 
             if (validCandidates.Count == 0)
             {
@@ -824,6 +982,23 @@ namespace Y4NGZCompany.Facility.Interior
             }
 
             var best = validCandidates[0];
+            int roomCount = 0;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (candidates[i].Metrics.RoomVerdict.IsRoom)
+                    roomCount++;
+            }
+
+            if (best.Verdict.Tier >= InteriorCandidateTier.TransitStrict)
+            {
+                CoreDiagnostics.Log?.LogWarning(
+                    $"[MoonContracts] Interior injection for {profile} fell back to a transit tile '{best.Tile.name}' ({best.Metrics.RoomVerdict}): {roomCount} room tile(s) in the dungeon, none passed the hard gates.");
+            }
+            else if (best.Verdict.Tier == InteriorCandidateTier.RoomRelaxed)
+            {
+                CoreDiagnostics.Log?.LogInfo(
+                    $"[MoonContracts] Interior injection for {profile} ranked room '{best.Tile.name}' past a missed gate ({best.Verdict.Reason}); no room passed every gate.");
+            }
             Vector3 away = best.FloorPosition - GetNearestEntrancePoint(entrances, best.FloorPosition);
             away.y = 0f;
             Quaternion rotation = away.sqrMagnitude > 0.01f
@@ -847,8 +1022,15 @@ namespace Y4NGZCompany.Facility.Interior
                 ? "[MoonContracts.ShadowRaid]"
                 : "[MoonContracts]";
             CoreDiagnostics.Log?.LogInfo(
-                $"{logPrefix} Interior injection selected tile '{selection.TileName}' center={FormatVector(selection.FloorPosition)}, depth={selection.NormalizedDepth:0.00}, branch={selection.NormalizedBranchDepth:0.00}, path={selection.PathDistance:0.0}, horizontal={selection.HorizontalDistance:0.0}, area={selection.Area:0.0}, doorways={selection.DoorwayCount}, mainPath={selection.IsOnMainPath}, score={selection.Score:0.0}.");
+                $"{logPrefix} Interior injection selected tile '{selection.TileName}' tier={best.Verdict.Tier} kind={best.Metrics.RoomVerdict} center={FormatVector(selection.FloorPosition)}, depth={selection.NormalizedDepth:0.00}, branch={selection.NormalizedBranchDepth:0.00}, path={selection.PathDistance:0.0}, horizontal={selection.HorizontalDistance:0.0}, area={selection.Area:0.0}, doorways={selection.DoorwayCount}, mainPath={selection.IsOnMainPath}, score={selection.Score:0.0}.");
             return true;
+        }
+
+        private static int CompareCandidates(Candidate a, Candidate b)
+        {
+            return InteriorCandidateGates.Compare(
+                a.Verdict, a.Metrics, a.Tile != null ? a.Tile.name : string.Empty,
+                b.Verdict, b.Metrics, b.Tile != null ? b.Tile.name : string.Empty);
         }
 
         private static bool TrySelectAuthoredBlacksiteTile(out InteriorTileSelection selection)
@@ -943,13 +1125,13 @@ namespace Y4NGZCompany.Facility.Interior
                 : Quaternion.identity;
         }
 
-        private static Candidate BuildCandidate(InteriorSelectionProfile profile, Tile tile, IReadOnlyList<Vector3> entrances, CandidateRules rules)
+        private static Candidate BuildCandidate(InteriorSelectionProfile profile, Tile tile, IReadOnlyList<Vector3> entrances, InteriorCandidateRules rules)
         {
             Bounds bounds = tile.Bounds;
             float area = GetTileArea(tile);
-            float minSpan = Mathf.Min(bounds.size.x, bounds.size.z);
-            float maxSpan = Mathf.Max(bounds.size.x, bounds.size.z);
-            bool hallwayLike = minSpan < 3.1f || (maxSpan > minSpan * 4.5f && area < 84f);
+            // #686: identity first. The old AABB rule (minSpan < 3.1 or aspect > 4.5 under 84 m²)
+            // passed every square corridor junction in vanilla Level1Flow.
+            TileRoomVerdict roomVerdict = TileRoomClassifierRuntime.Classify(tile, strictShape: true);
             int doorwayCount = CountConnectedDoorways(tile);
 
             Vector3 floorPosition = ResolveFloorPosition(bounds.center);
@@ -973,19 +1155,20 @@ namespace Y4NGZCompany.Facility.Interior
             float pathDistance = EstimateTileEntrancePathDistance(tile, entrances);
             bool reachable = IsTileReachableFromEntrance(tile, entrances);
             float horizontalDistance = EstimateNearestHorizontalDistance(entrances, floorPosition);
-            float score = pathDistance
-                + horizontalDistance * rules.HorizontalWeight
-                + normalizedDepth * rules.DepthWeight
-                + normalizedBranchDepth * rules.BranchWeight
-                + area * rules.AreaWeight
-                + (!isOnMainPath ? rules.BranchRoomBonus : rules.MainPathPenalty)
-                + (doorwayCount <= 2 ? rules.LowDoorwayBonus : 0f)
-                - Mathf.Max(0, doorwayCount - 3) * rules.ExtraDoorwayPenalty;
 
-            string decisionReason;
-            bool valid = EvaluateCandidate(profile, rules, area, hallwayLike, hasNavMesh, reachable, normalizedDepth, normalizedBranchDepth, pathDistance, horizontalDistance, doorwayCount, isOnMainPath, out decisionReason);
-
-            return new Candidate(tile, floorPosition, score, pathDistance, horizontalDistance, normalizedDepth, normalizedBranchDepth, area, doorwayCount, isOnMainPath, valid, decisionReason);
+            var metrics = new InteriorCandidateMetrics(
+                area,
+                roomVerdict,
+                hasNavMesh,
+                reachable,
+                normalizedDepth,
+                normalizedBranchDepth,
+                pathDistance,
+                horizontalDistance,
+                doorwayCount,
+                isOnMainPath);
+            InteriorCandidateVerdict verdict = InteriorCandidateGates.Evaluate(profile, rules, metrics);
+            return new Candidate(tile, floorPosition, metrics, verdict);
         }
 
         private static void EnsureDungeonCacheFresh()
@@ -996,8 +1179,11 @@ namespace Y4NGZCompany.Facility.Interior
 
             CachedDungeonHash = hash;
             CachedSelections.Clear();
+            TileRoomClassifierRuntime.ResetRunState();
             CachedTileEntrancePathDistances.Clear();
             CachedTileEntranceReachable.Clear();
+            CachedEntranceAnchorTiles.Clear();
+            CachedTileExcluded.Clear();
             CachedEntrancePositions = null;
             LastEntranceResolutionWasProvisional = false;
             ReachabilityVetoSuppressed = false;
@@ -1023,90 +1209,6 @@ namespace Y4NGZCompany.Facility.Interior
                 }
                 return hash;
             }
-        }
-
-        private static bool EvaluateCandidate(
-            InteriorSelectionProfile profile,
-            CandidateRules rules,
-            float area,
-            bool hallwayLike,
-            bool hasNavMesh,
-            bool reachable,
-            float normalizedDepth,
-            float normalizedBranchDepth,
-            float pathDistance,
-            float horizontalDistance,
-            int doorwayCount,
-            bool isOnMainPath,
-            out string reason)
-        {
-            if (area < rules.MinArea)
-            {
-                reason = $"area {area:0.0} < {rules.MinArea:0.0}";
-                return false;
-            }
-
-            if (hallwayLike)
-            {
-                reason = "hallway-like bounds";
-                return false;
-            }
-
-            if (!hasNavMesh)
-            {
-                reason = "no nearby NavMesh";
-                return false;
-            }
-
-            // Scoring rewards distance from the entrance, so a sealed tile with its own NavMesh
-            // island would otherwise win outright on the euclidean fallback distance.
-            if (!reachable)
-            {
-                reason = "unreachable from entrance";
-                return false;
-            }
-
-            if (normalizedDepth < rules.MinDepth)
-            {
-                reason = $"depth {normalizedDepth:0.00} < {rules.MinDepth:0.00}";
-                return false;
-            }
-
-            if (pathDistance < rules.MinPathDistance && horizontalDistance < rules.MinHorizontalDistance)
-            {
-                reason = $"too close to entrances path={pathDistance:0.0}, horizontal={horizontalDistance:0.0}";
-                return false;
-            }
-
-            if (doorwayCount < rules.MinDoorways)
-            {
-                reason = $"doorways {doorwayCount} < {rules.MinDoorways}";
-                return false;
-            }
-
-            if (doorwayCount > rules.MaxDoorways)
-            {
-                reason = $"doorways {doorwayCount} > {rules.MaxDoorways}";
-                return false;
-            }
-
-            if (profile == InteriorSelectionProfile.ShadowRaid)
-            {
-                if (isOnMainPath && normalizedBranchDepth < rules.MinBranchDepth)
-                {
-                    reason = $"main-path transit room branch={normalizedBranchDepth:0.00} < {rules.MinBranchDepth:0.00}";
-                    return false;
-                }
-
-                if (normalizedBranchDepth < rules.AbsoluteMinBranchDepth && isOnMainPath)
-                {
-                    reason = $"insufficient leaf feel branch={normalizedBranchDepth:0.00}";
-                    return false;
-                }
-            }
-
-            reason = $"accepted ({(isOnMainPath ? "main path fallback" : "branch/leaf")})";
-            return true;
         }
 
         private static int CountConnectedDoorways(Tile tile)
@@ -1147,143 +1249,25 @@ namespace Y4NGZCompany.Facility.Interior
         {
             internal readonly Tile Tile;
             internal readonly Vector3 FloorPosition;
-            internal readonly float Score;
-            internal readonly float PathDistance;
-            internal readonly float HorizontalDistance;
-            internal readonly float NormalizedDepth;
-            internal readonly float NormalizedBranchDepth;
-            internal readonly float Area;
-            internal readonly int DoorwayCount;
-            internal readonly bool IsOnMainPath;
-            internal readonly bool Valid;
-            internal readonly string DecisionReason;
+            internal readonly InteriorCandidateMetrics Metrics;
+            internal readonly InteriorCandidateVerdict Verdict;
 
-            internal Candidate(
-                Tile tile,
-                Vector3 floorPosition,
-                float score,
-                float pathDistance,
-                float horizontalDistance,
-                float normalizedDepth,
-                float normalizedBranchDepth,
-                float area,
-                int doorwayCount,
-                bool isOnMainPath,
-                bool valid,
-                string decisionReason)
+            internal Candidate(Tile tile, Vector3 floorPosition, InteriorCandidateMetrics metrics, InteriorCandidateVerdict verdict)
             {
                 Tile = tile;
                 FloorPosition = floorPosition;
-                Score = score;
-                PathDistance = pathDistance;
-                HorizontalDistance = horizontalDistance;
-                NormalizedDepth = normalizedDepth;
-                NormalizedBranchDepth = normalizedBranchDepth;
-                Area = area;
-                DoorwayCount = doorwayCount;
-                IsOnMainPath = isOnMainPath;
-                Valid = valid;
-                DecisionReason = decisionReason ?? string.Empty;
-            }
-        }
-
-        private readonly struct CandidateRules
-        {
-            internal readonly float MinArea;
-            internal readonly float MinDepth;
-            internal readonly float MinBranchDepth;
-            internal readonly float AbsoluteMinBranchDepth;
-            internal readonly float MinPathDistance;
-            internal readonly float MinHorizontalDistance;
-            internal readonly int MinDoorways;
-            internal readonly int MaxDoorways;
-            internal readonly float HorizontalWeight;
-            internal readonly float DepthWeight;
-            internal readonly float BranchWeight;
-            internal readonly float AreaWeight;
-            internal readonly float BranchRoomBonus;
-            internal readonly float MainPathPenalty;
-            internal readonly float LowDoorwayBonus;
-            internal readonly float ExtraDoorwayPenalty;
-
-            internal CandidateRules(
-                float minArea,
-                float minDepth,
-                float minBranchDepth,
-                float absoluteMinBranchDepth,
-                float minPathDistance,
-                float minHorizontalDistance,
-                int minDoorways,
-                int maxDoorways,
-                float horizontalWeight,
-                float depthWeight,
-                float branchWeight,
-                float areaWeight,
-                float branchRoomBonus,
-                float mainPathPenalty,
-                float lowDoorwayBonus,
-                float extraDoorwayPenalty)
-            {
-                MinArea = minArea;
-                MinDepth = minDepth;
-                MinBranchDepth = minBranchDepth;
-                AbsoluteMinBranchDepth = absoluteMinBranchDepth;
-                MinPathDistance = minPathDistance;
-                MinHorizontalDistance = minHorizontalDistance;
-                MinDoorways = minDoorways;
-                MaxDoorways = maxDoorways;
-                HorizontalWeight = horizontalWeight;
-                DepthWeight = depthWeight;
-                BranchWeight = branchWeight;
-                AreaWeight = areaWeight;
-                BranchRoomBonus = branchRoomBonus;
-                MainPathPenalty = mainPathPenalty;
-                LowDoorwayBonus = lowDoorwayBonus;
-                ExtraDoorwayPenalty = extraDoorwayPenalty;
+                Metrics = metrics;
+                Verdict = verdict;
             }
 
-            internal static CandidateRules Create(InteriorSelectionProfile profile)
-            {
-                switch (profile)
-                {
-                    case InteriorSelectionProfile.ShadowRaid:
-                        return new CandidateRules(
-                            minArea: 44f,
-                            minDepth: 0.55f,
-                            minBranchDepth: 0.28f,
-                            absoluteMinBranchDepth: 0.12f,
-                            minPathDistance: 95f,
-                            minHorizontalDistance: 48f,
-                            minDoorways: 1,
-                            maxDoorways: 4,
-                            horizontalWeight: 0.6f,
-                            depthWeight: 430f,
-                            branchWeight: 260f,
-                            areaWeight: 0.28f,
-                            branchRoomBonus: 130f,
-                            mainPathPenalty: -180f,
-                            lowDoorwayBonus: 35f,
-                            extraDoorwayPenalty: 26f);
-                    default:
-                        return new CandidateRules(
-                            minArea: MinTileArea,
-                            minDepth: 0.22f,
-                            minBranchDepth: 0f,
-                            absoluteMinBranchDepth: 0f,
-                            minPathDistance: 30f,
-                            minHorizontalDistance: 18f,
-                            minDoorways: 0,
-                            maxDoorways: 6,
-                            horizontalWeight: 0.55f,
-                            depthWeight: 240f,
-                            branchWeight: 150f,
-                            areaWeight: 0.25f,
-                            branchRoomBonus: 70f,
-                            mainPathPenalty: -20f,
-                            lowDoorwayBonus: 35f,
-                            extraDoorwayPenalty: 18f);
-                }
-            }
+            internal float Score => Verdict.Score;
+            internal float PathDistance => Metrics.PathDistance;
+            internal float HorizontalDistance => Metrics.HorizontalDistance;
+            internal float NormalizedDepth => Metrics.NormalizedDepth;
+            internal float NormalizedBranchDepth => Metrics.NormalizedBranchDepth;
+            internal float Area => Metrics.Area;
+            internal int DoorwayCount => Metrics.DoorwayCount;
+            internal bool IsOnMainPath => Metrics.IsOnMainPath;
         }
 
         private readonly struct CachedSelection

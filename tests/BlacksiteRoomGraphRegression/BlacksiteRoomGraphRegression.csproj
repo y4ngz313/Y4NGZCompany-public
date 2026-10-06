@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #954 S12A U1: the room graph is deliberately UnityEngine-free, so the fixture compiles the
+         production file itself and needs no Unity stubs. The host adapter
+         (BlacksiteSquadRoutePlanner.cs) is DunGen and NavMesh bound and is compile-verified by the
+         Y4NGZCompany build instead. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Escalations\BlacksiteRetrieval\BlacksiteRoomGraph.cs" Link="BlacksiteRoomGraph.cs" />
+    <!-- #874 P-S3 / #1305 G1: the route verdict, Unity-free. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Escalations\BlacksiteRetrieval\BlacksiteReachability.Verdict.cs" Link="BlacksiteReachability.Verdict.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,59 @@
+# ShipSystems changelog
+
+## 1.0.1 - Unreleased
+
+- Fuel and battery-warning cameras use Core's shared UI profile with unchanged rendering settings; requires Core 1.0.10 (#1219).
+- Adapt moon fuel annotations to available space and foreign catalogue columns while preserving their text/colors and refreshing cached prices without duplicate icons (#1144).
+- Battery static arcs spark at the battery with a pinned size instead of whitening the sky and fog on every arc (#994).
+- Renamed the displayed plugin and public package to ShipSystems and replaced the package icon (#917).
+- Reorganized player configs with value-preserving migration and backup, per-item fuel/sale/spawn controls, vanilla monitor selection and optional nearby battery attackers (#917).
+- Late-registered constellations now receive fuel price config entries (#917).
+- Removed retired power-cost/regeneration settings and the floodlight runtime (#917).
+- The fuel-monitor countdown starts at the actual door-opening animation, with the supplied spatial countdown cue and a local volume control (#885).
+- Opening the landing doors debits fuel once; the monitor counts through each fuel unit at up to 30 steps per second, with its droplet fill following the same value (#885).
+- Battery sabotage finds nearby floor within reach of the socket after custom rotations and rejects roof-height NavMesh samples (#915).
+- Initial battery target decisions are logged without changing the chance settings (#915).
+- Fuel is accepted whenever the tank has capacity; with a full tank the chute status reads "Tank Full" (#909).
+- Full-tank fuel and non-fuel items sink fully, wait 0.7 seconds, then launch out with the supplied wind sound and land clear of the chute (#909).
+- The original battery coils glow green with a subtle heartbeat and much dimmer spill lights inside the coil region; saved placement and the open center are preserved (#888).
+- The battery has no station housing or floor marker (#888).
+- Working/broken battery loops are silent in orbit and reduced from 0.3 to 0.08 volume while landed (#910).
+- Moon-catalogue fuel icons/costs and the chute scan use the same gold as fuel-item scans (#895).
+- Restored a centered chute interaction surface while retaining dropped-item pickup priority (#909).
+- Restored accessible chute interaction on all four frame edges while leaving center items selectable (#909).
+- Items resting on the closed chute lid stay grabbable; released items entering the open mouth transfer on all peers (#909).
+- Rejected deposits return intact to clear nearby floor, or to the reachable rim if blocked, with pickup state and floor targets restored even after an interrupted transfer (#909).
+- Disabled oil-rig spawning entirely and removed rig availability from route quotes. Existing owned scene rigs are cleaned up by the host (#914).
+- Fixed fuel monitor disappearance with an older installed Core DLL by keeping fuel formatting inside Ship Systems (#885).
+- Ungrouped moon routes no longer add the synthetic constellation entry fee (default Adamance: 18 units) (#885).
+- Fixed landing fuel charges being skipped because vanilla sets its landed flag after the event (#885).
+- Hosts no longer replay client fuel snapshots over their own zero-cost route reservations. Free emergency moons still cost zero fuel (#885).
+- Fuel is shown in units, with right-aligned icon/cost pairs without brackets (#885).
+- The fuel monitor shows the terminal's droplet icon enlarged, filling from bottom to top, with the fuel units beneath and its header inset from the frame (#885).
+- All three fuel items now use native metal pickup and drop sounds (#895).
+- Fuel pickups have rendered item thumbnails in the vanilla hotbar (#895).
+- Terminal, gold scans and the fuel monitor share one pixel droplet icon (#895).
+- Fuel scans use Light Fuel, Dense Fuel and Natural Fuel, with quantity followed by the fuel icon (#895).
+- Fuel scan labels and icons use a dark foreground against their gold plates (#895).
+- Small and medium fuel sources use authored, textured cartridge/tin meshes (#895).
+- All three fuel sizes have gold scan markers with the shared fuel sprite and their configured fuel value, preserving decimals and restoring ordinary markers when the scanner reuses them (#895).
+- Fuel scan triggers resolve to their own scan node, and fuel details survive vanilla scrap-value synchronization and GeneralImprovements empty-value hiding (#895).
+- The battery remains present in orbit and flight, preserving its captured placement (#910).
+- Player melee, shotgun fire and damaging explosions use the same battery durability and failure/recovery path as sabotage (#910).
+- Orbit battery failures retain emergency landing/routing and have a ship-interior spare fallback (#910).
+- Working batteries show occasional native electrical arcs (#910).
+- The battery omits its obscuring outer envelope, exposing the original rods, and the captured Vanilla placement is packaged as its default (#888).
+- DebugTools battery placement captures can be packaged per ship layout (#888).
+- The fuel chute has an exterior chamber and a brief acceptance flare using the original ship thruster flame with a warm rim light; fuel sinks before ignition and the flame fades completely dark (#887).
+- The chute opening mask preserves HDRP lighting, and repeated deposits keep a consistent flame size (#887).
+- The battery-attack WARNING also covers GeneralImprovements' separate center radar screen (#890).
+- Initial standalone release: fuel, ship power and the ship battery, split out of the Y4NGZShipSystems package (#666).
+- The fuel monitor renders as a native GeneralImprovements Better Monitors screen when that is installed (config picks the screen, default Screen9) and as a stock-styled ship monitor otherwise (#678).
+- The fuel monitor steps aside automatically during takeovers and announcements (#678).
+- Every moon and constellation gets its own fuel price in the config, generated from your installed moon list at launch, plus a blacklist for moons where fuel should not matter (#679).
+- The terminal's moons list shows each moon's fuel price; a config toggle hides it (#679).
+- The fuel chute installs at a better default spot on the vanilla ship. Existing placements and modded ship layouts are unaffected (#677).
+- Config sections read plainly (Battery, Fuel, Power and the rest) instead of repeating "78 - Ship Systems -"; existing settings, including per-moon fuel prices, move across automatically (#684).
+- The fuel monitor no longer goes blank while the quota reward presentation plays; it still steps aside for a full-screen monitor takeover (#682).
+- Moon route screens no longer name a constellation when no constellations mod is installed, and show the constellation's own description when one is (#683).
+- The route confirmation shows one simple line with your current fuel and the route's cost instead of splitting its sentence with a fuel grid, and nothing on routes fuel does not charge for (#685).

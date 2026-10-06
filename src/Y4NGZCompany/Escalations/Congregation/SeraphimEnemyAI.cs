@@ -9,6 +9,7 @@ using UnityEngine.Rendering;
 
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
+using Y4NGZCompany.Core.Compat;
 namespace Y4NGZCompany.Escalations.Congregation
 {
     public sealed class SeraphimEnemyAI : EnemyAI
@@ -20,6 +21,7 @@ namespace Y4NGZCompany.Escalations.Congregation
         private const int AnimAttackLoop = 4;
         private const int AnimAttackEnd = 5;
         private const float AttackStartLeadSeconds = 0.55f;
+        private const float RiseHandoffSeconds = 0.3f;
         private const float AttackEndSettleSeconds = 0.85f;
         private const float ExecutionHoldSeconds = 3f;
         private const float ExecutionImpactLeadSeconds = 0.12f;
@@ -44,11 +46,34 @@ namespace Y4NGZCompany.Escalations.Congregation
         private const float HoverBobMeters = 1.1f;
         private const float FlightGroundProbeHeight = 160f;
         private const float FlightGroundProbeDistance = 360f;
+        // Two 360 m raycasts a frame drove most of SeraphimEnemyAI.Update. A sample is reused for
+        // this long within this horizontal radius: at FlyingChaseSpeed the body covers under 1 m in
+        // the interval, far below the 14-55 m terrain clearance the sample feeds.
+        private const float FlightGroundProbeIntervalSeconds = 0.1f;
+        private const float FlightGroundProbeReuseRadius = 2f;
+        // Terrain under the flight path can rise faster than the chase step climbs; the extra lift is
+        // capped at this rate so the body climbs over a ridge instead of teleporting onto it.
+        private const float FlightClearanceClimbSpeed = 12f;
+        private const int AuraRingSegments = 96;
+        // #845 M2: the orbiting aura rings return thinner and dimmer than 8fd334ae's (width 0.085,
+        // emission x2.8, and HDRP/Unlit's default white _UnlitColor, which the shared glow recipe
+        // never set), so they hint at the body without outshining the central eye.
+        private const float AuraRingWidth = 0.04f;
+        private const float AuraRingEmission = 1.1f;
+        private static readonly Color AuraRingColor = new Color(0.55f, 0.46f, 0.26f, 1f);
+        // Rise shake bands, measured from the local player's camera to the ritual point (the vanilla
+        // Landmine.SpawnExplosion pattern, widened for a 12 m body breaking the ground).
+        private const float RiseShakeBigMeters = 35f;
+        private const float RiseShakeLongMeters = 90f;
+        private const float RiseShakeSmallMeters = 160f;
+        private const float RiseDustMaxLifetimeSeconds = 4.2f;
         private const int SeraphimHealth = 18;
         private const int ScanNodeLayer = 22;
         private const int BeamTargetKindPlayer = 0;
         private const int BeamTargetKindCultist = 1;
-        private const string ScanGlitchCharacters = "?#%@$&/\\|[]{}01";
+        // The scan header is a 12-character window of the contract HUD's scramble stream,
+        // short enough for the vanilla scan box (#1336).
+        private const int ScanHeaderLength = 12;
 
         private NavMeshAgent _agent;
         private Animator _animator;
@@ -57,16 +82,23 @@ namespace Y4NGZCompany.Escalations.Congregation
         private AudioSource _chantSource;
         private AudioSource _executionImpactSource;
         private LineRenderer _beamLine;
-        private Material _beamMaterial;
-        private Material _auraMaterial;
+        private static Material _sharedBeamMaterial;
+        private static Gradient _sharedBeamGradient;
+        private static Material _sharedAuraMaterial;
+        private static Gradient _sharedAuraGradient;
+        private static Vector3[] _auraRingPointsXY;
+        private static Vector3[] _auraRingPointsXZ;
+        private static Vector3[] _auraRingPointsYZ;
+        private static Material _riseDustMaterial;
         private Transform _visibilityAuraRoot;
-        private Transform _compositeVisualRoot;
-        private Transform _supplementalVisualRoot;
         private Animator[] _visualAnimators = Array.Empty<Animator>();
+        private Transform[] _riseAnimationRoots = Array.Empty<Transform>();
+        private bool _riseRootCorrectionActive;
         private ScanNodeProperties _scanNode;
         private Light _passiveLight;
         private Light _riseLight;
         private GameObject _riseEffectObject;
+        private GameObject _riseDustObject;
         private GameObject _beamImpactEffect;
         private GameObject _lastExplosionEffect;
         private GameObject _lastBloodEffect;
@@ -84,15 +116,25 @@ namespace Y4NGZCompany.Escalations.Congregation
         private float _nextSearchTime;
         private float _nextAttackReadyTime;
         private float _nextVoiceTime;
-        private float _nextScanGlitchTime;
+        private int _scanHeaderTick = int.MinValue;
         private float _hoverSeed;
         private string _lockedAnimationState = string.Empty;
+        private int _lockedAnimationId = -1;
+        private int _lockedAnimationShortHash;
+        private int _lockedAnimationFullHash;
         private bool _lockedAnimationLoops;
-        private float _lockedAnimationStartedAt;
-        private bool _rendererVisibilityPrepared;
-        private bool _eyeMaterialRepairLogged;
+        private double _lockedAnimationStartedAt;
+        private int _lockedAnimationRequestedFrame = -1;
+        private readonly Dictionary<RuntimeAnimatorController, Dictionary<string, float>> _clipLengthsByController =
+            new Dictionary<RuntimeAnimatorController, Dictionary<string, float>>();
+        private readonly GroundProbeSample[] _groundProbeSamples = new GroundProbeSample[2];
+        private int _groundProbeNextSlot;
+        private float _scanNodeConfiguredScale = -1f;
+        private static int _groundProbeMask;
+        private static bool _groundProbeMaskResolved;
+        private bool _serverPositionSynced;
         private bool _compositeVisualPrepared;
-        private bool _supplementalVisualPrepared;
+        private bool _visualMissingLogged;
         private bool _collisionPrepared;
         private bool _deadHandled;
         private bool _runtimeComponentFailureLogged;
@@ -146,13 +188,52 @@ namespace Y4NGZCompany.Escalations.Congregation
             return Mathf.Min(ResolveAcquisitionRange(), ResolvePlayerAttackStartRange() + followThroughPadding);
         }
 
+        // #1336 summon frame: the host pre-warms an inactive body during Phase 3, and every peer
+        // builds the rise effects one per frame after the rise starts instead of in its first frame.
+        private const double SummonStepWarnMilliseconds = 10.0;
+        private static readonly SeraphimRiseEffectStage[] RiseEffectFlushBuffer =
+            new SeraphimRiseEffectStage[RiseEffectSchedule.StageCount];
+        // This peer's pre-warmed rise effects, inactive until the next PlayRiseEffectsLocal adopts them.
+        private static GameObject _pooledRiseEffect;
+        private static GameObject _pooledRiseDust;
+        private static float _pooledRiseDustRadius;
+        private static float _pooledRiseDustEmitSeconds;
+        private readonly RiseEffectSchedule _riseEffectSchedule = new RiseEffectSchedule();
+        // An adopted effect waits inactive in _riseEffectObject/_riseDustObject, which despawn
+        // already destroys, until its stage activates it.
+        private bool _riseEffectAdopted;
+        private bool _riseDustAdopted;
+        // Animators configured on the inactive pre-warmed body bind (Rebind + Update(0)) in the
+        // first EnsureRuntimeComponents after activation, where an instantiated body binds them.
+        private bool _visualAnimatorRebindPending;
+        // #1336 S6: the central eye. Main_eye gazes along its local +Y and, at the rest pose, along
+        // the model root's -Z; null on the legacy fullmesh, which keeps the root-offset beam origin.
+        private const string MainEyeBonePath = "Ophanim/Root/Ophaim_main_eye/Main_eye";
+        private static readonly Vector3 MainEyeLocalGaze = new Vector3(
+            SeraphimEyeAim.MainEyeLocalGazeAxis.X, SeraphimEyeAim.MainEyeLocalGazeAxis.Y, SeraphimEyeAim.MainEyeLocalGazeAxis.Z);
+        private Transform _eyeBone;
+        // The attack target the eye looks at, per peer: PlayBeamCue, BeginBeam, ExplodeBeam and the
+        // late-join resync set it; leaving AttackStart/AttackLoop and death clear it.
+        private int _aimTargetKind = BeamTargetKindPlayer;
+        private ulong _aimTargetId;
+        private bool _hasAimTarget;
+        private SeraphimEyeAimMode _eyeAimMode;
+        private Vector3 _eyeGaze;
+        private bool _eyeGazeValid;
+        private SeraphimEyeVector _eyeTravelVelocity;
+        private Vector3 _eyeLastRootPosition;
+        private bool _eyeHasRootPosition;
+        private Quaternion _eyeAuthoredLocalRotation;
+        private Quaternion _eyeWrittenLocalRotation;
+        private bool _eyeRotationWritten;
+
         internal void InitializeServer(Vector3 ritualPoint, Quaternion ritualRotation)
         {
             _ritualPoint = ritualPoint;
             _ritualRotation = ritualRotation;
             _scale = ResolveVisualScale();
             _hoverHeight = ResolveHoverHeight();
-            _riseDuration = Mathf.Clamp(ContractsBootstrap.CultSeraphimRiseDurationSeconds.Value, 1f, 12f);
+            _riseDuration = ResolveRiseDuration();
             _riseStartPosition = ritualPoint - Vector3.up * Mathf.Max(7f, _scale * 1.05f);
             _hoverBasePosition = ritualPoint + Vector3.up * _hoverHeight;
             _riseStartNetworkTime = GetNetworkTime();
@@ -164,25 +245,103 @@ namespace Y4NGZCompany.Escalations.Congregation
             _hasTargetClientId = false;
             _beamTargetId = 0UL;
             _beamTargetKind = BeamTargetKindPlayer;
+            ClearAimTarget();
             _initialized = true;
             _rising = true;
+            // Every peer drives the rise from the shared start time; the flag keeps vanilla
+            // EnemyAI.Update/DoAIInterval from syncing or smoothing the transform meanwhile.
+            inSpecialAnimation = true;
+            _serverPositionSynced = false;
             _deadHandled = false;
             enemyHP = SeraphimHealth;
             isEnemyDead = false;
             isOutside = true;
             ventAnimationFinished = true;
             transform.position = _riseStartPosition;
-            transform.rotation = ritualRotation;
             transform.localScale = Vector3.one * _scale;
             EnsureRuntimeComponentsSafe();
+            // After the build: the sidecar's facing offset needs its eye bone.
+            transform.rotation = ToRootRotation(ritualRotation);
             StopAgentMotion();
             PlayAnimationLocal(AnimAwakening);
-            NetworkManager networkManager = NetworkManager.Singleton;
-            if (networkManager == null || !networkManager.IsListening)
-                PlayRiseEffectsLocal();
+            // The host runs this, not InitializeClientRpc, so its own presentation starts here.
+            PlayGlobalChantLocal();
+            PlayRiseEffectsLocal();
             _nextSearchTime = Time.time + 0.15f;
             _nextAttackReadyTime = Time.time + _riseDuration + 0.75f;
             _nextVoiceTime = Time.time + Mathf.Max(6f, ContractsBootstrap.CultSeraphimPeriodicVoiceSeconds.Value) * UnityEngine.Random.Range(0.65f, 1.05f);
+        }
+
+        internal static float ResolveRiseDuration()
+        {
+            return Mathf.Clamp(ContractsBootstrap.CultSeraphimRiseDurationSeconds.Value, 1f, 12f);
+        }
+
+        /// <summary>Host pre-warm (#1336): builds this inactive, unspawned body's runtime components
+        /// during Phase 3 from the values InitializeServer sets again at the summon, so the summon
+        /// frame only activates and spawns it. The animators bind after activation.</summary>
+        internal void PrepareDormantServer()
+        {
+            _scale = ResolveVisualScale();
+            _hoverHeight = ResolveHoverHeight();
+            EnsureRuntimeComponents();
+        }
+
+        /// <summary>Instantiates <paramref name="prefab"/> inactive: the asset is deactivated for the
+        /// copy and restored after, so no Awake, OnEnable or Start runs on the instance and NGO does
+        /// not see it until it is activated and spawned (#1336).</summary>
+        internal static GameObject InstantiateInactive(GameObject prefab, Vector3 position, Quaternion rotation)
+        {
+            bool wasActive = prefab.activeSelf;
+            try
+            {
+                prefab.SetActive(false);
+                return Instantiate(prefab, position, rotation);
+            }
+            finally
+            {
+                prefab.SetActive(wasActive);
+            }
+        }
+
+        /// <summary>Host pre-warm (#1336): this peer's rise effects for the coming summon, built
+        /// inactive - the HolyEffect copy (its driver and light trim come with activation) and the
+        /// rise dust - plus the chant's audio data. The next PlayRiseEffectsLocal adopts them.</summary>
+        internal static void PrewarmRiseEffects(Vector3 ritualPoint, float scale, float riseDuration)
+        {
+            DiscardPrewarmedRiseEffects();
+            GameObject effectPrefab = ResolveRiseEffectPrefab();
+            if (effectPrefab != null)
+            {
+                _pooledRiseEffect = InstantiateInactive(effectPrefab, GetRiseEffectPosition(ritualPoint), Quaternion.identity);
+                _pooledRiseEffect.name = "SeraphimRisingHolyEffect";
+            }
+
+            _pooledRiseDust = BuildRiseDustObject(ritualPoint, scale, riseDuration);
+            _pooledRiseDustRadius = ResolveRiseDustRadius(scale);
+            _pooledRiseDustEmitSeconds = ResolveRiseDustEmitSeconds(riseDuration);
+
+            AudioClip chant = ContractAssetLoader.SeraphimHolyChantClip;
+            if (chant != null && chant.loadState != AudioDataLoadState.Loaded)
+                chant.LoadAudioData();
+        }
+
+        /// <summary>Destroys the pre-warmed rise effects nobody adopted; never-activated, so no
+        /// OnDestroy runs. Idempotent.</summary>
+        internal static void DiscardPrewarmedRiseEffects()
+        {
+            if (_pooledRiseEffect != null)
+                Destroy(_pooledRiseEffect);
+            _pooledRiseEffect = null;
+            if (_pooledRiseDust != null)
+                Destroy(_pooledRiseDust);
+            _pooledRiseDust = null;
+        }
+
+        private static double SummonStepMilliseconds(long startTicks)
+        {
+            return (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * 1000.0
+                   / System.Diagnostics.Stopwatch.Frequency;
         }
 
         internal void SyncInitialState()
@@ -193,24 +352,64 @@ namespace Y4NGZCompany.Escalations.Congregation
             InitializeClientRpc(_ritualPoint, _ritualRotation, _scale, _hoverHeight, _riseDuration, _riseStartNetworkTime);
         }
 
+        /// <summary>Server: brings one late joiner up to date - the rise parameters (a joiner after
+        /// the rise keeps the live spawn position) and the locked animation. Both handlers are
+        /// idempotent, so the retried late-join schedule may call this several times.</summary>
+        internal void ResendStateToClient(ulong clientId)
+        {
+            if (!IsServerAuthority() || NetworkObject == null || !NetworkObject.IsSpawned || !_initialized)
+                return;
+
+            var rpcParams = new ClientRpcParams
+            {
+                Send = new ClientRpcSendParams { TargetClientIds = new[] { clientId } },
+            };
+            InitializeClientRpc(_ritualPoint, _ritualRotation, _scale, _hoverHeight, _riseDuration, _riseStartNetworkTime, rpcParams);
+            if (_lockedAnimationId >= 0 || isEnemyDead || _hasAimTarget)
+                ResyncAnimationClientRpc(_lockedAnimationId, isEnemyDead, _aimTargetKind, _aimTargetId, _hasAimTarget, rpcParams);
+        }
+
         public override void OnNetworkSpawn()
         {
             base.OnNetworkSpawn();
+            // #1336: a client builds the whole body in this frame (the host pre-built it), so the
+            // build is measured for the next playtest.
+            long buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
             EnsureRuntimeComponentsSafe();
+            if (IsServerAuthority())
+                return;
+
+            double buildMilliseconds = SummonStepMilliseconds(buildStart);
+            if (buildMilliseconds >= SummonStepWarnMilliseconds)
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Timing] Seraphim client spawn build took {buildMilliseconds:0.00}ms");
         }
 
         public override void Start()
         {
             EnsureBehaviourStates();
             base.Start();
+            // Vanilla never seeds these on a non-owner; until an UpdateEnemyRotationClientRpc
+            // arrives, base.Update would lerp a late joiner's body toward world yaw 0.
+            if (!IsOwner)
+            {
+                previousYRotation = transform.eulerAngles.y;
+                targetYRotation = transform.eulerAngles.y;
+            }
             EnsureRuntimeComponentsSafe();
             enemyHP = Mathf.Max(enemyHP, SeraphimHealth);
             isOutside = true;
             ventAnimationFinished = true;
+            // Vanilla sync is the only transform path after the rise; WhistleblowerEnemyAI's values
+            // (finer threshold, quicker client catch-up than the EnemyAI defaults).
+            updatePositionThreshold = 0.35f;
+            syncMovementSpeed = 0.13f;
         }
 
         public override void OnNetworkDespawn()
         {
+            // The last partial sampler window, so a Seraphim despawned between flushes still reports.
+            if (_frameCost.IsFinalFlushDue())
+                FlushFrameCost();
             StopBeamLocal();
             if (_chantSource != null)
                 _chantSource.Stop();
@@ -219,32 +418,288 @@ namespace Y4NGZCompany.Escalations.Congregation
                 Destroy(_riseEffectObject);
                 _riseEffectObject = null;
             }
+            if (_riseDustObject != null)
+            {
+                Destroy(_riseDustObject);
+                _riseDustObject = null;
+            }
             base.OnNetworkDespawn();
         }
 
+        // #1336 S3 frame cost: the 10 s sampler, the aura and light throttles, the one-shot
+        // renderer bounds switch and the beam's cultist lookup cache.
+        private readonly SeraphimFrameCostWindow _frameCost = new SeraphimFrameCostWindow(System.Diagnostics.Stopwatch.Frequency);
+        private readonly List<Light> _lightScratch = new List<Light>();
+        // Timed and effect lights this Seraphim spawned outside its own hierarchy, for the sampler.
+        private readonly List<Light> _transientLights = new List<Light>();
+        private readonly LineRenderer[] _auraRings = new LineRenderer[3];
+        private Renderer[] _modelRenderers = Array.Empty<Renderer>();
+        // The loader's widened box per skinned renderer, captured before the first render.
+        private Bounds[] _authoredRendererBounds = Array.Empty<Bounds>();
+        private bool[] _authoredRendererBoundsCaptured = Array.Empty<bool>();
+        private int _auraSegmentCount;
+        private float _auraTickTime = float.NegativeInfinity;
+        private bool _auraVisible = true;
+        private float _lightPulseTickTime = float.NegativeInfinity;
+        private bool _rendererBoundsTightened;
+        private ulong _beamCultistLookupId;
+        private CongregantAI _beamCultistLookup;
+        private bool _beamCultistScanned;
+
         public override void Update()
         {
+            long frameStart = System.Diagnostics.Stopwatch.GetTimestamp();
             base.Update();
+            long baseEnd = System.Diagnostics.Stopwatch.GetTimestamp();
             EnsureRuntimeComponentsSafe();
             UpdateRiseVisual();
-            UpdateBeamVisual();
+            // The local victim's lift keeps Update timing; the beam line is drawn in LateUpdate.
+            if (_beamActive)
+                ApplyLocalBeamLift();
             UpdateVisibilityAura();
             UpdateSeraphimLights();
             UpdateScanNodeGlitch();
             MaintainLockedAnimationState();
+            TightenRendererBoundsAfterRise();
+            long visualEnd = System.Diagnostics.Stopwatch.GetTimestamp();
 
+            long serverTicks = 0;
             if (isEnemyDead)
             {
                 StopAgentMotion();
+            }
+            else if (IsServerAuthority() && _initialized)
+            {
+                UpdateServerMovement();
+                UpdateServerTargeting();
+                UpdateServerVoices();
+                serverTicks = System.Diagnostics.Stopwatch.GetTimestamp() - visualEnd;
+            }
+
+            _frameCost.AddFrame(System.Diagnostics.Stopwatch.GetTimestamp() - frameStart, baseEnd - frameStart, visualEnd - baseEnd, serverTicks);
+            if (_frameCost.IsDue(Time.unscaledTime))
+                FlushFrameCost();
+        }
+
+        /// <summary>After the animators evaluated this frame's pose: the rise Root correction, then
+        /// the eye aim on top of the pose, then the beam from the aimed eye (#1336 S6).</summary>
+        private void LateUpdate()
+        {
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_riseRootCorrectionActive)
+                ApplyRiseRootCorrection();
+            UpdateEyeAim(Time.deltaTime);
+            UpdateBeamVisual();
+            _frameCost.AddLateUpdate(System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        }
+
+        /// <summary>#1336 S6, every peer, sidecar only: turns Main_eye toward the attack target,
+        /// along this peer's own travel, or level along the facing, never more than
+        /// <see cref="SeraphimEyeAim.MaxEyeDeflectionDegrees"/> off the facing, on top of the pose the
+        /// animator evaluated this frame, so the clip's spin about the gaze and the bone's translation
+        /// survive. The weight ramps in after the rise from the replicated rise clock; a dead body
+        /// keeps the authored pose. No allocation; no lookup beyond the attack target's.</summary>
+        private void UpdateEyeAim(float deltaTime)
+        {
+            if (_eyeBone == null || !_initialized)
+                return;
+
+            // Every clip keys Main_eye, so the animator rewrites it each frame. If it did not, the
+            // bone still holds last frame's aimed rotation: aim from the cached authored one instead.
+            Quaternion authoredLocal = _eyeBone.localRotation;
+            if (_eyeRotationWritten && IsSameRotation(authoredLocal, _eyeWrittenLocalRotation))
+            {
+                authoredLocal = _eyeAuthoredLocalRotation;
+                _eyeBone.localRotation = authoredLocal;
+            }
+            _eyeAuthoredLocalRotation = authoredLocal;
+            _eyeRotationWritten = false;
+
+            // Travel is this peer's own root motion: the host's flight, a client's vanilla sync.
+            Vector3 rootPosition = transform.position;
+            if (_eyeHasRootPosition)
+                _eyeTravelVelocity = SeraphimEyeAim.FilterVelocity(_eyeTravelVelocity, ToEyeVector(rootPosition - _eyeLastRootPosition), deltaTime);
+            _eyeLastRootPosition = rootPosition;
+            _eyeHasRootPosition = true;
+
+            float weight = SeraphimEyeAim.BlendWeight(GetNetworkTime(), _riseStartNetworkTime, _riseDuration, RiseHandoffSeconds, isEnemyDead);
+            if (weight <= 0f)
+            {
+                // The first applied frame starts from wherever the clip points the eye, in Idle.
+                _eyeGazeValid = false;
+                _eyeAimMode = SeraphimEyeAimMode.Idle;
                 return;
             }
 
-            if (!IsServerAuthority() || !_initialized)
+            Quaternion authored = _eyeBone.rotation;
+            Vector3 authoredGaze = authored * MainEyeLocalGaze;
+            if (!_eyeGazeValid)
+            {
+                _eyeGaze = authoredGaze;
+                _eyeGazeValid = true;
+            }
+
+            Vector3 targetPoint = default;
+            bool hasTargetPoint = _hasAimTarget
+                && (_lockedAnimationId == AnimAttackStart || _lockedAnimationId == AnimAttackLoop)
+                && TryResolveTargetPoint(_aimTargetKind, _aimTargetId, out targetPoint);
+            SeraphimEyeVector targetDirection = hasTargetPoint ? ToEyeVector(targetPoint - _eyeBone.position) : default;
+            SeraphimEyeVector gaze = SeraphimEyeAim.Advance(ToEyeVector(_eyeGaze), _eyeAimMode, hasTargetPoint, targetDirection,
+                _eyeTravelVelocity, ToEyeVector(GetFacingForward()), deltaTime, out _eyeAimMode);
+            _eyeGaze = new Vector3(gaze.X, gaze.Y, gaze.Z);
+
+            Quaternion aim = Quaternion.FromToRotation(authoredGaze, _eyeGaze);
+            if (weight < 1f)
+                aim = Quaternion.Slerp(Quaternion.identity, aim, weight);
+            _eyeBone.rotation = aim * authored;
+            _eyeWrittenLocalRotation = _eyeBone.localRotation;
+            _eyeRotationWritten = true;
+        }
+
+        private static bool IsSameRotation(Quaternion a, Quaternion b)
+        {
+            // Exact components: Quaternion == is approximate.
+            return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+        }
+
+        private static SeraphimEyeVector ToEyeVector(Vector3 value)
+        {
+            return new SeraphimEyeVector(value.x, value.y, value.z);
+        }
+
+        private void SetAimTarget(int targetKind, ulong targetId)
+        {
+            if (isEnemyDead)
                 return;
 
-            UpdateServerMovement();
-            UpdateServerTargeting();
-            UpdateServerVoices();
+            _aimTargetKind = targetKind;
+            _aimTargetId = targetId;
+            _hasAimTarget = true;
+        }
+
+        private void ClearAimTarget()
+        {
+            _hasAimTarget = false;
+            _aimTargetId = 0UL;
+            _aimTargetKind = BeamTargetKindPlayer;
+        }
+
+        private void ApplyRiseRootCorrection()
+        {
+            float rootWeight = 0f;
+            if (!_rising || _lockedAnimationId != AnimAwakening)
+            {
+                float release = (float)(GetNetworkTime() - (_riseStartNetworkTime + _riseDuration))
+                    / RiseHandoffSeconds - 1f;
+                if (release >= 1f)
+                {
+                    _riseRootCorrectionActive = false;
+                    return;
+                }
+                release = Mathf.Clamp01(release);
+                rootWeight = release * release * (3f - 2f * release);
+            }
+
+            // The shipped generic rig keeps Root translation despite applyRootMotion=false.
+            // Its rotated axes turn the 1.457 m terminal local-Y offset into lateral movement.
+            // World rise belongs to GetRisePosition; retain articulation, not any Root translation.
+            // Hold through the pose blend, then smoothly return translation to the idle clip.
+            for (int i = 0; i < _riseAnimationRoots.Length; i++)
+            {
+                Transform root = _riseAnimationRoots[i];
+                if (root != null)
+                    root.localPosition *= rootWeight;
+            }
+        }
+
+        /// <summary>#1336 S3: off-screen skinning stays on through the rise (it starts underground
+        /// and LateUpdate's Root correction moves the pose); afterwards the skinned renderers cull
+        /// against the authored box ContractAssetLoader widened. Every peer, late joiners included.</summary>
+        private void TightenRendererBoundsAfterRise()
+        {
+            if (!_initialized || _modelRenderers.Length == 0
+                || !SeraphimFrameBudget.ShouldTightenRendererBounds(_rising, _riseRootCorrectionActive, _rendererBoundsTightened))
+                return;
+
+            _rendererBoundsTightened = true;
+            for (int i = 0; i < _modelRenderers.Length; i++)
+            {
+                if (!_authoredRendererBoundsCaptured[i])
+                    continue;
+                if (_modelRenderers[i] is SkinnedMeshRenderer skinned && skinned != null)
+                {
+                    skinned.localBounds = _authoredRendererBounds[i];
+                    skinned.updateWhenOffscreen = false;
+                }
+            }
+        }
+
+        /// <summary>Runs where EnsureCompositeVisual first finds the body, before the instance is
+        /// ever rendered. While updateWhenOffscreen is on, Unity overwrites localBounds with each
+        /// frame's computed box, so the loader's widened authored box is kept here for the switch.</summary>
+        private void SetModelRenderers(Renderer[] renderers)
+        {
+            _modelRenderers = renderers;
+            _authoredRendererBounds = new Bounds[renderers.Length];
+            _authoredRendererBoundsCaptured = new bool[renderers.Length];
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (renderers[i] is SkinnedMeshRenderer skinned && skinned != null)
+                {
+                    _authoredRendererBounds[i] = skinned.localBounds;
+                    _authoredRendererBoundsCaptured[i] = true;
+                }
+            }
+        }
+
+        private void FlushFrameCost()
+        {
+            CountSeraphimLights(out int lights, out int enabledLights, out int shadowedLights);
+            ContractsBootstrap.Log?.LogInfo(
+                _frameCost.BuildReport(IsServerAuthority() ? "host" : "client", lights, enabledLights, shadowedLights));
+        }
+
+        /// <summary>Flush time only: the lights under this body plus the live timed and effect
+        /// lights it spawned; destroyed ones leave the list here.</summary>
+        private void CountSeraphimLights(out int lights, out int enabledLights, out int shadowedLights)
+        {
+            lights = 0;
+            enabledLights = 0;
+            shadowedLights = 0;
+            GetComponentsInChildren(true, _lightScratch);
+            for (int i = 0; i < _lightScratch.Count; i++)
+                CountLight(_lightScratch[i], ref lights, ref enabledLights, ref shadowedLights);
+            _lightScratch.Clear();
+
+            for (int i = _transientLights.Count - 1; i >= 0; i--)
+            {
+                Light light = _transientLights[i];
+                if (light == null)
+                {
+                    _transientLights.RemoveAt(i);
+                    continue;
+                }
+                if (!light.transform.IsChildOf(transform))
+                    CountLight(light, ref lights, ref enabledLights, ref shadowedLights);
+            }
+        }
+
+        private static void CountLight(Light light, ref int lights, ref int enabledLights, ref int shadowedLights)
+        {
+            if (light == null)
+                return;
+
+            lights++;
+            if (light.isActiveAndEnabled)
+                enabledLights++;
+            if (light.shadows != LightShadows.None)
+                shadowedLights++;
+        }
+
+        private void RegisterTransientLight(Light light)
+        {
+            if (light != null && !_transientLights.Contains(light))
+                _transientLights.Add(light);
         }
 
         public override void DoAIInterval()
@@ -286,12 +741,15 @@ namespace Y4NGZCompany.Escalations.Congregation
             _deadHandled = true;
             StopAgentMotion();
             StopBeamLocal();
+            ClearAimTarget();
             if (_chantSource != null)
                 _chantSource.Stop();
 
             try
             {
-                SwitchToBehaviourState(3);
+                // Every peer runs KillEnemy (the owner directly, the rest from vanilla
+                // KillEnemyClientRpc), so the state switch stays local instead of another RPC.
+                SwitchToBehaviourStateOnLocalClient(3);
             }
             catch
             {
@@ -315,29 +773,85 @@ namespace Y4NGZCompany.Escalations.Congregation
             ContractsBootstrap.Log?.LogInfo("[MoonContracts.Cult] Seraphim enemy killed.");
         }
 
+        /// <summary>Client: a late joiner never saw KillEnemyClientRpc, so the animation resend
+        /// carries the death. The local half of vanilla KillEnemy (scan node collider and agent off,
+        /// Dead behaviour state) without its RPCs; Update then holds the body still.</summary>
+        private void ApplyReplicatedDeath()
+        {
+            isEnemyDead = true;
+            _deadHandled = true;
+            _attackRoutine = null;
+            StopAgentMotion();
+            StopBeamLocal();
+            ClearAimTarget();
+            if (_chantSource != null)
+                _chantSource.Stop();
+            SwitchToBehaviourStateOnLocalClient(3);
+            if (_scanNode != null)
+            {
+                Collider scanCollider = _scanNode.GetComponent<Collider>();
+                if (scanCollider != null)
+                    scanCollider.enabled = false;
+            }
+            if (_agent != null)
+                _agent.enabled = false;
+        }
+
+        /// <summary>Every peer moves the body along the same curve from the shared server-time
+        /// start, so a client's rise is as smooth as the host's instead of chasing position syncs.</summary>
         private void UpdateRiseVisual()
         {
             if (!_initialized || !_rising)
                 return;
 
-            float progress = Mathf.Clamp01((float)(GetNetworkTime() - _riseStartNetworkTime) / Mathf.Max(0.1f, _riseDuration));
+            float progress = GetRiseProgress();
             float eased = progress * progress * (3f - 2f * progress);
-            if (!IsServerAuthority())
-            {
-                if (progress >= 1f)
-                    _rising = false;
-                return;
-            }
-
             transform.position = GetRisePosition(eased);
-            transform.rotation = _ritualRotation;
+            transform.rotation = ToRootRotation(_ritualRotation);
+            // #1336: at most one queued rise effect per frame; FinishRise runs whatever is left.
+            SeraphimRiseEffectStage effectStage = _riseEffectSchedule.TakeNext(Time.frameCount);
+            if (effectStage != SeraphimRiseEffectStage.None)
+                RunRiseEffectStage(effectStage);
             if (progress >= 1f)
-            {
-                _rising = false;
+                FinishRise();
+        }
+
+        private float GetRiseProgress()
+        {
+            return Mathf.Clamp01((float)(GetNetworkTime() - _riseStartNetworkTime) / Mathf.Max(0.1f, _riseDuration));
+        }
+
+        private void FinishRise()
+        {
+            _rising = false;
+            inSpecialAnimation = false;
+            Vector3 hover = GetRisePosition(1f);
+            transform.position = hover;
+            // Hand the transform to vanilla sync at the hover point: the server's first sync then
+            // only fires once the body has moved, and a client's SmoothDamp starts from where it is
+            // (unless a server position already arrived, which is newer than the curve's end).
+            if (IsServerAuthority() || !_serverPositionSynced)
+                serverPosition = hover;
+            if (!IsServerAuthority())
+                targetYRotation = transform.eulerAngles.y;
+            ShakeLocalCameraForRise(hover, riseStart: false);
+
+            if (!isEnemyDead && _lockedAnimationId == AnimAwakening)
+                PlayAnimationLocal(AnimIdle, _riseStartNetworkTime + _riseDuration);
+            if (IsServerAuthority())
                 StopAgentMotion();
-                transform.position = GetRisePosition(1f);
-                PlayAnimationClientRpc(UnityEngine.Random.value > 0.35f ? AnimIdleFast : AnimIdle);
-            }
+
+            // A peer whose rise ends before every queued effect ran (a late joiner near the end of
+            // the rise) still gets them all, after the gameplay hand-off above.
+            int owedEffects = _riseEffectSchedule.FlushRemaining(RiseEffectFlushBuffer);
+            for (int i = 0; i < owedEffects; i++)
+                RunRiseEffectStage(RiseEffectFlushBuffer[i]);
+        }
+
+        public override void OnSyncPositionFromServer(Vector3 newPos)
+        {
+            base.OnSyncPositionFromServer(newPos);
+            _serverPositionSynced = true;
         }
 
         private Vector3 GetRisePosition(float easedProgress)
@@ -379,7 +893,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             float time = Time.time + _hoverSeed;
             transform.rotation = Quaternion.RotateTowards(
                 transform.rotation,
-                _ritualRotation * Quaternion.Euler(0f, Mathf.Sin(time * 0.12f) * 18f, 0f),
+                ToRootRotation(_ritualRotation * Quaternion.Euler(0f, Mathf.Sin(time * 0.12f) * 18f, 0f)),
                 30f * Time.deltaTime);
         }
 
@@ -450,7 +964,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             FacePosition(GetPlayerAimPoint(target), 1000f);
             PlayRandomVoiceNetworked();
             PlayAnimationClientRpc(AnimAttackStart);
-            PlayBeamCueClientRpc(GetPlayerAimPoint(target));
+            PlayBeamCueClientRpc(GetPlayerAimPoint(target), BeamTargetKindPlayer, target.actualClientId);
 
             yield return new WaitForSeconds(AttackStartLeadSeconds);
 
@@ -531,7 +1045,8 @@ namespace Y4NGZCompany.Escalations.Congregation
             FacePosition(GetCultistAimPoint(target), 1000f);
             PlayRandomVoiceNetworked();
             PlayAnimationClientRpc(AnimAttackStart);
-            PlayBeamCueClientRpc(GetCultistAimPoint(target));
+            ulong networkId = GetNetworkObjectId(target);
+            PlayBeamCueClientRpc(GetCultistAimPoint(target), BeamTargetKindCultist, networkId);
 
             yield return new WaitForSeconds(AttackStartLeadSeconds);
 
@@ -543,7 +1058,6 @@ namespace Y4NGZCompany.Escalations.Congregation
                 yield break;
             }
 
-            ulong networkId = GetNetworkObjectId(target);
             Vector3 liftStart = target.transform.position;
             float beamDuration = ExecutionHoldSeconds;
             PlayAnimationClientRpc(AnimAttackLoop);
@@ -707,7 +1221,11 @@ namespace Y4NGZCompany.Escalations.Congregation
                 return false;
             if (IsExecutionPending(player))
                 return false;
-            if (player.isInsideFactory)
+            // Vanilla targetability for an outdoor enemy, in-ship tested first so the call skips
+            // PlayerIsTargetable's per-rejection "Targetable A" log; plus the host's mob-ignore switch.
+            if (player.isInHangarShipRoom
+                || !PlayerIsTargetable(player, cannotBeInShip: false, overrideInsideFactoryCheck: false)
+                || MobIgnoreBridge.IsIgnored(player.actualClientId))
                 return false;
 
             return true;
@@ -752,7 +1270,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             awayFromTarget.y = 0f;
             if (awayFromTarget.sqrMagnitude < 0.01f)
             {
-                awayFromTarget = -transform.forward;
+                awayFromTarget = -GetFacingForward();
                 awayFromTarget.y = 0f;
             }
 
@@ -783,7 +1301,10 @@ namespace Y4NGZCompany.Escalations.Congregation
             desired = ApplyFlightClearance(desired);
             float step = Mathf.Max(0.1f, speed) * Time.deltaTime;
             Vector3 next = Vector3.MoveTowards(transform.position, desired, step);
-            transform.position = ApplyFlightClearance(next);
+            Vector3 cleared = ApplyFlightClearance(next);
+            if (cleared.y > next.y)
+                next.y = Mathf.MoveTowards(next.y, cleared.y, FlightClearanceClimbSpeed * Time.deltaTime);
+            transform.position = next;
         }
 
         private Vector3 ApplyFlightClearance(Vector3 position)
@@ -793,32 +1314,78 @@ namespace Y4NGZCompany.Escalations.Congregation
             return position;
         }
 
+        /// <summary>Never above the hover height: a larger floor (24.6 m for a 12 m body against a
+        /// 23 m hover) pushed every hover target up and read as a jump at the end of the rise.</summary>
         private float ResolveTerrainClearance()
         {
-            return Mathf.Clamp(Mathf.Max(_hoverHeight, _scale * 2.05f), 14f, 55f);
+            return Mathf.Min(Mathf.Clamp(Mathf.Max(_hoverHeight, _scale * 2.05f), 14f, 55f), _hoverHeight);
         }
 
-        private static bool TrySampleGroundHeight(Vector3 position, out float groundY)
+        /// <summary>Flight clearance asks for the ground under the hover target and under the next
+        /// step, several times a frame. Each answer is reused for
+        /// <see cref="FlightGroundProbeIntervalSeconds"/> near the same spot (one slot per query
+        /// point), so the 360 m raycast runs at most every 0.1 s per point. Never reused while rising.</summary>
+        private bool TrySampleGroundHeight(Vector3 position, out float groundY)
         {
-            Vector3 origin = position + Vector3.up * FlightGroundProbeHeight;
-            int mask = BuildGroundProbeMask();
-            if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, FlightGroundProbeDistance, mask, QueryTriggerInteraction.Ignore))
+            float now = Time.time;
+            if (!_rising)
             {
-                groundY = hit.point.y;
-                return true;
+                for (int i = 0; i < _groundProbeSamples.Length; i++)
+                {
+                    GroundProbeSample sample = _groundProbeSamples[i];
+                    if (!sample.Valid || now - sample.Time >= FlightGroundProbeIntervalSeconds)
+                        continue;
+                    float dx = sample.X - position.x;
+                    float dz = sample.Z - position.z;
+                    if (dx * dx + dz * dz > FlightGroundProbeReuseRadius * FlightGroundProbeReuseRadius)
+                        continue;
+
+                    groundY = sample.GroundY;
+                    return sample.Hit;
+                }
             }
 
-            groundY = 0f;
-            return false;
+            Vector3 origin = position + Vector3.up * FlightGroundProbeHeight;
+            bool hitGround = Physics.Raycast(origin, Vector3.down, out RaycastHit hit, FlightGroundProbeDistance, GetGroundProbeMask(), QueryTriggerInteraction.Ignore);
+            groundY = hitGround ? hit.point.y : 0f;
+
+            _groundProbeSamples[_groundProbeNextSlot] = new GroundProbeSample
+            {
+                Valid = true,
+                Time = now,
+                X = position.x,
+                Z = position.z,
+                Hit = hitGround,
+                GroundY = groundY,
+            };
+            _groundProbeNextSlot = (_groundProbeNextSlot + 1) % _groundProbeSamples.Length;
+            return hitGround;
         }
 
-        private static int BuildGroundProbeMask()
+        private struct GroundProbeSample
         {
+            internal bool Valid;
+            internal float Time;
+            internal float X;
+            internal float Z;
+            internal bool Hit;
+            internal float GroundY;
+        }
+
+        /// <summary>Layer names are project settings, so the mask is built once per session instead
+        /// of four <c>LayerMask.NameToLayer</c> calls per probe.</summary>
+        private static int GetGroundProbeMask()
+        {
+            if (_groundProbeMaskResolved)
+                return _groundProbeMask;
+
             int mask = ~0;
             ExcludeLayer(ref mask, "Enemies");
             ExcludeLayer(ref mask, "Player");
             ExcludeLayer(ref mask, "ScanNode");
             ExcludeLayer(ref mask, "Ignore Raycast");
+            _groundProbeMask = mask;
+            _groundProbeMaskResolved = true;
             return mask;
         }
 
@@ -838,6 +1405,11 @@ namespace Y4NGZCompany.Escalations.Congregation
         {
             if (_agent == null || !_agent.enabled)
                 return;
+
+            // SeraphimAgentEnablePatch keeps vanilla from re-enabling the agent after the rise, so
+            // finding it on here means the patch did not apply; the sampler line counts it.
+            if (_initialized && !_rising)
+                _frameCost.AddAgentToggle();
 
             try
             {
@@ -863,7 +1435,7 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         private static Vector3 GetCultistAimPoint(CongregantAI cultist)
         {
-            return cultist != null ? cultist.transform.position + Vector3.up * 1.35f : Vector3.zero;
+            return cultist != null ? cultist.transform.position + Vector3.up * 1.55f : Vector3.zero;
         }
 
         private static ulong GetNetworkObjectId(NetworkBehaviour behaviour)
@@ -1070,7 +1642,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             GameObject targetObject = target.gameObject;
             try
             {
-                target.KillEnemy(destroy: false);
+                target.KillBySeraphimServer();
             }
             catch (Exception e)
             {
@@ -1155,12 +1727,12 @@ namespace Y4NGZCompany.Escalations.Congregation
                         _animator.runtimeAnimatorController = ContractAssetLoader.SeraphimController;
                     _animator.applyRootMotion = false;
                     _animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    _riseAnimationRoots = new[] { _animator.transform.Find("Ophanim/Root") };
                 }
             }
             if (creatureAnimator == null)
                 creatureAnimator = _animator;
 
-            EnsureRendererVisibility();
             EnsureVisibilityAura();
             EnsureScanNode();
             EnsureFlightCollisionMode();
@@ -1187,7 +1759,19 @@ namespace Y4NGZCompany.Escalations.Congregation
         private void EnsureCompositeVisual()
         {
             if (_compositeVisualPrepared)
+            {
+                // #1336: a body configured inactive binds its animators once it is active.
+                if (_visualAnimatorRebindPending && gameObject.activeInHierarchy)
+                {
+                    _visualAnimatorRebindPending = false;
+                    for (int i = 0; i < _visualAnimators.Length; i++)
+                    {
+                        if (_visualAnimators[i] != null)
+                            RebindVisualAnimator(_visualAnimators[i]);
+                    }
+                }
                 return;
+            }
 
             Animator[] existingAnimators = GetComponentsInChildren<Animator>(true);
             Renderer[] existingRenderers = GetModelRenderers(transform);
@@ -1195,157 +1779,21 @@ namespace Y4NGZCompany.Escalations.Congregation
             {
                 EnsureVisualHierarchyActive(existingRenderers, existingAnimators);
                 _compositeVisualPrepared = true;
-                _supplementalVisualPrepared = true;
-                _supplementalVisualRoot = null;
                 _visualAnimators = existingAnimators;
+                SetModelRenderers(existingRenderers);
                 ConfigureVisualAnimators(_visualAnimators);
-                _animator = _visualAnimators.Length > 0 ? _visualAnimators[0] : existingAnimators[0];
-                creatureAnimator = _animator;
-                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Cult] Using animated Seraphim fullmesh visual without duplicate supplemental parts; baseRenderers={existingRenderers.Length}, animators={_visualAnimators.Length}.");
-                return;
-            }
-
-            GameObject[] partPrefabs =
-            {
-                ContractAssetLoader.SeraphimFeathersPartPrefab,
-                ContractAssetLoader.SeraphimFirstRingPartPrefab,
-                ContractAssetLoader.SeraphimSecondRingPartPrefab,
-                ContractAssetLoader.SeraphimThirdRingPartPrefab,
-                ContractAssetLoader.SeraphimEyePartPrefab,
-            };
-
-            bool hasAnyPart = false;
-            for (int i = 0; i < partPrefabs.Length; i++)
-            {
-                if (partPrefabs[i] != null)
-                {
-                    hasAnyPart = true;
-                    break;
-                }
-            }
-
-            if (!hasAnyPart)
-            {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Cult] Seraphim composite visual parts are not loaded yet; will retry before showing the enemy.");
-                return;
-            }
-
-            _compositeVisualPrepared = true;
-
-            GameObject visualRoot = new GameObject("SeraphimCompositeOphanimVisual");
-            visualRoot.transform.SetParent(transform, false);
-            visualRoot.transform.localPosition = Vector3.zero;
-            visualRoot.transform.localRotation = Quaternion.identity;
-            visualRoot.transform.localScale = Vector3.one;
-            _compositeVisualRoot = visualRoot.transform;
-
-            int createdParts = 0;
-            for (int i = 0; i < partPrefabs.Length; i++)
-            {
-                GameObject partPrefab = partPrefabs[i];
-                if (partPrefab == null)
-                    continue;
-
-                GameObject part = Instantiate(partPrefab, _compositeVisualRoot);
-                part.name = "SeraphimVisual_" + partPrefab.name;
-                part.transform.localPosition = Vector3.zero;
-                part.transform.localRotation = Quaternion.identity;
-                part.transform.localScale = Vector3.one;
-                SetActiveRecursively(part, true);
-                SetLayerRecursively(part, gameObject.layer);
-                createdParts++;
-            }
-
-            _visualAnimators = _compositeVisualRoot.GetComponentsInChildren<Animator>(true);
-            ConfigureVisualAnimators(_visualAnimators);
-
-            if (_visualAnimators.Length > 0)
-            {
                 _animator = _visualAnimators[0];
                 creatureAnimator = _animator;
-            }
-
-            Renderer[] compositeRenderers = _compositeVisualRoot.GetComponentsInChildren<Renderer>(true);
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Cult] Built Seraphim composite visual from {createdParts} Ophanim part prefabs; renderers={compositeRenderers.Length}, animators={_visualAnimators.Length}.");
-        }
-
-        private void EnsureSupplementalVisualParts()
-        {
-            if (_supplementalVisualPrepared)
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Cult] Using animated Seraphim fullmesh visual; baseRenderers={existingRenderers.Length}, animators={_visualAnimators.Length}.");
                 return;
-
-            GameObject[] partPrefabs =
-            {
-                ContractAssetLoader.SeraphimFeathersPartPrefab,
-                ContractAssetLoader.SeraphimFirstRingPartPrefab,
-                ContractAssetLoader.SeraphimSecondRingPartPrefab,
-                ContractAssetLoader.SeraphimThirdRingPartPrefab,
-                ContractAssetLoader.SeraphimEyePartPrefab,
-            };
-
-            bool hasAnyPart = false;
-            for (int i = 0; i < partPrefabs.Length; i++)
-            {
-                if (partPrefabs[i] != null)
-                {
-                    hasAnyPart = true;
-                    break;
-                }
             }
 
-            _supplementalVisualPrepared = true;
-            if (!hasAnyPart)
+            // #816 retired the Ophanim part prefabs (the loader nulls them), so the fullmesh is the
+            // only visual; keep retrying in case its hierarchy is still being built, but say so once.
+            if (_visualMissingLogged)
                 return;
-
-            Transform existing = transform.Find("SeraphimSupplementalOphanimParts");
-            GameObject visualRoot = existing != null ? existing.gameObject : new GameObject("SeraphimSupplementalOphanimParts");
-            visualRoot.transform.SetParent(transform, false);
-            visualRoot.transform.localPosition = Vector3.zero;
-            visualRoot.transform.localRotation = Quaternion.identity;
-            visualRoot.transform.localScale = Vector3.one * 1.012f;
-            _supplementalVisualRoot = visualRoot.transform;
-
-            if (_supplementalVisualRoot.childCount == 0)
-            {
-                for (int i = 0; i < partPrefabs.Length; i++)
-                {
-                    GameObject partPrefab = partPrefabs[i];
-                    if (partPrefab == null)
-                        continue;
-
-                    GameObject part = Instantiate(partPrefab, _supplementalVisualRoot);
-                    part.name = "SeraphimSupplement_" + partPrefab.name;
-                    part.transform.localPosition = Vector3.zero;
-                    part.transform.localRotation = Quaternion.identity;
-                    part.transform.localScale = Vector3.one;
-                    SetActiveRecursively(part, true);
-                    SetLayerRecursively(part, gameObject.layer);
-                }
-            }
-
-            ConfigureVisualAnimators(_supplementalVisualRoot.GetComponentsInChildren<Animator>(true));
-        }
-
-        private static Animator[] MergeAnimators(Animator[] primary, Animator[] secondary)
-        {
-            var merged = new List<Animator>();
-            AddUniqueAnimators(merged, primary);
-            AddUniqueAnimators(merged, secondary);
-            return merged.ToArray();
-        }
-
-        private static void AddUniqueAnimators(List<Animator> target, Animator[] animators)
-        {
-            if (target == null || animators == null)
-                return;
-
-            for (int i = 0; i < animators.Length; i++)
-            {
-                Animator animator = animators[i];
-                if (animator == null || target.Contains(animator))
-                    continue;
-                target.Add(animator);
-            }
+            _visualMissingLogged = true;
+            ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Cult] Seraphim fullmesh visual has no animated renderers yet (animators={existingAnimators.Length}, renderers={existingRenderers.Length}); will retry before showing the enemy.");
         }
 
         private static Renderer[] GetModelRenderers(Transform root)
@@ -1361,7 +1809,8 @@ namespace Y4NGZCompany.Escalations.Congregation
             for (int i = 0; i < renderers.Length; i++)
             {
                 Renderer renderer = renderers[i];
-                if (renderer == null || renderer.GetComponentInParent<ScanNodeProperties>() != null)
+                // includeInactive: the host pre-warm (#1336) runs this on an inactive body.
+                if (renderer == null || renderer.GetComponentInParent<ScanNodeProperties>(true) != null)
                     continue;
                 if (renderer is LineRenderer || renderer is ParticleSystemRenderer)
                     continue;
@@ -1376,7 +1825,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             for (int i = 0; i < renderers.Length; i++)
             {
                 Renderer renderer = renderers[i];
-                if (renderer == null || renderer.GetComponentInParent<ScanNodeProperties>() != null)
+                if (renderer == null || renderer.GetComponentInParent<ScanNodeProperties>(true) != null)
                     continue;
                 if (renderer is LineRenderer || renderer is ParticleSystemRenderer)
                     continue;
@@ -1391,11 +1840,23 @@ namespace Y4NGZCompany.Escalations.Congregation
             if (animators == null)
                 return;
 
+            _riseAnimationRoots = new Transform[animators.Length];
+            _eyeBone = null;
+            // #1336: the host pre-warm configures an inactive body, where Rebind and Update(0) have
+            // nothing to bind; EnsureCompositeVisual runs them after activation instead.
+            bool bindNow = gameObject.activeInHierarchy;
+            _visualAnimatorRebindPending = !bindNow;
+
             for (int i = 0; i < animators.Length; i++)
             {
                 Animator animator = animators[i];
                 if (animator == null)
                     continue;
+
+                _riseAnimationRoots[i] = animator.transform.Find("Ophanim/Root");
+                // #1336 S6: once per body (Find sees the inactive pre-warmed hierarchy too).
+                if (_eyeBone == null)
+                    _eyeBone = animator.transform.Find(MainEyeBonePath);
 
                 animator.enabled = true;
                 if (animator.runtimeAnimatorController == null && ContractAssetLoader.SeraphimController != null)
@@ -1405,15 +1866,21 @@ namespace Y4NGZCompany.Escalations.Congregation
                 animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 animator.updateMode = AnimatorUpdateMode.Normal;
 
-                try
-                {
-                    animator.Rebind();
-                    animator.Update(0f);
-                }
-                catch (Exception e)
-                {
-                    ContractsBootstrap.Log?.LogDebug($"[MoonContracts.Cult] Seraphim animator rebind skipped: {e.Message}");
-                }
+                if (bindNow)
+                    RebindVisualAnimator(animator);
+            }
+        }
+
+        private static void RebindVisualAnimator(Animator animator)
+        {
+            try
+            {
+                animator.Rebind();
+                animator.Update(0f);
+            }
+            catch (Exception e)
+            {
+                ContractsBootstrap.Log?.LogDebug($"[MoonContracts.Cult] Seraphim animator rebind skipped: {e.Message}");
             }
         }
 
@@ -1510,132 +1977,60 @@ namespace Y4NGZCompany.Escalations.Congregation
             return light;
         }
 
+        /// <summary>#1336 S3: each light is written only when a value changes, and the pulse (still
+        /// read from Time.time, so the waveform is unchanged) is sampled at most every
+        /// LightPulseIntervalSeconds. A light switched off gets no further writes.</summary>
         private void UpdateSeraphimLights()
         {
             if (_passiveLight == null && _riseLight == null)
                 return;
 
             bool active = !isEnemyDead && gameObject.activeInHierarchy;
-            float pulse = Mathf.Sin((Time.time + _hoverSeed) * 2.1f) * 0.35f;
+            float now = Time.time;
+            bool pulseDue = SeraphimFrameBudget.IsTickDue(now, _lightPulseTickTime, SeraphimFrameBudget.LightPulseIntervalSeconds);
+            if (pulseDue)
+                _lightPulseTickTime = now;
+
             if (_passiveLight != null)
             {
-                _passiveLight.enabled = active;
-                _passiveLight.intensity = active
-                    ? (_rising ? 5.4f : _beamActive ? 4.8f : 2.7f) + pulse
-                    : 0f;
-                _passiveLight.range = _rising ? 58f : 42f;
+                bool wasEnabled = _passiveLight.enabled;
+                if (wasEnabled != active)
+                    _passiveLight.enabled = active;
+                if (active)
+                {
+                    SetLightRange(_passiveLight, _rising ? 58f : 42f);
+                    if (pulseDue || !wasEnabled)
+                    {
+                        float pulse = Mathf.Sin((now + _hoverSeed) * 2.1f) * 0.35f;
+                        SetLightIntensity(_passiveLight, (_rising ? 5.4f : _beamActive ? 4.8f : 2.7f) + pulse);
+                    }
+                }
             }
 
             if (_riseLight != null)
             {
-                _riseLight.enabled = active && _rising;
-                _riseLight.intensity = active && _rising
-                    ? 8.5f + Mathf.Abs(Mathf.Sin((Time.time + _hoverSeed) * 4.8f)) * 3.5f
-                    : 0f;
-                _riseLight.range = 66f + Mathf.Abs(Mathf.Sin(Time.time * 3.2f)) * 12f;
+                bool riseActive = active && _rising;
+                bool wasEnabled = _riseLight.enabled;
+                if (wasEnabled != riseActive)
+                    _riseLight.enabled = riseActive;
+                if (riseActive && (pulseDue || !wasEnabled))
+                {
+                    SetLightIntensity(_riseLight, 8.5f + Mathf.Abs(Mathf.Sin((now + _hoverSeed) * 4.8f)) * 3.5f);
+                    SetLightRange(_riseLight, 66f + Mathf.Abs(Mathf.Sin(now * 3.2f)) * 12f);
+                }
             }
         }
 
-        private void EnsureRendererVisibility()
+        private static void SetLightRange(Light light, float range)
         {
-            if (_rendererVisibilityPrepared)
-                return;
+            if (light.range != range)
+                light.range = range;
+        }
 
-            int preparedRenderers = 0;
-            int preparedMaterials = 0;
-            int preparedEyeSlots = 0;
-            string firstEyeShader = null;
-            string firstTintedShader = null;
-            foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
-            {
-                if (renderer == null || renderer.GetComponentInParent<ScanNodeProperties>() != null)
-                    continue;
-
-                if (_compositeVisualRoot != null && !renderer.transform.IsChildOf(_compositeVisualRoot))
-                {
-                    renderer.enabled = false;
-                    continue;
-                }
-
-                SetActiveUpToRoot(renderer.transform, transform);
-                renderer.enabled = true;
-                renderer.forceRenderingOff = false;
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.receiveShadows = false;
-                renderer.allowOcclusionWhenDynamic = false;
-
-                if (renderer is SkinnedMeshRenderer skinned)
-                {
-                    skinned.updateWhenOffscreen = true;
-                    skinned.localBounds = new Bounds(Vector3.zero, Vector3.one * 240f);
-                }
-                else
-                {
-                    MeshFilter filter = renderer.GetComponent<MeshFilter>();
-                    if (filter != null && filter.mesh != null)
-                        filter.mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 240f);
-                }
-
-                Material[] materials = renderer.materials;
-                if (materials == null || materials.Length == 0)
-                {
-                    Material fallbackMaterial = CreateRuntimeVisibleMaterial(null, 0);
-                    if (fallbackMaterial != null)
-                    {
-                        renderer.material = fallbackMaterial;
-                        materials = renderer.materials;
-                    }
-                }
-
-                Material[] runtimeMaterials = CreateRuntimeVisibleMaterials(materials);
-                if (runtimeMaterials.Length > 0)
-                {
-                    renderer.materials = runtimeMaterials;
-                    materials = runtimeMaterials;
-                }
-
-                for (int i = 0; i < materials.Length; i++)
-                {
-                    BoostMaterialVisibility(materials[i]);
-                    if (IsEyeMaterial(materials[i]) || IsTransparentEyeOverlayMaterial(materials[i]))
-                    {
-                        ApplyEyeTexturePropertyBlock(renderer, i, materials[i]);
-                        if (string.IsNullOrWhiteSpace(firstEyeShader))
-                            firstEyeShader = materials[i].shader != null ? materials[i].shader.name : "none";
-                        preparedEyeSlots++;
-                    }
-                    else if (IsTintedSeraphimMaterial(materials[i]) && string.IsNullOrWhiteSpace(firstTintedShader))
-                    {
-                        firstTintedShader = materials[i].shader != null ? materials[i].shader.name : "none";
-                    }
-                    preparedMaterials++;
-                }
-
-                preparedRenderers++;
-            }
-
-            if (preparedRenderers == 0)
-            {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Cult] Seraphim spectacle spawned without a model renderer; only the scripted aura/scan node will be visible.");
-            }
-            else
-            {
-                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Cult] Prepared Seraphim renderers={preparedRenderers}, materials={preparedMaterials}, eyeSlots={preparedEyeSlots}.");
-            }
-
-            if (!_eyeMaterialRepairLogged)
-            {
-                _eyeMaterialRepairLogged = true;
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Cult] Seraphim eye material repair: eyeSlots={preparedEyeSlots}, " +
-                    $"eyeShader={(string.IsNullOrWhiteSpace(firstEyeShader) ? "none" : firstEyeShader)}, " +
-                    $"bodyShader={(string.IsNullOrWhiteSpace(firstTintedShader) ? "none" : firstTintedShader)}, " +
-                    $"eyeAlbedo={(ContractAssetLoader.SeraphimEyeAlbedoTexture != null ? ContractAssetLoader.SeraphimEyeAlbedoTexture.name : "none")}, " +
-                    $"eyeEmission={(ContractAssetLoader.SeraphimEyeEmissionTexture != null ? ContractAssetLoader.SeraphimEyeEmissionTexture.name : "none")}, " +
-                    $"eyeNormal={(ContractAssetLoader.SeraphimEyeNormalTexture != null ? ContractAssetLoader.SeraphimEyeNormalTexture.name : "none")}.");
-            }
-
-            _rendererVisibilityPrepared = true;
+        private static void SetLightIntensity(Light light, float intensity)
+        {
+            if (light.intensity != intensity)
+                light.intensity = intensity;
         }
 
         private void EnsureVisualHierarchyActive(Renderer[] renderers, Animator[] animators)
@@ -1662,38 +2057,14 @@ namespace Y4NGZCompany.Escalations.Congregation
         private static void SetActiveUpToRoot(Transform leaf, Transform root)
         {
             Transform current = leaf;
+            // The root itself is never toggled: the host pre-warm (#1336) builds the body inactive
+            // and only the summon activates it.
             while (current != null)
             {
-                current.gameObject.SetActive(true);
                 if (current == root)
                     return;
+                current.gameObject.SetActive(true);
                 current = current.parent;
-            }
-        }
-
-        private static void SetActiveRecursively(GameObject root, bool active)
-        {
-            if (root == null)
-                return;
-
-            root.SetActive(active);
-            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
-            {
-                if (child != null)
-                    child.gameObject.SetActive(active);
-            }
-        }
-
-        private static void SetLayerRecursively(GameObject root, int layer)
-        {
-            if (root == null)
-                return;
-
-            root.layer = layer;
-            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
-            {
-                if (child != null)
-                    child.gameObject.layer = layer;
             }
         }
 
@@ -1711,7 +2082,8 @@ namespace Y4NGZCompany.Escalations.Congregation
                 if (collider == null)
                     continue;
 
-                if (collider.GetComponentInParent<ScanNodeProperties>() != null)
+                // includeInactive: the host pre-warm (#1336) runs this on an inactive body.
+                if (collider.GetComponentInParent<ScanNodeProperties>(true) != null)
                 {
                     collider.enabled = true;
                     collider.isTrigger = true;
@@ -1790,634 +2162,17 @@ namespace Y4NGZCompany.Escalations.Congregation
             }
         }
 
-        private static void BoostMaterialVisibility(Material material)
+        /// <summary>Loader hook (#845 F): builds the aura/beam materials, gradients and ring point
+        /// arrays once at asset load, so a summon neither calls <c>Shader.Find</c> nor allocates them.</summary>
+        internal static void PrewarmSharedVisuals()
         {
-            if (material == null)
-                return;
-
-            if (!ShouldReplaceSeraphimRuntimeMaterial(material))
-                return;
-
-            Texture albedo = FindSeraphimAlbedoTexture(material);
-            Texture normal = FindSeraphimNormalTexture(material);
-            bool eyeMaterial = IsEyeMaterial(material);
-            bool featherMaterial = IsNamedMaterial(material, "feather") || IsNamedMaterial(material, "eyelash");
-            bool transparentOverlayMaterial = IsTransparentEyeOverlayMaterial(material);
-
-            Shader fallback = ResolveSeraphimRuntimeShader(material);
-            if (fallback != null && ShouldUseSeraphimRuntimeShader(material))
-                material.shader = fallback;
-
-            if (transparentOverlayMaterial)
-                ConfigureTransparentOverlayMaterial(material, ResolveMaterialAlpha(material, 0.16f));
-            else
-                ForceOpaqueMaterial(material, featherMaterial);
-            EnsureAlbedoTextureBindings(material, albedo);
-            EnsureNormalTextureBindings(material, normal);
-            if (!transparentOverlayMaterial)
-            {
-                EnsureOpaqueColorAlpha(material, "_BaseColor");
-                EnsureOpaqueColorAlpha(material, "_Color");
-            }
-            if (eyeMaterial)
-                ApplyEyeMaterialVisibility(material);
-            else
-                DisableBodyEmission(material);
-        }
-
-        private static Material[] CreateRuntimeVisibleMaterials(Material[] sourceMaterials)
-        {
-            if (sourceMaterials == null || sourceMaterials.Length == 0)
-                return Array.Empty<Material>();
-
-            var runtimeMaterials = new Material[sourceMaterials.Length];
-            for (int i = 0; i < sourceMaterials.Length; i++)
-            {
-                Material runtimeMaterial = CreateRuntimeVisibleMaterial(sourceMaterials[i], i);
-                runtimeMaterials[i] = runtimeMaterial ?? sourceMaterials[i];
-            }
-
-            return runtimeMaterials;
-        }
-
-        private static Material CreateRuntimeVisibleMaterial(Material source, int slot)
-        {
-            if (source != null && !ShouldReplaceSeraphimRuntimeMaterial(source))
-                return source;
-
-            Shader shader = ResolveSeraphimRuntimeShader(source);
-            if (shader == null)
-                return null;
-
-            string sourceName = source != null ? source.name ?? string.Empty : string.Empty;
-            var material = new Material(shader)
-            {
-                name = $"SeraphimRuntime_{slot}_{sourceName}"
-            };
-
-            Texture albedo = source != null ? FindSeraphimAlbedoTexture(source) : null;
-            Texture normal = source != null ? FindSeraphimNormalTexture(source) : null;
-            bool eyeMaterial = source != null && IsEyeMaterial(source);
-            bool eyelashMaterial = source != null && IsNamedMaterial(source, "eyelash");
-            bool featherMaterial = source != null && IsNamedMaterial(source, "feather");
-            bool transparentOverlayMaterial = source != null && IsTransparentEyeOverlayMaterial(source);
-            bool cutoutMaterial = eyelashMaterial || featherMaterial;
-
-            Color tint = ResolveSeraphimMaterialTint(source);
-            if (transparentOverlayMaterial)
-                tint.a = ResolveMaterialAlpha(source, 0.16f);
-            SetColorIfPresent(material, "_BaseColor", tint);
-            SetColorIfPresent(material, "_Color", tint);
-            SetColorIfPresent(material, "_UnlitColor", tint);
-            SetColorIfPresent(material, "_SpecColor", Color.black);
-            SetFloatIfPresent(material, "_Metallic", 0f);
-            SetFloatIfPresent(material, "_Glossiness", eyeMaterial ? 0.82f : 0.34f);
-            SetFloatIfPresent(material, "_Smoothness", eyeMaterial ? 0.82f : 0.34f);
-            SetFloatIfPresent(material, "_SmoothnessRemapMax", eyeMaterial ? 0.82f : 0.34f);
-            SetFloatIfPresent(material, "_SmoothnessRemapMin", 0f);
-
-            if (transparentOverlayMaterial)
-                ConfigureTransparentOverlayMaterial(material, tint.a);
-            else
-                ForceOpaqueMaterial(material, cutoutMaterial);
-            if (cutoutMaterial)
-                SetFloatIfPresent(material, "_Cutoff", 0.06f);
-
-            EnsureAlbedoTextureBindings(material, albedo);
-            EnsureNormalTextureBindings(material, normal);
-            if (eyeMaterial)
-                ApplyEyeMaterialVisibility(material);
-            else
-                DisableBodyEmission(material);
-
-            return material;
-        }
-
-        private static bool ShouldReplaceSeraphimRuntimeMaterial(Material material)
-        {
-            return IsSeraphimVisualMaterial(material);
-        }
-
-        private static Shader ResolveSeraphimRuntimeShader(Material source)
-        {
-            if (source != null && IsTransparentEyeOverlayMaterial(source))
-            {
-                return FindFirstSupportedShader(
-                    "Unlit/Transparent",
-                    "Particles/Standard Unlit",
-                    "Sprites/Default",
-                    "Unlit/Texture",
-                    "Standard",
-                    "HDRP/Unlit",
-                    "Universal Render Pipeline/Unlit",
-                    "Universal Render Pipeline/Lit",
-                    "HDRP/Lit",
-                    "HDRenderPipeline/Lit",
-                    "Unlit/Color");
-            }
-
-            if (source != null && IsEyeMaterial(source))
-            {
-                return FindFirstSupportedShader(
-                    "Unlit/Texture",
-                    "Sprites/Default",
-                    "Standard",
-                    "HDRP/Unlit",
-                    "Universal Render Pipeline/Unlit",
-                    "Universal Render Pipeline/Lit",
-                    "HDRP/Lit",
-                    "HDRenderPipeline/Lit",
-                    "Unlit/Color");
-            }
-
-            if (source != null && IsTintedSeraphimMaterial(source))
-            {
-                return FindFirstSupportedShader(
-                    "Unlit/Texture",
-                    "Standard",
-                    "Sprites/Default",
-                    "HDRP/Unlit",
-                    "Universal Render Pipeline/Unlit",
-                    "Universal Render Pipeline/Lit",
-                    "HDRP/Lit",
-                    "HDRenderPipeline/Lit",
-                    "Unlit/Color");
-            }
-
-            return FindFirstSupportedShader(
-                "Unlit/Texture",
-                "Sprites/Default",
-                "Standard",
-                "HDRP/Unlit",
-                "Universal Render Pipeline/Unlit",
-                "Universal Render Pipeline/Lit",
-                "HDRP/Lit",
-                "HDRenderPipeline/Lit",
-                "Unlit/Color");
-        }
-
-        private static Shader FindFirstSupportedShader(params string[] shaderNames)
-        {
-            Shader firstFound = null;
-            if (shaderNames == null)
-                return null;
-
-            for (int i = 0; i < shaderNames.Length; i++)
-            {
-                Shader shader = Shader.Find(shaderNames[i]);
-                if (shader == null)
-                    continue;
-
-                if (firstFound == null)
-                    firstFound = shader;
-                if (shader.isSupported)
-                    return shader;
-            }
-
-            return firstFound;
-        }
-
-        private static Color ResolveSeraphimMaterialTint(Material source)
-        {
-            if (source == null)
-                return Color.white;
-
-            if (IsNamedMaterial(source, "eyelash"))
-                return new Color(0.18f, 0.13f, 0.13f, 1f);
-            if (IsNamedMaterial(source, "eye"))
-                return Color.white;
-            if (IsNamedMaterial(source, "tear"))
-                return new Color(0.75f, 0.9f, 1f, 0.16f);
-            if (IsNamedMaterial(source, "ring"))
-                return new Color(1f, 0.84f, 0.78f, 1f);
-            if (IsNamedMaterial(source, "feather"))
-                return new Color(0.88f, 0.84f, 0.82f, 1f);
-            if (IsNamedMaterial(source, "body"))
-                return new Color(1f, 0.80f, 0.74f, 1f);
-
-            return Color.white;
-        }
-
-        private static float ResolveMaterialAlpha(Material source, float fallback)
-        {
-            if (source == null)
-                return fallback;
-
-            float alpha = GetColorAlphaIfPresent(source, "_BaseColor");
-            if (alpha < 0f)
-                alpha = GetColorAlphaIfPresent(source, "_Color");
-            if (alpha < 0f)
-                return fallback;
-
-            return Mathf.Clamp(alpha, 0.04f, 0.32f);
-        }
-
-        private static float GetColorAlphaIfPresent(Material material, string propertyName)
-        {
-            if (material == null || !material.HasProperty(propertyName))
-                return -1f;
-
-            return material.GetColor(propertyName).a;
-        }
-
-        private static void ForceOpaqueMaterial(Material material, bool preserveCutout)
-        {
-            material.renderQueue = preserveCutout ? (int)RenderQueue.AlphaTest : (int)RenderQueue.Geometry;
-            material.SetOverrideTag("RenderType", preserveCutout ? "TransparentCutout" : "Opaque");
-            SetFloatIfPresent(material, "_Surface", 0f);
-            SetFloatIfPresent(material, "_SurfaceType", 0f);
-            SetFloatIfPresent(material, "_Blend", 0f);
-            SetFloatIfPresent(material, "_BlendMode", 0f);
-            SetFloatIfPresent(material, "_Mode", preserveCutout ? 1f : 0f);
-            SetFloatIfPresent(material, "_AlphaClip", preserveCutout ? 1f : 0f);
-            SetFloatIfPresent(material, "_Cutoff", preserveCutout ? 0.06f : 0.5f);
-            SetFloatIfPresent(material, "_ZWrite", 1f);
-            SetFloatIfPresent(material, "_SrcBlend", (float)BlendMode.One);
-            SetFloatIfPresent(material, "_DstBlend", (float)BlendMode.Zero);
-            SetFloatIfPresent(material, "_Cull", (float)CullMode.Off);
-            if (preserveCutout)
-                material.EnableKeyword("_ALPHATEST_ON");
-            else
-                material.DisableKeyword("_ALPHATEST_ON");
-            material.DisableKeyword("_ALPHABLEND_ON");
-            material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-            material.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
-        }
-
-        private static void ConfigureTransparentOverlayMaterial(Material material, float alpha)
-        {
-            alpha = Mathf.Clamp(alpha, 0.04f, 0.32f);
-            material.renderQueue = (int)RenderQueue.Transparent;
-            material.SetOverrideTag("RenderType", "Transparent");
-            SetFloatIfPresent(material, "_Surface", 1f);
-            SetFloatIfPresent(material, "_SurfaceType", 1f);
-            SetFloatIfPresent(material, "_Blend", 0f);
-            SetFloatIfPresent(material, "_BlendMode", 0f);
-            SetFloatIfPresent(material, "_Mode", 3f);
-            SetFloatIfPresent(material, "_AlphaClip", 0f);
-            SetFloatIfPresent(material, "_Cutoff", 0f);
-            SetFloatIfPresent(material, "_ZWrite", 0f);
-            SetFloatIfPresent(material, "_SrcBlend", (float)BlendMode.SrcAlpha);
-            SetFloatIfPresent(material, "_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            SetFloatIfPresent(material, "_Cull", (float)CullMode.Off);
-            material.DisableKeyword("_ALPHATEST_ON");
-            material.EnableKeyword("_ALPHABLEND_ON");
-            material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            SetColorAlphaIfPresent(material, "_BaseColor", alpha);
-            SetColorAlphaIfPresent(material, "_Color", alpha);
-            SetColorAlphaIfPresent(material, "_UnlitColor", alpha);
-        }
-
-        private static void SetFloatIfPresent(Material material, string propertyName, float value)
-        {
-            if (material.HasProperty(propertyName))
-                material.SetFloat(propertyName, value);
-        }
-
-        private static void SetColorAlphaIfPresent(Material material, string propertyName, float alpha)
-        {
-            if (!material.HasProperty(propertyName))
-                return;
-
-            Color color = material.GetColor(propertyName);
-            color.a = alpha;
-            material.SetColor(propertyName, color);
-        }
-
-        private static void EnsureAlbedoTextureBindings(Material material, Texture albedo)
-        {
-            if (albedo == null)
-                return;
-
-            try { material.mainTexture = albedo; } catch { }
-            SetTextureIfPresent(material, "_BaseMap", albedo);
-            SetTextureIfPresent(material, "_BaseColorMap", albedo);
-            SetTextureIfPresent(material, "_MainTex", albedo);
-            SetTextureIfPresent(material, "_ColorMap", albedo);
-            SetTextureIfPresent(material, "_UnlitColorMap", albedo);
-        }
-
-        private static void EnsureNormalTextureBindings(Material material, Texture normal)
-        {
-            if (normal == null)
-                return;
-
-            SetTextureIfPresent(material, "_BumpMap", normal);
-            SetTextureIfPresent(material, "_NormalMap", normal);
-            material.EnableKeyword("_NORMALMAP");
-        }
-
-        private static Texture FindSeraphimAlbedoTexture(Material material)
-        {
-            Texture namedFallback = ResolveNamedAlbedoTexture(material);
-            if (namedFallback != null)
-                return namedFallback;
-
-            Texture existing = GetTextureIfPresent(material, "_BaseMap")
-                ?? GetTextureIfPresent(material, "_BaseColorMap")
-                ?? GetTextureIfPresent(material, "_MainTex")
-                ?? GetTextureIfPresent(material, "_ColorMap")
-                ?? GetTextureIfPresent(material, "_UnlitColorMap")
-                ?? FindTextureByPropertyName(material, "albedo", "base", "color");
-            return existing;
-        }
-
-        private static Texture FindSeraphimNormalTexture(Material material)
-        {
-            Texture namedFallback = ResolveNamedNormalTexture(material);
-            if (namedFallback != null)
-                return namedFallback;
-
-            Texture existing = GetTextureIfPresent(material, "_BumpMap")
-                ?? GetTextureIfPresent(material, "_NormalMap")
-                ?? FindTextureByPropertyName(material, "normal");
-            return existing;
-        }
-
-        private static Texture ResolveNamedAlbedoTexture(Material material)
-        {
-            if (IsNamedMaterial(material, "feather"))
-                return ContractAssetLoader.SeraphimFeatherAlbedoTexture;
-            if (IsNamedMaterial(material, "eyelash"))
-                return ContractAssetLoader.SeraphimEyelashAlbedoTexture;
-            if (IsNamedMaterial(material, "body"))
-                return ContractAssetLoader.SeraphimBodyAlbedoTexture
-                    ?? ContractAssetLoader.SeraphimBodyVar2AlbedoTexture;
-            if (IsNamedMaterial(material, "ring"))
-                return ContractAssetLoader.SeraphimRingAlbedoTexture
-                    ?? ContractAssetLoader.SeraphimRingVar2AlbedoTexture;
-            if (IsTransparentEyeOverlayMaterial(material))
-                return ContractAssetLoader.SeraphimEyeAlbedoTexture
-                    ?? ContractAssetLoader.SeraphimEyeVar2AlbedoTexture;
-            if (IsEyeMaterial(material))
-                return ContractAssetLoader.SeraphimEyeAlbedoTexture
-                    ?? ContractAssetLoader.SeraphimEyeVar2AlbedoTexture;
-            return null;
-        }
-
-        private static Texture ResolveNamedNormalTexture(Material material)
-        {
-            if (IsNamedMaterial(material, "feather"))
-                return ContractAssetLoader.SeraphimFeatherNormalTexture;
-            if (IsNamedMaterial(material, "body"))
-                return ContractAssetLoader.SeraphimBodyVar2NormalTexture
-                    ?? ContractAssetLoader.SeraphimBodyNormalTexture;
-            if (IsNamedMaterial(material, "ring"))
-                return ContractAssetLoader.SeraphimRingNormalTexture;
-            if (IsTransparentEyeOverlayMaterial(material))
-                return ContractAssetLoader.SeraphimEyeNormalTexture
-                    ?? ContractAssetLoader.SeraphimEyeVar2NormalTexture;
-            if (IsEyeMaterial(material))
-                return ContractAssetLoader.SeraphimEyeNormalTexture
-                    ?? ContractAssetLoader.SeraphimEyeVar2NormalTexture;
-            return null;
-        }
-
-        private static Texture FindTextureByPropertyName(Material material, params string[] preferredNameTokens)
-        {
-            if (material == null)
-                return null;
-
-            string[] names;
-            try
-            {
-                names = material.GetTexturePropertyNames();
-            }
-            catch
-            {
-                return null;
-            }
-
-            if (names == null || names.Length == 0)
-                return null;
-
-            for (int pass = 0; pass < 2; pass++)
-            {
-                for (int i = 0; i < names.Length; i++)
-                {
-                    string property = names[i];
-                    if (string.IsNullOrWhiteSpace(property))
-                        continue;
-
-                    if (pass == 0 && !PropertyNameContainsAny(property, preferredNameTokens))
-                        continue;
-
-                    Texture texture = GetTextureIfPresent(material, property);
-                    if (texture != null)
-                        return texture;
-                }
-            }
-
-            return null;
-        }
-
-        private static bool PropertyNameContainsAny(string propertyName, string[] tokens)
-        {
-            if (string.IsNullOrWhiteSpace(propertyName) || tokens == null || tokens.Length == 0)
-                return true;
-
-            for (int i = 0; i < tokens.Length; i++)
-            {
-                string token = tokens[i];
-                if (!string.IsNullOrWhiteSpace(token) &&
-                    propertyName.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool IsNamedMaterial(Material material, string token)
-        {
-            return material != null &&
-                   !string.IsNullOrWhiteSpace(token) &&
-                   (material.name ?? string.Empty).IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-
-        private static bool IsEyeMaterial(Material material)
-        {
-            if (material == null || IsNamedMaterial(material, "eyelash") || IsTransparentEyeOverlayMaterial(material))
-                return false;
-
-            return IsNamedMaterial(material, "eye")
-                || IsNamedMaterial(material, "iris")
-                || IsNamedMaterial(material, "pupil")
-                || IsNamedMaterial(material, "sclera")
-                || IsNamedMaterial(material, "cornea");
-        }
-
-        private static bool IsTransparentEyeOverlayMaterial(Material material)
-        {
-            return IsNamedMaterial(material, "tear")
-                || IsNamedMaterial(material, "cornea")
-                || IsNamedMaterial(material, "lens");
-        }
-
-        private static bool IsSeraphimVisualMaterial(Material material)
-        {
-            return IsNamedMaterial(material, "body")
-                || IsNamedMaterial(material, "ring")
-                || IsEyeMaterial(material)
-                || IsNamedMaterial(material, "eyelash")
-                || IsNamedMaterial(material, "feather")
-                || IsNamedMaterial(material, "tear");
-        }
-
-        private static bool IsTintedSeraphimMaterial(Material material)
-        {
-            return IsNamedMaterial(material, "body")
-                || IsNamedMaterial(material, "ring")
-                || IsNamedMaterial(material, "eyelash")
-                || IsNamedMaterial(material, "feather");
-        }
-
-        private static bool ShouldUseSeraphimRuntimeShader(Material material)
-        {
-            bool shaderMissing = material.shader == null || !material.shader.isSupported;
-            if (shaderMissing)
-                return true;
-
-            if (IsSeraphimVisualMaterial(material))
-                return true;
-
-            Texture albedo = GetTextureIfPresent(material, "_BaseMap")
-                ?? GetTextureIfPresent(material, "_MainTex")
-                ?? GetTextureIfPresent(material, "_ColorMap");
-            if (albedo == null)
-                return false;
-
-            string materialName = material.name ?? string.Empty;
-            bool seraphimMaterial = materialName.IndexOf("body", StringComparison.OrdinalIgnoreCase) >= 0
-                || materialName.IndexOf("ring", StringComparison.OrdinalIgnoreCase) >= 0
-                || IsEyeMaterial(material)
-                || materialName.IndexOf("feather", StringComparison.OrdinalIgnoreCase) >= 0
-                || materialName.IndexOf("tear", StringComparison.OrdinalIgnoreCase) >= 0;
-            if (!seraphimMaterial)
-                return false;
-
-            string shaderName = material.shader.name ?? string.Empty;
-            return shaderName.IndexOf("HDRP/Lit", StringComparison.OrdinalIgnoreCase) < 0
-                && shaderName.IndexOf("HDRenderPipeline/Lit", StringComparison.OrdinalIgnoreCase) < 0
-                && shaderName.IndexOf("Standard", StringComparison.OrdinalIgnoreCase) < 0;
-        }
-
-        private static Texture GetTextureIfPresent(Material material, string propertyName)
-        {
-            return material.HasProperty(propertyName) ? material.GetTexture(propertyName) : null;
-        }
-
-        private static void SetTextureIfPresent(Material material, string propertyName, Texture texture)
-        {
-            if (texture != null && material.HasProperty(propertyName))
-                material.SetTexture(propertyName, texture);
-        }
-
-        private static void EnsureOpaqueColorAlpha(Material material, string propertyName)
-        {
-            if (!material.HasProperty(propertyName))
-                return;
-
-            Color color = material.GetColor(propertyName);
-            color.a = 1f;
-            material.SetColor(propertyName, color);
-        }
-
-        private static void DisableBodyEmission(Material material)
-        {
-            bool eyeMaterial = IsEyeMaterial(material);
-            if (!eyeMaterial)
-            {
-                if (material.HasProperty("_EmissionColor"))
-                    material.SetColor("_EmissionColor", Color.black);
-                if (material.HasProperty("_EmissiveColor"))
-                    material.SetColor("_EmissiveColor", Color.black);
-                material.DisableKeyword("_EMISSION");
-                return;
-            }
-
-            Color gentleEyeGlow = new Color(0.72f, 0.88f, 1f, 1f) * 0.45f;
-            if (material.HasProperty("_EmissionColor"))
-                material.SetColor("_EmissionColor", gentleEyeGlow);
-            if (material.HasProperty("_EmissiveColor"))
-                material.SetColor("_EmissiveColor", gentleEyeGlow);
-            material.EnableKeyword("_EMISSION");
-        }
-
-        private static void ApplyEyeMaterialVisibility(Material material)
-        {
-            Texture eyeAlbedo = ContractAssetLoader.SeraphimEyeAlbedoTexture
-                                ?? ContractAssetLoader.SeraphimEyeVar2AlbedoTexture;
-            Texture eyeEmission = ContractAssetLoader.SeraphimEyeEmissionTexture
-                                  ?? ContractAssetLoader.SeraphimEyeVar2EmissionTexture
-                                  ?? eyeAlbedo;
-            Texture eyeNormal = ContractAssetLoader.SeraphimEyeNormalTexture
-                                ?? ContractAssetLoader.SeraphimEyeVar2NormalTexture;
-            EnsureAlbedoTextureBindings(material, eyeAlbedo);
-            EnsureNormalTextureBindings(material, eyeNormal);
-            SetTextureIfPresent(material, "_EmissionMap", eyeEmission);
-            SetTextureIfPresent(material, "_EmissiveColorMap", eyeEmission);
-
-            SetColorIfPresent(material, "_BaseColor", Color.white);
-            SetColorIfPresent(material, "_Color", Color.white);
-
-            Color eyeGlow = new Color(0.68f, 0.86f, 1f, 1f) * 0.75f;
-            SetColorIfPresent(material, "_EmissionColor", eyeGlow);
-            SetColorIfPresent(material, "_EmissiveColor", eyeGlow);
-            SetFloatIfPresent(material, "_Metallic", 0f);
-            SetFloatIfPresent(material, "_Glossiness", 0.78f);
-            SetFloatIfPresent(material, "_Smoothness", 0.82f);
-            material.EnableKeyword("_EMISSION");
-        }
-
-        private static void ApplyEyeTexturePropertyBlock(Renderer renderer, int materialIndex, Material material)
-        {
-            if (renderer == null || material == null || materialIndex < 0 || (!IsEyeMaterial(material) && !IsTransparentEyeOverlayMaterial(material)))
-                return;
-
-            Texture eyeAlbedo = ContractAssetLoader.SeraphimEyeAlbedoTexture
-                                ?? ContractAssetLoader.SeraphimEyeVar2AlbedoTexture;
-            if (eyeAlbedo == null)
-                return;
-
-            Texture eyeEmission = ContractAssetLoader.SeraphimEyeEmissionTexture
-                                  ?? ContractAssetLoader.SeraphimEyeVar2EmissionTexture
-                                  ?? eyeAlbedo;
-            Texture eyeNormal = ContractAssetLoader.SeraphimEyeNormalTexture
-                                ?? ContractAssetLoader.SeraphimEyeVar2NormalTexture;
-
-            var block = new MaterialPropertyBlock();
-            renderer.GetPropertyBlock(block, materialIndex);
-            block.SetTexture("_BaseMap", eyeAlbedo);
-            block.SetTexture("_BaseColorMap", eyeAlbedo);
-            block.SetTexture("_MainTex", eyeAlbedo);
-            block.SetTexture("_ColorMap", eyeAlbedo);
-            block.SetTexture("_UnlitColorMap", eyeAlbedo);
-            if (eyeEmission != null)
-            {
-                block.SetTexture("_EmissionMap", eyeEmission);
-                block.SetTexture("_EmissiveColorMap", eyeEmission);
-            }
-            if (eyeNormal != null)
-            {
-                block.SetTexture("_BumpMap", eyeNormal);
-                block.SetTexture("_NormalMap", eyeNormal);
-            }
-
-            block.SetColor("_BaseColor", Color.white);
-            block.SetColor("_Color", Color.white);
-            Color eyeGlow = new Color(0.68f, 0.86f, 1f, 1f) * 0.75f;
-            block.SetColor("_EmissionColor", eyeGlow);
-            block.SetColor("_EmissiveColor", eyeGlow);
-            renderer.SetPropertyBlock(block, materialIndex);
-        }
-
-        private static void SetColorIfPresent(Material material, string propertyName, Color value)
-        {
-            if (material.HasProperty(propertyName))
-                material.SetColor(propertyName, value);
+            GetSharedAuraMaterial();
+            GetSharedBeamMaterial();
+            GetSharedAuraGradient();
+            GetSharedBeamGradient();
+            GetAuraRingPoints(Vector3.forward);
+            GetAuraRingPoints(Vector3.up);
+            GetAuraRingPoints(Vector3.right);
         }
 
         private void EnsureVisibilityAura()
@@ -2431,50 +2186,93 @@ namespace Y4NGZCompany.Escalations.Congregation
             aura.transform.localRotation = Quaternion.identity;
             aura.transform.localScale = Vector3.one;
             _visibilityAuraRoot = aura.transform;
+            // A rebuilt aura starts shown and re-checks the camera distance on its next frame.
+            _auraVisible = true;
+            _auraTickTime = float.NegativeInfinity;
+            _auraSegmentCount = 0;
 
-            _auraMaterial = CreateAuraMaterial();
-            CreateAuraRing("AuraRingXY", Vector3.forward, 1.16f);
-            CreateAuraRing("AuraRingXZ", Vector3.up, 1.02f);
-            CreateAuraRing("AuraRingYZ", Vector3.right, 0.88f);
+            _auraRings[0] = CreateAuraRing("AuraRingXY", Vector3.forward);
+            _auraRings[1] = CreateAuraRing("AuraRingXZ", Vector3.up);
+            _auraRings[2] = CreateAuraRing("AuraRingYZ", Vector3.right);
         }
 
-        private void CreateAuraRing(string name, Vector3 normalAxis, float radius)
+        private LineRenderer CreateAuraRing(string name, Vector3 normalAxis)
         {
             if (_visibilityAuraRoot == null)
-                return;
+                return null;
 
             GameObject ring = new GameObject(name);
             ring.transform.SetParent(_visibilityAuraRoot, false);
             var line = ring.AddComponent<LineRenderer>();
             line.useWorldSpace = false;
             line.loop = true;
-            line.positionCount = 96;
             line.numCapVertices = 4;
             line.numCornerVertices = 4;
-            line.widthMultiplier = 0.085f;
+            line.widthMultiplier = AuraRingWidth;
             line.alignment = LineAlignment.View;
-            line.colorGradient = CreateAuraGradient();
+            line.colorGradient = GetSharedAuraGradient();
             line.shadowCastingMode = ShadowCastingMode.Off;
             line.receiveShadows = false;
             line.allowOcclusionWhenDynamic = false;
-            if (_auraMaterial != null)
-                line.material = _auraMaterial;
+            Material material = GetSharedAuraMaterial();
+            if (material != null)
+                line.sharedMaterial = material;
 
-            for (int i = 0; i < line.positionCount; i++)
-            {
-                float angle = (i / (float)line.positionCount) * Mathf.PI * 2f;
-                Vector3 position;
-                if (normalAxis == Vector3.up)
-                    position = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
-                else if (normalAxis == Vector3.right)
-                    position = new Vector3(0f, Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
-                else
-                    position = new Vector3(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius, 0f);
-                line.SetPosition(i, position);
-            }
+            Vector3[] points = GetAuraRingPoints(normalAxis);
+            line.positionCount = points.Length;
+            line.SetPositions(points);
+            _auraSegmentCount += points.Length;
+            return line;
         }
 
-        private static Material CreateAuraMaterial()
+        private static Vector3[] GetAuraRingPoints(Vector3 normalAxis)
+        {
+            if (normalAxis == Vector3.up)
+                return _auraRingPointsXZ ?? (_auraRingPointsXZ = BuildAuraRingPoints(normalAxis, 1.02f));
+            if (normalAxis == Vector3.right)
+                return _auraRingPointsYZ ?? (_auraRingPointsYZ = BuildAuraRingPoints(normalAxis, 0.88f));
+            return _auraRingPointsXY ?? (_auraRingPointsXY = BuildAuraRingPoints(normalAxis, 1.16f));
+        }
+
+        private static Vector3[] BuildAuraRingPoints(Vector3 normalAxis, float radius)
+        {
+            var points = new Vector3[AuraRingSegments];
+            for (int i = 0; i < points.Length; i++)
+            {
+                float angle = (i / (float)points.Length) * Mathf.PI * 2f;
+                if (normalAxis == Vector3.up)
+                    points[i] = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+                else if (normalAxis == Vector3.right)
+                    points[i] = new Vector3(0f, Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+                else
+                    points[i] = new Vector3(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius, 0f);
+            }
+
+            return points;
+        }
+
+        private static Material GetSharedAuraMaterial()
+        {
+            if (_sharedAuraMaterial == null)
+            {
+                _sharedAuraMaterial = CreateGlowLineMaterial("SeraphimVisibilityAuraMaterial", AuraRingColor, AuraRingEmission);
+                // HDRP/Unlit draws _UnlitColor, not _BaseColor; the beam keeps its white.
+                if (_sharedAuraMaterial != null && _sharedAuraMaterial.HasProperty("_UnlitColor"))
+                    _sharedAuraMaterial.SetColor("_UnlitColor", AuraRingColor);
+            }
+            return _sharedAuraMaterial;
+        }
+
+        private static Material GetSharedBeamMaterial()
+        {
+            if (_sharedBeamMaterial == null)
+                _sharedBeamMaterial = CreateGlowLineMaterial("SeraphimHolyBeamMaterial", new Color(1f, 0.94f, 0.42f, 0.94f), 2.4f);
+            return _sharedBeamMaterial;
+        }
+
+        /// <summary>The aura rings and the beam share one recipe; each is built once per session and
+        /// kept through asset unloads.</summary>
+        private static Material CreateGlowLineMaterial(string name, Color color, float emission)
         {
             Shader shader = Shader.Find("HDRP/Unlit")
                 ?? Shader.Find("Universal Render Pipeline/Unlit")
@@ -2484,54 +2282,31 @@ namespace Y4NGZCompany.Escalations.Congregation
             if (shader == null)
                 return null;
 
-            var material = new Material(shader) { name = "SeraphimVisibilityAuraMaterial" };
-            Color color = new Color(1f, 0.88f, 0.28f, 0.72f);
+            var material = new Material(shader) { name = name, hideFlags = HideFlags.DontUnloadUnusedAsset };
             if (material.HasProperty("_BaseColor"))
                 material.SetColor("_BaseColor", color);
             if (material.HasProperty("_Color"))
                 material.SetColor("_Color", color);
             if (material.HasProperty("_EmissionColor"))
-                material.SetColor("_EmissionColor", color * 2.8f);
+                material.SetColor("_EmissionColor", color * emission);
             if (material.HasProperty("_EmissiveColor"))
-                material.SetColor("_EmissiveColor", color * 2.8f);
+                material.SetColor("_EmissiveColor", color * emission);
             material.EnableKeyword("_EMISSION");
             return material;
-        }
-
-        private static Gradient CreateAuraGradient()
-        {
-            var gradient = new Gradient();
-            gradient.SetKeys(
-                new[]
-                {
-                    new GradientColorKey(new Color(1f, 0.98f, 0.62f, 1f), 0f),
-                    new GradientColorKey(new Color(1f, 0.75f, 0.2f, 1f), 0.5f),
-                    new GradientColorKey(new Color(0.85f, 1f, 1f, 1f), 1f),
-                },
-                new[]
-                {
-                    new GradientAlphaKey(0.42f, 0f),
-                    new GradientAlphaKey(0.86f, 0.48f),
-                    new GradientAlphaKey(0.42f, 1f),
-                });
-            return gradient;
-        }
-
-        private void UpdateVisibilityAura()
-        {
-            if (_visibilityAuraRoot == null)
-                return;
-
-            float time = Time.time + _hoverSeed;
-            _visibilityAuraRoot.localRotation = Quaternion.Euler(time * 10.5f, time * 16.5f, time * 7.5f);
         }
 
         private void EnsureScanNode()
         {
             if (_scanNode != null)
             {
-                ConfigureSeraphimScanCollider(_scanNode.gameObject);
-                ConfigureSeraphimScanNode(_scanNode, preserveHeader: true);
+                // Runs every frame from EnsureRuntimeComponents. The node's fields are set at
+                // creation and the glitch keeps its header; only the collider follows _scale, which
+                // a client learns from InitializeClientRpc after OnNetworkSpawn built the node.
+                if (_scanNodeConfiguredScale != _scale)
+                {
+                    ConfigureSeraphimScanCollider(_scanNode.gameObject);
+                    _scanNodeConfiguredScale = _scale;
+                }
                 return;
             }
 
@@ -2554,6 +2329,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             }
 
             ConfigureSeraphimScanCollider(scanObject);
+            _scanNodeConfiguredScale = _scale;
 
             _scanNode = scanObject.GetComponent<ScanNodeProperties>();
             if (_scanNode == null)
@@ -2602,20 +2378,25 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         private void UpdateScanNodeGlitch()
         {
-            if (_scanNode == null || Time.time < _nextScanGlitchTime)
+            if (_scanNode == null)
                 return;
 
+            int tick = ScanHeaderTick();
+            if (tick == _scanHeaderTick)
+                return;
+
+            _scanHeaderTick = tick;
             ConfigureSeraphimScanNode(_scanNode, preserveHeader: true);
-            _scanNode.headerText = BuildGlitchScanHeader();
-            _nextScanGlitchTime = Time.time + UnityEngine.Random.Range(0.12f, 0.24f);
+            _scanNode.headerText = ContractHudScramble.GetText(tick, ScanHeaderLength);
         }
+
+        // The contract HUD's ascension strip reads the scramble on this same 4 Hz tick
+        // (CongregationEscalationState), so the strip and this header share one cached stream.
+        private static int ScanHeaderTick() => (int)(Time.unscaledTime * 4f);
 
         private static string BuildGlitchScanHeader()
         {
-            char[] chars = new char[8];
-            for (int i = 0; i < chars.Length; i++)
-                chars[i] = ScanGlitchCharacters[UnityEngine.Random.Range(0, ScanGlitchCharacters.Length)];
-            return new string(chars);
+            return ContractHudScramble.GetText(ScanHeaderTick(), ScanHeaderLength);
         }
 
         private void EnsureBeamLine()
@@ -2634,14 +2415,105 @@ namespace Y4NGZCompany.Escalations.Congregation
             _beamLine.textureMode = LineTextureMode.Tile;
             _beamLine.alignment = LineAlignment.View;
             _beamLine.widthMultiplier = BeamWidth;
-            _beamLine.colorGradient = CreateBeamGradient();
-            _beamMaterial = CreateBeamMaterial();
-            if (_beamMaterial != null)
-                _beamLine.material = _beamMaterial;
+            _beamLine.colorGradient = GetSharedBeamGradient();
+            Material material = GetSharedBeamMaterial();
+            if (material != null)
+                _beamLine.sharedMaterial = material;
         }
 
-        private static Gradient CreateBeamGradient()
+        private static Gradient GetSharedAuraGradient()
         {
+            if (_sharedAuraGradient != null)
+                return _sharedAuraGradient;
+
+            var gradient = new Gradient();
+            gradient.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1f, 0.98f, 0.62f, 1f), 0f),
+                    new GradientColorKey(new Color(1f, 0.75f, 0.2f, 1f), 0.5f),
+                    new GradientColorKey(new Color(0.85f, 1f, 1f, 1f), 1f),
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.42f, 0f),
+                    new GradientAlphaKey(0.86f, 0.48f),
+                    new GradientAlphaKey(0.42f, 1f),
+                });
+            _sharedAuraGradient = gradient;
+            return gradient;
+        }
+
+        /// <summary>#1336 S3: the rings turn at most every AuraUpdateIntervalSeconds (the angle is
+        /// still read from Time.time) and switch off beyond AuraHideDistance of this peer's camera;
+        /// a hidden aura is not rotated.</summary>
+        private void UpdateVisibilityAura()
+        {
+            if (_visibilityAuraRoot == null)
+                return;
+
+            float now = Time.time;
+            if (SeraphimFrameBudget.IsTickDue(now, _auraTickTime, SeraphimFrameBudget.AuraUpdateIntervalSeconds))
+            {
+                _auraTickTime = now;
+                if (TryGetLocalCameraPosition(out Vector3 cameraPosition))
+                {
+                    float sqrDistance = (cameraPosition - _visibilityAuraRoot.position).sqrMagnitude;
+                    bool visible = SeraphimFrameBudget.ResolveAuraVisible(sqrDistance, _auraVisible);
+                    if (visible != _auraVisible)
+                        SetAuraRingsEnabled(visible);
+                }
+
+                if (_auraVisible)
+                {
+                    float time = now + _hoverSeed;
+                    _visibilityAuraRoot.localRotation = Quaternion.Euler(time * 10.5f, time * 16.5f, time * 7.5f);
+                    _frameCost.AddAuraUpdate(_auraSegmentCount);
+                }
+            }
+
+            if (!_auraVisible)
+                _frameCost.AddAuraCulledFrame();
+        }
+
+        private void SetAuraRingsEnabled(bool visible)
+        {
+            _auraVisible = visible;
+            for (int i = 0; i < _auraRings.Length; i++)
+            {
+                if (_auraRings[i] != null)
+                    _auraRings[i].enabled = visible;
+            }
+        }
+
+        /// <summary>The camera this peer renders from: the active (spectator or ship) camera, else
+        /// the local player's gameplay camera.</summary>
+        private static bool TryGetLocalCameraPosition(out Vector3 position)
+        {
+            StartOfRound round = StartOfRound.Instance;
+            Camera camera = round != null ? round.activeCamera : null;
+            if (camera == null)
+            {
+                GameNetworkManager network = GameNetworkManager.Instance;
+                PlayerControllerB localPlayer = network != null ? network.localPlayerController : null;
+                camera = localPlayer != null ? localPlayer.gameplayCamera : null;
+            }
+
+            if (camera == null)
+            {
+                position = default;
+                return false;
+            }
+
+            position = camera.transform.position;
+            return true;
+        }
+
+        private static Gradient GetSharedBeamGradient()
+        {
+            if (_sharedBeamGradient != null)
+                return _sharedBeamGradient;
+
             var gradient = new Gradient();
             gradient.SetKeys(
                 new[]
@@ -2656,33 +2528,12 @@ namespace Y4NGZCompany.Escalations.Congregation
                     new GradientAlphaKey(1f, 0.5f),
                     new GradientAlphaKey(0.86f, 1f),
                 });
+            _sharedBeamGradient = gradient;
             return gradient;
         }
 
-        private static Material CreateBeamMaterial()
-        {
-            Shader shader = Shader.Find("HDRP/Unlit")
-                ?? Shader.Find("Universal Render Pipeline/Unlit")
-                ?? Shader.Find("Unlit/Color")
-                ?? Shader.Find("Sprites/Default")
-                ?? Shader.Find("Standard");
-            if (shader == null)
-                return null;
-
-            var material = new Material(shader) { name = "SeraphimHolyBeamMaterial" };
-            Color color = new Color(1f, 0.94f, 0.42f, 0.94f);
-            if (material.HasProperty("_BaseColor"))
-                material.SetColor("_BaseColor", color);
-            if (material.HasProperty("_Color"))
-                material.SetColor("_Color", color);
-            if (material.HasProperty("_EmissiveColor"))
-                material.SetColor("_EmissiveColor", color * 2.4f);
-            if (material.HasProperty("_EmissionColor"))
-                material.SetColor("_EmissionColor", color * 2.4f);
-            material.EnableKeyword("_EMISSION");
-            return material;
-        }
-
+        /// <summary>LateUpdate, after the eye aim (#1336 S6): the line from this frame's eye to the
+        /// target and the impact effect's pose. The local victim's lift stays in Update.</summary>
         private void UpdateBeamVisual()
         {
             if (!_beamActive)
@@ -2706,8 +2557,6 @@ namespace Y4NGZCompany.Escalations.Congregation
                 if (direction.sqrMagnitude > 0.01f)
                     _beamImpactEffect.transform.rotation = Quaternion.LookRotation(direction, Vector3.up);
             }
-
-            ApplyLocalBeamLift();
         }
 
         private void ApplyLocalBeamLift()
@@ -2740,6 +2589,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             _beamTargetKind = targetKind;
             _beamTargetId = targetId;
             _beamActive = true;
+            SetAimTarget(targetKind, targetId);
             EnsureBeamLine();
             if (_beamLine != null)
                 _beamLine.enabled = true;
@@ -2748,11 +2598,13 @@ namespace Y4NGZCompany.Escalations.Congregation
                                       ?? ContractAssetLoader.SeraphimHolyEffectPrefab;
             if (_beamImpactEffect == null && effectPrefab != null)
             {
-                Vector3 position = ResolveBeamTargetPoint(transform.position + transform.forward * 20f);
+                Vector3 position = ResolveBeamTargetPoint(transform.position + GetFacingForward() * 20f);
                 _beamImpactEffect = Instantiate(effectPrefab, position, Quaternion.identity);
                 _beamImpactEffect.name = "SeraphimHolyExecutionCross";
                 _beamImpactEffect.transform.localScale = Vector3.one * 1.55f;
                 DisableHeavyEffectLights(_beamImpactEffect, rangeMultiplier: 0.45f, intensityMultiplier: 0.45f);
+                // Lives until StopBeamLocal destroys it, so the driver only starts its particles.
+                SeraphimEffectDriver.Attach(_beamImpactEffect, lifetime: 0f);
             }
 
             PlayBeamCueLocal(GetBeamOrigin());
@@ -2783,14 +2635,23 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         private Vector3 ResolveBeamTargetPoint(Vector3 fallback)
         {
-            if (_beamTargetKind == BeamTargetKindCultist)
+            return TryResolveTargetPoint(_beamTargetKind, _beamTargetId, out Vector3 point) ? point : fallback;
+        }
+
+        /// <summary>The beam's and the eye's target point on this peer: a cultist by network object
+        /// id (cached per id), a player by client id. No allocation.</summary>
+        private bool TryResolveTargetPoint(int targetKind, ulong targetId, out Vector3 point)
+        {
+            if (targetKind == BeamTargetKindCultist)
             {
-                CongregantAI cultist = FindCultistByNetworkObjectId(_beamTargetId);
-                return cultist != null ? GetCultistAimPoint(cultist) : fallback;
+                CongregantAI cultist = FindCultistByNetworkObjectId(targetId);
+                point = cultist != null ? GetCultistAimPoint(cultist) : default;
+                return cultist != null;
             }
 
-            PlayerControllerB player = FindPlayerByClientId(_beamTargetId);
-            return player != null ? GetPlayerAimPoint(player) : fallback;
+            PlayerControllerB player = FindPlayerByClientId(targetId);
+            point = player != null ? GetPlayerAimPoint(player) : default;
+            return player != null;
         }
 
         private void PlayGlobalChantLocal()
@@ -2863,7 +2724,7 @@ namespace Y4NGZCompany.Escalations.Congregation
                 _lastExplosionEffect.name = "SeraphimHolyExecutionExplosion";
                 _lastExplosionEffect.transform.localScale = Vector3.one * 2.75f;
                 DisableHeavyEffectLights(_lastExplosionEffect, rangeMultiplier: 0.75f, intensityMultiplier: 0.65f);
-                Destroy(_lastExplosionEffect, HolyEffectLifetimeSeconds);
+                SeraphimEffectDriver.Attach(_lastExplosionEffect, HolyEffectLifetimeSeconds);
             }
 
             if (ContractAssetLoader.SeraphimBloodEffectPrefab != null)
@@ -2872,7 +2733,7 @@ namespace Y4NGZCompany.Escalations.Congregation
                 _lastBloodEffect.name = "SeraphimBloodExecutionBurst";
                 _lastBloodEffect.transform.localScale = Vector3.one * 1.85f;
                 DisableHeavyEffectLights(_lastBloodEffect, rangeMultiplier: 0.45f, intensityMultiplier: 0.35f);
-                Destroy(_lastBloodEffect, BloodEffectLifetimeSeconds);
+                SeraphimEffectDriver.Attach(_lastBloodEffect, BloodEffectLifetimeSeconds);
             }
 
             PlayBeamCueLocal(impact);
@@ -2885,30 +2746,322 @@ namespace Y4NGZCompany.Escalations.Congregation
                 1.25f);
         }
 
+        /// <summary>Starts this peer's rise presentation. The shake lands now; the effect objects are
+        /// queued for UpdateRiseVisual to build one per frame (#1336), so the frame that starts the
+        /// rise - the host's summon, a client's spawn - does not also pay for them.</summary>
         private void PlayRiseEffectsLocal()
         {
-            GameObject effectPrefab = ContractAssetLoader.SeraphimHolyEffectPrefab
-                                      ?? ContractAssetLoader.SeraphimExecutionEffectPrefab;
-            Vector3 effectPosition = _ritualPoint + Vector3.up * 1.35f;
-            if (effectPrefab != null)
+            AdoptPrewarmedRiseEffects();
+            _riseEffectSchedule.Queue(Time.frameCount);
+            ShakeLocalCameraForRise(_ritualPoint, riseStart: true);
+        }
+
+        /// <summary>Takes this peer's pre-warmed rise effects (the host's Phase 3 pool); the dust
+        /// only while it was built for this summon's scale and rise duration.</summary>
+        private void AdoptPrewarmedRiseEffects()
+        {
+            if (_pooledRiseEffect != null)
             {
                 if (_riseEffectObject != null)
                     Destroy(_riseEffectObject);
-
-                _riseEffectObject = Instantiate(effectPrefab, effectPosition, Quaternion.identity);
-                _riseEffectObject.name = "SeraphimRisingHolyEffect";
-                _riseEffectObject.transform.localScale = Vector3.one * Mathf.Clamp(_scale * 0.38f, 2.4f, 7.5f);
-                DisableHeavyEffectLights(_riseEffectObject, rangeMultiplier: 0.82f, intensityMultiplier: 0.85f);
-                Destroy(_riseEffectObject, _riseDuration + 2.25f);
+                _riseEffectObject = _pooledRiseEffect;
+                _riseEffectAdopted = true;
+                _pooledRiseEffect = null;
             }
 
-            CreateTimedPointLight(
-                "SeraphimRisingBurstLight",
-                effectPosition + Vector3.up * 2.5f,
-                new Color(1f, 0.9f, 0.58f, 1f),
-                34f,
-                9.5f,
-                _riseDuration + 0.9f);
+            if (_pooledRiseDust != null
+                && _pooledRiseDustRadius == ResolveRiseDustRadius(_scale)
+                && _pooledRiseDustEmitSeconds == ResolveRiseDustEmitSeconds(_riseDuration))
+            {
+                if (_riseDustObject != null)
+                    Destroy(_riseDustObject);
+                _riseDustObject = _pooledRiseDust;
+                _riseDustAdopted = true;
+                _pooledRiseDust = null;
+            }
+
+            DiscardPrewarmedRiseEffects();
+        }
+
+        private void RunRiseEffectStage(SeraphimRiseEffectStage stage)
+        {
+            long stageStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            switch (stage)
+            {
+                case SeraphimRiseEffectStage.HolyEffect:
+                    StartRiseHolyEffectLocal();
+                    break;
+                case SeraphimRiseEffectStage.RiseDust:
+                    SpawnRiseDustLocal();
+                    break;
+                case SeraphimRiseEffectStage.BurstLight:
+                    CreateTimedPointLight(
+                        "SeraphimRisingBurstLight",
+                        GetRiseEffectPosition(_ritualPoint) + Vector3.up * 2.5f,
+                        new Color(1f, 0.9f, 0.58f, 1f),
+                        34f,
+                        9.5f,
+                        _riseDuration + 0.9f);
+                    break;
+                default:
+                    return;
+            }
+
+            double stageMilliseconds = SummonStepMilliseconds(stageStart);
+            if (stageMilliseconds >= SummonStepWarnMilliseconds)
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Timing] Seraphim rise effect {stage} took {stageMilliseconds:0.00}ms");
+        }
+
+        /// <summary>The HolyEffect over the ritual point: the adopted pre-warmed copy is activated,
+        /// otherwise the prefab is instantiated as before.</summary>
+        private void StartRiseHolyEffectLocal()
+        {
+            Vector3 effectPosition = GetRiseEffectPosition(_ritualPoint);
+            GameObject effect = _riseEffectAdopted ? _riseEffectObject : null;
+            _riseEffectAdopted = false;
+            if (effect != null)
+            {
+                effect.transform.SetPositionAndRotation(effectPosition, Quaternion.identity);
+                effect.SetActive(true);
+            }
+            else
+            {
+                GameObject effectPrefab = ResolveRiseEffectPrefab();
+                if (effectPrefab == null)
+                    return;
+
+                if (_riseEffectObject != null)
+                    Destroy(_riseEffectObject);
+                effect = Instantiate(effectPrefab, effectPosition, Quaternion.identity);
+            }
+
+            _riseEffectObject = effect;
+            effect.name = "SeraphimRisingHolyEffect";
+            effect.transform.localScale = Vector3.one * Mathf.Clamp(_scale * 0.38f, 2.4f, 7.5f);
+            DisableHeavyEffectLights(effect, rangeMultiplier: 0.82f, intensityMultiplier: 0.85f);
+            SeraphimEffectDriver.Attach(effect, _riseDuration + 2.25f);
+        }
+
+        private static GameObject ResolveRiseEffectPrefab()
+        {
+            return ContractAssetLoader.SeraphimHolyEffectPrefab
+                   ?? ContractAssetLoader.SeraphimExecutionEffectPrefab;
+        }
+
+        private static Vector3 GetRiseEffectPosition(Vector3 ritualPoint)
+        {
+            return ritualPoint + Vector3.up * 1.35f;
+        }
+
+        /// <summary>Local camera shake banded by distance from the local player's camera, the vanilla
+        /// Landmine.SpawnExplosion pattern: Big/Long/Small when the ground breaks, one Small when the
+        /// body settles at hover height.</summary>
+        private static void ShakeLocalCameraForRise(Vector3 source, bool riseStart)
+        {
+            HUDManager hud = HUDManager.Instance;
+            PlayerControllerB localPlayer = GameNetworkManager.Instance != null ? GameNetworkManager.Instance.localPlayerController : null;
+            if (localPlayer == null && StartOfRound.Instance != null)
+                localPlayer = StartOfRound.Instance.localPlayerController;
+            if (hud == null || localPlayer == null || localPlayer.isPlayerDead)
+                return;
+
+            Vector3 camera = localPlayer.gameplayCamera != null
+                ? localPlayer.gameplayCamera.transform.position
+                : localPlayer.transform.position;
+            float distance = Vector3.Distance(camera, source);
+            if (distance >= RiseShakeSmallMeters)
+                return;
+
+            if (!riseStart || distance >= RiseShakeLongMeters)
+                hud.ShakeCamera(ScreenShakeType.Small);
+            else if (distance >= RiseShakeBigMeters)
+                hud.ShakeCamera(ScreenShakeType.Long);
+            else
+                hud.ShakeCamera(ScreenShakeType.Big);
+        }
+
+        /// <summary>Ground dust ring plus a debris burst where the body breaks the ground, built from
+        /// code-configured particle systems on an existing particle material (no new asset). The
+        /// adopted pre-warmed dust (#1336) is activated instead of built.</summary>
+        private void SpawnRiseDustLocal()
+        {
+            GameObject root = _riseDustAdopted ? _riseDustObject : null;
+            _riseDustAdopted = false;
+            if (root == null)
+            {
+                root = BuildRiseDustObject(_ritualPoint, _scale, _riseDuration);
+                if (root == null)
+                    return;
+
+                if (_riseDustObject != null)
+                    Destroy(_riseDustObject);
+            }
+
+            root.transform.position = _ritualPoint + Vector3.up * 0.25f;
+            root.SetActive(true);
+            _riseDustObject = root;
+            SeraphimEffectDriver.Attach(root, ResolveRiseDustEmitSeconds(_riseDuration) + RiseDustMaxLifetimeSeconds + 0.5f);
+        }
+
+        /// <summary>The dust ring and debris burst under an inactive root; null without the vanilla
+        /// material.</summary>
+        private static GameObject BuildRiseDustObject(Vector3 ritualPoint, float scale, float riseDuration)
+        {
+            Material material = ResolveRiseDustMaterial();
+            if (material == null)
+                return null;
+
+            float ringRadius = ResolveRiseDustRadius(scale);
+            var root = new GameObject("SeraphimRiseDust");
+            root.SetActive(false);
+            root.transform.position = ritualPoint + Vector3.up * 0.25f;
+            BuildRiseDustRing(root.transform, material, ringRadius, ResolveRiseDustEmitSeconds(riseDuration));
+            BuildRiseDebrisBurst(root.transform, material, ringRadius);
+            return root;
+        }
+
+        private static float ResolveRiseDustRadius(float scale)
+        {
+            return Mathf.Clamp(scale * 0.55f, 4f, 10f);
+        }
+
+        private static float ResolveRiseDustEmitSeconds(float riseDuration)
+        {
+            return Mathf.Max(1f, riseDuration * 0.8f);
+        }
+
+        /// <summary>The vanilla landmine explosion's "Smoke" particle material
+        /// (<c>StartOfRound.explosionPrefab</c>); no dust if the vanilla material is unavailable.</summary>
+        private static Material ResolveRiseDustMaterial()
+        {
+            if (_riseDustMaterial != null)
+                return _riseDustMaterial;
+
+            GameObject explosion = StartOfRound.Instance != null ? StartOfRound.Instance.explosionPrefab : null;
+            _riseDustMaterial = FindParticleMaterial(explosion, "Smoke");
+            return _riseDustMaterial;
+        }
+
+        private static Material FindParticleMaterial(GameObject root, string objectName)
+        {
+            if (root == null)
+                return null;
+
+            foreach (ParticleSystemRenderer renderer in root.GetComponentsInChildren<ParticleSystemRenderer>(true))
+            {
+                if (renderer == null || renderer.sharedMaterial == null)
+                    continue;
+                if (objectName == null || string.Equals(renderer.gameObject.name, objectName, StringComparison.Ordinal))
+                    return renderer.sharedMaterial;
+            }
+
+            return null;
+        }
+
+        private static void BuildRiseDustRing(Transform parent, Material material, float radius, float emitSeconds)
+        {
+            ParticleSystem dust = CreateRiseParticleSystem(parent, "SeraphimRiseDustRing", material);
+            var main = dust.main;
+            main.duration = emitSeconds;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(2.4f, RiseDustMaxLifetimeSeconds);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(4f, 9f);
+            main.startSize = new ParticleSystem.MinMaxCurve(2.5f, 5.5f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.46f, 0.4f, 0.33f, 0.55f),
+                new Color(0.32f, 0.29f, 0.25f, 0.42f));
+            main.gravityModifier = -0.03f;
+            main.maxParticles = 320;
+
+            var emission = dust.emission;
+            emission.rateOverTime = 34f;
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)80) });
+
+            var shape = dust.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Circle;
+            shape.radius = radius;
+            shape.radiusThickness = 0.2f;
+            shape.arc = 360f;
+            shape.rotation = new Vector3(-90f, 0f, 0f);
+
+            var limit = dust.limitVelocityOverLifetime;
+            limit.enabled = true;
+            limit.limit = new ParticleSystem.MinMaxCurve(1.5f);
+            limit.dampen = 0.08f;
+
+            var size = dust.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0.6f, 1f, 1.9f));
+
+            SetFadeOverLifetime(dust, peakAt: 0.15f);
+        }
+
+        private static void BuildRiseDebrisBurst(Transform parent, Material material, float radius)
+        {
+            ParticleSystem debris = CreateRiseParticleSystem(parent, "SeraphimRiseDebris", material);
+            var main = debris.main;
+            main.duration = 1f;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(1.4f, 2.6f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(9f, 18f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.2f, 0.65f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.2f, 0.16f, 0.12f, 1f),
+                new Color(0.33f, 0.27f, 0.2f, 1f));
+            main.gravityModifier = 1.8f;
+            main.maxParticles = 140;
+
+            var emission = debris.emission;
+            emission.rateOverTime = 0f;
+            emission.SetBursts(new[]
+            {
+                new ParticleSystem.Burst(0f, (short)90),
+                new ParticleSystem.Burst(0.3f, (short)40),
+            });
+
+            var shape = debris.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 30f;
+            shape.radius = radius * 0.6f;
+            shape.rotation = new Vector3(-90f, 0f, 0f);
+
+            SetFadeOverLifetime(debris, peakAt: 0.01f);
+        }
+
+        private static ParticleSystem CreateRiseParticleSystem(Transform parent, string name, Material material)
+        {
+            var obj = new GameObject(name);
+            obj.transform.SetParent(parent, false);
+            ParticleSystem system = obj.AddComponent<ParticleSystem>();
+            var main = system.main;
+            main.playOnAwake = false;
+            main.loop = false;
+            main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var renderer = obj.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.alignment = ParticleSystemRenderSpace.View;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.sharedMaterial = material;
+            return system;
+        }
+
+        private static void SetFadeOverLifetime(ParticleSystem system, float peakAt)
+        {
+            var colorOverLifetime = system.colorOverLifetime;
+            colorOverLifetime.enabled = true;
+            var gradient = new Gradient();
+            gradient.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[]
+                {
+                    new GradientAlphaKey(0f, 0f),
+                    new GradientAlphaKey(1f, Mathf.Clamp(peakAt, 0.01f, 0.9f)),
+                    new GradientAlphaKey(0f, 1f),
+                });
+            colorOverLifetime.color = new ParticleSystem.MinMaxGradient(gradient);
         }
 
         private void CreateTimedPointLight(string name, Vector3 position, Color color, float range, float intensity, float lifetime)
@@ -2921,6 +3074,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             light.range = Mathf.Max(1f, range);
             light.intensity = Mathf.Max(0f, intensity);
             light.shadows = LightShadows.None;
+            RegisterTransientLight(light);
             StartCoroutine(FadeAndDestroyLight(light, Mathf.Max(0.1f, lifetime)));
         }
 
@@ -2943,23 +3097,33 @@ namespace Y4NGZCompany.Escalations.Congregation
                 Destroy(light.gameObject);
         }
 
-        private static void DisableHeavyEffectLights(GameObject root, float rangeMultiplier, float intensityMultiplier)
+        /// <summary>Effect prefabs bring their own lights: no shadows, dimmed, and registered for the
+        /// frame-cost sampler, since they live outside this body's hierarchy.</summary>
+        private void DisableHeavyEffectLights(GameObject root, float rangeMultiplier, float intensityMultiplier)
         {
             if (root == null)
                 return;
 
-            foreach (Light light in root.GetComponentsInChildren<Light>(true))
+            root.GetComponentsInChildren(true, _lightScratch);
+            for (int i = 0; i < _lightScratch.Count; i++)
             {
+                Light light = _lightScratch[i];
                 if (light == null)
                     continue;
                 light.shadows = LightShadows.None;
                 light.range *= Mathf.Clamp01(rangeMultiplier);
                 light.intensity *= Mathf.Clamp01(intensityMultiplier);
+                RegisterTransientLight(light);
             }
+            _lightScratch.Clear();
         }
 
-        private void PlayAnimationLocal(int animationId)
+        private void PlayAnimationLocal(int animationId, double? startedAt = null, bool reconstructRisePose = false)
         {
+            if (animationId == AnimAwakening &&
+                (!_rising || isEnemyDead || GetRiseProgress() >= 1f || _lockedAnimationId == AnimAwakening))
+                return;
+
             EnsureRuntimeComponentsSafe();
             string state = GetAnimationState(animationId);
             if (string.IsNullOrWhiteSpace(state))
@@ -2971,9 +3135,22 @@ namespace Y4NGZCompany.Escalations.Congregation
                 preserveLoopTime = loops;
 
             if (!preserveLoopTime)
-                _lockedAnimationStartedAt = Time.time;
+                _lockedAnimationStartedAt = animationId == AnimAwakening
+                    ? _riseStartNetworkTime : startedAt ?? GetNetworkTime();
+            if (!string.Equals(_lockedAnimationState, state, StringComparison.Ordinal))
+            {
+                _lockedAnimationShortHash = Animator.StringToHash(state);
+                _lockedAnimationFullHash = Animator.StringToHash("Base Layer." + state);
+            }
             _lockedAnimationState = state;
+            _lockedAnimationId = animationId;
+            // #1336 S6: the eye keeps an attack target only through the attack's start and loop.
+            if (animationId != AnimAttackStart && animationId != AnimAttackLoop)
+                ClearAimTarget();
             _lockedAnimationLoops = loops;
+            _riseRootCorrectionActive = animationId == AnimAwakening ||
+                (IsInitialRiseIdle() && GetNetworkTime() < _lockedAnimationStartedAt + 2f * RiseHandoffSeconds);
+            _lockedAnimationRequestedFrame = Time.frameCount;
             bool playedAny = false;
             if (_visualAnimators != null && _visualAnimators.Length > 0)
             {
@@ -2985,7 +3162,7 @@ namespace Y4NGZCompany.Escalations.Congregation
 
                     try
                     {
-                        PlayAnimatorState(animator, state, restart: !preserveLoopTime, loopStartedAt: _lockedAnimationStartedAt, forceClockLoop: preserveLoopTime);
+                        PlayAnimatorState(animator, state, _lockedAnimationStartedAt, loops, reconstructRisePose);
                         playedAny = true;
                     }
                     catch (Exception e)
@@ -3000,7 +3177,7 @@ namespace Y4NGZCompany.Escalations.Congregation
 
             try
             {
-                PlayAnimatorState(_animator, state, restart: !preserveLoopTime, loopStartedAt: _lockedAnimationStartedAt, forceClockLoop: preserveLoopTime);
+                PlayAnimatorState(_animator, state, _lockedAnimationStartedAt, loops, reconstructRisePose);
             }
             catch (Exception e)
             {
@@ -3010,7 +3187,9 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         private void MaintainLockedAnimationState()
         {
-            if (string.IsNullOrWhiteSpace(_lockedAnimationState))
+            // A Play requested this frame (an RPC runs before Update) is not visible in the state
+            // info until the animator updates, so re-checking now would replay it at the old time.
+            if (string.IsNullOrWhiteSpace(_lockedAnimationState) || _lockedAnimationRequestedFrame == Time.frameCount)
                 return;
 
             bool maintainedAny = false;
@@ -3022,51 +3201,101 @@ namespace Y4NGZCompany.Escalations.Congregation
                     if (animator == null)
                         continue;
 
-                    EnsureAnimatorState(animator, _lockedAnimationState);
+                    EnsureAnimatorState(animator);
                     maintainedAny = true;
                 }
             }
 
             if (!maintainedAny && _animator != null)
-                EnsureAnimatorState(_animator, _lockedAnimationState);
+                EnsureAnimatorState(_animator);
         }
 
-        private void EnsureAnimatorState(Animator animator, string state)
+        /// <summary>Owns single-play states through their last frame. Authored loops run continuously;
+        /// only the legacy fallback's non-looping clips need a once-per-cycle re-seat.</summary>
+        private void EnsureAnimatorState(Animator animator)
         {
-            if (animator == null || string.IsNullOrWhiteSpace(state) || animator.runtimeAnimatorController == null)
+            if (animator == null || animator.runtimeAnimatorController == null)
                 return;
 
-            try
+            AnimatorStateInfo info = animator.GetCurrentAnimatorStateInfo(0);
+            bool inLockedState = (info.shortNameHash == _lockedAnimationShortHash || info.fullPathHash == _lockedAnimationFullHash)
+                && !animator.IsInTransition(0);
+            if (_lockedAnimationLoops)
             {
-                if (_lockedAnimationLoops)
+                if (IsInitialRiseIdle() && animator.IsInTransition(0))
                 {
-                    PlayAnimatorState(animator, state, restart: false, loopStartedAt: _lockedAnimationStartedAt, forceClockLoop: true);
-                    return;
+                    AnimatorStateInfo next = animator.GetNextAnimatorStateInfo(0);
+                    if (next.shortNameHash == _lockedAnimationShortHash || next.fullPathHash == _lockedAnimationFullHash)
+                        return;
                 }
-
-                if (IsAnimatorInState(animator, state) && !animator.IsInTransition(0))
+                if (inLockedState && (info.loop || info.normalizedTime < 1f))
                     return;
 
-                PlayAnimatorState(animator, state, restart: false);
+                PlayAnimatorState(animator, _lockedAnimationState, _lockedAnimationStartedAt, loops: true);
+                return;
             }
-            catch (Exception e)
-            {
-                ContractsBootstrap.Log?.LogDebug($"[MoonContracts.Cult] Seraphim animation lock '{state}' skipped: {e.Message}");
-            }
+
+            if (!inLockedState)
+                PlayAnimatorState(animator, _lockedAnimationState, _lockedAnimationStartedAt, loops: false);
+            else
+                SetSinglePlaySpeed(animator, _lockedAnimationState, info.normalizedTime);
         }
 
-        private static void PlayAnimatorState(Animator animator, string state, bool restart, float loopStartedAt = 0f, bool forceClockLoop = false)
+        /// <summary>Normal Play requests evaluate in the animator's update. A joiner inside the
+        /// rise handoff privately samples its terminal source pose before starting the same blend.</summary>
+        private void PlayAnimatorState(Animator animator, string state, double startedAt, bool loops, bool reconstructRisePose = false)
         {
             if (animator == null || string.IsNullOrWhiteSpace(state) || animator.runtimeAnimatorController == null)
                 return;
 
             animator.enabled = true;
-            animator.speed = 1f;
-            float normalizedTime = forceClockLoop
-                ? GetClockDrivenLoopNormalizedTime(animator, state, loopStartedAt)
-                : restart ? 0f : GetLoopingNormalizedTime(animator);
+            float clipLength = FindAnimatorClipLength(animator, state);
+            float duration = _lockedAnimationId == AnimAwakening ? _riseDuration : clipLength;
+            float elapsed = Mathf.Max(0f, (float)(GetNetworkTime() - startedAt));
+            if (IsInitialRiseIdle() && elapsed < RiseHandoffSeconds)
+            {
+                // Keep the clock-owned handoff identical for the sidecar and legacy fallback.
+                if (reconstructRisePose)
+                {
+                    animator.Play(GetAnimationState(AnimAwakening), 0, 0.9999f);
+                    animator.Update(0f);
+                }
+                animator.speed = 1f;
+                animator.CrossFadeInFixedTime(state, RiseHandoffSeconds, 0, elapsed, elapsed / RiseHandoffSeconds);
+                return;
+            }
+            float normalizedTime = loops
+                ? GetClockDrivenLoopNormalizedTime(animator, state, startedAt)
+                : duration > 0.01f ? Mathf.Min(elapsed / duration, 0.9999f) : 0f;
+            if (loops)
+                animator.speed = 1f;
+            else
+                SetSinglePlaySpeed(animator, state, normalizedTime);
             animator.Play(state, 0, normalizedTime);
-            animator.Update(0f);
+        }
+
+        private bool IsInitialRiseIdle()
+        {
+            return _initialized && _lockedAnimationId == AnimIdle &&
+                _lockedAnimationStartedAt == _riseStartNetworkTime + _riseDuration;
+        }
+
+        private void SetSinglePlaySpeed(Animator animator, string state, float normalizedTime)
+        {
+            float clipLength = FindAnimatorClipLength(animator, state);
+            if (clipLength <= 0.01f)
+            {
+                animator.speed = 1f;
+                return;
+            }
+
+            float duration = _lockedAnimationId == AnimAwakening ? _riseDuration : clipLength;
+            float speed = clipLength / Mathf.Max(0.1f, duration);
+            // Stop just before the demonstration controller's exit, including on a long frame.
+            // The clock owner chooses the successor; maintenance never replays from that successor.
+            if (Time.deltaTime > 0f)
+                speed = Mathf.Min(speed, Mathf.Max(0f, 0.9999f - normalizedTime) * clipLength / Time.deltaTime);
+            animator.speed = speed;
         }
 
         private static void ConfigureLoopingSeraphimAnimationClips(RuntimeAnimatorController controller)
@@ -3103,70 +3332,43 @@ namespace Y4NGZCompany.Escalations.Congregation
             }
         }
 
-        private static float GetClockDrivenLoopNormalizedTime(Animator animator, string state, float loopStartedAt)
+        private float GetClockDrivenLoopNormalizedTime(Animator animator, string state, double loopStartedAt)
         {
             float clipLength = FindAnimatorClipLength(animator, state);
             if (clipLength <= 0.01f)
-                return GetLoopingNormalizedTime(animator);
+                return 0f;
 
-            float elapsed = Mathf.Max(0f, Time.time - loopStartedAt);
+            float elapsed = Mathf.Max(0f, (float)(GetNetworkTime() - loopStartedAt));
             return Mathf.Repeat(elapsed / clipLength, 1f);
         }
 
-        private static float FindAnimatorClipLength(Animator animator, string state)
+        /// <summary>Clip lengths by name, read from <c>controller.animationClips</c> (which
+        /// allocates a fresh array per read) once per controller instead of once per lookup.</summary>
+        private float FindAnimatorClipLength(Animator animator, string state)
         {
             RuntimeAnimatorController controller = animator != null ? animator.runtimeAnimatorController : null;
             if (controller == null || string.IsNullOrWhiteSpace(state))
                 return 0f;
 
-            try
+            if (!_clipLengthsByController.TryGetValue(controller, out Dictionary<string, float> lengths))
             {
+                lengths = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
                 AnimationClip[] clips = controller.animationClips;
-                if (clips == null)
-                    return 0f;
-
-                for (int i = 0; i < clips.Length; i++)
+                if (clips != null)
                 {
-                    AnimationClip clip = clips[i];
-                    if (clip != null && string.Equals(clip.name, state, StringComparison.OrdinalIgnoreCase))
-                        return Mathf.Max(0f, clip.length);
+                    for (int i = 0; i < clips.Length; i++)
+                    {
+                        AnimationClip clip = clips[i];
+                        if (clip != null && !lengths.ContainsKey(clip.name))
+                            lengths.Add(clip.name, Mathf.Max(0f, clip.length));
+                    }
                 }
-            }
-            catch
-            {
+                _clipLengthsByController.Add(controller, lengths);
             }
 
-            return 0f;
+            return lengths.TryGetValue(state, out float length) ? length : 0f;
         }
 
-        private static float GetLoopingNormalizedTime(Animator animator)
-        {
-            try
-            {
-                AnimatorStateInfo info = animator.GetCurrentAnimatorStateInfo(0);
-                if (float.IsNaN(info.normalizedTime) || float.IsInfinity(info.normalizedTime))
-                    return 0f;
-                return Mathf.Repeat(info.normalizedTime, 1f);
-            }
-            catch
-            {
-                return 0f;
-            }
-        }
-
-        private static bool IsAnimatorInState(Animator animator, string state)
-        {
-            if (animator == null || string.IsNullOrWhiteSpace(state))
-                return false;
-
-            AnimatorStateInfo info = animator.GetCurrentAnimatorStateInfo(0);
-            if (info.IsName(state))
-                return true;
-
-            int shortHash = Animator.StringToHash(state);
-            int fullHash = Animator.StringToHash("Base Layer." + state);
-            return info.shortNameHash == shortHash || info.fullPathHash == fullHash;
-        }
 
         private static bool IsLoopingSeraphimAnimation(int animationId)
         {
@@ -3213,18 +3415,40 @@ namespace Y4NGZCompany.Escalations.Congregation
             PlayVoiceClientRpc(index);
         }
 
+        /// <summary>Host: turns the root's yaw toward <paramref name="target"/>; the root stays
+        /// upright on host and clients alike (vanilla sync carries yaw only) and the eye supplies
+        /// the pitch (#1336 S6).</summary>
         private void FacePosition(Vector3 target, float degreesPerSecond)
         {
-            Vector3 direction = (target - transform.position).normalized;
-            if (direction.sqrMagnitude < 0.01f)
+            Vector3 direction = target - transform.position;
+            direction.y = 0f;
+            if (direction.sqrMagnitude < 0.0001f)
                 return;
 
-            Quaternion look = Quaternion.LookRotation(direction, Vector3.up);
+            Quaternion look = ToRootRotation(Quaternion.LookRotation(direction, Vector3.up));
             transform.rotation = Quaternion.RotateTowards(transform.rotation, look, Mathf.Max(1f, degreesPerSecond) * Time.deltaTime);
         }
 
+        /// <summary>The root rotation that makes the model face along <paramref name="facing"/>: the
+        /// sidecar model looks along its root's -Z (its eye's rest gaze), the legacy fullmesh along
+        /// +Z. Every peer derives it from its own eye bone.</summary>
+        private Quaternion ToRootRotation(Quaternion facing)
+        {
+            return _eyeBone != null ? facing * Quaternion.Euler(0f, SeraphimEyeAim.SidecarFacingYawDegrees, 0f) : facing;
+        }
+
+        /// <summary>Where the model faces (see <see cref="ToRootRotation"/>).</summary>
+        private Vector3 GetFacingForward()
+        {
+            return _eyeBone != null ? -transform.forward : transform.forward;
+        }
+
+        /// <summary>The central eye, as animated and aimed this frame (#1336 S6); the legacy fullmesh
+        /// has no eye bone and keeps its root offset.</summary>
         private Vector3 GetBeamOrigin()
         {
+            if (_eyeBone != null)
+                return _eyeBone.position;
             return transform.position + transform.up * Mathf.Clamp(_scale * 0.28f, 2f, 6f);
         }
 
@@ -3244,36 +3468,58 @@ namespace Y4NGZCompany.Escalations.Congregation
             return null;
         }
 
-        private static CongregantAI FindCultistByNetworkObjectId(ulong networkObjectId)
+        /// <summary>Runs every beam frame, so the answer is kept per target id: the SpawnedObjects
+        /// lookup is a dictionary read, and the scene-wide FindObjectsOfType fallback runs at most
+        /// once per id.</summary>
+        private CongregantAI FindCultistByNetworkObjectId(ulong networkObjectId)
         {
             if (networkObjectId == 0UL)
                 return null;
 
+            if (networkObjectId != _beamCultistLookupId)
+            {
+                _beamCultistLookupId = networkObjectId;
+                _beamCultistLookup = null;
+                _beamCultistScanned = false;
+            }
+            else if (_beamCultistLookup != null)
+            {
+                return _beamCultistLookup;
+            }
+
+            CongregantAI found = null;
             try
             {
-                var spawned = NetworkManager.Singleton?.SpawnManager?.SpawnedObjects;
+                NetworkManager manager = NetworkManager.Singleton;
+                var spawned = manager != null && manager.SpawnManager != null ? manager.SpawnManager.SpawnedObjects : null;
                 if (spawned != null &&
                     spawned.TryGetValue(networkObjectId, out NetworkObject networkObject) &&
                     networkObject != null)
                 {
-                    CongregantAI cultist = networkObject.GetComponent<CongregantAI>();
-                    if (cultist != null)
-                        return cultist;
+                    found = networkObject.GetComponent<CongregantAI>();
                 }
             }
             catch
             {
             }
 
-            CongregantAI[] cultists = FindObjectsOfType<CongregantAI>();
-            for (int i = 0; i < cultists.Length; i++)
+            if (found == null && !_beamCultistScanned)
             {
-                CongregantAI cultist = cultists[i];
-                if (cultist != null && GetNetworkObjectId(cultist) == networkObjectId)
-                    return cultist;
+                _beamCultistScanned = true;
+                CongregantAI[] cultists = FindObjectsOfType<CongregantAI>();
+                for (int i = 0; i < cultists.Length; i++)
+                {
+                    CongregantAI cultist = cultists[i];
+                    if (cultist != null && GetNetworkObjectId(cultist) == networkObjectId)
+                    {
+                        found = cultist;
+                        break;
+                    }
+                }
             }
 
-            return null;
+            _beamCultistLookup = found;
+            return found;
         }
 
         private static Vector3 GetPlayerAimPoint(PlayerControllerB player)
@@ -3301,8 +3547,15 @@ namespace Y4NGZCompany.Escalations.Congregation
         }
 
         [ClientRpc]
-        private void InitializeClientRpc(Vector3 ritualPoint, Quaternion ritualRotation, float scale, float hoverHeight, float riseDuration, double riseStartNetworkTime)
+        private void InitializeClientRpc(Vector3 ritualPoint, Quaternion ritualRotation, float scale, float hoverHeight, float riseDuration, double riseStartNetworkTime, ClientRpcParams clientRpcParams = default)
         {
+            // The host ran InitializeServer with these values and started its own presentation there.
+            if (IsServerAuthority() && _initialized)
+                return;
+            // The late-join resend repeats on a retry schedule; a repeat of the same summon is a no-op.
+            if (_initialized && _riseStartNetworkTime == riseStartNetworkTime)
+                return;
+
             _ritualPoint = ritualPoint;
             _ritualRotation = ritualRotation;
             _scale = Mathf.Clamp(scale, 1f, 24f);
@@ -3312,15 +3565,33 @@ namespace Y4NGZCompany.Escalations.Congregation
             _hoverBasePosition = ritualPoint + Vector3.up * _hoverHeight;
             _riseStartNetworkTime = riseStartNetworkTime;
             _initialized = true;
-            _rising = true;
-            float progress = Mathf.Clamp01((float)(GetNetworkTime() - _riseStartNetworkTime) / Mathf.Max(0.1f, _riseDuration));
-            float eased = progress * progress * (3f - 2f * progress);
-            transform.position = GetRisePosition(eased);
-            transform.rotation = ritualRotation;
+            // Normally already true: the scale is part of the spawn snapshot (set before Spawn).
             transform.localScale = Vector3.one * _scale;
             EnsureRuntimeComponentsSafe();
+
+            float progress = GetRiseProgress();
+            if (progress >= 1f)
+            {
+                // Joined after the rise: the spawn snapshot holds the live position and vanilla sync
+                // keeps it current, so nothing replays and the body is not moved.
+                _rising = false;
+                inSpecialAnimation = false;
+                if (!_serverPositionSynced)
+                    serverPosition = transform.position;
+                targetYRotation = transform.eulerAngles.y;
+                if (!isEnemyDead && (_lockedAnimationId < 0 || _lockedAnimationId == AnimAwakening))
+                    PlayAnimationLocal(AnimIdle, _riseStartNetworkTime + _riseDuration, reconstructRisePose: true);
+                return;
+            }
+
+            _rising = true;
+            inSpecialAnimation = true;
+            float eased = progress * progress * (3f - 2f * progress);
+            transform.position = GetRisePosition(eased);
+            transform.rotation = ToRootRotation(ritualRotation);
             PlayGlobalChantLocal();
-            PlayAnimationLocal(AnimAwakening);
+            if (!isEnemyDead && _lockedAnimationId < 0)
+                PlayAnimationLocal(AnimAwakening);
             PlayRiseEffectsLocal();
         }
 
@@ -3336,15 +3607,42 @@ namespace Y4NGZCompany.Escalations.Congregation
             PlayAnimationLocal(animationId);
         }
 
+        /// <summary>Late-join half of the animation lock: plays the server's locked state only when it
+        /// is not already the local one, so the retried resend never restarts a playing state. Also
+        /// carries <c>isEnemyDead</c>, which no other resend does, and the attack's aim target
+        /// (#1336 S6), applied before the early returns so a joiner mid-attack aims its eye.</summary>
+        [ClientRpc]
+        private void ResyncAnimationClientRpc(int animationId, bool dead, int aimTargetKind, ulong aimTargetId, bool hasAimTarget, ClientRpcParams clientRpcParams = default)
+        {
+            if (!dead && hasAimTarget)
+                SetAimTarget(aimTargetKind, aimTargetId);
+            else
+                ClearAimTarget();
+            if (dead && !isEnemyDead)
+                ApplyReplicatedDeath();
+            // A server idle resend can arrive before this peer reaches the shared deadline.
+            // Combat/death may interrupt the rise, but idle cannot shorten its awakening.
+            if (!dead && _rising && _lockedAnimationId == AnimAwakening &&
+                (animationId == AnimIdle || animationId == AnimIdleFast))
+                return;
+            if (animationId == _lockedAnimationId)
+                return;
+
+            PlayAnimationLocal(animationId);
+        }
+
         [ClientRpc]
         private void PlayVoiceClientRpc(int clipIndex)
         {
             PlayVoiceLocal(clipIndex);
         }
 
+        /// <summary>Once per attack, at its start: the cue's audio and, from #1336 S6, the target the
+        /// eye turns to (the same kind and id BeginBeam sends).</summary>
         [ClientRpc]
-        private void PlayBeamCueClientRpc(Vector3 worldPosition)
+        private void PlayBeamCueClientRpc(Vector3 worldPosition, int targetKind, ulong targetId)
         {
+            SetAimTarget(targetKind, targetId);
             PlayBeamCueLocal(worldPosition);
         }
 
@@ -3380,7 +3678,65 @@ namespace Y4NGZCompany.Escalations.Congregation
         {
             _beamTargetKind = targetKind;
             _beamTargetId = targetId;
+            SetAimTarget(targetKind, targetId);
             PlayExplosionLocal(impact);
+        }
+
+        /// <summary>Stands in for the effect prefabs' own controller scripts (HolyEffect, HolyEffect5,
+        /// BloodEffect3), which are missing from the bundle: starts every active particle system,
+        /// fades the effect's lights and destroys it after its lifetime. Unity still warns about the
+        /// missing script on instantiate; removing that reference needs a bundle edit.</summary>
+        private sealed class SeraphimEffectDriver : MonoBehaviour
+        {
+            private Light[] _lights = Array.Empty<Light>();
+            private float[] _startIntensities = Array.Empty<float>();
+            private float _lifetime;
+            private float _elapsed;
+
+            /// <param name="lifetime">Seconds until the effect is destroyed with its lights faded out;
+            /// zero or less only starts the particles and leaves the lifetime to the caller.</param>
+            internal static void Attach(GameObject effect, float lifetime)
+            {
+                if (effect == null)
+                    return;
+
+                effect.AddComponent<SeraphimEffectDriver>().Begin(lifetime);
+            }
+
+            private void Begin(float lifetime)
+            {
+                _lifetime = lifetime;
+                foreach (ParticleSystem system in GetComponentsInChildren<ParticleSystem>())
+                {
+                    if (system != null && !system.isPlaying)
+                        system.Play(withChildren: false);
+                }
+
+                if (lifetime <= 0f)
+                {
+                    enabled = false;
+                    return;
+                }
+
+                _lights = GetComponentsInChildren<Light>();
+                _startIntensities = new float[_lights.Length];
+                for (int i = 0; i < _lights.Length; i++)
+                    _startIntensities[i] = _lights[i] != null ? _lights[i].intensity : 0f;
+                enabled = _lights.Length > 0;
+                Destroy(gameObject, lifetime);
+            }
+
+            private void Update()
+            {
+                _elapsed += Time.deltaTime;
+                float t = Mathf.Clamp01(_elapsed / _lifetime);
+                float fade = 1f - t * t;
+                for (int i = 0; i < _lights.Length; i++)
+                {
+                    if (_lights[i] != null)
+                        _lights[i].intensity = _startIntensities[i] * fade;
+                }
+            }
         }
     }
 }

@@ -1,0 +1,84 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBehaviourSelector.cs" Link="BlacksiteBehaviourSelector.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadFocusPolicy.cs" Link="BlacksiteSquadFocusPolicy.cs" />
+    <!-- #874 S7.2: the threat band constants (ThreatRadius, RescueRadius) live in the combat policy,
+         which is Unity-free. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCombatPolicy.cs" Link="BlacksiteCombatPolicy.cs" />
+    <!-- #874 N6: the up-front door rule is Unity-free, so the rule the runtime applies is pinned
+         here rather than restated in a fixture. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEntrancePolicy.cs" Link="BlacksiteEntrancePolicy.cs" />
+    <!-- #874 S10.1: the combat policy's impact lead is the baton's own authored ActiveFrom frame
+         rather than a transcribed number, so the (Unity-free) baton policy comes with it. No rule
+         from this project reads it; this reference only keeps the linked source compiling. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBatonPolicy.cs" Link="BlacksiteBatonPolicy.cs" />
+    <!-- #874 S11 U2: the regroup tally and RegroupOutnumbered are one rule and are pinned
+         together here; the raid policy is Unity-free, so it needs no Unity reference. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRaidPolicy.cs" Link="BlacksiteRaidPolicy.cs" />
+    <!-- #1072: BlacksiteRaidPolicy.WithdrawSquadArmSeconds IS
+         BlacksiteObjectivePolicy.SquadMoveSampleSeconds - the squad's own motion sample, read from
+         its source rather than transcribed - so the (Unity-free) objective policy compiles beside
+         the raid policy this suite already links for the regroup tally. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectivePolicy.cs" Link="ObjectivePolicy.cs" />
+    <!-- #1271 S2: the objective policy's stand and counter predicates read the route reach and the close cause (both Unity-free). -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteReachability.Verdict.cs" Link="ReachabilityVerdict.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectiveCloseCause.cs" Link="ObjectiveCloseCause.cs" />
+    <!-- #948 S12 U3: the egg footprint radius, the carve clamp it goes through and the hostile
+         latch are all budgets in the (Unity-free) hazard policy, so the numbers the sapsucker
+         avoidance is built on are pinned here rather than restated in a fixture. The arrival and
+         motion policies come with it: MinDestinationChange is the egg radius' own derivation. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteHazardPolicy.cs" Link="BlacksiteHazardPolicy.cs" />
+    <!-- #964 S14 U2: the custody break vocabulary and the fixed custody distances are Unity-free,
+         and the manifest's own break cause (Cleanup) plus the duty board's custody reach contract
+         are the only parts of the witness wiring that can be pinned headlessly at all. The rest of
+         the wiring is Unity-bound; BlacksiteDutyChecks pins its literals in the native fixture. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCustodyPolicy.cs" Link="BlacksiteCustodyPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteArrivalPolicy.cs" Link="BlacksiteArrivalPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionPolicy.cs" Link="BlacksiteMotionPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionResult.cs" Link="MotionResult.cs" />
+    <!-- #990 S16 D3: the idle vocabulary and the routeless-destination rule are in the (Unity-free)
+         response policy, so "a routeless squad walks somewhere" is pinned against the production
+         rule rather than restated. BlacksiteWorldLadderColumn comes with it: BlacksiteResponsePolicy
+         derives ReportDropMetres from its body column and needs it to compile. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResponsePolicy.cs" Link="ResponsePolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWorldLadderColumn.cs" Link="WorldLadderColumn.cs" />
+    <!-- #990 S16 D2: BlacksiteMotionPolicy derives the witness pursuit floor from the recovery
+         ladder's own definition of moved, so the (Unity-free) ladder comes with it. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="RecoveryLadder.cs" />
+<!-- #1016 S2: the resource vocabulary, the one FIFO lane the queue facades order through, and the mission broker. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLease.cs" Link="ResourceLease.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLane.cs" Link="ResourceLane.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceBroker.cs" Link="ResourceBroker.cs" />
+    <!-- #1018 S4: the idle action's rules - the 6 s hold bound and the pure successor ranking.
+         Unity-free by design (the Vector3 half of the same policy lives in
+         BlacksiteSquadAssignment.cs and is deliberately not linked here). The 32-rejection-mask
+         sweep over every precondition combination is BlacksiteJobLifecycleRegression's block 22,
+         not this suite's; what this reference buys here is that the idle vocabulary and the hold
+         bound compile beside the behaviour curves, so a change to either is a compile error in the
+         suite that owns invariant 5. BlacksiteRaidJob comes with it: the successor expiries ARE its
+         local and travel budgets, read from their source rather than transcribed (#1233 S3 deleted
+         the cohesion budget). -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRaidJob.cs" Link="RaidJob.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteIdleAction.cs" Link="IdleAction.cs" />
+    <!-- #874 Q6: the guard patrol's pure rules (loop choice, dwell, pace), driven by PatrolChecks.cs.
+         #874 S5: the pace reads the stroll from the Unity-free locomotion speed table. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePatrolPolicy.cs" Link="PatrolPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePatrolPolicy.Duty.cs" Link="PatrolPolicy.Duty.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteLocomotionSpeedTable.cs" Link="LocomotionSpeedTable.cs" />
+
+    <!-- #1019 S5: the one type that owns reach, stand-off, arrival tolerance and the hit test's
+         band for every body profile, with the ArrivalTolerance <= (MaxReach - MinReach) / 2 proof
+         as a const-expression division that fails the BUILD rather than a test. Unity-free, and it
+         comes with BlacksiteCombatPolicy, whose melee constants become forwarders to its Humanoid
+         row. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEngagementGeometry.cs" Link="EngagementGeometry.cs" />
+
+    <!-- #1019 S5: the threat table. Unity-free; #1305 H (C2): its intent is what the brain's rule
+         reads as inBand. The support-level enum comes with it; it was moved out of the Unity-bound
+         BlacksiteThreatCompatibility.cs so a headless suite can carry it at all. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMonsterSupportLevel.cs" Link="MonsterSupportLevel.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteThreatResponse.cs" Link="ThreatResponse.cs" />
+
+    <!-- #1293 R3: the decision queue's admission rule (DecisionQueueChecks.cs). Unity-free; its budget
+         is BlacksiteDeploySlice.MembersPerFrame, so the (Unity-free) touchdown policy comes with it. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteDecisionQueue.cs" Link="DecisionQueue.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteTouchdownPolicy.cs" Link="TouchdownPolicy.cs" />
+  </ItemGroup>
+</Project>

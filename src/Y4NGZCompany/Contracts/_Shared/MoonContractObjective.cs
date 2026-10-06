@@ -31,6 +31,16 @@ namespace Y4NGZCompany.Contracts._Shared
         /// </summary>
         internal readonly bool Lethal;
 
+        /// <summary>
+        /// #1076: the failure was the objective LEAVING the moon in someone else's hands, not
+        /// something the crew can still act on. Only meaningful beside <see cref="Failed"/>:
+        /// ContractHUDManager.FormatObjectiveLine renders a failed-and-lost row in the dim tier
+        /// instead of the danger tier, because a danger tint reads as "do something about this"
+        /// and there is nothing left to do. The argument is last and defaults to false, so every
+        /// existing caller, pin and reconstruction is unchanged.
+        /// </summary>
+        internal readonly bool Lost;
+
         internal MoonContractObjective(
             string text,
             int complete,
@@ -38,7 +48,8 @@ namespace Y4NGZCompany.Contracts._Shared
             bool failed = false,
             MoonContractObjectiveKind kind = MoonContractObjectiveKind.Action,
             string key = null,
-            bool lethal = false)
+            bool lethal = false,
+            bool lost = false)
         {
             Text = text;
             Complete = Mathf.Clamp(complete, 0, Mathf.Max(total, 0));
@@ -47,6 +58,7 @@ namespace Y4NGZCompany.Contracts._Shared
             Kind = kind;
             Key = key;
             Lethal = lethal;
+            Lost = lost;
         }
 
         internal bool IsComplete => !Failed && (Total <= 0 || Complete >= Total);

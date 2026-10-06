@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRaidJob.cs" Link="RaidJob.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResponsePolicy.cs" Link="ResponsePolicy.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWorldLadderColumn.cs" Link="WorldLadderColumn.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEventCooldown.cs" Link="EventCooldown.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCombatLifetime.cs" Link="CombatLifetime.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePassageQueue.cs" Link="PassageQueue.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="RecoveryLadder.cs"/><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteLandingGearPolicy.cs" Link="LandingGearPolicy.cs"/><!-- #874 S6.4a/S6.5a: the objective rotation, availability and return rules are pure and belong on the fastest gate. Unity-free, the same set BlacksiteTierTwoThreeRegression already compiles. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectivePolicy.cs" Link="ObjectivePolicy.cs"/><!-- #873 S12 U5: the landing deadline, its ground/hover shares, the support-abandon bound and the fly-over drop-node ordering rule are pure arithmetic, so the fastest gate pins them without a game assembly. --><!-- #1016 S2: the Unity-free resource vocabulary, the one FIFO lane behind the three queue types, and the mission broker that sweeps them. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLease.cs" Link="ResourceLease.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLane.cs" Link="ResourceLane.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceBroker.cs" Link="ResourceBroker.cs" />
+    <!-- #1018 S4: the idle action's rules - the hold bound and the pure
+         successor ranking. Unity-free by design, so the whole table (32 rejection masks against
+         every precondition combination) is driven here rather than restated in a fixture. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionResult.cs" Link="MotionResult.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteIdleAction.cs" Link="IdleAction.cs" />
+    <!-- #874 Q6: PostSeconds is the longest patrol dwell plus one replan, read from the patrol policy. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePatrolPolicy.cs" Link="PatrolPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePatrolPolicy.Duty.cs" Link="PatrolPolicy.Duty.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWait.cs" Link="Wait.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteExtractionSequence.cs" Link="ExtractionSequence.cs" />
+    <!-- #874 S5: the patrol pace reads the stroll from the Unity-free locomotion speed table. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteLocomotionSpeedTable.cs" Link="LocomotionSpeedTable.cs" />
+    <!-- #1018 S4 (block 10): the planner's PURE rules - the twelve-boolean replan gate and the
+         two intent classifications (#1293 R2 deleted the assignment expiry table). Unity-free by
+         design, so blocks 22 to 24 drive the rules the runtime applies rather than restating them. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadPlannerRules.cs" Link="SquadPlannerRules.cs" />
+    <!-- #1305 S: ArmsFollowers reads the column spacing (Unity-free). -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEntranceColumn.cs" Link="EntranceColumn.cs" />
+    <!-- #1018 S4: the assignment record itself. It is Unity-bound only through Vector3 and through
+         the order types whose arities the native fixtures pin, so UnityEngineStubs.cs beside this
+         file supplies the Vector3/Mathf surface those types use - the same pattern
+         tests/BlacksiteMotionStallRegression and tests/BlacksiteTierTwoThreeRegression use - and the
+         real BlacksiteSquadOrder.cs is linked so ToMemberOrder() projects the PRODUCTION wire shape
+         rather than a copy of it that could drift. BlacksiteArrivalPolicy and BlacksiteMotionPolicy
+         come with it: BlacksiteApproachProfile.SettleSlack is the arrival contract's own value and
+         the arrival contract derives ArrivalMargin from the motion policy. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteArrivalPolicy.cs" Link="ArrivalPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionPolicy.cs" Link="MotionPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadOrder.cs" Link="SquadOrder.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadAssignment.cs" Link="SquadAssignment.cs" />
+    <!-- #1066 U2: the close-cause vocabulary an attempt closes with, and the text form the
+         [UAT][Objective] line prints. Unity-free by design (it is an enum plus one Describe), and
+         it is linked here because RoundEnded - the cause a round-end purge stamps on a record it
+         destroyed - has to be provably distinct from Invalidated and provably appended last, this
+         enum being wire format. BlacksiteBlockedCause comes with BlacksiteRaidJob.cs above. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectiveCloseCause.cs" Link="ObjectiveCloseCause.cs" />
+    <!-- #1271 S2: BlacksiteObjectivePolicy.StandRefusal reads the route verdict's reach (Unity-free). -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteReachability.Verdict.cs" Link="ReachabilityVerdict.cs" />
+    <!-- #1283 S6: the squad focus rule a refused-from-afar stand turns into a search (phase stub beside this file). -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadFocusPolicy.cs" Link="SquadFocusPolicy.cs" />
+    <!-- #1293 R1: the squad's one world model (WorldModelChecks.cs beside this file). Unity-free but for
+         the stubbed Vector3/Mathf; the sight policy's grace and prediction horizon come with it, which
+         need the combat policy and the Unity-free files that policy compiles against. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWorldModel.cs" Link="WorldModel.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSightPolicy.cs" Link="SightPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCombatPolicy.cs" Link="CombatPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBatonPolicy.cs" Link="BatonPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEngagementGeometry.cs" Link="EngagementGeometry.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteThreatResponse.cs" Link="ThreatResponse.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMonsterSupportLevel.cs" Link="MonsterSupportLevel.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBehaviourSelector.cs" Link="BehaviourSelector.cs" />
+    <!-- #1233 S1: the cart's stuck verdict (Unity-free), for the round-1 portal replay row. -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/Payload/PayloadCartStuckVerdict.cs" Link="PayloadCartStuckVerdict.cs" /></ItemGroup></Project>

@@ -2,24 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
+using Y4NGZCompany.Core.Compat;
 
 namespace Y4NGZCompany.ShipSystems.Surveillance
 {
     internal static class CCTVShipSystemsBridge
     {
-        private const string ApiTypeName = "Y4NGZCompany.ShipSystems.Layout.ShipSystemsApi, Y4NGZCompany";
+        private const string ApiTypeName = "Y4NGZCompany.ShipSystems.Layout.ShipSystemsApi";
         private const float UpgradeCacheSeconds = 0.5f;
         // Shorter than the upgrade cache: a battery break must darken the
         // monitors promptly, not up to half a second later.
         private const float PowerStateCacheSeconds = 0.15f;
-        private const float ResolveRetrySeconds = 1f;
 
         private static Type _apiType;
         private static bool _resolved;
-        private static float _nextResolveAttemptAt;
         private static readonly Dictionary<string, MethodInfo> _methodCache = new Dictionary<string, MethodInfo>();
-        private static bool _cachedHasBodycamsUpgrade;
-        private static float _bodycamsCacheValidUntil;
         private static bool _cachedHasTurretUpgrade;
         private static float _turretCacheValidUntil;
         private static bool _cachedShipPowerOnline = true;
@@ -52,19 +49,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         {
             if (!IsAvailable) return true;
             return InvokeBool("TrySpendCctvRemotePower", defaultValue: false);
-        }
-
-        internal static bool HasBodycamsUpgrade()
-        {
-            float now = Time.unscaledTime;
-            if (now < _bodycamsCacheValidUntil)
-                return _cachedHasBodycamsUpgrade;
-
-            _bodycamsCacheValidUntil = now + UpgradeCacheSeconds;
-            _cachedHasBodycamsUpgrade = IsAvailable &&
-                (InvokeBool("HasBodycamsUpgrade", defaultValue: false) ||
-                 InvokeBool("HasUpgrade", defaultValue: false, "Bodycams"));
-            return _cachedHasBodycamsUpgrade;
         }
 
         internal static bool HasTurretUpgrade()
@@ -144,6 +128,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             return _cachedQuotaPresentationActive;
         }
 
+        internal static bool IsExternalMonitorTakeoverActive()
+        {
+            if (!IsAvailable) return false;
+            return InvokeBool("IsExternalMonitorTakeoverActive", defaultValue: false);
+        }
+
         internal static void NoteTurretShotAccepted()
         {
             if (!IsAvailable) return;
@@ -202,14 +192,16 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             InvokeVoid("ForceRebindPowerDisplay");
         }
 
+        // One attempt, memoized for the session: split Ship Systems and Contracted are
+        // soft BepInEx dependencies of this plugin, so both have already chainloaded
+        // when anything here asks. Retrying on a timer bought nothing and cost a Mono
+        // assembly-load probe every tick on a standalone install (#592).
         private static void Resolve()
         {
-            if (_apiType != null) return;
-            if (_resolved && Time.unscaledTime < _nextResolveAttemptAt) return;
+            if (_resolved) return;
 
             _resolved = true;
-            _nextResolveAttemptAt = Time.unscaledTime + ResolveRetrySeconds;
-            _apiType = Type.GetType(ApiTypeName, throwOnError: false);
+            _apiType = CompanyAssemblyBridge.ResolveType(ApiTypeName);
             if (_apiType != null)
                 _methodCache.Clear();
         }

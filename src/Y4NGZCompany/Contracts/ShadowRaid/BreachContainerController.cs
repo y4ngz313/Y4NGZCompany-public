@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Unity.Netcode;
 using Unity.Netcode.Components;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Rendering;
 
 using Y4NGZCompany.Bootstrap;
@@ -14,7 +15,17 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private const string RuntimePrefabKey = "BreachContainerVault";
         private const string RuntimeVisualName = "ShippingContainerVisual";
         private const float BaseWidth = 2.6f;
-        private const float BaseHeight = 2.58f;
+        // #1143: the shell, collider, lock-anchor and interior-test height. Raised from the
+        // authored 2.58 m because the roof clipped the top of player and Blacksite soldier heads
+        // (agent height 2.65 m); every consumer reads it through ResolveContainerDimensions.
+        private const float BaseHeight = 2.84f;
+        // #1142: how far each wall carve extends below the container origin. See ApplyShellCarve.
+        private const float CarveSink = 0.5f;
+        // #1143: the height the bundled container meshes were authored at. The visual root is its
+        // only consumer — it is scaled on Y by BaseHeight / AuthoredVisualHeight so the mesh matches
+        // the shell. No other height literal exists: colliders, lock anchor, interior test, the
+        // generated fallback visual and the cache diagnostics all follow BaseHeight.
+        private const float AuthoredVisualHeight = 2.58f;
         private const float TenFootLength = 3.05f;
         private const float TwentyFootLength = 6.1f;
         private const float FortyFootLength = 12.2f;
@@ -48,9 +59,35 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         private readonly NetworkVariable<bool> _openState = new NetworkVariable<bool>(false);
         private readonly NetworkVariable<int> _sizeIndexState = new NetworkVariable<int>(1);
+        // BreachDrillItem is deliberately a plain MonoBehaviour (see the note at the top of that file),
+        // so it cannot own NetworkVariables. The container is the properly spawned NetworkBehaviour of
+        // the pair, so it carries the drill's attachment state for every peer. NetworkVariables rather
+        // than a ClientRpc so a late joiner receives the running drill on spawn.
+        private readonly NetworkVariable<ulong> _attachedDrillNetworkId = new NetworkVariable<ulong>(0UL);
+        private readonly NetworkVariable<float> _attachedDrillFinishServerTime = new NetworkVariable<float>(0f);
+        // Completion drop pose. The drill writes its own transform, hasHitGround, startFallingPosition
+        // and targetFloorPosition as plain local fields when it finishes, so without these a client
+        // would clear the attachment and re-enable gravity with no floor target — the drill would hang
+        // against the doors or free-fall while the host's copy teleported 1.15m out onto the floor.
+        // The sequence counter makes a re-used drill's second completion a distinct event.
+        //
+        // DECLARATION ORDER IS LOAD-BEARING. NGO packs a behaviour's dirty NetworkVariables into one
+        // delta in field declaration order and raises OnValueChanged synchronously as each field is
+        // read, so a handler sees only the fields declared *before* its own. _completedDrillSequence is
+        // therefore declared LAST and is the only field the push handler subscribes to: when it fires,
+        // the whole payload above it (id, positions, yaw, server time) has already been applied. Do not
+        // move it, and do not subscribe a handler to any field above it.
+        private readonly NetworkVariable<ulong> _completedDrillNetworkId = new NetworkVariable<ulong>(0UL);
+        private readonly NetworkVariable<Vector3> _completedDrillDropPosition = new NetworkVariable<Vector3>(Vector3.zero);
+        private readonly NetworkVariable<Vector3> _completedDrillFloorPosition = new NetworkVariable<Vector3>(Vector3.zero);
+        private readonly NetworkVariable<float> _completedDrillDropYaw = new NetworkVariable<float>(0f);
+        private readonly NetworkVariable<float> _completedDrillServerTime = new NetworkVariable<float>(0f);
+        private readonly NetworkVariable<int> _completedDrillSequence = new NetworkVariable<int>(0);
         private readonly List<Collider> _doorColliders = new List<Collider>();
 
         private NetworkObject _networkObject;
+        private Rigidbody _kinematicBody;
+        private string _runtimePartsBuiltForSize;
         private Transform _visualRoot;
         private Transform _lockAnchor;
         private Transform _lootAnchor;
@@ -60,6 +97,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private Transform _rightHinge;
         private Transform _shellRoot;
         private BoxCollider _doorBlocker;
+        private NavMeshObstacle _doorBlockerObstacle;
         private readonly List<Renderer> _fallbackDoorRenderers = new List<Renderer>();
         private Quaternion _leftClosedRotation;
         private Quaternion _rightClosedRotation;
@@ -72,6 +110,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private bool _playedOpenSound;
         private string _sizeName = "medium";
         private string _visualSizeName = string.Empty;
+        // #949 S11H U1: the round this container was built in. Stamped in Awake, which runs on
+        // every peer, and every peer resets run state at least once per round transition
+        // (MoonContractEndOfRoundPatch on EndOfGameClientRpc and
+        // MoonContractStartOfRoundPatches on SetShipReadyToLand both run everywhere), so a
+        // client answers the liveness question from its own copy without needing the host's
+        // spawn list.
+        private int _roundToken;
         private bool _loggedEmbeddedCacheDiagnostics;
         private bool _loggedEmbeddedCacheDiagnosticsWithCache;
 
@@ -88,7 +133,9 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         {
             cache = _embeddedCache;
             drive = null;
-            return cache != null && (
+            // #949 S11H U1: a crate answers the same liveness question its container does, so a
+            // cache left over from an earlier round is never offered as a retrieval target.
+            return cache != null && cache.IsLiveThisRound && (
                 cache.TryGetContainedHardDrive(out drive)
                 || cache.ContainedItemNetworkId == 0UL);
         }
@@ -108,6 +155,9 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         private void Awake()
         {
+            // #949 S11H U1: stamp the round before joining the registry, so no reader can ever
+            // see this container with the default token of 0.
+            _roundToken = ShadowRaidRoundRegistry.CurrentRound;
             ResolveRuntimeReferences();
             if (!ActiveContainers.Contains(this))
                 ActiveContainers.Add(this);
@@ -123,15 +173,23 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             base.OnNetworkSpawn();
             _openState.OnValueChanged += OnOpenStateChanged;
             _sizeIndexState.OnValueChanged += OnSizeStateChanged;
+            _attachedDrillNetworkId.OnValueChanged += OnAttachedDrillStateChanged;
+            _completedDrillSequence.OnValueChanged += OnCompletedDrillStateChanged;
             ApplyContainerSize(IndexToSizeName(_sizeIndexState.Value), updateNetwork: false);
             if (_openState.Value)
                 StartOpenAnimationLocal();
+
+            // Late joiner: the drill may already be attached or already finished on this container.
+            if (!IsServer && (_attachedDrillNetworkId.Value != 0UL || _completedDrillSequence.Value > 0))
+                BreachDrillItem.NotifyReplicatedContainerStateChanged();
         }
 
         public override void OnNetworkDespawn()
         {
             _openState.OnValueChanged -= OnOpenStateChanged;
             _sizeIndexState.OnValueChanged -= OnSizeStateChanged;
+            _attachedDrillNetworkId.OnValueChanged -= OnAttachedDrillStateChanged;
+            _completedDrillSequence.OnValueChanged -= OnCompletedDrillStateChanged;
             base.OnNetworkDespawn();
         }
 
@@ -244,6 +302,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     collider.enabled = false;
             }
 
+            // #1142: the doorway carve follows the collider it belongs to, off the same replicated
+            // open state, so the host, a client that saw _openState change and a late joiner whose
+            // OnNetworkSpawn replays the open animation all stop carving the doorway together. The
+            // interior floor cells are only reachable through the door once this obstacle is off.
+            if (_doorBlockerObstacle != null)
+                _doorBlockerObstacle.enabled = false;
+
             _opening = true;
             _openingProgress = 0f;
             if (_leftHinge == null && _rightHinge == null)
@@ -279,7 +344,14 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _doorAudioSource.PlayOneShot(clip, 0.92f);
         }
 
-        private void EnsureRuntimeParts()
+        /// <summary>
+        /// Builds the container's runtime parts. Callers hit this three to four times per container on
+        /// the spawn frame (Start, OnNetworkSpawn size apply, ConfigureRuntime, the open animation, the
+        /// cache embed), and the tail — collider rebuild, embedded-cache search, per-slot materials and
+        /// door pivots — is the expensive half. It now runs once per container per size; pass
+        /// <paramref name="force"/> when a newly spawned child (the embedded cache) has to be picked up.
+        /// </summary>
+        private void EnsureRuntimeParts(bool force = false)
         {
             ResolveRuntimeReferences();
             EnsureVisualForCurrentSize();
@@ -289,12 +361,20 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (_lootAnchor == null)
                 _lootAnchor = EnsureChildTransform("LootAnchor");
 
-            Rigidbody body = GetComponent<Rigidbody>();
-            if (body == null)
-                body = gameObject.AddComponent<Rigidbody>();
-            body.isKinematic = true;
-            body.useGravity = false;
+            if (_kinematicBody == null)
+            {
+                _kinematicBody = GetComponent<Rigidbody>();
+                if (_kinematicBody == null)
+                    _kinematicBody = gameObject.AddComponent<Rigidbody>();
+                _kinematicBody.isKinematic = true;
+                _kinematicBody.useGravity = false;
+            }
 
+            bool sizeChanged = !string.Equals(_runtimePartsBuiltForSize, _sizeName, System.StringComparison.Ordinal);
+            if (!force && !sizeChanged && _runtimePartsBuiltForSize != null && _shellRoot != null)
+                return;
+
+            _runtimePartsBuiltForSize = _sizeName;
             RebuildAnchorsAndColliders();
             CaptureDoorPivots();
         }
@@ -329,7 +409,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             visual.name = RuntimeVisualName;
             visual.transform.localPosition = Vector3.zero;
             visual.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-            visual.transform.localScale = Vector3.one;
+            // #1143: the bundled meshes are authored at AuthoredVisualHeight, so the taller shell
+            // would leave the mesh short. The scale is Y only, which is the axis the door leaves
+            // rotate about (identity closed, the authored open pose or Euler(0, +/-105, 0) open):
+            // a scale along the rotation axis keeps the uniformly scaled XZ plane the leaves sweep
+            // through unsheared, so the swing is safe.
+            ResolveContainerDimensions(_sizeName, out _, out float visualHeight, out _);
+            visual.transform.localScale = new Vector3(1f, visualHeight / AuthoredVisualHeight, 1f);
             StripNestedRuntimeComponents(visual);
             PrepareVisualForRuntime(visual);
             _visualRoot = visual.transform;
@@ -398,19 +484,42 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 $"[MoonContracts.ShadowRaid] Bundled shipping container visual missing; generated procedural {_sizeName} container visual length={length:0.00}m.");
         }
 
+        /// <summary>
+        /// Binds the runtime child references. Called from hot paths (the crate cache poll runs this
+        /// per container several times a second through <see cref="IsLiveRuntimeContainer"/>), so each
+        /// lookup is skipped once its field is bound. Unity's overloaded == turns a destroyed object
+        /// back into null, so a reference that really went away self-heals on the next call.
+        /// </summary>
         private void ResolveRuntimeReferences()
         {
-            _networkObject = GetComponent<NetworkObject>();
-            _visualRoot = transform.Find(RuntimeVisualName);
-            _lockAnchor = transform.Find("LockAnchor");
-            _lootAnchor = transform.Find("LootAnchor");
-            ShadowRaidCargoCrate childCache = GetComponentInChildren<ShadowRaidCargoCrate>(true);
-            if (childCache != null || _embeddedCache == null)
-                _embeddedCache = childCache;
-            _embeddedCacheNetworkObject = _embeddedCache != null ? _embeddedCache.GetComponent<NetworkObject>() : null;
-            _shellRoot = transform.Find("RuntimeShell");
-            _doorBlocker = transform.Find("RuntimeShell/DoorBlocker")?.GetComponent<BoxCollider>()
-                           ?? transform.Find("DoorBlocker")?.GetComponent<BoxCollider>();
+            if (_networkObject == null)
+                _networkObject = GetComponent<NetworkObject>();
+            if (_visualRoot == null)
+                _visualRoot = transform.Find(RuntimeVisualName);
+            if (_lockAnchor == null)
+                _lockAnchor = transform.Find("LockAnchor");
+            if (_lootAnchor == null)
+                _lootAnchor = transform.Find("LootAnchor");
+            if (_embeddedCache == null)
+            {
+                _embeddedCache = GetComponentInChildren<ShadowRaidCargoCrate>(true);
+                _embeddedCacheNetworkObject = null;
+            }
+
+            if (_embeddedCacheNetworkObject == null && _embeddedCache != null)
+                _embeddedCacheNetworkObject = _embeddedCache.GetComponent<NetworkObject>();
+            if (_shellRoot == null)
+                _shellRoot = transform.Find("RuntimeShell");
+            if (_doorBlocker == null)
+            {
+                _doorBlocker = transform.Find("RuntimeShell/DoorBlocker")?.GetComponent<BoxCollider>()
+                               ?? transform.Find("DoorBlocker")?.GetComponent<BoxCollider>();
+            }
+
+            // #1142: the carve rides the same GameObject as the blocker collider, so a rebound
+            // blocker brings its obstacle back with it and the open-state toggle can never no-op.
+            if (_doorBlockerObstacle == null && _doorBlocker != null)
+                _doorBlockerObstacle = _doorBlocker.GetComponent<NavMeshObstacle>();
         }
 
         private Transform EnsureChildTransform(string name)
@@ -453,7 +562,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         internal ShadowRaidCargoCrate EnsureEmbeddedCacheServer(out NetworkObject cacheNetworkObject)
         {
-            EnsureRuntimeParts();
+            // Forced: this is the path that has to notice a cache child that spawned after the last build.
+            EnsureRuntimeParts(force: true);
             cacheNetworkObject = _embeddedCacheNetworkObject;
             if (_embeddedCache != null)
                 return _embeddedCache;
@@ -707,18 +817,30 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             float wallHeight = Mathf.Max(0.2f, height);
             float wallY = halfHeight;
 
-            CreateShellBox("LeftWall", new Vector3(-halfWidth, wallY, centerZ), new Vector3(ShellThickness, wallHeight, length));
-            CreateShellBox("RightWall", new Vector3(halfWidth, wallY, centerZ), new Vector3(ShellThickness, wallHeight, length));
-            CreateShellBox("BackWall", new Vector3(0f, wallY, backZ), new Vector3(width, wallHeight, ShellThickness));
-            CreateShellBox("Floor", new Vector3(0f, -ShellThickness * 0.5f, centerZ), new Vector3(width, ShellThickness, length));
-            CreateShellBox("Roof", new Vector3(0f, height, centerZ), new Vector3(width, ShellThickness, length));
-            _doorBlocker = CreateShellBox("DoorBlocker", new Vector3(0f, wallY, frontZ), new Vector3(width, wallHeight, ShellThickness));
+            // #1142: the three walls and the closed door carve the navmesh, so a route past a
+            // container goes around it instead of reporting PathComplete straight through the back
+            // wall. Floor and Roof never carve: each wall box is only ShellThickness (0.18 m) thick
+            // and sits centred on the shell line, so it eats 0.09 m of the footprint and the
+            // interior floor cells between the walls stay walkable. That interior is cut off from
+            // the outside mesh until the DoorBlocker obstacle goes off with the doors.
+            CreateShellBox("LeftWall", new Vector3(-halfWidth, wallY, centerZ), new Vector3(ShellThickness, wallHeight, length), carve: true);
+            CreateShellBox("RightWall", new Vector3(halfWidth, wallY, centerZ), new Vector3(ShellThickness, wallHeight, length), carve: true);
+            CreateShellBox("BackWall", new Vector3(0f, wallY, backZ), new Vector3(width, wallHeight, ShellThickness), carve: true);
+            CreateShellBox("Floor", new Vector3(0f, -ShellThickness * 0.5f, centerZ), new Vector3(width, ShellThickness, length), carve: false);
+            CreateShellBox("Roof", new Vector3(0f, height, centerZ), new Vector3(width, ShellThickness, length), carve: false);
+            _doorBlocker = CreateShellBox("DoorBlocker", new Vector3(0f, wallY, frontZ), new Vector3(width, wallHeight, ShellThickness), carve: true);
             _doorBlocker.enabled = !IsOpen;
+            // #1142: the obstacle starts from the same replicated open state as its collider above,
+            // so a client, a late joiner and a container rebuilt for a new size all agree, and a
+            // round reset (a fresh container with the default closed _openState) carves again.
+            _doorBlockerObstacle = _doorBlocker.GetComponent<NavMeshObstacle>();
+            if (_doorBlockerObstacle != null)
+                _doorBlockerObstacle.enabled = !IsOpen;
 
             CollectDoorColliders();
         }
 
-        private BoxCollider CreateShellBox(string name, Vector3 localPosition, Vector3 size)
+        private BoxCollider CreateShellBox(string name, Vector3 localPosition, Vector3 size, bool carve)
         {
             Transform child = _shellRoot.Find(name);
             if (child == null)
@@ -736,7 +858,52 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             collider.isTrigger = false;
             collider.center = Vector3.zero;
             collider.size = size;
+            ApplyShellCarve(child.gameObject, size, carve);
             return collider;
+        }
+
+        /// <summary>
+        /// #1142: keeps a shell box's carving obstacle in step with its collider. Every rebuild comes
+        /// through here, so a resize re-sizes the obstacle rather than leaving a stale hole in the
+        /// mesh, and a box that stops carving loses its obstacle outright. The shell boxes are never
+        /// scaled (<see cref="CreateShellBox"/> writes position and rotation only) and the container
+        /// root stands at scale one, so the collider's size is the obstacle's size in metres.
+        /// </summary>
+        private static void ApplyShellCarve(GameObject box, Vector3 size, bool carve)
+        {
+            try
+            {
+                var obstacle = box.GetComponent<NavMeshObstacle>();
+                if (!carve)
+                {
+                    if (obstacle != null)
+                        DestroyUnityObject(obstacle);
+                    return;
+                }
+
+                if (obstacle == null)
+                    obstacle = box.AddComponent<NavMeshObstacle>();
+                obstacle.shape = NavMeshObstacleShape.Box;
+                // The container origin is TileClearanceGrid.DominantFloorY, a 0.25 m bucket, so the
+                // shell can stand up to 0.125 m above the surface the navmesh was baked on (the
+                // 2026-09-19 placements sat 0.05 m above it). A carve that does not reach the mesh
+                // carves nothing, silently, so the volume is sunk 0.5 m into the floor slab: the
+                // Floor box never carves, and nothing walks under a container.
+                obstacle.center = new Vector3(0f, -CarveSink * 0.5f, 0f);
+                obstacle.size = new Vector3(size.x, size.y + CarveSink, size.z);
+                obstacle.carving = true;
+                // The container is placed once and never moves, so the stationary carve is the cheap
+                // one: it cuts 0.5 s after the spawn transform settles and never churns after that.
+                obstacle.carveOnlyStationary = true;
+                // Enabled state is not written here: AddComponent yields an enabled obstacle, and
+                // the DoorBlocker's enabled flag has exactly one writer, !IsOpen in
+                // RebuildShellColliders and StartOpenAnimationLocal.
+            }
+            catch (System.Exception e)
+            {
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.ShadowRaid] Container shell '{box.name}' could not carry a NavMeshObstacle: {e.Message}");
+            }
         }
 
         private void CaptureDoorPivots()
@@ -937,6 +1104,137 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return best;
         }
 
+        /// <summary>
+        /// NetworkObjectId of the drill currently attached to this container, or 0 when none is.
+        /// Replicated, so every peer (including a late joiner) reads the same value.
+        /// </summary>
+        internal ulong AttachedDrillNetworkId => _attachedDrillNetworkId.Value;
+
+        /// <summary>Server time at which the attached drill finishes; 0 when no drill is attached.</summary>
+        internal float AttachedDrillFinishServerTime => _attachedDrillFinishServerTime.Value;
+
+        /// <summary>Server-only. Publishes the drill attachment so clients can run the same visuals.</summary>
+        internal void SetAttachedDrillServer(ulong drillNetworkId, float finishServerTime)
+        {
+            if (!IsServer || !IsSpawned)
+                return;
+
+            if (_attachedDrillNetworkId.Value != drillNetworkId)
+                _attachedDrillNetworkId.Value = drillNetworkId;
+            if (!Mathf.Approximately(_attachedDrillFinishServerTime.Value, finishServerTime))
+                _attachedDrillFinishServerTime.Value = finishServerTime;
+        }
+
+        /// <summary>Server-only. Clears the replicated drill attachment (completion, removal, reset).</summary>
+        internal void ClearAttachedDrillServer()
+        {
+            SetAttachedDrillServer(0UL, 0f);
+        }
+
+        /// <summary>NetworkObjectId of the drill whose completion drop is published here, or 0.</summary>
+        internal ulong CompletedDrillNetworkId => _completedDrillNetworkId.Value;
+
+        /// <summary>Monotonic id for the published completion; a re-used drill increments it again.</summary>
+        internal int CompletedDrillSequence => _completedDrillSequence.Value;
+
+        internal Vector3 CompletedDrillDropPosition => _completedDrillDropPosition.Value;
+
+        internal Vector3 CompletedDrillFloorPosition => _completedDrillFloorPosition.Value;
+
+        internal float CompletedDrillDropYaw => _completedDrillDropYaw.Value;
+
+        /// <summary>Server time at which the completion was published; used to reject stale poses.</summary>
+        internal float CompletedDrillServerTime => _completedDrillServerTime.Value;
+
+        /// <summary>
+        /// Server-only. Publishes the finished drill's drop pose and clears the attachment in one step,
+        /// so a client never observes the attachment clearing without the pose that goes with it.
+        /// </summary>
+        internal void PublishDrillCompletionServer(
+            ulong drillNetworkId,
+            Vector3 dropPosition,
+            Vector3 floorPosition,
+            float dropYaw)
+        {
+            if (!IsServer || !IsSpawned)
+                return;
+
+            _completedDrillNetworkId.Value = drillNetworkId;
+            _completedDrillDropPosition.Value = dropPosition;
+            _completedDrillFloorPosition.Value = floorPosition;
+            _completedDrillDropYaw.Value = dropYaw;
+            _completedDrillServerTime.Value = (float)(NetworkManager.Singleton != null
+                ? NetworkManager.Singleton.ServerTime.Time
+                : Time.timeAsDouble);
+            _completedDrillSequence.Value = _completedDrillSequence.Value + 1;
+            ClearAttachedDrillServer();
+        }
+
+        /// <summary>
+        /// Finds the container that published the given drill's completion drop, per replicated state.
+        /// </summary>
+        internal static BreachContainerController FindContainerThatCompletedDrill(ulong drillNetworkId)
+        {
+            if (drillNetworkId == 0UL)
+                return null;
+
+            for (int i = 0; i < ActiveContainers.Count; i++)
+            {
+                BreachContainerController container = ActiveContainers[i];
+                if (container != null
+                    && container.CompletedDrillSequence > 0
+                    && container.CompletedDrillNetworkId == drillNetworkId)
+                {
+                    return container;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Pushes replicated drill state straight into the drills instead of waiting for their poll, so
+        /// spin, sparks and loop audio stop on the same frame the host opens the container. Every active
+        /// drill re-evaluates its own state, which keeps this immune to the order the individual
+        /// NetworkVariables in a batch land in.
+        /// </summary>
+        private void OnAttachedDrillStateChanged(ulong previous, ulong current)
+        {
+            NotifyDrillsOfReplicatedState();
+        }
+
+        private void OnCompletedDrillStateChanged(int previous, int current)
+        {
+            NotifyDrillsOfReplicatedState();
+        }
+
+        private void NotifyDrillsOfReplicatedState()
+        {
+            if (IsServer)
+                return;
+
+            BreachDrillItem.NotifyReplicatedContainerStateChanged();
+        }
+
+        /// <summary>
+        /// Finds the container that the given drill NetworkObjectId is attached to, per the replicated
+        /// state. Clients use this to mirror the server's attachment without owning any network state.
+        /// </summary>
+        internal static BreachContainerController FindContainerDrilledBy(ulong drillNetworkId)
+        {
+            if (drillNetworkId == 0UL)
+                return null;
+
+            for (int i = 0; i < ActiveContainers.Count; i++)
+            {
+                BreachContainerController container = ActiveContainers[i];
+                if (container != null && container.AttachedDrillNetworkId == drillNetworkId)
+                    return container;
+            }
+
+            return null;
+        }
+
         internal static BreachContainerController FindByNetworkId(ulong networkObjectId)
         {
             if (networkObjectId == 0UL)
@@ -950,6 +1248,17 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
 
             return null;
+        }
+
+        internal static bool HasCompletedDrill()
+        {
+            for (int i = 0; i < ActiveContainers.Count; i++)
+            {
+                BreachContainerController container = ActiveContainers[i];
+                if (IsLiveRuntimeContainer(container) && container.CompletedDrillSequence > 0)
+                    return true;
+            }
+            return false;
         }
 
         internal static List<BreachContainerController> GetActiveContainersSnapshot()
@@ -970,8 +1279,39 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (container == null || !container.gameObject.activeInHierarchy)
                 return false;
 
+            // #949 S11H U1: active and spawned used to be the whole test, which is why an
+            // Assurance container was still a valid Shadow Raid container on March. A
+            // container belongs to the round it was built in and to no other.
+            if (container._roundToken != ShadowRaidRoundRegistry.CurrentRound)
+                return false;
+
             container.ResolveRuntimeReferences();
             return container._networkObject != null && container._networkObject.IsSpawned;
+        }
+
+        /// <summary>
+        /// #949 S11H U1: drops the round's containers from the static registry at run reset.
+        /// Called from ShadowRaidContract.ResetRunState, where the objects themselves are being
+        /// despawned, and on every peer so a client's list does not keep a destroyed instance
+        /// alive until its OnDestroy runs. The filter is the token rather than the whole list,
+        /// so a container that somehow registered after the token advanced is left alone; in
+        /// practice at reset time every registered container belongs to the round being ended.
+        /// OnDestroy removal stays as the belt.
+        /// </summary>
+        internal static int PurgeRound()
+        {
+            int removed = 0;
+            for (int i = ActiveContainers.Count - 1; i >= 0; i--)
+            {
+                BreachContainerController container = ActiveContainers[i];
+                if (container != null && container._roundToken > ShadowRaidRoundRegistry.CurrentRound)
+                    continue;
+
+                ActiveContainers.RemoveAt(i);
+                removed++;
+            }
+
+            return removed;
         }
 
         internal static string NormalizeContainerSizeName(string sizeName)
@@ -1108,6 +1448,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
                 renderer.sharedMaterials = materials;
             }
+
+            ShadowRaidSurfaceAssets.ApplyContainer(root);
 
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.ShadowRaid] Prepared shipping container runtime visual with {renderers.Length} renderer(s) and {materialSlots} material slot(s).");

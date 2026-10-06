@@ -1,0 +1,24 @@
+using UnityEngine;
+using Y4NGZCompany.ShipSystems.Power;
+using Y4NGZCompany.ShipSystems.Layout;
+int checks=0;void Check(bool ok,string name){if(!ok)throw new Exception(name);checks++;}
+var battery=new ExternalBatteryStation();
+Check(!battery.ApplyDamage(0,"bump"),"Zero damage cannot break a battery");
+ShipSystemsController.Server=false;Check(!battery.ApplyDamage(100,"client"),"Clients cannot apply authoritative damage");ShipSystemsController.Server=true;
+for(int i=0;i<2;i++)Check(battery.ApplyDamage(1,"player"),"Player melee contributes durability");
+battery.ApplyDamage(1,"masked",true);Check(battery._controller.Warnings==1,"Mixed damage reaches critical once");
+battery.ApplyDamage(2,"gun");Check(battery._controller.Breaks==0,"Five damage preserves final hit");
+battery.ApplyDamage(1,"player");Check(battery._controller.Breaks==1 && !battery.DamageAvailable,"Six damage breaks and disables target");
+Check(!battery.ApplyDamage(100,"duplicate") && battery._controller.Breaks==1,"Already-broken target cannot break twice");
+Check(battery._controller.SabotageFeedback==1 && battery._controller.DamageFeedback==4,"Player hits do not invoke enemy feedback");
+battery.Repair();Check(battery.DamageAvailable,"Repair restores hit target");battery.Required=9;battery.ApplyDamage(6,"blast");Check(!battery._controller.BatteryBroken,"Reinforcement survives six damage");battery.ApplyDamage(3,"gun");Check(battery._controller.BatteryBroken,"Reinforcement breaks at nine");
+battery.Repair();battery.Required=6;battery.ApplyDamage(5,"gun");Time.unscaledTime+=26;battery.ApplyDamage(1,"player");Check(!battery._controller.BatteryBroken,"Existing quiet-period recovery is preserved");
+Check(battery.CanHitFrom(new Vector3(1,0,0),3.5f),"Nearby unobstructed hit accepted");Check(!battery.CanHitFrom(new Vector3(4,0,0),3.5f),"Out-of-range hit rejected");
+Physics.Blocked=true;Check(!battery.CanHitFrom(new Vector3(1,0,0),3.5f),"Wall prevents damage");Physics.Blocked=false;
+Check(!battery.CanHitFrom(new Vector3(float.NaN,0,0),3.5f),"Invalid coordinates rejected");Check(!battery.CanHitFrom(new Vector3(float.PositiveInfinity,0,0),3.5f),"Infinite coordinates rejected");
+var emergency=new ShipSystemsController();ShipSystemsController.Landed=false;StartOfRound.Instance.inShipPhase=true;
+emergency.TestFailureComplete();Check(emergency.BatteryBroken && emergency.Lever.triggerScript.interactable,"Orbital failure retains emergency landing");
+emergency.TestPhaseTick();Check(emergency.BatteryBroken,"Orbit tick does not repair failure");
+StartOfRound.Instance.inShipPhase=false;ShipSystemsController.Landed=true;emergency.TestPhaseTick();Check(!emergency.Lever.triggerScript.interactable && emergency.BatteryBroken,"Landing reapplies lockout without clearing failure");
+emergency.TestRestore();Check(emergency.Lever.triggerScript.interactable && !emergency.BatteryBroken,"Real repair releases landed lockout");
+Console.WriteLine($"PASS: {checks} production battery damage and emergency lifecycle checks");

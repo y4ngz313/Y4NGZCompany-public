@@ -391,11 +391,55 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             label.fontStyle = FontStyles.Bold;
             label.alignment = TextAlignmentOptions.MidlineLeft;
             label.color = Color.white;
+            label.enableWordWrapping = false;
+            label.overflowMode = TextOverflowModes.Ellipsis;
+            label.richText = false;
             label.raycastTarget = false;
             ApplyOverlayFont(label);
             image.enabled = false;
             label.enabled = false;
             return image;
+        }
+
+        private static bool ShouldRightAlignCameraLabel(int slotIndex)
+        {
+            return slotIndex == 0
+                && IsBodycamFeedActive
+                && OpenBodyCamsCompat.TryGetPlayerName(ActiveBodycamFeedIndex, out _);
+        }
+
+        private static void ApplyCameraLabelLayout(int slotIndex, bool alignRight)
+        {
+            if (_overlayCameraLabelRects == null
+                || slotIndex < 0
+                || slotIndex >= _overlayCameraLabelRects.Length)
+                return;
+
+            RectTransform rect = _overlayCameraLabelRects[slotIndex];
+            if (rect == null)
+                return;
+
+            Vector2 center = GetOverlayPaneCenter(slotIndex);
+            Vector2 size = GetOverlayPaneSize(slotIndex);
+            float topInset = alignRight ? OVERLAY_BODYCAM_LABEL_TOP_INSET : OVERLAY_LABEL_INSET;
+            rect.pivot = new Vector2(alignRight ? 1f : 0f, 1f);
+            rect.anchoredPosition = new Vector2(
+                alignRight
+                    ? center.x + size.x * 0.5f - OVERLAY_LABEL_INSET
+                    : center.x - size.x * 0.5f + OVERLAY_LABEL_INSET,
+                center.y + size.y * 0.5f - topInset);
+            rect.sizeDelta = new Vector2(
+                alignRight ? OVERLAY_BODYCAM_LABEL_WIDTH : OVERLAY_LABEL_WIDTH,
+                OVERLAY_LABEL_HEIGHT);
+
+            if (_overlayCameraLabels != null
+                && slotIndex < _overlayCameraLabels.Length
+                && _overlayCameraLabels[slotIndex] != null)
+            {
+                _overlayCameraLabels[slotIndex].alignment = alignRight
+                    ? TextAlignmentOptions.MidlineRight
+                    : TextAlignmentOptions.MidlineLeft;
+            }
         }
 
         private static void CreateOverlayChrome(Transform parent)
@@ -861,10 +905,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _centerReticle = go.AddComponent<Image>();
             _centerReticle.color = new Color(0f, 0f, 0f, 0f);
             _centerReticle.raycastTarget = false;
-            CreateReticleSegment(go.transform, "Top", new Vector2(0f, 15f), new Vector2(2f, 12f));
-            CreateReticleSegment(go.transform, "Bottom", new Vector2(0f, -15f), new Vector2(2f, 12f));
-            CreateReticleSegment(go.transform, "Left", new Vector2(-15f, 0f), new Vector2(12f, 2f));
-            CreateReticleSegment(go.transform, "Right", new Vector2(15f, 0f), new Vector2(12f, 2f));
             CreateReticleSegment(go.transform, "CenterH", Vector2.zero, new Vector2(8f, 1.5f), 0.48f);
             CreateReticleSegment(go.transform, "CenterV", Vector2.zero, new Vector2(1.5f, 8f), 0.48f);
             go.SetActive(false);
@@ -950,11 +990,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                     ? _overlayCameraLabelRects[slot]
                     : null;
                 if (label != null)
-                {
-                    label.anchoredPosition = new Vector2(
-                        center.x - size.x * 0.5f + OVERLAY_LABEL_INSET,
-                        center.y + size.y * 0.5f - OVERLAY_LABEL_INSET);
-                }
+                    ApplyCameraLabelLayout(slot, ShouldRightAlignCameraLabel(slot));
             }
         }
 
@@ -1101,12 +1137,20 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _nextSignalLogRefreshTime = Time.unscaledTime + 0.85f;
 
             CCTVCamera active = GetActiveCamera();
-            string cameraLabel = active != null ? active.ResolvedLabel : "NO CAMERA";
-            string audio = _cameraAudioProxyListener != null && _cameraAudioProxyListener.enabled && active != null
-                ? active.ResolvedLabel
+            string cameraLabel = GetActiveFeedLabel();
+            bool remoteAudio = _cameraAudioProxyListener != null
+                && _cameraAudioProxyListener.enabled
+                && (active != null || IsBodycamFeedActive);
+            string audio = remoteAudio
+                ? cameraLabel
                 : "LOCAL";
-            string page = QuadCameraAssignment.TotalPages > 0
-                ? (QuadCameraAssignment.CurrentPage + 1).ToString() + "/" + QuadCameraAssignment.TotalPages.ToString()
+            int normalCount = GetNormalFeedCount(out int bodycamCount, out int facilityCount);
+            int total = normalCount + (ShipTurretController.IsUnlocked ? 1 : 0);
+            int current = IsTurretPageActive
+                ? total - 1
+                : GetCurrentNormalFeedIndex(bodycamCount, facilityCount);
+            string page = total > 0 && current >= 0
+                ? (current + 1).ToString() + "/" + total.ToString()
                 : "0/0";
 
             _signalLogText.text =
@@ -1126,8 +1170,11 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
             RadarOverlay.StatsSnapshot stats = RadarOverlay.CollectStats();
             CCTVCamera audioCamera = GetActiveCamera();
-            string audioSource = _cameraAudioProxyListener != null && _cameraAudioProxyListener.enabled && audioCamera != null
-                ? audioCamera.ResolvedLabel
+            bool remoteAudio = _cameraAudioProxyListener != null
+                && _cameraAudioProxyListener.enabled
+                && (audioCamera != null || IsBodycamFeedActive);
+            string audioSource = remoteAudio
+                ? GetActiveFeedLabel()
                 : "LOCAL";
             string walkie = CCTVWalkieTalkieBridge.IsTransmitting ? "TX" : (CCTVWalkieTalkieBridge.IsListening ? "READY" : "OFF");
             if (IsTurretPageActive)

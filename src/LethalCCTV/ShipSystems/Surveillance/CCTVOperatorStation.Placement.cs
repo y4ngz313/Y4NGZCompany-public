@@ -64,13 +64,25 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             StationPlacementRecord record = new StationPlacementRecord
             {
                 target = normalized,
+                presentationVersion = 2,
                 localPosition = target.localPosition,
                 localEuler = target.localEulerAngles,
                 localScale = NormalizePlacementScale(target.localScale)
             };
 
             UpsertPlacement(record);
-            SavePlacementProfile();
+            // #582: the old code logged "Saved ..." whether or not anything
+            // reached the disk. SavePlacementProfile now reads the file back and
+            // only reports success when the record it was asked to persist is
+            // actually in it.
+            if (!SavePlacementProfile(normalized))
+            {
+                SurveillanceBootstrap.Log?.LogError(
+                    $"[LethalCCTV] FAILED to save CCTV station placement target={normalized}; " +
+                    $"the on-disk profile does not contain it. Path: {PlacementProfilePath}");
+                return;
+            }
+
             // Message level, not Info: the standard test profile runs
             // LogLevels = Fatal, Error, Warning, Message, so an Info line here
             // is invisible in exactly the runs that need to prove a save landed.
@@ -90,6 +102,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                     return new StationPlacementRecord
                     {
                         target = "focus",
+                        presentationVersion = 2,
                         localPosition = FocusLocalPosition,
                         localEuler = FocusLocalEuler,
                         localScale = Vector3.one
@@ -249,7 +262,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         {
             EnsurePlacementProfileLoaded();
             string normalized = NormalizePlacementTarget(targetName);
-            if (_placementProfile?.placements == null)
+            if (string.IsNullOrWhiteSpace(normalized) || _placementProfile?.placements == null)
                 return false;
 
             bool removed = false;
@@ -264,9 +277,21 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 }
             }
 
-            if (removed)
-                SavePlacementProfile();
-            return removed;
+            if (!removed)
+                return false;
+
+            // #582: a removal that never reached the disk is not a removal. The
+            // caller reports "deleted ..." to the player from this return value,
+            // so it must reflect the file, not just the in-memory list.
+            if (!SavePlacementProfile())
+            {
+                SurveillanceBootstrap.Log?.LogError(
+                    $"[LethalCCTV] FAILED to remove CCTV station placement target={normalized}; " +
+                    $"the on-disk profile still disagrees with memory. Path: {PlacementProfilePath}");
+                return false;
+            }
+
+            return true;
         }
 
         private static void ApplySavedStationPlacements()
@@ -309,6 +334,19 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             target.localPosition = record.localPosition;
             target.localRotation = Quaternion.Euler(record.localEuler);
             target.localScale = NormalizePlacementScale(record.localScale);
+            if (NormalizePlacementTarget(record.target) == "focus" && record.presentationVersion < 2)
+            {
+                Vector3 eye = target.position;
+                Quaternion rotation = target.rotation;
+                MonitorFocus.ApplyLegacyFocusPresentationOffset(ref eye, ref rotation);
+                target.SetPositionAndRotation(eye, rotation);
+                // Upgrade in memory without changing the user's file on load.
+                // The next explicit save writes the effective eye as version 2,
+                // so editing/saving an old profile cannot drop its old offset.
+                record.localPosition = target.localPosition;
+                record.localEuler = target.localEulerAngles;
+                record.presentationVersion = 2;
+            }
         }
 
         private static bool HasSavedPlacement(string targetName)
@@ -442,9 +480,17 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 lower == "noteanchor" || lower == "cctvnote")
                 return "note";
             if (lower == "chair" || lower == "throttle" || lower == "focus" || lower == "radar" ||
-                lower == "player" || lower == "pose")
+                lower == "player" || lower == "pose" || lower == "button" || lower == "note")
                 return lower;
-            return lower;
+
+            // #582: an unrecognized name used to be returned verbatim, so a typo
+            // at the console silently minted a placement record for a target that
+            // nothing ever applies — junk in the profile that looks authored.
+            // Reject instead; every caller already treats null/blank as "no target".
+            SurveillanceBootstrap.Log?.LogWarning(
+                $"[LethalCCTV] Unknown CCTV station placement target '{targetName}'. " +
+                "Known targets: chair, throttle, focus, radar, player, pose, button, note.");
+            return null;
         }
 
         private static Vector3 NormalizePlacementScale(Vector3 scale)
@@ -469,7 +515,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             string normalized = NormalizePlacementTarget(targetName);
             record = null;
 
-            if (_placementProfile?.placements == null)
+            // #582: a rejected target must never match a legacy junk record whose
+            // own name also normalizes to null.
+            if (string.IsNullOrWhiteSpace(normalized) || _placementProfile?.placements == null)
                 return false;
 
             for (int i = 0; i < _placementProfile.placements.Count; i++)
@@ -497,6 +545,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 _placementProfile.placements = new List<StationPlacementRecord>();
 
             record.target = NormalizePlacementTarget(record.target);
+            if (string.IsNullOrWhiteSpace(record.target))
+                return;
             record.localScale = NormalizePlacementScale(record.localScale);
 
             for (int i = 0; i < _placementProfile.placements.Count; i++)
@@ -526,7 +576,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
             try
             {
-                StationPlacementProfile loaded = JsonUtility.FromJson<StationPlacementProfile>(File.ReadAllText(path));
+                StationPlacementProfile loaded = ReadPlacementProfile(File.ReadAllText(path));
                 if (loaded != null && loaded.placements != null)
                     _placementProfile = loaded;
             }
@@ -537,24 +587,127 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             }
         }
 
-        private static void SavePlacementProfile()
+        /// <summary>
+        /// #591 — explicit mapping in place of JsonUtility. Field names and order
+        /// match what JsonUtility used to emit, so existing profiles keep loading.
+        /// </summary>
+        private static StationPlacementProfile ReadPlacementProfile(string json)
+        {
+            Core.Y4NGZJsonObject root = Core.Y4NGZJson.Parse(json);
+            if (root == null)
+                return null;
+
+            StationPlacementProfile profile = new StationPlacementProfile();
+            Core.Y4NGZJsonArray placements = root.GetArray("placements");
+            if (placements == null)
+                return profile;
+
+            for (int i = 0; i < placements.Count; i++)
+            {
+                Core.Y4NGZJsonObject entry = placements.GetObject(i);
+                if (entry == null)
+                    continue;
+
+                profile.placements.Add(new StationPlacementRecord
+                {
+                    target = entry.GetString("target"),
+                    presentationVersion = entry.GetInt("presentationVersion", 0),
+                    localPosition = entry.GetVector3("localPosition"),
+                    localEuler = entry.GetVector3("localEuler"),
+                    localScale = entry.GetVector3("localScale", Vector3.one)
+                });
+            }
+
+            return profile;
+        }
+
+        private static string WritePlacementProfile(StationPlacementProfile profile)
+        {
+            Core.Y4NGZJsonObject root = new Core.Y4NGZJsonObject();
+            Core.Y4NGZJsonArray placements = root.SetArray("placements");
+            if (profile?.placements != null)
+            {
+                for (int i = 0; i < profile.placements.Count; i++)
+                {
+                    StationPlacementRecord record = profile.placements[i];
+                    if (record == null)
+                        continue;
+
+                    Core.Y4NGZJsonObject entry = placements.AddObject();
+                    entry.SetString("target", record.target);
+                    entry.SetInt("presentationVersion", record.presentationVersion);
+                    entry.SetVector3("localPosition", record.localPosition);
+                    entry.SetVector3("localEuler", record.localEuler);
+                    entry.SetVector3("localScale", record.localScale);
+                }
+            }
+
+            return Core.Y4NGZJson.Write(root);
+        }
+
+        /// <summary>
+        /// #582 — writes the profile and then reads the file back, so callers can
+        /// tell the player the truth. Returns true only when the parsed on-disk
+        /// targets match the in-memory ones (and, when
+        /// <paramref name="requiredTarget"/> is given, when that target is among
+        /// them).
+        /// </summary>
+        private static bool SavePlacementProfile(string requiredTarget = null)
         {
             EnsurePlacementProfileLoaded();
             string path = PlacementProfilePath;
             if (string.IsNullOrWhiteSpace(path))
-                return;
+                return false;
 
             try
             {
                 string directory = Path.GetDirectoryName(path);
                 if (!string.IsNullOrWhiteSpace(directory))
                     Directory.CreateDirectory(directory);
-                File.WriteAllText(path, JsonUtility.ToJson(_placementProfile, prettyPrint: true));
+                File.WriteAllText(path, WritePlacementProfile(_placementProfile));
             }
             catch (Exception ex)
             {
                 SurveillanceBootstrap.Log?.LogWarning($"[LethalCCTV] Failed writing CCTV station placement profile: {ex.Message}");
+                return false;
             }
+
+            return VerifySavedPlacementProfile(path, requiredTarget);
+        }
+
+        private static bool VerifySavedPlacementProfile(string path, string requiredTarget)
+        {
+            StationPlacementProfile onDisk;
+            try
+            {
+                onDisk = ReadPlacementProfile(File.ReadAllText(path));
+            }
+            catch (Exception ex)
+            {
+                SurveillanceBootstrap.Log?.LogWarning(
+                    $"[LethalCCTV] Wrote the CCTV station placement profile but could not read it back: {ex.Message}");
+                return false;
+            }
+
+            if (onDisk?.placements == null)
+                return false;
+
+            int expected = _placementProfile?.placements?.Count ?? 0;
+            if (onDisk.placements.Count != expected)
+                return false;
+
+            if (string.IsNullOrWhiteSpace(requiredTarget))
+                return true;
+
+            for (int i = 0; i < onDisk.placements.Count; i++)
+            {
+                StationPlacementRecord candidate = onDisk.placements[i];
+                if (candidate != null &&
+                    string.Equals(NormalizePlacementTarget(candidate.target), requiredTarget, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
         }
 
         private static string PlacementProfilePath =>
@@ -573,6 +726,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         internal sealed class StationPlacementRecord
         {
             public string target;
+            public int presentationVersion;
             public Vector3 localPosition;
             public Vector3 localEuler;
             public Vector3 localScale;

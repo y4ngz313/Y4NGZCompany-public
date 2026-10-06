@@ -90,6 +90,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         internal static void SetLocalSpeaking(bool speaking)
         {
+            if (speaking && SurveillanceBootstrap.Config != null && !SurveillanceBootstrap.Config.AllowWalkieTalkie.Value)
+                return;
+
             PlayerControllerB player = GameNetworkManager.Instance != null
                 ? GameNetworkManager.Instance.localPlayerController
                 : null;
@@ -149,6 +152,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         private static void OnServerReceived(CCTVWalkieMessage data, ulong _)
         {
+            if (data.Speaking && SurveillanceBootstrap.Config != null && !SurveillanceBootstrap.Config.AllowWalkieTalkie.Value)
+                return;
+
             try
             {
                 _message?.SendClients(data);

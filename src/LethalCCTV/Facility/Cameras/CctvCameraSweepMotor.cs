@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using GameNetcodeStuff;
-using Y4NGZCompany.ShipSystems.Surveillance;
 using Y4NGZCompany.Facility.Security;
 using UnityEngine;
 using Y4NGZCompany.Bootstrap;
@@ -10,6 +9,13 @@ namespace Y4NGZCompany.Facility.Cameras
     internal static class CctvCameraSweepMotor
     {
         private const float DefaultPitchOffset = 0f;
+        private const float ManualControlIdleSeconds = 3f;
+
+        internal static void NotifyManualControl(CCTVCamera camera)
+        {
+            if (camera == null) return;
+            camera.ManualSweepHoldUntil = Time.unscaledTime + ManualControlIdleSeconds;
+        }
 
         internal static void TickAll(IReadOnlyList<CCTVCamera> cameras)
         {
@@ -23,7 +29,7 @@ namespace Y4NGZCompany.Facility.Cameras
         private static void TickCamera(CCTVCamera camera, float deltaTime)
         {
             if (camera == null || camera.IsSecurityBroken || camera.SecuritySweepSuppressed) return;
-            if (MonitorFocus.IsCameraControlActiveForCamera(camera)) return;
+            if (Time.unscaledTime < camera.ManualSweepHoldUntil) return;
 
             CctvSecurityCameraState state = CctvSecurityCameraRegistry.Find(camera);
             PlayerControllerB trackedPlayer = state?.TrackedPlayerForPresentation;
@@ -48,7 +54,7 @@ namespace Y4NGZCompany.Facility.Cameras
             float seconds = Mathf.Max(1f, SurveillanceBootstrap.Config.SecuritySweepSeconds.Value);
             float maxYaw = Mathf.Min(
                 Mathf.Abs(SurveillanceBootstrap.Config.SecuritySweepYawDegrees.Value),
-                Mathf.Abs(SurveillanceBootstrap.Config.YawClampDeg.Value));
+                Mathf.Abs(SurveillanceBootstrap.Config.YawClampDeg));
             camera.SecuritySweepPhase += Mathf.Max(0f, deltaTime) / seconds;
             float wave = Mathf.Sin(camera.SecuritySweepPhase * Mathf.PI * 2f);
             float target = wave * maxYaw;
@@ -67,7 +73,7 @@ namespace Y4NGZCompany.Facility.Cameras
 
             float worldYaw = Mathf.Atan2(toPlayer.x, toPlayer.z) * Mathf.Rad2Deg;
             float desiredOffset = Mathf.DeltaAngle(camera.BaseYawDeg, worldYaw);
-            float clamp = Mathf.Abs(SurveillanceBootstrap.Config.YawClampDeg.Value);
+            float clamp = Mathf.Abs(SurveillanceBootstrap.Config.YawClampDeg);
             desiredOffset = Mathf.Clamp(desiredOffset, -clamp, clamp);
             float maxStep = Mathf.Max(1f, SurveillanceBootstrap.Config.SecurityTrackDegreesPerSecond.Value) * Mathf.Max(0f, deltaTime);
             return Mathf.MoveTowards(camera.YawOffsetDeg, desiredOffset, maxStep);

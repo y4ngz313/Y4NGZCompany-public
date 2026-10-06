@@ -29,6 +29,9 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private const float RuntimeComponentsFastRetryDuration = 5f;
         private const float RuntimeComponentsSlowRetryInterval = 1f;
 
+        private readonly NetworkVariable<bool> _retrievalCargo = new NetworkVariable<bool>();
+        internal void ConfigureRetrievalCargoServer() { if (IsServer) _retrievalCargo.Value = true; }
+
         private readonly NetworkVariable<bool> _openedState = new NetworkVariable<bool>(false);
         private readonly NetworkVariable<ulong> _containedItemNetworkId = new NetworkVariable<ulong>(0UL);
         private readonly NetworkVariable<bool> _containedItemUnlocked = new NetworkVariable<bool>(false);
@@ -70,6 +73,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private bool _runtimeComponentFailureWindowStarted;
         private bool _loggedRuntimeComponentResolutionWarning;
         private int _runtimeComponentResolveFailureCount;
+        // #949 S11H U1: the round this crate was built in. See IsLiveThisRound.
+        private int _roundToken;
         private float _fallbackOpenProgress;
         private float _nextInteractionRefreshAt;
         private float _nextCrateVisualRefreshAt;
@@ -80,7 +85,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private float _nextRuntimeComponentRetryAt;
 
         internal ulong NetworkId => _networkObject != null ? _networkObject.NetworkObjectId : 0UL;
+        // #949 S11H U1: the crate carries the same round token its container does, so
+        // BreachContainerController.TryGetEmbeddedHardDriveTarget answers one question rather
+        // than two. Stamped in Awake on every peer; nothing about the crate's deck, its audio
+        // or its interaction changes with it.
+        internal bool IsLiveThisRound => _roundToken == ShadowRaidRoundRegistry.CurrentRound;
         internal bool Opened => _opened || _openedState.Value;
+        internal bool IsRetrievalCargo => _retrievalCargo.Value;
         internal ulong ContainedItemNetworkId => _containedItemNetworkId.Value;
         internal Vector3 InteractionPosition => _trigger != null
             ? _trigger.transform.position
@@ -96,6 +107,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 _suppressVisualRenderers = value;
                 ResetCrateVisualRefreshState();
             }
+        }
+
+        private void Awake()
+        {
+            // #949 S11H U1: stamped before anything can read it. OnEnable is not the hook: a
+            // crate that is disabled and re-enabled inside its own round is the same crate.
+            _roundToken = ShadowRaidRoundRegistry.CurrentRound;
         }
 
         private void OnEnable()
@@ -309,7 +327,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (NetworkId == 0UL || mission.SecondaryTargetNetworkId != NetworkId)
                 return false;
 
-            BreachContainerController container = FindAssociatedBreachContainer();
+            BreachContainerController container = _retrievalCargo.Value ? null : FindAssociatedBreachContainer();
             if (container == null
                 || !container.IsOpen
                 || mission.ExpectedTargetNetworkId != container.NetworkId)
@@ -835,7 +853,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if ((transform.position - origin).sqrMagnitude > coarseReach * coarseReach)
                 return false;
 
-            BreachContainerController container = FindAssociatedBreachContainer();
+            BreachContainerController container = _retrievalCargo.Value ? null : FindAssociatedBreachContainer();
             if (container != null && !container.IsOpen)
                 return false;
 
@@ -1107,7 +1125,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         {
             return grabbable != null
                    && (grabbable.hasBeenHeld
-                       || grabbable.isHeld
+                       || grabbable.isHeldByEnemy
+                   || grabbable.isHeld
                        || grabbable.isPocketed
                        || grabbable.heldByPlayerOnServer
                        || grabbable.playerHeldBy != null);
@@ -1181,6 +1200,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                             || grabbable.heldByPlayerOnServer
                             || grabbable.playerHeldBy != null);
             bool taken = unlocked && HasContainedItemBeenTaken(grabbable);
+            if (taken && grabbable != null && grabbable.isHeldByEnemy) return true;
             if (grabbable != null)
             {
                 grabbable.grabbable = unlocked;
@@ -1896,12 +1916,16 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (_audioSource == null)
                 return;
 
-            AudioClip clip = StartOfRound.Instance != null && StartOfRound.Instance.shutDoorMetal != null && StartOfRound.Instance.shutDoorMetal.Length > 0
-                ? StartOfRound.Instance.shutDoorMetal.FirstOrDefault(sound => sound != null)
+            // #943 S11 U5: a crate lid opening is an opening sound. This played vanilla's
+            // shutDoorMetal - a metal door being SHUT - dropped to pitch 0.72, which is why the
+            // cache read as a wrong, slowed-down thud. StartOfRound.creakOpenDoorMetal is the
+            // game's own metal-latch-opening cue for exactly this, and it needs no pitch shift.
+            AudioClip clip = StartOfRound.Instance != null && StartOfRound.Instance.creakOpenDoorMetal != null && StartOfRound.Instance.creakOpenDoorMetal.Length > 0
+                ? StartOfRound.Instance.creakOpenDoorMetal.FirstOrDefault(sound => sound != null)
                 : null;
             if (clip != null)
             {
-                _audioSource.pitch = 0.72f;
+                _audioSource.pitch = 1f;
                 _audioSource.PlayOneShot(clip, 0.42f);
             }
         }

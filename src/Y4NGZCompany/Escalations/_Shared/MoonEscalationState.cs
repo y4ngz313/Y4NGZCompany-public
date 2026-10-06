@@ -31,7 +31,12 @@ namespace Y4NGZCompany.Escalations._Shared
         private const string MsgState = "lgu.contracts.escalation.blacksite.state";
         private const string MsgCrateOpenRequest = "lgu.contracts.escalation.blacksite.crate.request";
         private const string MsgCrateOpened = "lgu.contracts.escalation.blacksite.crate.opened";
-        private const string BundyPluginTypeName = "Y4NGZCompany.Bootstrap.BundyPlugin, Y4NGZCompany";
+        // #611 task 1.3: the bundled Bundy plugin used to be reached by the assembly-qualified
+        // string "Y4NGZCompany.Bootstrap.BundyPlugin, Y4NGZCompany". Bundy and this escalation
+        // are the same feature and land in the same assembly after the split, so the type is
+        // referenced directly instead — the literal named the monolith and would have resolved
+        // to nothing, silently turning The Stranger off. The standalone name below stays: that
+        // one really is a separately shipped mod.
         private const string BundyStandalonePluginTypeName = "Bundy.BundyPlugin, Bundy";
         private const string BundyChainsawEnemyTypeFieldName = "ChainsawEnemyType";
         private const double StrangerSpawnCacheFrameBudgetMilliseconds = 2.0;
@@ -45,6 +50,10 @@ namespace Y4NGZCompany.Escalations._Shared
         private static bool _departureTeardownPending;
         private static NetworkManager _registeredNetworkManager;
         private static bool _networkHandlersRegistered;
+        /// <summary>#716/G2: resends the current escalation state to a player who joined after it
+        /// started. Serviced from <see cref="EnsureNetworkHandlers"/>, which runs every tick.</summary>
+        private static readonly EscalationLateJoinResync _lateJoinResync =
+            new EscalationLateJoinResync("[MoonContracts.Blacksite]", SendStateToClient);
         private static RuntimeEscalationKind _runtimeEscalation = RuntimeEscalationKind.Unrolled;
         private static bool _scheduled;
         private static bool _rollFailed;
@@ -57,6 +66,9 @@ namespace Y4NGZCompany.Escalations._Shared
         private static float _strangerActiveStartTime;
         private static EnemyAI _strangerEnemy;
         private static PlayerControllerB _strangerTarget;
+        // #725: the hunted player's index into allPlayerScripts, replicated in the state
+        // payload so every client can tell whether it is the one being hunted. -1 = none.
+        private static int _strangerTargetPlayerIndex = -1;
         private static Coroutine _strangerSpawnRoutine;
         private static AsyncInstantiateOperation<GameObject> _strangerInstantiateOperation;
         private static bool _strangerSpawnInProgress;
@@ -71,19 +83,24 @@ namespace Y4NGZCompany.Escalations._Shared
         private static float _blacksiteActiveStartTime;
         private static int _cratesTotal;
         private static int _cratesOpened;
-        private static Vector3 _pendingLandingPosition;
-        private static Quaternion _pendingLandingRotation = Quaternion.identity;
+        // #1343 S2: a Blacksite abort is decided on the host only; replicated so every peer shows
+        // the band once, on the rising edge. The stamp keeps a late joiner from replaying an old abort.
+        private static bool _blacksiteAborted;
+        private static double _blacksiteAbortServerTime;
+        private static string _blacksiteAbortReason = string.Empty;
+        // #1305: the landing plan the search sealed, carried to the ship and its touchdown.
+        private static BlacksiteLandingPlan _pendingPlan;
         private static Vector3 _pendingOutsideMain;
         private static Vector3 _pendingInsideMain;
         private static Vector3 _pendingInsideFireExit;
         private static Vector3 _pendingOutsideFireExit;
         private static Vector3[] _pendingInteriorClearRoute = Array.Empty<Vector3>();
-        private static BlacksiteHelicopterController _blacksiteHelicopter;
+        private static BlacksiteShipController _blacksiteShip;
         private static BlacksiteRetrievalMissionController _blacksiteMission;
         private static readonly List<BlacksiteSoldierAI> BlacksiteSoldiers = new List<BlacksiteSoldierAI>();
-        private static bool _extractionStarted;
-        private static float _extractionStartTime;
         private static float _nextExtractionCheckTime;
+
+        internal static bool HasLivingBlacksiteSoldiers => BlacksiteSoldiers.Exists(s => s != null && !s.isEnemyDead && !s.HasBoardedShip && s.IsSpawned);
 
         internal static bool IsBlacksiteActive =>
             _active || BlacksiteHardDriveObjectiveService.ActiveMission != null;
@@ -127,6 +144,7 @@ namespace Y4NGZCompany.Escalations._Shared
             _strangerActiveStartTime = 0f;
             _strangerEnemy = null;
             _strangerTarget = null;
+            _strangerTargetPlayerIndex = -1;
             _strangerSpawnRoutine = null;
             _strangerInstantiateOperation = null;
             _strangerSpawnInProgress = false;
@@ -140,25 +158,33 @@ namespace Y4NGZCompany.Escalations._Shared
             _blacksiteActiveStartTime = 0f;
             _cratesTotal = 0;
             _cratesOpened = 0;
-            _pendingLandingPosition = Vector3.zero;
-            _pendingLandingRotation = Quaternion.identity;
+            _blacksiteAborted = false;
+            _blacksiteAbortServerTime = 0d;
+            _blacksiteAbortReason = string.Empty;
+            EscalationAnnouncements.Clear();
+            _pendingPlan = default;
             _pendingOutsideMain = Vector3.zero;
             _pendingInsideMain = Vector3.zero;
             _pendingInsideFireExit = Vector3.zero;
             _pendingOutsideFireExit = Vector3.zero;
             _pendingInteriorClearRoute = Array.Empty<Vector3>();
-            _blacksiteHelicopter = null;
+            _blacksiteShip = null;
             _blacksiteMission = null;
             BlacksiteSoldiers.Clear();
-            _extractionStarted = false;
-            _extractionStartTime = 0f;
             _nextExtractionCheckTime = 0f;
+            _cachedEntrances = null;
+            // Per round, not per session: an overflow is moon-specific evidence, and a session latch
+            // would hide it on every moon after the first one that tripped it.
+            ResetLandingPlacementJob();
+            ResetSoldierDeployment();
+            // #874 Q11: the tracer is per round; the next round's first server frame starts another.
+            BlacksiteHitchTracer.Stop();
         }
 
         /// <summary>Retires whatever the ship-leave reset left standing. Called from vanilla's own
         /// end-of-round sweep, so escalation entities live exactly as long as vanilla enemies do.
         /// Idempotent: the sweep already despawned every <c>EnemyAI</c> before this runs, so most of
-        /// what remains is null, and only the props vanilla ignores - the Blacksite helicopter, the
+        /// what remains is null, and only the props vanilla ignores - the Blacksite ship, the
         /// mission drive, the ritual fire - are still standing.</summary>
         internal static void CompleteDeferredTeardown(string reason)
         {
@@ -192,9 +218,12 @@ namespace Y4NGZCompany.Escalations._Shared
         /// Cost of the instrumentation: one QPC read per branch taken, and a write into preallocated
         /// arrays. Nothing allocates unless a call actually breaches the threshold.</summary>
         private const double SlowUpdateRuntimeThresholdMilliseconds = 25.0;
-        private const int MaxTimedRuntimeSteps = 10;
+        private const int MaxTimedRuntimeSteps = 20;
         private static readonly string[] _runtimeStepNames = new string[MaxTimedRuntimeSteps];
         private static readonly double[] _runtimeStepMilliseconds = new double[MaxTimedRuntimeSteps];
+        /// <summary>Sub-steps are reported but not attributed: their time is already inside the
+        /// enclosing branch step, so counting both would make <c>unattributed</c> meaningless.</summary>
+        private static readonly bool[] _runtimeStepIsSubStep = new bool[MaxTimedRuntimeSteps];
         private static int _runtimeStepCount;
 
         internal static void UpdateRuntime()
@@ -226,6 +255,10 @@ namespace Y4NGZCompany.Escalations._Shared
 
             if (!IsServer())
                 return;
+
+            // #874 Q11: the hitch tracer lives on the server for the round while Blacksite debug
+            // logging is on; with logging off this is one config read per frame and nothing else.
+            BlacksiteHitchTracer.EnsureServer();
 
             stepStart = System.Diagnostics.Stopwatch.GetTimestamp();
             UpdateStrangerReference();
@@ -275,13 +308,22 @@ namespace Y4NGZCompany.Escalations._Shared
                    / System.Diagnostics.Stopwatch.Frequency;
         }
 
-        private static void RecordRuntimeStep(string stepName, long startTicks)
+        /// <summary>Timestamp source for sub-steps recorded from the escalation states themselves, so
+        /// the existing breakdown can name an owner inside a branch without a second report format
+        /// (WP-A5). Paired with <see cref="RecordRuntimeStep"/>.</summary>
+        internal static long RuntimeStepTimestamp()
+        {
+            return System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
+        internal static void RecordRuntimeStep(string stepName, long startTicks, bool subStep = false)
         {
             if (_runtimeStepCount >= MaxTimedRuntimeSteps)
                 return;
 
             _runtimeStepNames[_runtimeStepCount] = stepName;
             _runtimeStepMilliseconds[_runtimeStepCount] = ElapsedMilliseconds(startTicks);
+            _runtimeStepIsSubStep[_runtimeStepCount] = subStep;
             _runtimeStepCount++;
         }
 
@@ -302,7 +344,8 @@ namespace Y4NGZCompany.Escalations._Shared
             line.Append("):");
             for (int i = 0; i < _runtimeStepCount; i++)
             {
-                attributed += _runtimeStepMilliseconds[i];
+                if (!_runtimeStepIsSubStep[i])
+                    attributed += _runtimeStepMilliseconds[i];
                 if (_runtimeStepMilliseconds[i] < 0.5)
                     continue;
                 line.Append(' ');
@@ -328,16 +371,32 @@ namespace Y4NGZCompany.Escalations._Shared
             if (!ContractsBootstrap.BlacksiteRetrievalEnabled.Value)
                 return;
 
-            if (_landingInProgress)
+            if (_landingInProgress && Time.time - _landingStartTime >= BlacksiteExtractionSequence.ShipLandingTimeoutSeconds)
             {
-                if (Time.time - _landingStartTime >= 90f)
-                    AbortBlacksiteLanding("helicopter landing timed out");
+                AbortBlacksiteLanding("ship landing timed out");
                 return;
             }
 
-            if (_active)
+            if (_landingInProgress || _active)
             {
-                UpdateBlacksiteExtraction();
+                // #1283 S7a: the squad is stowed aboard during the flight and released at the door.
+                if (_soldierDeployment != null)
+                {
+                    long deployStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                    BlacksiteHitchScope scope = _landingInProgress ? BlacksiteHitchScope.AircraftInbound : BlacksiteHitchScope.SoldierDeploySlice;
+                    bool ok;
+                    using (BlacksiteHitchTracer.Scope(scope))
+                        ok = DrainSoldierDeployment();
+                    RecordRuntimeStep(BlacksiteHitchLedger.Name(scope), deployStart, subStep: true);
+                    if (!ok)
+                    {
+                        AbortBlacksiteLanding("native soldier deployment failed mid-slice");
+                        return;
+                    }
+                }
+
+                if (_active)
+                    UpdateBlacksiteExtraction();
                 return;
             }
 
@@ -348,6 +407,12 @@ namespace Y4NGZCompany.Escalations._Shared
                 return;
 
             if (_active)
+                return;
+
+            // #1305 C1 (D6): a Payload raid is scheduled only on a cart that exists; the wait ends when
+            // the cart network-spawns or at the round reset.
+            if (!_scheduled && BlacksiteRetrievalRules.WaitsForPayloadCart(
+                    MoonContractState.GetCurrentContract(), Y4NGZCompany.Contracts.Payload.PayloadContract.CartSpawned))
                 return;
 
             if (!_scheduled)
@@ -361,14 +426,18 @@ namespace Y4NGZCompany.Escalations._Shared
         {
             if (_strangerActive)
             {
+                // #725: the Stranger hunts one specific player. That player is told so; the
+                // rest of the crew reads a plain survive line. The keys differ so a retarget
+                // registers as a semantic change on the card.
+                bool hunted = IsLocalPlayerStrangerTarget();
                 return new List<MoonContractObjective>
                 {
                     new MoonContractObjective(
-                        "HUNT ACTIVE · EVADE UNTIL IT ENDS",
+                        hunted ? "IT IS HUNTING YOU" : "SURVIVE THE HUNT",
                         _strangerComplete ? 1 : 0,
                         1,
                         kind: MoonContractObjectiveKind.Status,
-                        key: "stranger.hunt",
+                        key: hunted ? "stranger.hunted" : "stranger.hunt",
                         lethal: true)
                 };
             }
@@ -398,8 +467,14 @@ namespace Y4NGZCompany.Escalations._Shared
             }
 
             MoonContractType currentContract = MoonContractState.GetCurrentContract();
+            // #1075: a no-contract round now raids, so the gate needs the pair, not the value. This
+            // runs host-side and only while the round is underway (UpdateRuntimeCore's IsServer and
+            // IsRoundRuntimeActive guards), which is after StartGame primed and locked the round's
+            // contract - the resolved flag is what proves that rather than assuming it, and refuses
+            // a None that only means the table has not been rolled or the snapshot has not landed.
+            bool blacksiteContractResolved = MoonContractState.IsCurrentContractResolved();
             bool blacksiteContractEligible =
-                BlacksiteRetrievalRules.IsContractEligible(currentContract);
+                BlacksiteRetrievalRules.IsContractReadyToSchedule(currentContract, blacksiteContractResolved);
 
             if (ContractsBootstrap.StrangerEscalationEnabled.Value && ContractsBootstrap.StrangerEscalationForce.Value)
             {
@@ -425,7 +500,10 @@ namespace Y4NGZCompany.Escalations._Shared
             {
                 ContractsBootstrap.Log?.LogInfo(
                     $"[MoonContracts.Blacksite] Selection gate rejected contract {currentContract}; " +
-                    $"force={ContractsBootstrap.BlacksiteRetrievalForce.Value}, weight=0.");
+                    $"force={ContractsBootstrap.BlacksiteRetrievalForce.Value}, " +
+                    // #1075: the rejection reason, since None can now be rejected for either of two
+                    // reasons. resolved=False on a None line means "not told yet", not "no contract".
+                    $"resolved={blacksiteContractResolved}, weight=0.");
             }
 
             float noneWeight = Mathf.Clamp01(ContractsBootstrap.EscalationNoneChance.Value);
@@ -766,9 +844,10 @@ namespace Y4NGZCompany.Escalations._Shared
                 _strangerActiveStartTime = Time.time;
                 _strangerComplete = false;
                 _strangerTarget = SelectStrangerTarget();
+                _strangerTargetPlayerIndex = GetPlayerIndex(_strangerTarget);
                 ActivateStrangerBundyTargeting(enemy, _strangerTarget);
                 SendStateToAll();
-                HUDManager.Instance?.DisplayTip("ESCALATION", "The Stranger: survive.", isWarning: true);
+                EscalationAnnouncements.Show(EscalationAnnouncementKind.StrangerHunting);
                 setupMs = ElapsedMilliseconds(setupStart);
             }
             catch (Exception ex)
@@ -954,7 +1033,11 @@ namespace Y4NGZCompany.Escalations._Shared
             if (!IsLivingStrangerTarget(_strangerTarget))
             {
                 _strangerTarget = SelectStrangerTarget();
+                _strangerTargetPlayerIndex = GetPlayerIndex(_strangerTarget);
                 targetChanged = true;
+                // #725: clients render a different hunt line for the hunted player, so a
+                // retarget is a state change they need to hear about.
+                SendStateToAll();
             }
 
             if (!IsLivingStrangerTarget(_strangerTarget))
@@ -1112,17 +1195,57 @@ namespace Y4NGZCompany.Escalations._Shared
                 player.gameObject.activeInHierarchy;
         }
 
+        /// <summary>#725. Index into <c>allPlayerScripts</c>, or -1. The index is what the
+        /// state payload carries, since it is stable for the session on every machine.</summary>
+        private static int GetPlayerIndex(PlayerControllerB player)
+        {
+            if (player == null)
+                return -1;
+
+            return (int)player.playerClientId;
+        }
+
+        /// <summary>#725. True on the machine whose local player the Stranger is hunting. The
+        /// host reads its live reference; clients read the replicated index.</summary>
+        internal static bool IsLocalPlayerStrangerTarget()
+        {
+            if (!_strangerActive)
+                return false;
+
+            PlayerControllerB local = GameNetworkManager.Instance?.localPlayerController;
+            if (local == null)
+                return false;
+
+            if (_strangerTarget != null)
+                return ReferenceEquals(_strangerTarget, local);
+
+            return _strangerTargetPlayerIndex >= 0 && _strangerTargetPlayerIndex == (int)local.playerClientId;
+        }
+
         private static bool TryGetBundyStrangerEnemyType(out EnemyType enemyType, out string selectedLabel, out string reason)
         {
             enemyType = null;
             selectedLabel = "Chainsaw Bundy";
             reason = string.Empty;
 
-            Type pluginType = Type.GetType(BundyPluginTypeName, throwOnError: false)
-                ?? Type.GetType(BundyStandalonePluginTypeName, throwOnError: false);
+            // The bundled Bundy is a compile-time reference; the standalone plugin is the
+            // reflection case, and is only consulted when the bundled one has not registered
+            // an enemy type — which is the same order the two assembly-qualified probes gave.
+            if (TryReadBundyEnemyType(
+                    typeof(Y4NGZCompany.Bootstrap.BundyPlugin),
+                    BundyChainsawEnemyTypeFieldName,
+                    out enemyType))
+            {
+                selectedLabel = "Chainsaw Bundy";
+                return true;
+            }
+
+            Type pluginType = Type.GetType(BundyStandalonePluginTypeName, throwOnError: false);
             if (pluginType == null)
             {
-                reason = "Bundy plugin type was not found. Is the Bundy plugin loaded?";
+                reason = "Bundy ChainsawEnemyType is not registered yet and no standalone Bundy " +
+                         "plugin is loaded; The Stranger is chainsaw-only and will not fall back " +
+                         "to standard Bundy.";
                 return false;
             }
 
@@ -1236,6 +1359,7 @@ namespace Y4NGZCompany.Escalations._Shared
             _strangerActiveStartTime = 0f;
             _strangerEnemy = null;
             _strangerTarget = null;
+            _strangerTargetPlayerIndex = -1;
             SendStateToAll();
             ContractsBootstrap.Log?.LogInfo("[MoonContracts.Stranger] The Stranger is no longer active.");
         }
@@ -1309,58 +1433,105 @@ namespace Y4NGZCompany.Escalations._Shared
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Blacksite Retrieval scheduled in {Mathf.Max(0f, _triggerTime - Time.time):0}s.");
         }
 
+        /// <summary>The landing search is a multi-frame job (WP-A5). <c>_scheduled</c> stays true
+        /// while it runs so <c>UpdateBlacksiteRetrievalEscalation</c> keeps re-entering here. #1262
+        /// P9: the frame the job resolves only settles the pose; the entrance lookups (step 4), the
+        /// interior route (step 5) and the ship spawn with mission start (step 6) then take one frame
+        /// each, and <c>_scheduled</c> is cleared in the spawn frame or by an abort. The ship
+        /// therefore departs for the same landing site, a few frames later.</summary>
         private static void TryStartBlacksiteRetrieval()
         {
-            _scheduled = false;
-
             MoonContractType contract = MoonContractState.GetCurrentContract();
-            if (!BlacksiteRetrievalRules.IsContractEligible(contract))
+            if (_landingBeginStep == 0)
             {
-                _rollFailed = true;
-                ContractsBootstrap.Log?.LogWarning(
-                    $"[MoonContracts.Blacksite] Start rejected for ineligible contract {contract}.");
+                if (!BlacksiteRetrievalRules.IsContractEligible(contract))
+                {
+                    _scheduled = false;
+                    _rollFailed = true;
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts.Blacksite] Start rejected for ineligible contract {contract}.");
+                    return;
+                }
+
+                if (ContractAssetLoader.BlacksiteShipPrefab == null
+                    || ContractAssetLoader.BlacksiteSoldierPrefab == null || ContractAssetLoader.BlacksiteSoldierEnemyType == null)
+                {
+                    _scheduled = false;
+                    _rollFailed = true;
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts.Blacksite] Missing ship or soldier prefab; escalation skipped.");
+                    return;
+                }
+
+                if (BlacksiteEquipmentAssets.Load<RuntimeAnimatorController>("BlacksiteBatonRuntime") == null
+                    || BlacksiteEquipmentAssets.Load<Avatar>("BlacksiteBatonAvatar") == null
+                    || BlacksiteEquipmentAssets.DroppedBaton == null || ContractAssetLoader.BlacksiteCratePrefab == null)
+                {
+                    _scheduled = false; _rollFailed = true;
+                    ContractsBootstrap.Log?.LogError("[MoonContracts.Blacksite] Required retrieval equipment is unavailable; install the matching Contracted package.");
+                    return;
+                }
+                _landingBeginStep = 1;
+            }
+
+            if (_landingBeginStep < 4)
+            {
+                if (!AdvanceLandingPlacementJob(out bool placed, out BlacksiteLandingPlan plan))
+                    return;
+
+                // #874 Q11: the resolving frame (entrances, interior route, ship spawn and mission
+                // init) measured 70-87 ms on 23 September. #1262 P9 split it into three later frames,
+                // each under this same scope: step 4 the entrances, step 5 the interior route, step 6
+                // the ship spawn and mission start. This frame only settles the pose.
+                using var resolved = BlacksiteHitchTracer.Scope(BlacksiteHitchScope.AircraftInbound);
+                // #1305: no sealed plan is a pre-flight skip, never a post-flight abort; the job logged why.
+                if (!placed)
+                {
+                    _scheduled = false;
+                    _rollFailed = true;
+                    // #1343 S2: replicated now, so every peer sees the skip, not only the host.
+                    MarkBlacksiteAborted(EscalationAnnouncementCopyTable.BlacksiteNoRouteBody);
+                    SendStateToAll();
+                    EscalationAnnouncements.Show(EscalationAnnouncementKind.BlacksiteAborted);
+                    return;
+                }
+
+                _pendingPlan = plan;
+                _landingBeginStep = 4;
                 return;
             }
 
-            if (ContractAssetLoader.BlacksiteHelicopterPrefab == null
-                || ContractAssetLoader.BlacksiteSoldierPrefab == null)
+            using var inbound = BlacksiteHitchTracer.Scope(BlacksiteHitchScope.AircraftInbound);
+            if (_landingBeginStep == 4)
             {
-                _rollFailed = true;
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Blacksite] Missing helicopter or soldier prefab; escalation skipped.");
+                _pendingOutsideMain = FindOutsideMainEntrancePosition();
+                _pendingInsideMain = FindInsideMainEntrancePosition();
+                _pendingInsideFireExit = FindInsideFireExitPosition(_pendingInsideMain);
+                _pendingOutsideFireExit = FindOutsideFireExitPosition(_pendingOutsideMain, _pendingInsideFireExit);
+                _landingBeginStep = 5;
                 return;
             }
 
-            if (!TryGetLandingPlacement(out Vector3 landingPosition, out Quaternion landingRotation))
+            if (_landingBeginStep == 5)
             {
-                _rollFailed = true;
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Blacksite] Could not find a valid helicopter landing point; escalation skipped.");
+                _pendingInteriorClearRoute = FindInteriorClearRoute(_pendingInsideMain, _pendingInsideFireExit);
+                _landingBeginStep = 6;
                 return;
             }
 
-            Vector3 outsideMain = FindOutsideMainEntrancePosition();
-            Vector3 insideMain = FindInsideMainEntrancePosition();
-            Vector3 insideFireExit = FindInsideFireExitPosition(insideMain);
-            Vector3 outsideFireExit = FindOutsideFireExitPosition(outsideMain, insideFireExit);
-            Vector3[] interiorClearRoute = FindInteriorClearRoute(insideMain, insideFireExit);
-
-            _pendingLandingPosition = landingPosition;
-            _pendingLandingRotation = landingRotation;
-            _pendingOutsideMain = outsideMain;
-            _pendingInsideMain = insideMain;
-            _pendingInsideFireExit = insideFireExit;
-            _pendingOutsideFireExit = outsideFireExit;
-            _pendingInteriorClearRoute = interiorClearRoute;
-
-            Vector3 approachPosition = GetHelicopterApproachPosition(landingPosition, landingRotation);
-            GameObject helicopter = SpawnHelicopter(approachPosition, landingRotation);
-            var controller = helicopter != null ? helicopter.GetComponent<BlacksiteHelicopterController>() : null;
-            var mission = helicopter != null
-                ? helicopter.GetComponent<BlacksiteRetrievalMissionController>()
+            _scheduled = false;
+            _landingBeginStep = 0;
+            // #1233 S7: the ship enters at the far end of the corridor the search proved over the pose
+            // it is sent to, and every later flight is that corridor.
+            Vector3 approachPosition = BlacksiteFlightCorridor.Entry(_pendingPlan.Origin, _pendingPlan.Rotation, _pendingPlan.Access.Altitude);
+            GameObject ship = SpawnBlacksiteShip(approachPosition, _pendingPlan.Rotation);
+            var controller = ship != null ? ship.GetComponent<BlacksiteShipController>() : null;
+            var mission = ship != null
+                ? ship.GetComponent<BlacksiteRetrievalMissionController>()
                 : null;
             if (controller == null || mission == null)
             {
-                RegisterSpawnedObject(helicopter);
-                AbortBlacksiteLanding("helicopter prefab lacks a required controller");
+                RegisterSpawnedObject(ship);
+                AbortBlacksiteLanding("ship prefab lacks a required controller");
                 return;
             }
 
@@ -1376,56 +1547,70 @@ namespace Y4NGZCompany.Escalations._Shared
             _active = false;
             _complete = false;
             _announcementShown = true;
-            _extractionStarted = false;
-            _extractionStartTime = 0f;
-            _blacksiteHelicopter = controller;
-            controller.InitializeServer(approachPosition, landingPosition, landingRotation, 22f);
+            _blacksiteShip = controller;
+            controller.InitializeServer(_pendingPlan.Origin, _pendingPlan.Rotation, 22f, _pendingPlan, _landingFootToDeck);
+            // #1283 S7a: stowed aboard in flight from the next frame on; the landed notification releases it.
+            BlacksiteSoldiers.Clear();
+            _soldierDeployment = new SoldierDeployment
+            {
+                OutsideMain = _pendingOutsideMain,
+                InsideMain = _pendingInsideMain,
+                InsideFireExit = _pendingInsideFireExit,
+                OutsideFireExit = _pendingOutsideFireExit,
+                InteriorClearRoute = _pendingInteriorClearRoute,
+                SoldierCount = Mathf.Clamp(ContractsBootstrap.BlacksiteRetrievalSoldierCount.Value, 1, BlacksiteExtractionSequence.MaxSquadMembers),
+                EnqueuedFrame = Time.frameCount,
+            };
             SendStateToAll();
-            HUDManager.Instance?.DisplayTip("ESCALATION", "Blacksite Retrieval: hostile recovery team inbound.", isWarning: true);
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Blacksite Retrieval aircraft inbound. Landing={landingPosition}, outsideMain={outsideMain}, insideMain={insideMain}, insideFire={insideFireExit}, outsideFire={outsideFireExit}.");
+            // Blacksite arrival is presented by the contract strip, with contract-owned audio.
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Blacksite Retrieval aircraft inbound. Landing={_pendingPlan.Origin}, access=drop{_pendingPlan.Access.DropHeight:0.00}m ladder={_pendingPlan.Access.LadderSide} footToDeck={_landingFootToDeck:0.00}, outsideMain={_pendingOutsideMain}, insideMain={_pendingInsideMain}, insideFire={_pendingInsideFireExit}, outsideFire={_pendingOutsideFireExit}.");
         }
 
-        internal static void NotifyBlacksiteHelicopterLanded(BlacksiteHelicopterController helicopter, Vector3 landingPosition, Quaternion landingRotation)
+        internal static void NotifyBlacksiteShipLanded(BlacksiteShipController ship, Vector3 landingPosition, Quaternion landingRotation)
         {
             if (!IsServer() || !_landingInProgress || _active || _complete)
                 return;
+            using var landed = BlacksiteHitchTracer.Scope(BlacksiteHitchScope.ShipLanded);
 
-            if (HorizontalDistance(landingPosition, _pendingLandingPosition) > 24f)
+            if (HorizontalDistance(landingPosition, _pendingPlan.Origin) > 24f)
             {
-                landingPosition = _pendingLandingPosition;
-                landingRotation = _pendingLandingRotation;
+                landingPosition = _pendingPlan.Origin;
+                landingRotation = _pendingPlan.Rotation;
             }
 
+            // #1305: touchdown publishes the sealed plan; it never re-judges the landing.
+            ship.SealAccessServer(_pendingOutsideMain, Mathf.Clamp(ContractsBootstrap.BlacksiteRetrievalSoldierCount.Value, 1, BlacksiteExtractionSequence.MaxSquadMembers));
             _blacksiteMission?.MarkDeployingServer();
-            if (!SpawnSoldiers(
-                    landingPosition,
-                    landingRotation,
-                    _pendingOutsideMain,
-                    _pendingInsideMain,
-                    _pendingInsideFireExit,
-                    _pendingOutsideFireExit,
-                    _pendingInteriorClearRoute))
+            // #1283 S7a: this frame only turns the stowed squad over to its release; an incomplete stow
+            // is a failed deployment. #874 Q11: the route and the releases run on later frames.
+            SoldierDeployment deployment = _soldierDeployment;
+            if (deployment == null || deployment.Stowed.Count != deployment.SoldierCount)
             {
-                AbortBlacksiteLanding("native soldier deployment failed");
+                AbortBlacksiteLanding($"native soldier deployment failed: {deployment?.Stowed.Count ?? 0}/{deployment?.SoldierCount ?? 0} stowed at touchdown");
                 return;
             }
-
+            deployment.LandingPosition = landingPosition;
+            deployment.LandingRotation = landingRotation;
+            deployment.Cursor = 0;
+            deployment.EnqueuedFrame = Time.frameCount;
             _landingInProgress = false;
             _active = true;
             _complete = false;
             _blacksiteActiveStartTime = Time.time;
-            _blacksiteMission?.MarkInfiltratingServer();
             SendStateToAll();
-            HUDManager.Instance?.DisplayTip("ESCALATION", "Blacksite Retrieval: hard drive contested. Hostiles deployed.", isWarning: true);
+            // Deployment is a contract-strip status update, without a vanilla notification cue.
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Blacksite Retrieval active at {landingPosition}.");
         }
 
         private static void AbortBlacksiteLanding(string reason)
         {
+            ResetSoldierDeployment();
+            ResetLandingPlacementJob();
             _landingInProgress = false;
             _active = false;
             _complete = false;
             _rollFailed = true;
+            MarkBlacksiteAborted(reason);
             if (_blacksiteMission != null)
             {
                 BlacksiteHardDriveObjectiveService.CleanupMissionServer(
@@ -1436,36 +1621,62 @@ namespace Y4NGZCompany.Escalations._Shared
             SendStateToAll();
             DespawnSpawnedObjects();
             _blacksiteMission = null;
+            EscalationAnnouncements.Show(EscalationAnnouncementKind.BlacksiteAborted);
             ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] Blacksite Retrieval aborted: {reason}.");
         }
 
-        internal static void NotifyBlacksiteHelicopterDeparted(BlacksiteHelicopterController helicopter)
+        /// <summary>#1343 S2, host: records the abort for the state payload. Call before the send.</summary>
+        private static void MarkBlacksiteAborted(string reason)
         {
-            if (helicopter == null || helicopter != _blacksiteHelicopter)
+            _blacksiteAborted = true;
+            _blacksiteAbortServerTime = ServerNow();
+            _blacksiteAbortReason = reason ?? string.Empty;
+        }
+
+        internal static void NotifyBlacksiteShipDeparted(BlacksiteShipController ship)
+        {
+            if (ship == null || ship != _blacksiteShip)
                 return;
 
-            if (_blacksiteMission != null)
-            {
-                if (_blacksiteMission.Outcome == BlacksiteRetrievalOutcome.Pending)
-                {
-                    _blacksiteMission.ResolveServer(
-                        _blacksiteMission.DriveState == BlacksiteHardDriveState.Extracted
-                            ? BlacksiteRetrievalOutcome.Recovered
-                            : BlacksiteRetrievalOutcome.Denied);
-                }
-                BlacksiteHardDriveObjectiveService.CleanupMissionServer(
-                    _blacksiteMission,
-                    "helicopter departure");
-            }
-            TryDespawnObject(helicopter.gameObject);
-            _blacksiteHelicopter = null;
+            if (_blacksiteMission != null && _blacksiteMission.Outcome == BlacksiteRetrievalOutcome.Pending)
+                _blacksiteMission.Objectives.ConfirmDepartureServer();
+            // #874 (2026-09-20): THIS is where the squad leaves the world - the transport has
+            // actually completed its departure, and the men it carried go with it. They were
+            // visible passengers for the whole climb; despawning them on the first frame of it
+            // is the defect this replaces, and it is what broke the witness's custody in round 3.
+            // The witness himself is not here: ConfirmDepartureServer above turns his Loaded
+            // record into Extracted and despawns him on the contract's own terminal.
+            DespawnBlacksitePassengers();
+            TryDespawnObject(ship.gameObject);
+            _blacksiteShip = null;
             _blacksiteMission = null;
             _active = false;
             _complete = true;
             SendStateToAll();
-            ContractsBootstrap.Log?.LogInfo("[MoonContracts.Blacksite] Blacksite Retrieval helicopter despawned after departure.");
+            ContractsBootstrap.Log?.LogInfo("[MoonContracts.Blacksite] Blacksite Retrieval ship despawned after departure.");
         }
 
+        /// <summary>
+        /// #874 (2026-09-20): every member the transport carried home, retired with it. A member
+        /// who was left on the moon is untouched: he is a survivor and stays contestable.
+        /// </summary>
+        private static void DespawnBlacksitePassengers()
+        {
+            for (int i = BlacksiteSoldiers.Count - 1; i >= 0; i--)
+            {
+                BlacksiteSoldierAI soldier = BlacksiteSoldiers[i];
+                if (soldier == null || soldier.isEnemyDead || !soldier.HasBoardedShip) continue;
+                _blacksiteShip?.ReleasePassengerServer(soldier.NetworkObjectId);
+                TryDespawnObject(soldier.gameObject);
+            }
+        }
+
+        /// <summary>
+        /// #1219 A1: the executor of the one departure authority. The ship decides
+        /// (<see cref="BlacksiteShipController.DepartureVerdict"/>, from
+        /// <see cref="BlacksiteExtractionSequence.Departure"/>); this lifts off and, on a Stranded
+        /// verdict (#1262 P2), leaves every living unboarded member behind as a survivor.
+        /// </summary>
         private static void UpdateBlacksiteExtraction()
         {
             if (Time.time < _nextExtractionCheckTime)
@@ -1473,69 +1684,65 @@ namespace Y4NGZCompany.Escalations._Shared
 
             _nextExtractionCheckTime = Time.time + 0.5f;
             PruneBlacksiteSoldiers();
-            if (_blacksiteHelicopter == null || _blacksiteMission == null)
+            if (_blacksiteShip == null || _blacksiteMission == null)
                 return;
-            if (float.IsPositiveInfinity(_extractionStartTime))
-                return;
-
-            BlacksiteSquadDirector director = _blacksiteMission.SquadDirector;
-            if (director == null)
-                return;
-
-            if (_blacksiteMission.Outcome == BlacksiteRetrievalOutcome.Denied)
+            // #874 (2026-09-20): the passenger manifest is reconciled before anything else, and
+            // on every tick the escalation runs, so a member that boards is riding the hull from
+            // the next half second and a member that dies or is put back on the moon stops being
+            // a passenger at the same cadence. It is idempotent: the seat is measured once.
+            SeatBoardedSoldiers();
+            BlacksiteDepartureVerdict verdict = _blacksiteShip.DepartureVerdict;
+            if (verdict == BlacksiteDepartureVerdict.Hold)
+                return; // not-a-wait: ends on every living member aboard or on every unboarded member stranded (no route, no session)
+            // False while the doorway or ladder veto holds (#1293 R2: a fold with no clock) and on
+            // every tick after the lift-off, which is what makes this arm run once.
+            if (!_blacksiteShip.TryBeginDepartureServer(18f))
+                return; // not-a-wait: the lift-off veto holds only on terms that end on their own event, and on a member only until the progress ledger sees him miss
+            int living = 0, boarded = 0;
+            foreach (var soldier in BlacksiteSoldiers)
             {
-                if (_extractionStarted)
-                    return;
-                _extractionStarted = true;
-                _extractionStartTime = Time.time;
-                Vector3 deniedDeparture = GetHelicopterDeparturePosition(
-                    _pendingLandingPosition,
-                    _pendingLandingRotation);
-                _blacksiteHelicopter.BeginDepartureServer(deniedDeparture, 18f);
-                _extractionStartTime = float.PositiveInfinity;
-                ContractsBootstrap.Log?.LogInfo(
-                    "[MoonContracts.Blacksite] Total squad loss denied retrieval; aircraft departing while drive remains in play.");
-                return;
+                if (soldier == null || soldier.isEnemyDead) continue;
+                living++;
+                if (soldier.HasBoardedShip) boarded++;
             }
-
-            if (!_extractionStarted)
+            BlacksiteDiagnostics.Log("Extraction",
+                $"ship departing; reason={BlacksiteExtractionSequence.Token(verdict)}, boarded={boarded}/{living}, aboard={_blacksiteShip.PassengerCount}"
+                + $", survivors={(BlacksiteDiagnostics.Enabled ? BlacksiteShipController.UnboardedMemberList(BlacksiteSoldiers) : "none")}");
+            // #874 (2026-09-20): NOBODY is despawned here. The squad that boarded rides the hull
+            // visibly for the whole eighteen-second climb and is despawned with the transport in
+            // NotifyBlacksiteShipDeparted, which is what "completed departure" means. Despawning
+            // them on the first frame is what killed round 3's witness: his escort stopped
+            // existing, and the custody chain resolved that as escortDead.
+            //
+            // #1219 A1 / #1262 P2: the detach arm is the Stranded departure's: a transport leaving
+            // without a man IS a transport loss for that man, whatever kept him off it.
+            for(int i=BlacksiteSoldiers.Count-1;i>=0;i--)
             {
-                if (!director.ExtractionOrdered)
-                    return;
-
-                _extractionStarted = true;
-                _extractionStartTime = Time.time;
-                ContractsBootstrap.Log?.LogInfo(
-                    "[MoonContracts.Blacksite] Director-authorized extraction active; carrier boards before covering members.");
+                var soldier=BlacksiteSoldiers[i];
+                if (soldier == null || soldier.isEnemyDead || soldier.HasBoardedShip) continue;
+                _blacksiteShip.ReleasePassengerServer(soldier.NetworkObjectId);
+                _blacksiteMission.Objectives.DropCarrier(soldier, "transport departing without carrier");
+                soldier.DetachFromTransportServer(_pendingOutsideMain);
             }
+            ContractsBootstrap.Log?.LogInfo("[MoonContracts.Blacksite] Independent ship departing; cargo loss resolves at confirmed departure.");
+        }
 
-            if (!director.CarrierAboard)
-            {
-                if (!director.ExtractionOrdered)
-                {
-                    _extractionStarted = false;
-                    _extractionStartTime = 0f;
-                }
-                return;
-            }
-
-            if (!director.AllLivingMembersBoarded()
-                && Time.time - _extractionStartTime < 50f)
-                return;
-
-            for (int i = BlacksiteSoldiers.Count - 1; i >= 0; i--)
+        /// <summary>
+        /// #874 (2026-09-20): every boarded member is a passenger of the transport, and nobody
+        /// else is. <c>HasBoardedShip</c> is <c>isEnemyDead || _boardedShip</c>, so the casualty
+        /// term is tested first: a corpse is not cargo.
+        /// </summary>
+        private static void SeatBoardedSoldiers()
+        {
+            for (int i = 0; i < BlacksiteSoldiers.Count; i++)
             {
                 BlacksiteSoldierAI soldier = BlacksiteSoldiers[i];
-                if (soldier != null)
-                    TryDespawnObject(soldier.gameObject);
+                if (soldier == null) continue;
+                if (!soldier.isEnemyDead && soldier.HasBoardedShip)
+                    _blacksiteShip.SeatPassengerServer(soldier.NetworkObjectId, soldier, soldier.transform.position);
+                else
+                    _blacksiteShip.ReleasePassengerServer(soldier.NetworkObjectId);
             }
-            BlacksiteSoldiers.Clear();
-
-            Vector3 departure = GetHelicopterDeparturePosition(_pendingLandingPosition, _pendingLandingRotation);
-            _blacksiteHelicopter.BeginDepartureServer(departure, 18f);
-            _extractionStartTime = float.PositiveInfinity;
-            ContractsBootstrap.Log?.LogInfo(
-                "[MoonContracts.Blacksite] Carrier and drive secured; living covering members boarded or boarding window elapsed. Aircraft departing.");
         }
 
         internal static void CollectActiveBlacksiteSoldiers(List<BlacksiteSoldierAI> buffer)
@@ -1562,124 +1769,211 @@ namespace Y4NGZCompany.Escalations._Shared
             }
         }
 
-        private static GameObject SpawnHelicopter(Vector3 position, Quaternion rotation)
+        private static GameObject SpawnBlacksiteShip(Vector3 position, Quaternion rotation)
         {
-            GameObject obj = UnityEngine.Object.Instantiate(ContractAssetLoader.BlacksiteHelicopterPrefab, position, rotation);
-            obj.name = "BlacksiteRetrieval_Helicopter";
+            GameObject obj = UnityEngine.Object.Instantiate(ContractAssetLoader.BlacksiteShipPrefab, position, rotation);
+            obj.name = "BlacksiteRetrieval_Ship";
             RegisterSpawnedObject(obj);
             SpawnNetworkObject(obj);
             return obj;
         }
 
-        private static bool SpawnSoldiers(Vector3 landingPosition, Quaternion landingRotation, Vector3 outsideMain, Vector3 insideMain, Vector3 insideFireExit, Vector3 outsideFireExit, Vector3[] interiorClearRoute)
+        private sealed class SoldierDeployment : BlacksiteDeploySlice
         {
-            RoundManager round = RoundManager.Instance;
-            if (round == null
-                || !round.IsServer
-                || ContractAssetLoader.BlacksiteSoldierEnemyType == null
-                || _blacksiteMission == null
-                || _blacksiteMission.NetworkObject == null
-                || !_blacksiteMission.NetworkObject.IsSpawned
-                || !_blacksiteMission.IsInitialized
-                || _blacksiteMission.IsTerminal
-                || !BlacksiteRetrievalRules.IsContractEligible(_blacksiteMission.Contract))
+            // Set by the landed notification, which turns the stow into the release.
+            internal Vector3 LandingPosition;
+            internal Quaternion LandingRotation;
+            internal Vector3 OutsideMain;
+            internal Vector3 InsideMain;
+            internal Vector3 InsideFireExit;
+            internal Vector3 OutsideFireExit;
+            internal Vector3[] InteriorClearRoute;
+            internal HashSet<int> KnownSoldierIds;
+            // #1283 S7a: stowed members by index, with the moveTowardsDestination the stow suspended.
+            internal readonly List<(BlacksiteSoldierAI Soldier, bool MoveTowardsDestination)> Stowed =
+                new List<(BlacksiteSoldierAI, bool)>();
+
+            protected override void ConfigureSquad() => _blacksiteMission.ConfigureSquadServer(
+                LandingPosition, OutsideMain, InsideMain, InsideFireExit, OutsideFireExit, SoldierCount);
+            protected override bool Stow(int member) => StowSoldier(RoundManager.Instance, this, member);
+            protected override bool Release(int member) => ReleaseStowedSoldier(this, member);
+            protected override void PublishInfiltrating() => _blacksiteMission.MarkInfiltratingServer();
+        }
+
+        private static SoldierDeployment _soldierDeployment;
+
+        /// <summary>
+        /// #1072: is the squad still being handed out by the deploy slice? #1283 S7a: from the ship's
+        /// spawn (the stow) to the last member released at the door the roster is incomplete, and no
+        /// rule may read a casualty out of it. The drain's own state, NOT a count:
+        /// <see cref="ResetSoldierDeployment"/> clears it on completion, on a member failing
+        /// mid-slice and on an abort, so it can never stick pending.
+        /// </summary>
+        internal static bool BlacksiteSoldierDeploymentPending => _soldierDeployment != null;
+
+        private static void ResetSoldierDeployment()
+        {
+            _soldierDeployment = null;
+        }
+
+        /// <summary>One frame of the deployment under <see cref="BlacksiteDeploySlice"/>: one member
+        /// is stowed per frame while the ship is inbound; once it is active, the squad's route, then
+        /// one release per frame. Returns false when a member failed and the deployment must be
+        /// aborted, or when the finished deployment is short of its squad.</summary>
+        private static bool DrainSoldierDeployment()
+        {
+            SoldierDeployment deployment = _soldierDeployment;
+            if (deployment == null)
+                return true;
+
+            if (RoundManager.Instance == null || _blacksiteMission == null)
             {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Blacksite] Native soldier deployment rejected without an eligible active mission, EnemyType, and server RoundManager.");
+                ResetSoldierDeployment();
                 return false;
             }
 
-            int soldierCount = Mathf.Clamp(ContractsBootstrap.BlacksiteRetrievalSoldierCount.Value, 1, 10);
-            BlacksiteSoldiers.Clear();
-            _blacksiteMission.ConfigureSquadServer(
-                landingPosition,
-                outsideMain,
-                insideMain,
-                insideFireExit,
-                outsideFireExit,
-                soldierCount);
-
-            for (int i = 0; i < soldierCount; i++)
+            switch (deployment.Drain(Time.frameCount, _active))
             {
-                BlacksiteSoldierTacticalRole tacticalRole =
-                    _blacksiteMission.SquadDirector.GetRoleForMember(i);
-                Vector3 offset = GetSoldierDeploymentOffset(landingRotation, i, soldierCount);
-                Vector3 desiredPosition = landingPosition + offset;
-                Vector3 position = ResolveDeploymentPosition(landingPosition, landingRotation, desiredPosition, i);
-                Vector3 look = (outsideMain - position).WithY(0f);
-                if (look.sqrMagnitude < 0.01f)
-                    look = Vector3.forward;
-                Quaternion rotation = Quaternion.LookRotation(look.normalized, Vector3.up);
-
-                HashSet<int> soldiersBeforeSpawn = CaptureBlacksiteSoldierInstanceIds();
-                NetworkObjectReference spawned;
-                try
-                {
-                    spawned = round.SpawnEnemyGameObject(
-                        position,
-                        rotation.eulerAngles.y,
-                        -1,
-                        ContractAssetLoader.BlacksiteSoldierEnemyType);
-                }
-                catch (Exception e)
-                {
-                    CleanupNewBlacksiteSoldiers(round, soldiersBeforeSpawn, $"spawn {i} exception");
-                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] RoundManager soldier spawn {i} failed: {e.Message}");
+                case BlacksiteDeployResult.Failed:
+                    ResetSoldierDeployment();
                     return false;
-                }
+                case BlacksiteDeployResult.Complete:
+                    bool complete = BlacksiteSoldiers.Count == deployment.SoldierCount;
+                    ResetSoldierDeployment();
+                    return complete;
+                default:
+                    return true;
+            }
+        }
 
-                if (!spawned.TryGet(out NetworkObject networkObject) || networkObject == null)
-                {
-                    CleanupNewBlacksiteSoldiers(round, soldiersBeforeSpawn, $"spawn {i} returned no NetworkObject");
-                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] RoundManager soldier spawn {i} returned no NetworkObject.");
-                    return false;
-                }
+        // #1283 S7a: member i is spawned in the air on its ground-row deck slot, inside the closed hull in
+        // every mode, and seated there, so the hull carries it on every peer. Its brain starts at the door.
+        private static bool StowSoldier(RoundManager round, SoldierDeployment deployment, int i)
+        {
+            BlacksiteShipController ship = _blacksiteShip;
+            if (ship == null || !ship.IsSpawned)
+                return false;
 
-                GameObject obj = networkObject.gameObject;
-                obj.name = $"BlacksiteRetrieval_{tacticalRole}_{i + 1}";
-                RegisterSpawnedObject(obj);
-                ContractAssetLoader.TryActivateAgentOnNavMesh(obj, 6f);
-                var ai = obj.GetComponent<BlacksiteSoldierAI>()
-                    ?? obj.GetComponentInChildren<BlacksiteSoldierAI>(true);
-                if (ai == null)
-                {
-                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] Native soldier prefab '{obj.name}' has no BlacksiteSoldierAI.");
-                    return false;
-                }
-
-                if (!ai.InitializeServer(
-                        _blacksiteMission,
-                        landingPosition,
-                        outsideMain,
-                        insideMain,
-                        insideFireExit,
-                        outsideFireExit,
-                        i,
-                        i,
-                        offset,
-                        interiorClearRoute))
-                {
-                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] Native soldier {i} rejected replicated mission initialization.");
-                    return false;
-                }
-
-                int roundOwnershipCount = round.SpawnedEnemies.Count(enemy => enemy == ai);
-                if (roundOwnershipCount != 1)
-                {
-                    ContractsBootstrap.Log?.LogError($"[MoonContracts.Blacksite] Soldier {i} has invalid RoundManager ownership count {roundOwnershipCount}; aborting deployment.");
-                    return false;
-                }
-
-                BlacksiteSoldiers.Add(ai);
-                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Spawned native {tacticalRole} {i + 1}/{soldierCount} member={ai.MemberIndex}, squad={ai.SquadId}, formation={ai.FormationSlot}, seed={ai.AnimationSeed}, health={ai.ReplicatedHealth}, position={position}, desired={desiredPosition}, helicopter={landingPosition}, outsideMain={outsideMain}, insideMain={insideMain}.");
+            // WP-A5: one known-soldier scan per deployment, kept current with each new instance id.
+            HashSet<int> soldiersBeforeSpawn = deployment.KnownSoldierIds ??= CaptureBlacksiteSoldierInstanceIds();
+            Vector3 seat = ship.transform.TransformPoint(DeckSlotLocal(i, hovering: false));
+            NetworkObjectReference spawnedReference;
+            try
+            {
+                spawnedReference = round.SpawnEnemyGameObject(
+                    seat,
+                    ship.transform.eulerAngles.y,
+                    -1,
+                    ContractAssetLoader.BlacksiteSoldierEnemyType);
+            }
+            catch (Exception e)
+            {
+                CleanupNewBlacksiteSoldiers(round, soldiersBeforeSpawn, $"spawn {i} exception");
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] RoundManager soldier spawn {i} failed: {e.Message}");
+                return false;
             }
 
-            return BlacksiteSoldiers.Count == soldierCount;
+            if (!spawnedReference.TryGet(out NetworkObject networkObject) || networkObject == null)
+            {
+                CleanupNewBlacksiteSoldiers(round, soldiersBeforeSpawn, $"spawn {i} returned no NetworkObject");
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] RoundManager soldier spawn {i} returned no NetworkObject.");
+                return false;
+            }
+
+            GameObject obj = networkObject.gameObject;
+            // The role is not known before the squad is configured; the spawn state renames it at the door.
+            obj.name = $"BlacksiteRetrieval_Soldier_{i + 1}";
+            RegisterSpawnedObject(obj);
+            var ai = obj.GetComponent<BlacksiteSoldierAI>()
+                ?? obj.GetComponentInChildren<BlacksiteSoldierAI>(true);
+            if (ai == null)
+            {
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] Native soldier prefab '{obj.name}' has no BlacksiteSoldierAI.");
+                return false;
+            }
+
+            int roundOwnershipCount = round.SpawnedEnemies.Count(enemy => enemy == ai);
+            if (roundOwnershipCount != 1)
+            {
+                ContractsBootstrap.Log?.LogError($"[MoonContracts.Blacksite] Soldier {i} has invalid RoundManager ownership count {roundOwnershipCount}; aborting deployment.");
+                return false;
+            }
+
+            // Vanilla EnemyAI.Update enables the owner's agent every frame and its AI interval steers
+            // toward `destination`: nothing may steer in flight, and the hold leaves the body to the seat.
+            deployment.Stowed.Add((ai, ai.moveTowardsDestination));
+            ai.moveTowardsDestination = false;
+            ai.Navigator.SetPassengerHold(true);
+            ship.SeatPassengerServer(ai.NetworkObjectId, ai, seat);
+            soldiersBeforeSpawn.Add(ai.GetInstanceID());
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Stowed native soldier {i + 1}/{deployment.SoldierCount} aboard the inbound aircraft, seat={seat}.");
+            return true;
+        }
+
+        // #1283 S7a: member i leaves its seat at the door, is placed and bound on its validated slot
+        // (before the hold hands the body back, so the navigator has nothing to rebind), then initialised.
+        private static bool ReleaseStowedSoldier(SoldierDeployment deployment, int i)
+        {
+            Vector3 landingPosition = deployment.LandingPosition;
+            (BlacksiteSoldierAI ai, bool moveTowardsDestination) = deployment.Stowed[i];
+            if (ai == null || ai.isEnemyDead || _blacksiteShip == null)
+            {
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] Stowed soldier {i} is gone or dead at the door; deployment aborted.");
+                return false;
+            }
+
+            _blacksiteShip.ReleasePassengerServer(ai.NetworkObjectId);
+            ai.moveTowardsDestination = moveTowardsDestination;
+            Vector3 offset = GetSoldierDeploymentOffset(deployment, i);
+            Vector3 desiredPosition = landingPosition + offset;
+            if (!TryResolveDeploymentPosition(desiredPosition, i, out var position)) return false;
+            Vector3 look = (deployment.OutsideMain - position).WithY(0f);
+            if (look.sqrMagnitude < 0.01f)
+                look = Vector3.forward;
+            ai.transform.SetPositionAndRotation(position, Quaternion.LookRotation(look.normalized, Vector3.up));
+
+            var spawnAgent = ai.GetComponent<UnityEngine.AI.NavMeshAgent>() ?? ai.GetComponentInChildren<UnityEngine.AI.NavMeshAgent>(true);
+            if (!BlacksiteShipNavigation.TryBindDeploymentAgent(spawnAgent, position, StartOfRound.Instance.collidersAndRoomMaskAndDefault))
+            {
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] Soldier {i} could not bind to its validated deck slot; refusing a ground-under-ship release.");
+                return false;
+            }
+            ai.Navigator.SetPassengerHold(false);
+
+            if (!ai.InitializeServer(
+                    _blacksiteMission,
+                    landingPosition,
+                    deployment.OutsideMain,
+                    deployment.InsideMain,
+                    deployment.OutsideFireExit,
+                    i,
+                    i,
+                    offset,
+                    deployment.InteriorClearRoute))
+            {
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] Native soldier {i} rejected replicated mission initialization.");
+                return false;
+            }
+
+            BlacksiteSoldiers.Add(ai);
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Released native {ai.TacticalRole} {i + 1}/{deployment.SoldierCount} member={ai.MemberIndex}, squad={ai.SquadId}, formation={ai.FormationSlot}, seed={ai.AnimationSeed}, health={ai.ReplicatedHealth}, position={position}, desired={desiredPosition}, ship={landingPosition}, outsideMain={deployment.OutsideMain}, insideMain={deployment.InsideMain}.");
+            return true;
         }
 
         private static HashSet<int> CaptureBlacksiteSoldierInstanceIds()
         {
-            BlacksiteSoldierAI[] soldiers = UnityEngine.Object.FindObjectsOfType<BlacksiteSoldierAI>(
-                includeInactive: true);
+            // #944 S11 U6: this is the call LethalPerformance names in
+            // "BlacksiteSoldierAI search called with inactive objects" (run 1 line 33317 one frame
+            // after "Mission state Inbound -> Deploying", run 2 lines 30688 and 53217, one per
+            // deployment). LethalPerformance names the SEARCHED type, and these two methods are the
+            // only FindObjectsOfType<BlacksiteSoldierAI> in the repo. Excluding inactive objects is
+            // sound here: the only soldier that is ever deactivated is one CleanupNewBlacksiteSoldiers
+            // below has already removed from BlacksiteSoldiers, SpawnedObjects and SpawnedEnemies and
+            // handed to Destroy, so leaving it out of the "known before this deployment" set only
+            // means a later cleanup may destroy it a second time, which is a no-op.
+            BlacksiteSoldierAI[] soldiers = UnityEngine.Object.FindObjectsByType<BlacksiteSoldierAI>(
+                FindObjectsInactive.Exclude,
+                FindObjectsSortMode.None);
             var instanceIds = new HashSet<int>();
             for (int i = 0; i < soldiers.Length; i++)
             {
@@ -1694,8 +1988,12 @@ namespace Y4NGZCompany.Escalations._Shared
             HashSet<int> soldiersBeforeSpawn,
             string context)
         {
-            BlacksiteSoldierAI[] soldiers = UnityEngine.Object.FindObjectsOfType<BlacksiteSoldierAI>(
-                includeInactive: true);
+            // #944 S11 U6: same search, same reason as CaptureBlacksiteSoldierInstanceIds. Nothing
+            // deactivates a soldier between SpawnEnemyGameObject and this cleanup except this method,
+            // so a newly spawned soldier is always active when the sweep runs.
+            BlacksiteSoldierAI[] soldiers = UnityEngine.Object.FindObjectsByType<BlacksiteSoldierAI>(
+                FindObjectsInactive.Exclude,
+                FindObjectsSortMode.None);
             int cleaned = 0;
 
             for (int i = 0; i < soldiers.Length; i++)
@@ -1753,49 +2051,28 @@ namespace Y4NGZCompany.Escalations._Shared
                 RoundManager.Instance.SpawnedEnemies.Add(enemy);
         }
 
-        private static Vector3 ResolveDeploymentPosition(Vector3 landingPosition, Quaternion landingRotation, Vector3 desiredPosition, int index)
+        private static bool TryResolveDeploymentPosition(Vector3 desiredPosition, int index, out Vector3 position)
         {
-            var candidates = new List<Vector3>
-            {
-                desiredPosition,
-                landingPosition + landingRotation * new Vector3((index - 2.5f) * 1.6f, 0f, -5.5f),
-                landingPosition + landingRotation * new Vector3((index % 2 == 0 ? -1f : 1f) * 4.5f, 0f, -4f - index * 0.25f),
-                landingPosition,
-            };
-
-            foreach (Vector3 candidate in candidates)
-            {
-                if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 5f, NavMesh.AllAreas))
-                    continue;
-                if (HorizontalDistance(hit.position, landingPosition) > 20f)
-                    continue;
-
-                return hit.position + Vector3.up * 0.05f;
-            }
-
-            ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] Could not find close deployment NavMesh for squad member {index}; using helicopter landing position.");
-            return landingPosition + landingRotation * new Vector3((index - 2.5f) * 1.2f, 0.1f, -3.5f);
+            position = Vector3.zero;
+            int mask = StartOfRound.Instance != null ? StartOfRound.Instance.collidersAndRoomMaskAndDefault : ~0;
+            var occupied = BlacksiteSoldiers.Where(s => s != null && !s.isEnemyDead).Select(s => s.transform.position).ToArray();
+            var ship = _blacksiteShip; if (ship == null) return false;
+            if (BlacksiteShipNavigation.TryDeploymentSlot(ship.transform, ContractAssetLoader.BlacksiteSoldierPrefab.transform,
+                desiredPosition, ship.ApproachPosition, occupied, mask, out position)) return true;
+            ContractsBootstrap.Log?.LogWarning($"[MoonContracts.Blacksite] No collision-clear deployment slot with a route to the door for member {index}; deployment aborted.");
+            return false;
         }
 
-        private static Vector3 GetSoldierDeploymentOffset(Quaternion landingRotation, int index, int memberCount)
+        private static Vector3 GetSoldierDeploymentOffset(SoldierDeployment deployment, int index)
         {
-            switch (BlacksiteFormationPlanner.ResolveRole(index, memberCount))
-            {
-                case BlacksiteSoldierTacticalRole.Leader:
-                    return landingRotation * new Vector3(0f, 0f, -8f);
-                case BlacksiteSoldierTacticalRole.Pointman:
-                    return landingRotation * new Vector3(0f, 0f, -11f);
-                case BlacksiteSoldierTacticalRole.Support:
-                    return landingRotation * new Vector3(0f, 0f, -6f);
-                case BlacksiteSoldierTacticalRole.RearGuard:
-                    return landingRotation * new Vector3(0f, 0f, -3.8f);
-                default:
-                    return landingRotation * new Vector3(
-                        (index & 1) == 0 ? -3.2f : 3.2f,
-                        0f,
-                        -8.8f);
-            }
+            return deployment.LandingRotation * DeckSlotLocal(index, _blacksiteShip != null && _blacksiteShip.IsHovering);
         }
+
+        // The vanilla hull occupies the old ship's rear deployment ring. Deploy inside its cleared aisle
+        // so every member reaches the exterior through the actual ship door. #1283 S7a: the ground row
+        // is every mode's stow seat, behind the door plane.
+        private static Vector3 DeckSlotLocal(int index, bool hovering)
+            => new Vector3((index%2==0?-.65f:.65f),.1f,(hovering ? 10.6f : 5.3f)-(index/2)*1.15f);
 
         private static bool TryGetStrangerSpawnPlacement(out Vector3 position, out Quaternion rotation, StrangerSpawnPerfContext perf = null)
         {
@@ -1954,7 +2231,7 @@ namespace Y4NGZCompany.Escalations._Shared
                 ? StartOfRound.Instance.elevatorTransform.position
                 : Vector3.zero;
 
-            EntranceTeleport best = UnityEngine.Object.FindObjectsOfType<EntranceTeleport>()
+            EntranceTeleport best = GetEntrances()
                 .Where(entrance => entrance != null)
                 .Where(entrance => entrance.entranceId != 0 && entrance.isEntranceToBuilding)
                 .OrderByDescending(entrance => HorizontalDistance(GetEntrancePosition(entrance), ship))
@@ -2236,217 +2513,178 @@ namespace Y4NGZCompany.Escalations._Shared
                 : Quaternion.identity;
         }
 
-        private static bool TryGetLandingPlacement(out Vector3 position, out Quaternion rotation)
+        // Sliced physical landing search; also exercised directly by the extracted-moon checks.
+        // #874 S6: the next begin step, one per frame until the search exists: 0 no job, 1 scene
+        // sweeps (ladders, entrance, nodes), 2 entrance approach, 3 crew-ship datum and the search.
+        // #1262 P9: 4-6 follow the resolved job in TryStartBlacksiteRetrieval (entrances, interior
+        // route, ship spawn); the job itself is gone by then.
+        private static int _landingBeginStep;
+        private static Vector3 _landingShip, _landingMain;
+        // #874 plan B: the job's one entrance approach, resolved once before the search exists and
+        // handed to it, so no pose, node or phase re-derives the door. It lives exactly as long as the job.
+        private static BlacksiteEntranceApproach _landingApproach;
+        private static float _landingFootToDeck;
+        private static BlacksiteLandingSearch _landingSearch;
+        private static float _landingSearchStarted, _landingSearchReportAt;
+        // The job's scene sweep (step 1), read by the entrance approach (step 2) and the search (step 3).
+        private static Vector3[] _landingNodes = Array.Empty<Vector3>();
+        private static int _landingMask = ~0;
+        private static void ResetLandingPlacementJob()
         {
-            position = Vector3.zero;
-            rotation = Quaternion.identity;
-
-            Vector3 ship = StartOfRound.Instance?.elevatorTransform != null
-                ? StartOfRound.Instance.elevatorTransform.position
-                : Vector3.zero;
-            Vector3 main = FindOutsideMainEntrancePosition();
-            GameObject[] nodes = RoundManager.Instance?.outsideAINodes;
-            if (nodes == null || nodes.Length == 0)
-                nodes = GameObject.FindGameObjectsWithTag("OutsideAINode");
-
-            var candidates = new List<Vector3>();
-            if (nodes != null)
-            {
-                foreach (GameObject node in nodes)
-                {
-                    if (node != null)
-                        candidates.Add(ResolveNavMeshPosition(node.transform.position, 18f));
-                }
-            }
-            AddRadialLandingCandidates(candidates, main, ship);
-
-            if (candidates.Count == 0)
-            {
-                Vector3 away = (ship - main).WithY(0f);
-                if (away.sqrMagnitude < 4f)
-                    away = Vector3.forward;
-                candidates.Add(ResolveNavMeshPosition(ship + away.normalized * 72f, 30f));
-            }
-
-            Vector3 best = Vector3.zero;
-            float bestScore = float.MinValue;
-            foreach (Vector3 candidate in candidates)
-            {
-                float shipDistance = HorizontalDistance(candidate, ship);
-                float mainDistance = HorizontalDistance(candidate, main);
-                if (shipDistance < 34f || mainDistance < 55f || mainDistance > 115f)
-                    continue;
-
-                Quaternion candidateRotation = GetLandingRotation(candidate, main, ship);
-                if (!HasLandingClearance(candidate, candidateRotation, out string blocker))
-                {
-                    ContractsBootstrap.Log?.LogDebug($"[MoonContracts.Blacksite] Landing candidate rejected at {candidate}: blocked by {blocker}.");
-                    continue;
-                }
-
-                float desiredMainDistance = 72f;
-                float mainDistancePenalty = Mathf.Abs(mainDistance - desiredMainDistance) * 1.85f;
-                float tooFarPenalty = shipDistance > 150f ? (shipDistance - 150f) * 1.2f : 0f;
-                float score = Mathf.Min(shipDistance, 105f) * 0.35f - mainDistancePenalty - tooFarPenalty + UnityEngine.Random.Range(0f, 16f);
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    best = candidate;
-                }
-            }
-
-            if (bestScore == float.MinValue)
-                best = candidates
-                    .Where(candidate => HasLandingClearance(candidate, GetLandingRotation(candidate, main, ship), out _))
-                    .Where(candidate => HorizontalDistance(candidate, main) >= 45f)
-                    .OrderBy(candidate => Mathf.Abs(HorizontalDistance(candidate, main) - 72f))
-                    .ThenByDescending(candidate => HorizontalDistance(candidate, ship))
-                    .FirstOrDefault();
-            if (best == Vector3.zero)
-                return false;
-
-            position = best + Vector3.up * 0.05f;
-            rotation = GetLandingRotation(position, main, ship);
-            return true;
+            if (_landingSearch != null && !_landingSearch.Complete)
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Landing search cancelled by round/escalation reset after {Time.realtimeSinceStartup - _landingSearchStarted:0.0}s: {_landingSearch.Progress}, {_landingSearch.Summary}.");
+            _landingBeginStep = 0;
+            _landingSearch = null;
+            _landingNodes = Array.Empty<Vector3>();
+            _landingApproach = null;
         }
 
-        private static void AddRadialLandingCandidates(List<Vector3> candidates, Vector3 main, Vector3 ship)
+        private static void BeginLandingPlacementStep()
         {
-            if (candidates == null)
+            // #874 Q11: 42-70 ms on 23 September as one frame; #874 S6 split it into these steps.
+            using var begin = BlacksiteHitchTracer.Scope(BlacksiteHitchScope.BeginLandingJob);
+            if (_landingBeginStep == 1)
+            {
+                ResetLandingPlacementJob();
+                BlacksiteWorldLadder.All.Clear();
+                foreach (var trigger in UnityEngine.Object.FindObjectsOfType<InteractTrigger>())
+                    if (trigger.isLadder && trigger.bottomOfLadderPosition != null && trigger.topOfLadderPosition != null && trigger.ladderPlayerPositionNode != null)
+                        BlacksiteWorldLadder.All.Add(new BlacksiteWorldLadder(trigger.bottomOfLadderPosition, trigger.topOfLadderPosition, trigger.ladderPlayerPositionNode, () => trigger == null || trigger.usingLadder));
+                _landingSearchStarted = Time.realtimeSinceStartup;
+                _landingSearchReportAt = _landingSearchStarted + 10f;
+                _landingShip = StartOfRound.Instance?.elevatorTransform != null
+                    ? StartOfRound.Instance.elevatorTransform.position
+                    : Vector3.zero;
+                _landingMain = FindOutsideMainEntrancePosition();
+                var landingNodes = RoundManager.Instance?.outsideAINodes;
+                if (landingNodes == null || landingNodes.Length == 0)
+                    landingNodes = GameObject.FindGameObjectsWithTag("OutsideAINode");
+                _landingNodes = landingNodes.Where(n => n != null).Select(n => n.transform.position).ToArray();
+                _landingMask = StartOfRound.Instance != null ? StartOfRound.Instance.collidersAndRoomMaskAndDefault : ~0;
+                _landingBeginStep = 2;
                 return;
-
-            Vector3 baseDirection = (ship - main).WithY(0f);
-            if (baseDirection.sqrMagnitude < 4f)
-                baseDirection = Vector3.forward;
-            baseDirection.Normalize();
-
-            float baseAngle = Mathf.Atan2(baseDirection.z, baseDirection.x);
-            foreach (float radius in new[] { 42f, 55f, 68f, 82f })
-            {
-                for (int i = 0; i < 12; i++)
-                {
-                    float angle = baseAngle + (i * 30f * Mathf.Deg2Rad);
-                    Vector3 offset = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
-                    Vector3 candidate = ResolveNavMeshPosition(main + offset, 32f);
-                    if (candidates.All(existing => HorizontalDistance(existing, candidate) > 8f))
-                        candidates.Add(candidate);
-                }
             }
+            if (_landingBeginStep == 2)
+            {
+                // #874 plan B: every candidate route ends at the same entrance approach, so it is
+                // resolved here, once, and a door that has none refuses the whole job before any hull
+                // or cable work.
+                _landingApproach = BlacksiteLandingGeometry.ResolveEntranceApproach(_landingMain, _landingMask,
+                    () => BlacksiteLandingGeometry.OutsideReach(_landingNodes, _landingMain, _landingMask));
+                _landingBeginStep = 3;
+                return;
+            }
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.Blacksite] Landing search begins: outsideMain={_landingMain}, entranceNav={_landingApproach.Nav}, entranceReachable={_landingApproach.Resolved} ({_landingApproach}), crewShip={_landingShip}, nodes={_landingNodes.Length}.");
+            LogCrewShipDatum(_landingMask);
+            _landingFootToDeck = BlacksiteLandingGearPolicy.ResolveFootToDeck(_datumDrops[0], _datumDrops[1], _datumDrops[2], out string footNote);
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Landing gear target: footToDeck={_landingFootToDeck:0.00} ({footNote}).");
+            int members = Mathf.Clamp(ContractsBootstrap.BlacksiteRetrievalSoldierCount.Value, 1, BlacksiteExtractionSequence.MaxSquadMembers);
+            _landingSearch = new BlacksiteLandingSearch(_landingApproach, _landingShip,
+                _landingNodes, _landingMask,
+                _landingFootToDeck, members);
         }
 
-        private static Quaternion GetLandingRotation(Vector3 position, Vector3 main, Vector3 ship)
+        private static readonly RaycastHit[] DatumHits = new RaycastHit[16];
+        private static readonly float[] _datumDrops = { float.NaN, float.NaN, float.NaN };
+        /// <summary>#873: measures how far the crew ship's deck floats above the moon terrain (three
+        /// rays, ship-local x -2, 0, +2) so the landing-gear target is measured, not guessed. NaN
+        /// where a ray finds no moon ground.</summary>
+        private static bool TryMeasureCrewShipDatum(int mask, out float a, out float b, out float c, out string deckName)
         {
-            Vector3 look = (main - position).WithY(0f);
-            if (look.sqrMagnitude < 1f)
-                look = (ship - position).WithY(0f);
-            return look.sqrMagnitude > 0.01f
-                ? Quaternion.LookRotation(look.normalized, Vector3.up)
-                : Quaternion.identity;
-        }
-
-        private static bool HasLandingClearance(Vector3 position, Quaternion rotation, out string blocker)
-        {
-            blocker = "none";
-            if (!HasStableNavmeshFootprint(position, rotation, out blocker))
-                return false;
-
-            Vector3 center = position + Vector3.up * 5f;
-            Vector3 halfExtents = new Vector3(10f, 5.2f, 15f);
-            Collider[] hits = Physics.OverlapBox(center, halfExtents, rotation, ~0, QueryTriggerInteraction.Ignore);
-            foreach (Collider collider in hits)
-            {
-                if (collider == null || collider.isTrigger)
-                    continue;
-                if (!IsColliderBlockingLanding(collider, position))
-                    continue;
-
-                blocker = FormatColliderName(collider);
-                return false;
-            }
-
+            a = b = c = float.NaN; deckName = "none";
+            Transform deck = StartOfRound.Instance != null ? StartOfRound.Instance.elevatorTransform : null;
+            if (deck == null) return false;
+            Transform hull = CrewHull(deck); deckName = deck.name;
+            a = TerrainBelow(deck.position + deck.right * -2f, hull, mask);
+            b = TerrainBelow(deck.position, hull, mask);
+            c = TerrainBelow(deck.position + deck.right * 2f, hull, mask);
             return true;
         }
-
-        private static bool HasStableNavmeshFootprint(Vector3 position, Quaternion rotation, out string blocker)
+        // Exclude the crew ship's own floor and belly colliders: only moon terrain is the datum.
+        private static Transform CrewHull(Transform deck)
         {
-            blocker = "navmesh footprint";
-            Vector3[] localSamples =
+            Transform hull = deck;
+            for (Transform node = deck; node != null; node = node.parent)
+                if (node.name.StartsWith("HangarShip", StringComparison.Ordinal)) hull = node;
+            return hull;
+        }
+        /// <summary>One-shot per landing search: the datum plus how far the crew hull hangs below
+        /// its deck (renderer sweep), and the deck transform's name so a log proves which node
+        /// the datum was taken from.</summary>
+        private static void LogCrewShipDatum(int mask)
+        {
+            _datumDrops[0] = _datumDrops[1] = _datumDrops[2] = float.NaN;
+            if (!TryMeasureCrewShipDatum(mask, out _datumDrops[0], out _datumDrops[1], out _datumDrops[2], out string deckName)) return;
+            Transform deck = StartOfRound.Instance.elevatorTransform; Transform hull = CrewHull(deck);
+            string drops = string.Empty;
+            for (int i = 0; i < 3; i++) drops += (i > 0 ? ", " : string.Empty) + (float.IsNaN(_datumDrops[i]) ? "none" : _datumDrops[i].ToString("0.00"));
+            float lowest = float.PositiveInfinity; string lowestName = "none";
+            var renderers = hull.GetComponentsInChildren<Renderer>(true);
+            if (renderers != null)
+                foreach (var renderer in renderers)
+                {
+                    if (renderer == null) continue;
+                    float bottom = renderer.bounds.min.y;
+                    if (bottom < lowest) { lowest = bottom; lowestName = renderer.name; }
+                }
+            string hullText = float.IsPositiveInfinity(lowest) ? "none" : (lowest - deck.position.y).ToString("0.00") + " m";
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.Blacksite] Crew ship datum: deckY={deck.position.y:0.00}, terrainBelowDeck=[{drops}] m, lowestHull={hullText} ({lowestName}), deck={deckName}.");
+        }
+
+        private static float TerrainBelow(Vector3 origin, Transform hull, int mask)
+        {
+            int count = Physics.RaycastNonAlloc(origin + Vector3.up * .5f, Vector3.down, DatumHits, 60f, mask, QueryTriggerInteraction.Ignore);
+            float best = float.NaN;
+            for (int i = 0; i < count; i++)
             {
-                Vector3.zero,
-                new Vector3(8f, 0f, 0f),
-                new Vector3(-8f, 0f, 0f),
-                new Vector3(0f, 0f, 12f),
-                new Vector3(0f, 0f, -12f),
-                new Vector3(7f, 0f, 10f),
-                new Vector3(-7f, 0f, 10f),
-                new Vector3(7f, 0f, -10f),
-                new Vector3(-7f, 0f, -10f),
-            };
-
-            int validSamples = 0;
-            for (int i = 0; i < localSamples.Length; i++)
-            {
-                Vector3 local = localSamples[i];
-                Vector3 sample = position + rotation * local;
-                if (!NavMesh.SamplePosition(sample, out NavMeshHit hit, 5f, NavMesh.AllAreas))
-                {
-                    if (i == 0)
-                        return false;
-                    continue;
-                }
-
-                if (Mathf.Abs(hit.position.y - position.y) > 3f)
-                {
-                    if (i == 0)
-                        return false;
-                    continue;
-                }
-
-                validSamples++;
-                if (validSamples >= 6)
-                {
-                    blocker = "none";
-                    return true;
-                }
+                var hit = DatumHits[i];
+                if (hit.collider == null || (hull != null && hit.collider.transform.IsChildOf(hull))) continue;
+                float drop = origin.y - hit.point.y;
+                if (drop < -.01f) continue;
+                if (float.IsNaN(best) || drop < best) best = drop;
             }
+            return best;
+        }
 
-            if (validSamples < 6)
+        /// <summary>Returns false while the job still owes work. When it returns true the job is
+        /// finished and reset; <paramref name="placed"/> says whether the search sealed a plan.</summary>
+        private static bool AdvanceLandingPlacementJob(out bool placed, out BlacksiteLandingPlan plan)
+        {
+            placed = false; plan = default;
+            if (_landingSearch == null) { BeginLandingPlacementStep(); return false; }
+            _landingSearch.Advance();
+            if (!_landingSearch.Complete)
             {
-                blocker = "navmesh footprint";
+                if (Time.realtimeSinceStartup >= _landingSearchReportAt)
+                {
+                    _landingSearchReportAt = Time.realtimeSinceStartup + 10f;
+                    ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Landing search progress after {Time.realtimeSinceStartup - _landingSearchStarted:0.0}s: {_landingSearch.Progress}.");
+                }
                 return false;
             }
-
-            blocker = "none";
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Landing placement evaluated {_landingSearch.Summary}.");
+            placed = _landingSearch.Found;
+            if (placed)
+            {
+                plan = _landingSearch.Plan;
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Blacksite] Landing accepted origin={plan.Origin} yaw={plan.Rotation.eulerAngles.y:0.0} {_landingSearch.Detail} drop={plan.Access.DropHeight:0.00}m ladder={plan.Access.LadderSide}, walkingRoute={_landingSearch.RouteMetres:0.0}m (both directions).");
+            }
+            else
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.Blacksite] Could not find a valid ship landing point ({_landingSearch.FailureReason ?? "no reason recorded"}); escalation skipped.");
+            // #873 S12 U5 (4): one line per landing job, whatever the job decided. outcome= and
+            // reason= come first; maxSliceMs= is the same number Summary prints and is what the
+            // S11H U3 live gate reads its slice measurement from. drop= is the plan's deployment
+            // foot and station= the pose the ship holds; both none when no plan was sealed.
+            BlacksiteDiagnostics.Log("Landing", BlacksiteLandingSearch.FormatLandingLine(
+                placed ? (plan.Hover ? "hover" : "ground") : "none", _landingSearch.FailureReason,
+                Time.realtimeSinceStartup - _landingSearchStarted, _landingSearch.Slices,
+                _landingSearch.MaxSliceMilliseconds, _landingSearch.Approaches,
+                placed ? plan.Foot : (Vector3?)null, placed ? plan.Origin : (Vector3?)null, _landingSearch.LipNavGap));
+            ResetLandingPlacementJob();
             return true;
-        }
-
-        private static bool IsColliderBlockingLanding(Collider collider, Vector3 landingPosition)
-        {
-            if (collider is TerrainCollider)
-                return false;
-
-            Bounds bounds = collider.bounds;
-            if (bounds.max.y <= landingPosition.y + 1.25f)
-                return false;
-
-            string name = FormatColliderName(collider).ToLowerInvariant();
-            if (name.Contains("terrain") || name.Contains("ground") || name.Contains("floor"))
-                return false;
-
-            if (ColliderNameContains(name, "tree", "branch", "bush", "rock", "roof", "wall", "house", "facility", "entrance", "building", "fence", "pipe", "stair", "catwalk"))
-                return true;
-
-            return bounds.size.y > 2.4f || bounds.size.x > 3.5f || bounds.size.z > 3.5f;
-        }
-
-        private static bool ColliderNameContains(string name, params string[] tokens)
-        {
-            foreach (string token in tokens)
-            {
-                if (name.Contains(token))
-                    return true;
-            }
-            return false;
         }
 
         private static string FormatColliderName(Collider collider)
@@ -2456,17 +2694,6 @@ namespace Y4NGZCompany.Escalations._Shared
             string objectName = collider.gameObject != null ? collider.gameObject.name : collider.name;
             string parentName = collider.transform != null && collider.transform.parent != null ? collider.transform.parent.name : string.Empty;
             return string.IsNullOrWhiteSpace(parentName) ? objectName : $"{parentName}/{objectName}";
-        }
-
-        private static Vector3 GetHelicopterApproachPosition(Vector3 landingPosition, Quaternion landingRotation)
-        {
-            Vector3 approach = landingPosition - landingRotation * Vector3.forward * 185f + Vector3.up * 62f;
-            return approach;
-        }
-
-        private static Vector3 GetHelicopterDeparturePosition(Vector3 landingPosition, Quaternion landingRotation)
-        {
-            return landingPosition + landingRotation * Vector3.forward * 150f + Vector3.up * 72f;
         }
 
         private static Vector3 FindOutsideMainEntrancePosition()
@@ -2486,7 +2713,8 @@ namespace Y4NGZCompany.Escalations._Shared
             }
         }
 
-        private static Vector3 FindInsideMainEntrancePosition()
+        // #1305 C1 (D6): also the Payload placer's main door (PayloadCartPlacer), which names the main-entrance room from it.
+        internal static Vector3 FindInsideMainEntrancePosition()
         {
             Vector3 outsideMain = FindOutsideMainEntrancePosition();
             EntranceTeleport best = FindEntrance(entrance => entrance.entranceId == 0 && !entrance.isEntranceToBuilding)
@@ -2598,9 +2826,35 @@ namespace Y4NGZCompany.Escalations._Shared
             return fallback;
         }
 
+        /// <summary>Entrance-teleport cache (WP-A5). The Blacksite trigger frame resolved four
+        /// entrance positions, each with its own <c>FindObjectsOfType&lt;EntranceTeleport&gt;</c>.
+        /// Entrances do not move once the dungeon is generated, so one scan serves the whole
+        /// resolution; the array is re-scanned if a cached entry has been destroyed, and dropped by
+        /// <see cref="ResetRunState"/>.</summary>
+        private static EntranceTeleport[] _cachedEntrances;
+
+        private static EntranceTeleport[] GetEntrances()
+        {
+            if (_cachedEntrances != null)
+            {
+                bool stale = _cachedEntrances.Length == 0;
+                for (int i = 0; !stale && i < _cachedEntrances.Length; i++)
+                {
+                    if (_cachedEntrances[i] == null)
+                        stale = true;
+                }
+
+                if (!stale)
+                    return _cachedEntrances;
+            }
+
+            _cachedEntrances = UnityEngine.Object.FindObjectsOfType<EntranceTeleport>();
+            return _cachedEntrances;
+        }
+
         private static EntranceTeleport FindEntrance(Func<EntranceTeleport, bool> predicate)
         {
-            return UnityEngine.Object.FindObjectsOfType<EntranceTeleport>()
+            return GetEntrances()
                 .Where(entrance => entrance != null)
                 .Where(predicate)
                 .OrderBy(entrance => entrance.entranceId)
@@ -2609,7 +2863,7 @@ namespace Y4NGZCompany.Escalations._Shared
 
         private static EntranceTeleport FindEntrance(Func<EntranceTeleport, bool> predicate, Vector3 reference, bool farthest)
         {
-            var ordered = UnityEngine.Object.FindObjectsOfType<EntranceTeleport>()
+            var ordered = GetEntrances()
                 .Where(entrance => entrance != null)
                 .Where(predicate);
 
@@ -2644,7 +2898,7 @@ namespace Y4NGZCompany.Escalations._Shared
             }
         }
 
-        private static void RegisterSpawnedObject(GameObject obj)
+        internal static void RegisterSpawnedObject(GameObject obj)
         {
             if (obj != null && !SpawnedObjects.Contains(obj))
                 SpawnedObjects.Add(obj);
@@ -2708,7 +2962,7 @@ namespace Y4NGZCompany.Escalations._Shared
 
             SpawnedObjects.Clear();
             BlacksiteSoldiers.Clear();
-            _blacksiteHelicopter = null;
+            _blacksiteShip = null;
         }
 
         private static bool TryDespawnNativeBlacksiteSoldier(GameObject obj)
@@ -2790,6 +3044,12 @@ namespace Y4NGZCompany.Escalations._Shared
         private static void EnsureNetworkHandlers()
         {
             NetworkManager manager = NetworkManager.Singleton;
+
+            // #716/G2: attach/detach and flush before the registration latch's early return, so the
+            // late-join subscription tracks the singleton every tick rather than only on the pass
+            // that (re)registers the handlers.
+            _lateJoinResync.Sync(manager);
+
             if (manager == null || manager.CustomMessagingManager == null || !manager.IsListening)
                 return;
 
@@ -2836,20 +3096,58 @@ namespace Y4NGZCompany.Escalations._Shared
             if (manager?.CustomMessagingManager == null || !manager.IsServer)
                 return;
 
-            using (var writer = new FastBufferWriter(128, Allocator.Temp))
+            // #1343 S2: the abort reason is a variable-length tail, so the writer may grow.
+            var writer = new FastBufferWriter(128, Allocator.Temp, 1024);
+            try
             {
-                writer.WriteValueSafe((int)_runtimeEscalation);
-                writer.WriteValueSafe(_strangerActive);
-                writer.WriteValueSafe(_strangerComplete);
-                writer.WriteValueSafe(_strangerScheduled);
-                writer.WriteValueSafe(_active);
-                writer.WriteValueSafe(_landingInProgress);
-                writer.WriteValueSafe(_complete);
-                writer.WriteValueSafe(_announcementShown);
-                writer.WriteValueSafe(_cratesOpened);
-                writer.WriteValueSafe(_cratesTotal);
+                WriteState(ref writer);
                 manager.CustomMessagingManager.SendNamedMessageToAll(MsgState, writer);
             }
+            finally
+            {
+                writer.Dispose();
+            }
+        }
+
+        /// <summary>#716/G2: the same payload aimed at one late joiner. See
+        /// <see cref="EscalationLateJoinResync"/> for why this is targeted and retried.</summary>
+        private static void SendStateToClient(ulong clientId)
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            if (manager?.CustomMessagingManager == null || !manager.IsServer)
+                return;
+
+            var writer = new FastBufferWriter(128, Allocator.Temp, 1024);
+            try
+            {
+                WriteState(ref writer);
+                manager.CustomMessagingManager.SendNamedMessage(MsgState, clientId, writer);
+            }
+            finally
+            {
+                writer.Dispose();
+            }
+        }
+
+        /// <summary>Single definition of the state payload so the broadcast and the late-join
+        /// resend can never drift apart from <see cref="OnReceiveState"/>'s read order.</summary>
+        private static void WriteState(ref FastBufferWriter writer)
+        {
+            writer.WriteValueSafe((int)_runtimeEscalation);
+            writer.WriteValueSafe(_strangerActive);
+            writer.WriteValueSafe(_strangerComplete);
+            writer.WriteValueSafe(_strangerScheduled);
+            writer.WriteValueSafe(_active);
+            writer.WriteValueSafe(_landingInProgress);
+            writer.WriteValueSafe(_complete);
+            writer.WriteValueSafe(_announcementShown);
+            writer.WriteValueSafe(_cratesOpened);
+            writer.WriteValueSafe(_cratesTotal);
+            writer.WriteValueSafe(_strangerTargetPlayerIndex);
+            // #1343 S2, appended after #725's tail so the earlier fields keep their order.
+            writer.WriteValueSafe(_blacksiteAborted);
+            writer.WriteValueSafe(_blacksiteAbortServerTime);
+            writer.WriteValueSafe(_blacksiteAbortReason ?? string.Empty, oneByteChars: false);
         }
 
         private static void SendCrateOpened(ulong networkObjectId)
@@ -2875,8 +3173,7 @@ namespace Y4NGZCompany.Escalations._Shared
             try
             {
                 bool wasStrangerActive = _strangerActive;
-                bool wasActive = _active;
-                bool wasLanding = _landingInProgress;
+                bool wasAborted = _blacksiteAborted;
                 reader.ReadValueSafe(out int runtimeEscalation);
                 reader.ReadValueSafe(out _strangerActive);
                 reader.ReadValueSafe(out _strangerComplete);
@@ -2887,14 +3184,32 @@ namespace Y4NGZCompany.Escalations._Shared
                 reader.ReadValueSafe(out _announcementShown);
                 reader.ReadValueSafe(out _cratesOpened);
                 reader.ReadValueSafe(out _cratesTotal);
+                // #725: appended last so an older host's shorter payload still parses above.
+                _strangerTargetPlayerIndex = -1;
+                if (reader.TryBeginRead(sizeof(int)))
+                    reader.ReadValue(out _strangerTargetPlayerIndex);
+                // #1343 S2: the same appended-tail pattern; an older host's payload leaves the defaults.
+                _blacksiteAborted = false;
+                _blacksiteAbortServerTime = 0d;
+                _blacksiteAbortReason = string.Empty;
+                if (reader.TryBeginRead(sizeof(bool) + sizeof(double)))
+                {
+                    reader.ReadValue(out _blacksiteAborted);
+                    reader.ReadValue(out _blacksiteAbortServerTime);
+                    reader.ReadValueSafe(out _blacksiteAbortReason, oneByteChars: false);
+                }
                 _runtimeEscalation = (RuntimeEscalationKind)runtimeEscalation;
 
-                if (_strangerActive && !wasStrangerActive)
-                    HUDManager.Instance?.DisplayTip("ESCALATION", "The Stranger: survive.", isWarning: true);
-                else if (_active && !wasActive)
-                    HUDManager.Instance?.DisplayTip("ESCALATION", "Blacksite Retrieval: cache exposed. Hostiles deployed.", isWarning: true);
-                else if (_landingInProgress && !wasLanding)
-                    HUDManager.Instance?.DisplayTip("ESCALATION", "Blacksite Retrieval: hostile recovery team inbound.", isWarning: true);
+                // #1343 S2: bands fire on rising edges only, so a duplicate or a late-join resend
+                // never re-announces; an abort older than TerminalFreshSeconds is never replayed.
+                if (EscalationAnnouncementEdges.ShouldAnnounce(
+                        EscalationAnnouncementKind.StrangerHunting, wasStrangerActive, _strangerActive, 0d))
+                    EscalationAnnouncements.Show(EscalationAnnouncementKind.StrangerHunting);
+                if (EscalationAnnouncementEdges.ShouldAnnounce(
+                        EscalationAnnouncementKind.BlacksiteAborted, wasAborted, _blacksiteAborted,
+                        EscalationAnnouncementEdges.EventAge(_blacksiteAbortServerTime, ServerNow())))
+                    EscalationAnnouncements.Show(EscalationAnnouncementKind.BlacksiteAborted);
+                // Every other Blacksite lifecycle change is shown by the contract strip on every peer.
             }
             catch (Exception e)
             {
@@ -2997,6 +3312,14 @@ namespace Y4NGZCompany.Escalations._Shared
         private static bool IsServerMessage(ulong senderClientId)
         {
             return senderClientId == NetworkManager.ServerClientId;
+        }
+
+        /// <summary>#1343 S2: the clock both the host's abort stamp and a client's age check read,
+        /// the same source the Congregation stamps its ceremony with.</summary>
+        private static double ServerNow()
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            return manager != null && manager.IsListening ? manager.ServerTime.Time : Time.timeAsDouble;
         }
 
         private static float HorizontalDistance(Vector3 a, Vector3 b)

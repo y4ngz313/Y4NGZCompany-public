@@ -36,7 +36,9 @@ namespace Y4NGZCompany.ShipSystems.Rendering
         /// parked on the same coordinate as the fuel rig and only the layer
         /// choice kept them apart. A slot makes the separation deliberate.
         /// </summary>
-        CctvVanillaMonitor = 5
+        CctvVanillaMonitor = 5,
+        BatteryWarning = 6,
+        FuelChuteThruster = 7
     }
 
     /// <summary>
@@ -148,7 +150,9 @@ namespace Y4NGZCompany.ShipSystems.Rendering
 
                 // Two 768x432 canvases on one root, the second offset by
                 // 1024, so the furthest edge is 1408 from the root.
-                Place(OffscreenRigSlot.CctvVanillaMonitor, 1408f, 216f)
+                Place(OffscreenRigSlot.CctvVanillaMonitor, 1408f, 216f),
+                Place(OffscreenRigSlot.BatteryWarning, 256f, 128f),
+                Place(OffscreenRigSlot.FuelChuteThruster, 2f, 2f)
             };
         }
 

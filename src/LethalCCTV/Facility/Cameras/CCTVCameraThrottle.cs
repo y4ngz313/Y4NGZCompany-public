@@ -111,6 +111,9 @@ namespace Y4NGZCompany.Facility.Cameras
 
         private float ResolveCurrentInterval()
         {
+            if (MonitorFocus.IsFocused && !MonitorFocus.IsFacilityFeedActive)
+                return 0f;
+
             // Local operators drive their own MonitorFocus.ActiveSlot; observers
             // have no local focus, so key off the operator's replicated slot
             // instead (see CCTVMonitorFeedSync.RemoteActiveSlot).

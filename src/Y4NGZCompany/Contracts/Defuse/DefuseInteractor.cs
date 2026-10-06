@@ -36,6 +36,7 @@ namespace Y4NGZCompany.Contracts.Defuse
         private readonly List<DefuseKeypadButtonInteractable> _keypadInteractions = new List<DefuseKeypadButtonInteractable>();
         private readonly Dictionary<Transform, Coroutine> _buttonAnimations = new Dictionary<Transform, Coroutine>();
         private bool _built;
+        private Transform[] _cachedTransforms;
         private float _nextRefreshTime;
         private TMP_Text _displayText;
         private Renderer _displayRenderer;
@@ -217,7 +218,7 @@ namespace Y4NGZCompany.Contracts.Defuse
                 button.enabled = false;
             }
 
-            Transform[] transforms = GetComponentsInChildren<Transform>(true);
+            Transform[] transforms = GetCachedTransforms();
             for (int i = 0; i < transforms.Length; i++)
             {
                 Transform child = transforms[i];
@@ -472,7 +473,7 @@ namespace Y4NGZCompany.Contracts.Defuse
 
         private Transform FindButtonVisual(int button)
         {
-            Transform[] transforms = GetComponentsInChildren<Transform>(true);
+            Transform[] transforms = GetCachedTransforms();
             string[] exactNames = GetButtonExactNames(button);
 
             for (int i = 0; i < transforms.Length; i++)
@@ -885,9 +886,28 @@ namespace Y4NGZCompany.Contracts.Defuse
         private GameObject FindOrCreateChild(string childName)
         {
             Transform existing = transform.Find(childName);
-            GameObject child = existing != null ? existing.gameObject : new GameObject(childName);
+            if (existing != null)
+                return existing.gameObject;
+
+            GameObject child = new GameObject(childName);
             child.transform.SetParent(transform, false);
+            // A new child invalidates the shared hierarchy snapshot (#716, WP-A4).
+            _cachedTransforms = null;
             return child;
+        }
+
+        /// <summary>
+        /// One shared <c>GetComponentsInChildren&lt;Transform&gt;</c> snapshot for the build path.
+        /// #716 (WP-A4): the wire-segment bounds alone walked the whole bomb rig once per slot,
+        /// so a bomb landing cost well over a dozen full hierarchy passes on a single frame.
+        /// Taken with <c>includeInactive</c>, so deactivating a child does not invalidate it;
+        /// <see cref="FindOrCreateChild"/> drops it when it adds one.
+        /// </summary>
+        private Transform[] GetCachedTransforms()
+        {
+            if (_cachedTransforms == null || _cachedTransforms.Length == 0 || _cachedTransforms[0] == null)
+                _cachedTransforms = GetComponentsInChildren<Transform>(true);
+            return _cachedTransforms;
         }
 
         private void ConfigureBoxTrigger(GameObject triggerObject, Vector3 localPosition, Vector3 size)
@@ -916,7 +936,7 @@ namespace Y4NGZCompany.Contracts.Defuse
         {
             bounds = default;
             bool hasBounds = false;
-            Transform[] children = GetComponentsInChildren<Transform>(true);
+            Transform[] children = GetCachedTransforms();
             for (int i = 0; i < children.Length; i++)
             {
                 Transform child = children[i];
@@ -943,7 +963,7 @@ namespace Y4NGZCompany.Contracts.Defuse
 
         private Transform FindVisualTransform(string nameToken)
         {
-            Transform[] children = GetComponentsInChildren<Transform>(true);
+            Transform[] children = GetCachedTransforms();
             for (int i = 0; i < children.Length; i++)
             {
                 Transform child = children[i];
@@ -1094,6 +1114,16 @@ namespace Y4NGZCompany.Contracts.Defuse
             trigger.interactCooldown = true;
             trigger.cooldownTime = 0.18f;
             trigger.disableTriggerMesh = true;
+            // #1066 U1: InteractTrigger declares hoverTip/disabledHoverTip as plain strings with no
+            // initialiser, so a runtime AddComponent leaves them null. Vanilla
+            // PlayerControllerB.SetHoverTipAndCurrentInteractTrigger assigns cursorTip.text from
+            // disabledHoverTip whenever the trigger is not interactable and then calls
+            // cursorTip.text.Replace("[LMB]", "[E]") unconditionally, so a null tip throws an NRE out
+            // of LateUpdate - skipping arm placement, SetWhoToSpectate and every LateUpdate postfix
+            // for as long as the player looks at the trigger. Default both here so no consumer of
+            // this helper can leave one null; every caller that wants a real tip still overwrites it.
+            trigger.hoverTip ??= string.Empty;
+            trigger.disabledHoverTip ??= string.Empty;
             HideTriggerVisuals(trigger.gameObject);
             ApplyInteractionIcons(trigger);
             EnsureInteractTriggerEvents(trigger);
@@ -1180,7 +1210,7 @@ namespace Y4NGZCompany.Contracts.Defuse
             DefuseBombController bomb = Owner != null ? Owner.Bomb : null;
             bool available = bomb != null && bomb.IsWireSlotInteractable(WireSlot);
             _trigger.interactable = available;
-            _trigger.hoverTip = bomb != null ? bomb.GetWireInteractionTip(WireSlot) : "Cut wire : [E]";
+            _trigger.hoverTip = bomb != null ? bomb.GetWireInteractionTip(WireSlot) : "Cut wire : [LMB]";
             _trigger.disabledHoverTip = bomb != null ? bomb.GetWireDisabledTip(WireSlot) : "[ Wire unavailable ]";
             DefuseInteractor.ApplyInteractionIcons(_trigger);
             if (_collider != null)
@@ -1224,7 +1254,7 @@ namespace Y4NGZCompany.Contracts.Defuse
             DefuseBombController bomb = Owner != null ? Owner.Bomb : null;
             bool available = bomb != null && bomb.IsKeypadButtonInteractable();
             _trigger.interactable = available;
-            _trigger.hoverTip = bomb != null ? bomb.GetKeypadButtonTip(Button) : "Press keypad : [E]";
+            _trigger.hoverTip = bomb != null ? bomb.GetKeypadButtonTip(Button) : "Press keypad : [LMB]";
             _trigger.disabledHoverTip = bomb != null ? bomb.GetKeypadDisabledTip() : "[ Keypad locked ]";
             DefuseInteractor.ApplyInteractionIcons(_trigger);
             if (_collider != null)

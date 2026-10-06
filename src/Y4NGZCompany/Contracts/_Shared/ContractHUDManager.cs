@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using System.Text;
 using BepInEx;
+using HarmonyLib;
 using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -17,28 +18,52 @@ namespace Y4NGZCompany.Contracts._Shared
 {
     /// <summary>
     /// Manages the contract HUD element lifecycle and animations.
-    /// Attached to a Canvas GameObject created at runtime.
+    ///
+    /// <para>#823. The component lives on a persistent, invisible GameObject. The card itself is
+    /// built lazily as a child of the game's own HUD container
+    /// (<c>HUDManager.HUDContainer</c>, the <c>IngamePlayerHUD</c> object on the camera-space
+    /// <c>Systems/UI/Canvas</c>), so it is rendered by the UI camera with the same
+    /// post-processing, group alpha, HUD animator and HideHUD behaviour as every vanilla HUD
+    /// element, and it sits beneath the pause menu (a later sibling of the container) exactly
+    /// like the clock and quota boxes. The old ScreenSpaceOverlay canvas is now only a fallback
+    /// for the moment no HUD container exists. All layout math stays in the card's own
+    /// 1920x1080-referenced units through a scale adapter root, so every authored size, the
+    /// shared motion offset and the prompt-stack reservation keep their meaning.</para>
     /// </summary>
-    internal class ContractHUDManager : MonoBehaviour
+    internal partial class ContractHUDManager : MonoBehaviour
     {
         internal static ContractHUDManager Instance { get; private set; }
 
-        private Canvas _canvas;
+        // #823. The card hangs off the vanilla HUD container through a scale adapter root that
+        // maps the card's 1080-tall reference units onto the container's rect. The fallback
+        // canvas is created only when no HUD container exists and is destroyed as soon as one
+        // does. `_attachedParent` is the transform the current card was built under; a
+        // destroyed or replaced parent is detected through Unity's overridden null semantics.
+        private RectTransform _adapterRoot;
+        private Transform _attachedParent;
+        private Canvas _fallbackCanvas;
+        private Canvas _hostCanvas;
+        private Vector2 _adapterParentSize;
         private CanvasGroup _canvasGroup;
         private RectTransform _cardRect;
+        private RectMask2D _arrivalMask;
+        private float _arrivalDockedHeight;
+        private float _arrivalBaseHeight;
+        private bool _arrivalBeltReserved;
+        private bool _arrivalFlashing;
         private RectTransform _titleRect;
         private RectTransform _objectiveRect;
-        private RectTransform _eyebrowRect;
-        private RectTransform _ruleRect;
         private TextMeshProUGUI _titleText;
         private TextMeshProUGUI _objectiveText;
-        private TextMeshProUGUI _eyebrowText;
-        private Image _backgroundImage;
-        private Image _ruleImage;
+        // #724: the alert belt replaces both the eyebrow line and the in-body hazard sections.
+        private readonly ContractHudAlertBelt _alertBelt = new ContractHudAlertBelt();
+        private static readonly List<ContractHudAlertSegment> _beltSegments = new List<ContractHudAlertSegment>(6);
+        private static readonly StringBuilder _beltSegmentBuilder = new StringBuilder(96);
         private AudioSource _typewriterAudioSource;
         private AudioClip _typewriterClip;
+        private bool _typewriterAudioLoadFailed;
+        private static bool _typewriterFallbackWarningLogged;
         private readonly List<Image> _borderImages = new List<Image>();
-        private readonly List<Image> _cornerImages = new List<Image>();
 
         private Coroutine _animCoroutine;
         private Coroutine _liveCoroutine;
@@ -47,21 +72,53 @@ namespace Y4NGZCompany.Contracts._Shared
         private Coroutine _layoutTweenCoroutine;
         private Coroutine _resultCoroutine;
         private Coroutine _fadeCoroutine;
-        private Coroutine _pulseCoroutine;
         private Coroutine _textSwapFadeCoroutine;
         private bool _vanillaFontVerified;
+        private readonly Dictionary<TextMeshProUGUI, Material> _hudTextMaterials = new Dictionary<TextMeshProUGUI, Material>();
 
-        // #520 change-detection scratch state. Two sets are swapped instead of
-        // reallocated so the 0.25s live poll stays allocation-free in steady state.
-        private static HashSet<string> _lastCompleteKeys = new HashSet<string>(StringComparer.Ordinal);
-        private static HashSet<string> _currentCompleteKeys = new HashSet<string>(StringComparer.Ordinal);
-        private static HashSet<string> _lastEscalationTitles = new HashSet<string>(StringComparer.Ordinal);
-        private static HashSet<string> _currentEscalationTitles = new HashSet<string>(StringComparer.Ordinal);
-        /// <summary>Objective keys currently rendering their completion flash, with expiry time.</summary>
-        private static readonly Dictionary<string, float> _flashKeys = new Dictionary<string, float>(StringComparer.Ordinal);
-        private static readonly List<string> _flashPruneScratch = new List<string>();
+        // A1 landing-spike instrumentation. The reveal frame was the one step of the
+        // landing hitch cluster with a verified mechanism and no runtime number: the
+        // reveal runs inside a coroutine, so the hitch profiler files it as
+        // "unexplained", and the RoundManager slow-pass line is rate limited across it.
+        // The head of AnimateSequence runs synchronously inside StartCoroutine, so it is
+        // contained in the ShowContract total and is reported as its own figure. Cost is
+        // a handful of Stopwatch reads on the single frame the card appears, once per
+        // round, so there is no steady-state overhead to gate.
+        private static double _revealHeadTotalMs;
+        private static double _revealHeadTitleMs;
+        private static double _revealHeadObjectiveMs;
+        private static double _revealHeadSignatureMs;
+        private static double _revealHeadResizeMs;
+        private static double _revealHeadGatherMs;
+        private static bool _revealGlyphProbeBeforeLogged;
+        private static bool _revealGlyphProbeAfterLogged;
+
+        // #880: boolean action steps seen complete this round stay complete on the card even if the
+        // provider reports them incomplete again; each suppressed regression is logged once per key.
+        private readonly HashSet<string> _pinnedCompleteKeys = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _regressionLoggedKeys = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly List<string> _regressedKeyScratch = new List<string>();
+
+        // B1: reused across the 0.25s poll so the signature costs no StringBuilder or string
+        // allocation while nothing has changed.
+        private static readonly StringBuilder _signatureBuilder = new StringBuilder(160);
+
+        // B1: the border/corner children were looked up by name off the card transform on every
+        // poll. They are procedurally created once, so the reference list is stable for the
+        // lifetime of the card.
+        private readonly List<GameObject> _borderObjects = new List<GameObject>();
+        private bool _borderObjectsCached;
+        private bool _borderVisible;
+        private string _cachedTitle;
+        private MoonContractType _cachedTitleContract = (MoonContractType)(-1);
+        private bool _cachedTitleStruck;
+
+        private static AccessTools.FieldRef<HUDManager, bool> _hudHiddenRef;
+        private static bool _hudHiddenRefResolved;
+
         private bool _isShowing;
-        private bool _isSettled;
+        private ContractHudArrivalState _arrivalState;
+        private bool _isSettled => _arrivalState.IsSettled;
         private bool _isCompact;
         private bool _showingResult;
         private bool _resultIsWarning;
@@ -69,39 +126,40 @@ namespace Y4NGZCompany.Contracts._Shared
         private string _lastLiveText = string.Empty;
         private string _lastLivePlainText = string.Empty;
         private string _lastSemanticSignature = string.Empty;
-        private float _collapseAt;
 
         private const float SettledScale = 0.75f;
         private const float LiveCardDefaultWidth = 500f;
         private const float LiveCardMinWidth = 430f;
         private const float LiveCardMaxWidth = 580f;
         private const float LiveCardHorizontalPadding = 58f;
-        private const float LiveCardMinHeight = 196f;
-        private const float LiveCardCompactMinHeight = 134f;
+        // #724: the eyebrow line is gone, so the minimum heights drop by the 20 units it
+        // and its gap used to occupy.
+        private const float LiveCardMinHeight = 176f;
+        private const float LiveCardCompactMinHeight = 112f;
         private const float LiveCardMaxHeight = 460f;
-        private const float LiveCardTopPadding = 14f;
+        private const float LiveCardTopPadding = 16f;
         private const float LiveCardBottomPadding = 14f;
-        private const float LiveCardEyebrowHeight = 16f;
-        private const float LiveCardEyebrowGap = 4f;
         private const float LiveCardTitleHeight = 40f;
         private const float LiveCardTitleGap = 12f;
+        private const float LiveCardBeltGap = 6f;
         private const float LiveCardInnerSidePadding = 20f;
         private const float LiveCardPromptClearance = 18f;
         private const float LayoutTweenDuration = 0.24f;
-        private const float TypewriterCharDelay = 0.035f;
+        private const float TypewriterCharDelay = 0.045f;
         private const float TypewriterPitch = 0.70f;
         private const float TypewriterVolume = 0.55f;
-        private const float ShrinkMoveDuration = 0.9f;
-        private const float CompleteFlashDuration = 0.6f;
-        private const float BorderPulseDuration = 0.8f;
         private const float TextSwapFadeDuration = 0.15f;
-        private const float CornerTickThickness = 4f;
-        private const float CornerTickLength = 18f;
-        private const float IdleCollapseDelay = 4.5f;
         private const float ResultDisplayDuration = 3f;
         private const float CornerMargin = 24f;
         private const float ContractMotionScale = 0.62f;
         private const string TypewriterClipFileName = "digital_text_sequence_terminal_01.wav";
+
+        // #823. The card's own unit space: 1 unit = 1 pixel on a 1080-tall screen, which is what
+        // every constant above was authored in and what the prompt overlay's reservation reads.
+        private const float ReferenceHeight = 1080f;
+
+        // Fine procedural frame, tinted through the existing palette and vanilla HUD alpha.
+        private static Color FrameColor => ContractUiTheme.HudFrame;
 
         private void Awake()
         {
@@ -113,23 +171,46 @@ namespace Y4NGZCompany.Contracts._Shared
 
             Instance = this;
             DontDestroyOnLoad(gameObject);
-            BuildUI();
+            // #823: the card is built on demand under the vanilla HUD container (EnsureCardBuilt);
+            // only the typewriter source, which belongs to this persistent object, is created here.
+            _typewriterAudioSource = gameObject.AddComponent<AudioSource>();
+            _typewriterAudioSource.playOnAwake = false;
+            _typewriterAudioSource.loop = true;
+            _typewriterAudioSource.spatialBlend = 0f;
+            _typewriterAudioSource.volume = TypewriterVolume;
+            _typewriterAudioSource.pitch = TypewriterPitch;
             _loadTypewriterAudioCoroutine = StartCoroutine(LoadTypewriterAudio());
             Hide(immediate: true);
             SceneManager.sceneLoaded += OnSceneLoaded;
             UiTheme.ThemeChanged += OnUiThemeChanged;
-            GameplayUiVisibility.VisibilityChanged += OnGameplayUiVisibilityChanged;
+            // #823: the under-pause-menu channel. The card is beneath the menu by construction, so
+            // it keeps drawing while the menu is open and dims with the rest of the vanilla HUD.
+            GameplayUiVisibility.UnderPauseMenuVisibilityChanged += OnGameplayUiVisibilityChanged;
             GameplayHudMotion.MotionSampled += OnHudMotionSampled;
-            ApplyPresentationVisibility(GameplayUiVisibility.IsVisible);
+            // C4: the card needs both channels. MotionSampled follows the shared offset, which now
+            // publishes only when it actually moved; LayoutChanged is the explicit "re-derive your
+            // anchors" ping for a resolution or safe-area change, which used to be smuggled through
+            // a forced zero-offset motion publish.
+            GameplayHudMotion.LayoutChanged += OnHudLayoutChanged;
+            ApplyPresentationVisibility(ShouldPresent());
         }
 
         private void OnDestroy()
         {
+            ReleaseHudTextMaterials();
             SceneManager.sceneLoaded -= OnSceneLoaded;
             UiTheme.ThemeChanged -= OnUiThemeChanged;
-            GameplayUiVisibility.VisibilityChanged -= OnGameplayUiVisibilityChanged;
+            GameplayUiVisibility.UnderPauseMenuVisibilityChanged -= OnGameplayUiVisibilityChanged;
             GameplayHudMotion.MotionSampled -= OnHudMotionSampled;
+            GameplayHudMotion.LayoutChanged -= OnHudLayoutChanged;
             StopTypewriterSound();
+            if (_typewriterClip != null)
+            {
+                Destroy(_typewriterClip);
+                _typewriterClip = null;
+            }
+            ContractHudLayoutBridge.SetReservedPromptTop(0f);
+            VanillaControlTipMirror.Teardown();
             if (Instance == this)
                 Instance = null;
         }
@@ -142,7 +223,9 @@ namespace Y4NGZCompany.Contracts._Shared
 
         internal void ShowContract()
         {
+            long showStart = System.Diagnostics.Stopwatch.GetTimestamp();
             MoonContractState.RefreshAssignments("hud reveal");
+            double refreshMs = RevealMillisecondsSince(showStart);
             var contractType = MoonContractState.GetCurrentContract();
             if (contractType == MoonContractType.None && !MoonContractState.CurrentLevelSupportsSalvageContract())
             {
@@ -152,17 +235,47 @@ namespace Y4NGZCompany.Contracts._Shared
 
             var definition = MoonContractCatalog.Get(contractType);
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts] HUD reveal contract: {MoonContractState.GetCurrentContractDebugContext()}, title='{definition.Title}'.");
+            // A reused result/sections-only card may still be visible here. Close its body
+            // before font/theme/layout work or an independent poll can touch the old pixels.
+            _arrivalState = _arrivalState.Begin();
+            _showingResult = false;
+            _resultIsWarning = false;
+            _sectionsOnly = false;
+            _arrivalBaseHeight = 0f;
+            _arrivalDockedHeight = 0f;
+            _arrivalBeltReserved = false;
+            _sideAppliedHeight = -1f;
+            if (_canvasGroup != null) _canvasGroup.alpha = 0f;
+            StopSideReveal(keepPending: true);
+            StopLayoutTween();
+            _alertBelt.Hide();
             _displayedContract = contractType;
+            // #880: the completion pins belong to one contract for one round.
+            _pinnedCompleteKeys.Clear();
+            _regressionLoggedKeys.Clear();
+            // #823: the card is (re)built under whatever HUD container exists right now.
+            if (!EnsureCardBuilt())
+                return;
+            long fontStart = System.Diagnostics.Stopwatch.GetTimestamp();
             EnsureVanillaFont();
-            if (_eyebrowText != null)
-                _eyebrowText.text = ContractEyebrowLabel;
+            LogFontAtlasStateOnce(before: true);
+            double fontMs = RevealMillisecondsSince(fontStart);
+            long themeStart = System.Diagnostics.Stopwatch.GetTimestamp();
             ApplyTheme();
-            ApplyPresentationVisibility(GameplayUiVisibility.IsVisible);
+            ApplyPresentationVisibility(ShouldPresent());
+            double themeMs = RevealMillisecondsSince(themeStart);
 
             if (_animCoroutine != null)
+            {
                 StopCoroutine(_animCoroutine);
+                _animCoroutine = null;
+            }
+            ClearArrivalReveal();
             if (_liveCoroutine != null)
+            {
                 StopCoroutine(_liveCoroutine);
+                _liveCoroutine = null;
+            }
             if (_resultCoroutine != null)
             {
                 StopCoroutine(_resultCoroutine);
@@ -174,9 +287,109 @@ namespace Y4NGZCompany.Contracts._Shared
                 _fadeCoroutine = null;
             }
             StopObjectiveTypewriter();
+            if (_textSwapFadeCoroutine != null)
+            {
+                StopCoroutine(_textSwapFadeCoroutine);
+                _textSwapFadeCoroutine = null;
+            }
+            LayoutPowerFaultRow();
+            LayoutSideSection();
             StopTypewriterSound();
 
+            // A1: tells the RoundManager.Update timing pass that this is the reveal frame, so
+            // its report escapes the rate limit that used to swallow it. It is armed here, past
+            // every bail-out, so a moon with no contract never marks a reveal frame that does
+            // not happen.
+            MoonContractRuntimePatch.MarkRevealFrame();
+
+            // A1: the head figures below are static scratch written by the synchronous head of
+            // AnimateSequence. If StartCoroutine never runs that body — a disabled component or
+            // an inactive GameObject — the fields would still hold the previous reveal's
+            // numbers, so they are invalidated first and reported as "n/a" when unwritten.
+            InvalidateRevealHeadTimings();
             _animCoroutine = StartCoroutine(AnimateSequence(definition.Title, definition.Briefing));
+
+            // StartCoroutine runs the coroutine body up to its first yield synchronously,
+            // so by this point the AnimateSequence head has already executed inside the
+            // ShowContract total measured here.
+            double showMs = RevealMillisecondsSince(showStart);
+            LogFontAtlasStateOnce(before: false);
+            ContractsBootstrap.Log?.LogInfo(
+                "[MoonContracts.Timing] HUD reveal frame: ShowContract="
+                + showMs.ToString("0.00") + "ms AnimateSequenceHead="
+                + FormatRevealStep(_revealHeadTotalMs) + " [ RefreshAssignments="
+                + refreshMs.ToString("0.00") + "ms EnsureVanillaFont="
+                + fontMs.ToString("0.00") + "ms ApplyTheme="
+                + themeMs.ToString("0.00") + "ms GatherLiveValues="
+                + FormatRevealStep(_revealHeadGatherMs) + " BuildLiveTitle="
+                + FormatRevealStep(_revealHeadTitleMs) + " BuildLiveObjectiveText="
+                + FormatRevealStep(_revealHeadObjectiveMs) + " BuildLiveSemanticSignature="
+                + FormatRevealStep(_revealHeadSignatureMs) + " ResizeLiveCard="
+                + FormatRevealStep(_revealHeadResizeMs) + " ]");
+        }
+
+        /// <summary>A1. Marks every AnimateSequence head figure as unwritten for this reveal.</summary>
+        private static void InvalidateRevealHeadTimings()
+        {
+            _revealHeadTotalMs = -1.0;
+            _revealHeadGatherMs = -1.0;
+            _revealHeadTitleMs = -1.0;
+            _revealHeadObjectiveMs = -1.0;
+            _revealHeadSignatureMs = -1.0;
+            _revealHeadResizeMs = -1.0;
+        }
+
+        /// <summary>A1. Renders one head figure, or "n/a" when the head never ran.</summary>
+        private static string FormatRevealStep(double milliseconds)
+        {
+            return milliseconds < 0.0 ? "n/a" : milliseconds.ToString("0.00") + "ms";
+        }
+
+        private static double RevealMillisecondsSince(long startTimestamp)
+        {
+            return (System.Diagnostics.Stopwatch.GetTimestamp() - startTimestamp)
+                * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        /// <summary>
+        /// A1 glyph hypothesis probe. The reveal is the first time several glyphs
+        /// (notably the separator '·') are ever rasterized, which on a dynamic atlas
+        /// forces an atlas render and upload on that frame. Two Debug lines per session
+        /// — one before the first reveal, one after its synchronous head — say whether
+        /// the atlas actually grew, which is what confirms or rules the theory out.
+        /// </summary>
+        private void LogFontAtlasStateOnce(bool before)
+        {
+            if (before ? _revealGlyphProbeBeforeLogged : _revealGlyphProbeAfterLogged)
+                return;
+
+            var log = ContractsBootstrap.Log;
+            if (log == null)
+                return;
+
+            try
+            {
+                var font = _titleText != null ? _titleText.font : null;
+                if (font == null)
+                    return;
+
+                if (before)
+                    _revealGlyphProbeBeforeLogged = true;
+                else
+                    _revealGlyphProbeAfterLogged = true;
+
+                var atlas = font.atlasTexture;
+                log.LogDebug(
+                    "[MoonContracts.Timing] Reveal font atlas "
+                    + (before ? "before" : "after") + ": font='" + font.name
+                    + "' population=" + font.atlasPopulationMode
+                    + " atlas=" + (atlas != null ? atlas.width + "x" + atlas.height : "none")
+                    + " characters=" + (font.characterTable != null ? font.characterTable.Count : -1));
+            }
+            catch (Exception e)
+            {
+                log.LogDebug($"[MoonContracts.Timing] Reveal font atlas probe failed: {e.Message}");
+            }
         }
 
         internal void Hide(bool immediate = false)
@@ -205,12 +418,6 @@ namespace Y4NGZCompany.Contracts._Shared
                 _fadeCoroutine = null;
             }
 
-            if (_pulseCoroutine != null)
-            {
-                StopCoroutine(_pulseCoroutine);
-                _pulseCoroutine = null;
-            }
-
             if (_textSwapFadeCoroutine != null)
             {
                 StopCoroutine(_textSwapFadeCoroutine);
@@ -220,11 +427,23 @@ namespace Y4NGZCompany.Contracts._Shared
             StopObjectiveTypewriter();
             StopTypewriterSound();
             StopLayoutTween();
-            _flashKeys.Clear();
-            _lastCompleteKeys.Clear();
-            _lastEscalationTitles.Clear();
+            ClearArrivalReveal();
+            _arrivalDockedHeight = 0f;
+            _arrivalBaseHeight = 0f;
+            _arrivalBeltReserved = false;
+            ResetPresentation();
+            // #1195: the SIDE section re-reads Contract S next frame as a first sighting.
+            ResetSideSection();
+            // #1196: pity-timer and other word-pulse requests belong to one round and one lobby.
+            ContractHudWordPulse.Clear();
+            _pinnedCompleteKeys.Clear();
+            _regressionLoggedKeys.Clear();
+            _alertBelt.Hide();
+            ContractHudAlerts.Clear();
+            Core.Compatibility.WeatherChangeAlerts.Reset();
+            _sectionsOnly = false;
             _isShowing = false;
-            _isSettled = false;
+            _arrivalState = _arrivalState.Begin();
             _isCompact = false;
             _showingResult = false;
             _resultIsWarning = false;
@@ -232,9 +451,12 @@ namespace Y4NGZCompany.Contracts._Shared
             _lastLiveText = string.Empty;
             _lastLivePlainText = string.Empty;
             _lastSemanticSignature = string.Empty;
-            _collapseAt = 0f;
-            ApplyPresentationVisibility(GameplayUiVisibility.IsVisible);
+            ApplyPresentationVisibility(ShouldPresent());
             ContractHudLayoutBridge.SetReservedPromptTop(0f);
+
+            // #823: the card may not exist yet, or its scene may already have taken it.
+            if (_canvasGroup == null)
+                return;
 
             if (immediate)
             {
@@ -247,6 +469,13 @@ namespace Y4NGZCompany.Contracts._Shared
 
         internal void ShowResult(string title, string body, bool isWarning)
         {
+            _sectionsOnly = false;
+            // #823: the card is (re)built under whatever HUD container exists right now.
+            if (!EnsureCardBuilt())
+                return;
+
+            ClearArrivalReveal();
+            _arrivalBaseHeight = 0f;
             if (_animCoroutine != null)
             {
                 StopCoroutine(_animCoroutine);
@@ -271,12 +500,6 @@ namespace Y4NGZCompany.Contracts._Shared
                 _fadeCoroutine = null;
             }
 
-            if (_pulseCoroutine != null)
-            {
-                StopCoroutine(_pulseCoroutine);
-                _pulseCoroutine = null;
-            }
-
             if (_textSwapFadeCoroutine != null)
             {
                 StopCoroutine(_textSwapFadeCoroutine);
@@ -288,15 +511,19 @@ namespace Y4NGZCompany.Contracts._Shared
             StopLayoutTween();
 
             _isShowing = true;
-            _isSettled = true;
+            _arrivalState = _arrivalState.Dock();
             _isCompact = false;
             _showingResult = true;
+            ResetPresentation();
+            // #1196: the result card ends the contract, so no row is left for a pulse request to name.
+            ContractHudWordPulse.Clear();
+            if (_contractIcon != null) _contractIcon.gameObject.SetActive(false);
             _resultIsWarning = isWarning;
+            _alertBelt.Hide();
             _displayedContract = MoonContractType.None;
             _lastLiveText = body ?? string.Empty;
             _lastLivePlainText = _lastLiveText;
             _lastSemanticSignature = string.Empty;
-            _collapseAt = 0f;
 
             _cardRect.anchorMin = Vector2.one;
             _cardRect.anchorMax = Vector2.one;
@@ -354,80 +581,156 @@ namespace Y4NGZCompany.Contracts._Shared
             Hide(immediate: true);
         }
 
-        private void BuildUI()
+        /// <summary>
+        /// #883/#1195. Opens the settled card with no moon contract for its in-card sections (the
+        /// power-fault row, the SIDE section). Title, icon and body stay off while
+        /// <see cref="_sectionsOnly"/> holds; a later ShowContract takes the card over.
+        /// </summary>
+        private bool OpenSectionsOnlyCard()
         {
-            _canvas = gameObject.AddComponent<Canvas>();
-            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            _canvas.sortingOrder = 100;
+            if (!EnsureCardBuilt())
+                return false;
+            if (_fadeCoroutine != null)
+            {
+                StopCoroutine(_fadeCoroutine);
+                _fadeCoroutine = null;
+            }
 
-            var scaler = gameObject.AddComponent<CanvasScaler>();
+            _sectionsOnly = true; _isShowing = true; _arrivalState = _arrivalState.Dock(); _isCompact = true; _showingResult = false;
+            _canvasGroup.alpha = 1f; _cardRect.localScale = Vector3.one * SettledScale;
+            _titleText.text = string.Empty; _objectiveText.text = string.Empty;
+            _cardRect.anchoredPosition = GetMotionAdjustedSettledPosition();
+            _liveCoroutine = StartCoroutine(LiveUpdateLoop());
+            ApplyUnitAdapter(false);
+            ApplyTheme();
+            ApplyPresentationVisibility(ShouldPresent());
+            return true;
+        }
+
+        /// <summary>
+        /// #823. Makes sure a card exists under the current vanilla HUD container, building or
+        /// rebuilding it when the container appeared, changed or was destroyed with its scene.
+        /// Falls back to an overlay canvas of its own only while no HUD container exists, and
+        /// tears that fallback down the moment the real container is available. Returns false
+        /// only if nothing at all could host the card. The card is built at alpha 0, so the
+        /// doors-sequence warm (#1233 S8) can build it long before the reveal shows anything.
+        /// </summary>
+        internal bool EnsureCardBuilt()
+        {
+            Transform hudContainer = ResolveVanillaHudContainer();
+            Transform target = hudContainer != null ? hudContainer : EnsureFallbackCanvas().transform;
+
+            // Unity's overridden equality: a destroyed adapter root or parent compares equal to
+            // null here, so a container that went away with its scene forces a rebuild.
+            if (_adapterRoot != null && _attachedParent != null && _attachedParent == target)
+                return true;
+
+            if (_adapterRoot != null)
+                Destroy(_adapterRoot.gameObject);
+            ReleaseHudTextMaterials();
+            _adapterRoot = null;
+            _canvasGroup = null;
+            _cardRect = null;
+            _arrivalMask = null;
+            _arrivalFlashing = false;
+            if (hudContainer != null && _fallbackCanvas != null)
+            {
+                Destroy(_fallbackCanvas.gameObject);
+                _fallbackCanvas = null;
+            }
+
+            BuildCard(target);
+            _attachedParent = target;
+            return _adapterRoot != null;
+        }
+
+        private static Transform ResolveVanillaHudContainer()
+        {
+            HUDManager hud = HUDManager.Instance;
+            GameObject container = hud != null ? hud.HUDContainer : null;
+            return container != null ? container.transform : null;
+        }
+
+        /// <summary>
+        /// #823. The pre-#823 canvas, kept only for the case where no vanilla HUD container
+        /// exists when a card is requested. Same scaler as before so the card's units are the
+        /// same 1080-tall reference space either way.
+        /// </summary>
+        private Canvas EnsureFallbackCanvas()
+        {
+            if (_fallbackCanvas != null)
+                return _fallbackCanvas;
+
+            var canvasGo = new GameObject("FallbackCanvas");
+            canvasGo.transform.SetParent(transform, false);
+            _fallbackCanvas = canvasGo.AddComponent<Canvas>();
+            _fallbackCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _fallbackCanvas.sortingOrder = 100;
+            var scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.referenceResolution = new Vector2(1920f, ReferenceHeight);
             scaler.matchWidthOrHeight = 1f;
+            return _fallbackCanvas;
+        }
 
-            gameObject.AddComponent<GraphicRaycaster>();
-
-            _canvasGroup = gameObject.AddComponent<CanvasGroup>();
+        private void BuildCard(Transform parent)
+        {
+            // A3: no GraphicRaycaster. The card is presentation only — it has no pointer
+            // handlers, no Selectables, and the root CanvasGroup sets blocksRaycasts and
+            // interactable false — so it never takes part in an EventSystem pointer query.
+            var rootGo = new GameObject("Y4NGZ_ContractHud", typeof(RectTransform), typeof(CanvasGroup));
+            rootGo.transform.SetParent(parent, false);
+            // Last sibling: over the vanilla HUD's own children, still under QuickMenu, which is
+            // a later sibling of the container on the same canvas.
+            rootGo.transform.SetAsLastSibling();
+            _adapterRoot = rootGo.GetComponent<RectTransform>();
+            _adapterRoot.anchorMin = new Vector2(0.5f, 0.5f);
+            _adapterRoot.anchorMax = new Vector2(0.5f, 0.5f);
+            _adapterRoot.pivot = new Vector2(0.5f, 0.5f);
+            _canvasGroup = rootGo.GetComponent<CanvasGroup>();
             _canvasGroup.interactable = false;
             _canvasGroup.blocksRaycasts = false;
-            ContractHudLayoutBridge.SetReservedPromptTop(0f);
+            _canvasGroup.alpha = 0f;
 
-            var cardGo = new GameObject("ContractCard");
-            cardGo.transform.SetParent(_canvas.transform, false);
-            _cardRect = cardGo.AddComponent<RectTransform>();
-            _cardRect.sizeDelta = new Vector2(LiveCardDefaultWidth, LiveCardMinHeight);
+            Canvas host = parent.GetComponentInParent<Canvas>();
+            _hostCanvas = host != null ? host.rootCanvas : null;
+            _borderImages.Clear();
+            _borderObjects.Clear();
+            _borderObjectsCached = false;
+            _vanillaFontVerified = false;
+            ContractHudLayoutBridge.SetReservedPromptTop(0f);
+            ApplyUnitAdapter(force: true);
+
+            var cardGo = new GameObject("ContractCard", typeof(RectTransform), typeof(RectMask2D));
+            cardGo.transform.SetParent(_adapterRoot, false);
+            _cardRect = cardGo.GetComponent<RectTransform>();
+            _arrivalMask = cardGo.GetComponent<RectMask2D>();
+            _arrivalMask.enabled = false;
             _cardRect.anchorMin = Vector2.one;
             _cardRect.anchorMax = Vector2.one;
             _cardRect.pivot = Vector2.one;
             _cardRect.anchoredPosition = GetSettledPosition();
 
-            // Backdrop first so every other element draws over it. It stretches with
-            // the card rect, so it never changes the measured size the layout bridge
-            // publishes (#520).
-            var backdropGo = new GameObject("CardBackdrop");
-            backdropGo.transform.SetParent(cardGo.transform, false);
-            var backdropRect = backdropGo.AddComponent<RectTransform>();
-            backdropRect.anchorMin = Vector2.zero;
-            backdropRect.anchorMax = Vector2.one;
-            backdropRect.offsetMin = Vector2.zero;
-            backdropRect.offsetMax = Vector2.zero;
-            _backgroundImage = backdropGo.AddComponent<Image>();
-            _backgroundImage.color = GetPanelBackgroundColor();
-            _backgroundImage.raycastTarget = false;
-
+            // #823: no filled backdrop. The vanilla clock and quota boxes are the DialogueBoxSimple
+            // frame over nothing — the world reads straight through them — and the card follows.
+            // Reuse the actual clock artwork with its rendered slice width, without its tilt.
             CreateBorder(cardGo.transform);
-            CreateCornerTicks(cardGo.transform);
-
-            var eyebrowGo = new GameObject("EyebrowText");
-            eyebrowGo.transform.SetParent(cardGo.transform, false);
-            _eyebrowText = eyebrowGo.AddComponent<TextMeshProUGUI>();
-            _eyebrowText.fontSize = 17f;
-            _eyebrowText.fontStyle = FontStyles.Normal;
-            _eyebrowText.characterSpacing = 8f;
-            _eyebrowText.color = ContractUiTheme.AccentDim;
-            _eyebrowText.alignment = TextAlignmentOptions.Top;
-            _eyebrowText.enableWordWrapping = false;
-            _eyebrowText.overflowMode = TextOverflowModes.Overflow;
-            _eyebrowText.text = ContractEyebrowLabel;
-            _eyebrowRect = _eyebrowText.rectTransform;
-            AssignVanillaFont(_eyebrowText);
-
-            var ruleGo = new GameObject("TitleRule");
-            ruleGo.transform.SetParent(cardGo.transform, false);
-            _ruleRect = ruleGo.AddComponent<RectTransform>();
-            _ruleImage = ruleGo.AddComponent<Image>();
-            _ruleImage.color = ContractUiTheme.Accent;
-            _ruleImage.raycastTarget = false;
 
             var titleGo = new GameObject("TitleText");
             titleGo.transform.SetParent(cardGo.transform, false);
             _titleText = titleGo.AddComponent<TextMeshProUGUI>();
             _titleText.fontSize = 32f;
-            _titleText.fontStyle = FontStyles.Bold;
-            _titleText.color = ContractUiTheme.Accent;
-            _titleText.alignment = TextAlignmentOptions.Top;
+            // #799: one weight across the card. The vanilla clock and quota boxes set their
+            // headers in the regular face, and the bold title was the loudest thing on screen.
+            _titleText.fontStyle = FontStyles.Normal;
+            _titleText.color = ContractUiTheme.HudAccent;
+            _titleText.alignment = TextAlignmentOptions.TopLeft;
             _titleText.enableWordWrapping = false;
             _titleText.overflowMode = TextOverflowModes.Overflow;
+            _titleText.raycastTarget = false;
+            // #1233 D6: the departed Shadow Raid title is struck with a TMP tag, so rich text is
+            // on by intent, not by TMP's default. BuildLiveTitle escapes the name it wraps.
+            _titleText.richText = true;
             _titleRect = _titleText.rectTransform;
             AssignVanillaFont(_titleText);
 
@@ -436,25 +739,93 @@ namespace Y4NGZCompany.Contracts._Shared
             _objectiveText = objGo.AddComponent<TextMeshProUGUI>();
             _objectiveText.fontSize = 22f;
             _objectiveText.fontStyle = FontStyles.Normal;
-            _objectiveText.color = ContractUiTheme.Accent;
+            _objectiveText.color = ContractUiTheme.HudAccent;
             _objectiveText.alignment = TextAlignmentOptions.TopLeft;
             _objectiveText.enableWordWrapping = true;
             _objectiveText.overflowMode = TextOverflowModes.Overflow;
             _objectiveText.richText = true;
+            _objectiveText.raycastTarget = false;
             _objectiveRect = _objectiveText.rectTransform;
             AssignVanillaFont(_objectiveText);
+            // #1196: row cues are vertex edits on this text, so they belong to this card build.
+            _rowCues = new ContractHudRowCueRenderer(_objectiveText);
+            // #724: the belt sits between the title rule and the objective body. Built after
+            // the body so it draws over the backdrop but under nothing that matters.
+            BuildPresentationArt(cardGo.transform);
+            _alertBelt.Build(cardGo.transform, AssignVanillaFont);
+            BuildPowerFaultRow(cardGo.transform);
+            BuildSideSection(cardGo.transform);
             ApplyCardLayout(_cardRect.sizeDelta);
 
-            _typewriterAudioSource = gameObject.AddComponent<AudioSource>();
-            _typewriterAudioSource.playOnAwake = false;
-            _typewriterAudioSource.loop = true;
-            _typewriterAudioSource.spatialBlend = 0f;
-            _typewriterAudioSource.volume = TypewriterVolume;
-            _typewriterAudioSource.pitch = TypewriterPitch;
+            // The UI camera culls to the UI layer alone; a freshly created object is on Default
+            // and would never be drawn. Every child inherits the container's layer.
+            ApplyLayerRecursively(rootGo, parent.gameObject.layer);
+        }
+
+        private static void ApplyLayerRecursively(GameObject root, int layer)
+        {
+            root.layer = layer;
+            Transform t = root.transform;
+            for (int i = 0; i < t.childCount; i++)
+                ApplyLayerRecursively(t.GetChild(i).gameObject, layer);
         }
 
         /// <summary>
-        /// The canvas is often built before HUDManager exists, so the initial
+        /// #823. Sizes and scales the adapter root so the card's 1080-tall reference units map
+        /// onto the host rect: on the vanilla HUD container that is the 16:9 rect the game's
+        /// aspect fitter maintains (about 900x506 canvas units, so one card unit is 0.469 of
+        /// them), on the fallback canvas it is the canvas itself (one to one). Re-run on layout
+        /// changes and on the live poll; writes only when the host rect actually changed.
+        /// </summary>
+        private void ApplyUnitAdapter(bool force)
+        {
+            if (_adapterRoot == null)
+                return;
+
+            var parentRect = _adapterRoot.parent as RectTransform;
+            Vector2 parentSize = parentRect != null ? parentRect.rect.size : Vector2.zero;
+            if (parentSize.x < 1f || parentSize.y < 1f)
+            {
+                // Not laid out yet: fall back to the host canvas's own extent in canvas units.
+                float canvasScale = _hostCanvas != null && _hostCanvas.scaleFactor > 0.001f
+                    ? _hostCanvas.scaleFactor
+                    : Mathf.Max(0.001f, Screen.height / ReferenceHeight);
+                parentSize = new Vector2(Screen.width / canvasScale, Screen.height / canvasScale);
+            }
+
+            if (!force && (parentSize - _adapterParentSize).sqrMagnitude < 0.25f)
+                return;
+
+            _adapterParentSize = parentSize;
+            float unitScale = parentSize.y / ReferenceHeight;
+            _adapterRoot.localScale = new Vector3(unitScale, unitScale, 1f);
+            _adapterRoot.anchoredPosition = Vector2.zero;
+            _adapterRoot.sizeDelta = new Vector2(parentSize.x / unitScale, ReferenceHeight);
+
+            if (!force && _cardRect != null && _isShowing)
+            {
+                if (_isSettled)
+                    _cardRect.anchoredPosition = GetMotionAdjustedSettledPosition();
+                UpdateReservedPromptTop();
+            }
+        }
+
+        /// <summary>Screen pixels per card unit, for converting the safe-area insets.</summary>
+        private float PixelsPerCardUnit()
+        {
+            float canvasScale = _hostCanvas != null && _hostCanvas.scaleFactor > 0.001f
+                ? _hostCanvas.scaleFactor
+                : Mathf.Max(0.001f, Screen.height / ReferenceHeight);
+            float unitScale = _adapterRoot != null ? _adapterRoot.localScale.y : 1f;
+            return Mathf.Max(0.001f, canvasScale * unitScale);
+        }
+
+
+
+
+
+        /// <summary>
+        /// The card can be built before HUDManager exists, so the initial
         /// AssignVanillaFont can miss the terminal font. Re-assert it on the first
         /// reveal that runs with a live HUDManager (#520 B4c).
         /// </summary>
@@ -465,8 +836,9 @@ namespace Y4NGZCompany.Contracts._Shared
 
             AssignVanillaFont(_titleText);
             AssignVanillaFont(_objectiveText);
-            if (_eyebrowText != null)
-                AssignVanillaFont(_eyebrowText);
+            _alertBelt.AssignFont(AssignVanillaFont);
+            if (_powerFaultText != null) AssignVanillaFont(_powerFaultText);
+            if (_sideText != null) { AssignVanillaFont(_sideText); _sideTextDirty = true; }
             _vanillaFontVerified = true;
         }
 
@@ -474,10 +846,26 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             if (HUDManager.Instance != null && HUDManager.Instance.clockNumber != null)
             {
-                var vanillaFont = HUDManager.Instance.clockNumber.font;
+                TextMeshProUGUI clock = HUDManager.Instance.clockNumber;
+                var vanillaFont = clock.font;
                 if (vanillaFont != null)
                 {
                     tmp.font = vanillaFont;
+                    // Preserve the complete vanilla preset, including its own shadow settings.
+                    // Own the copy so TMP never modifies the clock's shared material.
+                    if (clock.fontSharedMaterial != null)
+                    {
+                        if (!_hudTextMaterials.TryGetValue(tmp, out var material))
+                        {
+                            material = new Material(clock.fontSharedMaterial);
+                            material.name = "ContractHUD " + tmp.name;
+                            _hudTextMaterials.Add(tmp, material);
+                        }
+                        else
+                            material.CopyPropertiesFromMaterial(clock.fontSharedMaterial);
+                        tmp.fontSharedMaterial = material;
+                        tmp.UpdateMeshPadding();
+                    }
                     return;
                 }
             }
@@ -493,125 +881,22 @@ namespace Y4NGZCompany.Contracts._Shared
             }
         }
 
+        private void ReleaseHudTextMaterials()
+        {
+            foreach (var material in _hudTextMaterials.Values)
+                if (material != null) Destroy(material);
+            _hudTextMaterials.Clear();
+        }
+
         private void CreateBorder(Transform parent)
         {
-            const float thickness = 2f;
-            CreateBorderEdge(parent, "BorderTop",
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
-                new Vector2(0f, -thickness), new Vector2(0f, 0f));
-            CreateBorderEdge(parent, "BorderBottom",
-                new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f),
-                new Vector2(0f, 0f), new Vector2(0f, thickness));
-            CreateBorderEdge(parent, "BorderLeft",
-                new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
-                new Vector2(0f, 0f), new Vector2(thickness, 0f));
-            CreateBorderEdge(parent, "BorderRight",
-                new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f),
-                new Vector2(-thickness, 0f), new Vector2(0f, 0f));
-        }
-
-        private Image CreateBorderEdge(Transform parent, string name,
-            Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot,
-            Vector2 offsetMin, Vector2 offsetMax)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(parent, false);
-            var rt = go.AddComponent<RectTransform>();
-            rt.anchorMin = anchorMin;
-            rt.anchorMax = anchorMax;
-            rt.pivot = pivot;
-            rt.offsetMin = offsetMin;
-            rt.offsetMax = offsetMax;
-            var img = go.AddComponent<Image>();
-            img.color = ContractUiTheme.Border;
-            img.raycastTarget = false;
-            _borderImages.Add(img);
-            return img;
-        }
-
-        private const string ContractEyebrowLabel = "COMPANY CONTRACT // ACTIVE";
-        private const string ReportEyebrowLabel = "THE COMPANY // NOTICE";
-
-        private static Color GetPanelBackgroundColor()
-        {
-            return Experience.UITheme.UiPalette.WithAlpha(ContractUiTheme.PanelBackground, 0.78f);
-        }
-
-        /// <summary>
-        /// Slightly thicker L-shaped accent ticks over the four corners so the card
-        /// reads as a targeting bracket rather than a plain box (#520). All procedural
-        /// Images; no assets.
-        /// </summary>
-        private void CreateCornerTicks(Transform parent)
-        {
-            CreateCornerTickPair(parent, "BorderCornerTL", new Vector2(0f, 1f));
-            CreateCornerTickPair(parent, "BorderCornerTR", new Vector2(1f, 1f));
-            CreateCornerTickPair(parent, "BorderCornerBL", new Vector2(0f, 0f));
-            CreateCornerTickPair(parent, "BorderCornerBR", new Vector2(1f, 0f));
-        }
-
-        private void CreateCornerTickPair(Transform parent, string name, Vector2 anchor)
-        {
-            CreateCornerTick(parent, name + "_H", anchor,
-                new Vector2(CornerTickLength, CornerTickThickness));
-            CreateCornerTick(parent, name + "_V", anchor,
-                new Vector2(CornerTickThickness, CornerTickLength));
-        }
-
-        private void CreateCornerTick(Transform parent, string name, Vector2 anchor, Vector2 size)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(parent, false);
-            var rt = go.AddComponent<RectTransform>();
-            rt.anchorMin = anchor;
-            rt.anchorMax = anchor;
-            // The pivot equals the anchor, so a zero offset sits the tick flush in its
-            // corner and it extends inward along both axes.
-            rt.pivot = anchor;
-            rt.sizeDelta = size;
-            rt.anchoredPosition = Vector2.zero;
-            var img = go.AddComponent<Image>();
-            img.color = ContractUiTheme.Accent;
-            img.raycastTarget = false;
-            _cornerImages.Add(img);
+            _cardFrame = ContractHudFrame.Create(parent, "BorderFrame");
+            _borderImages.Add(_cardFrame);
         }
 
         private IEnumerator AnimateSequence(string title, string objective)
         {
-            _isShowing = true;
-            ApplyTheme();
-
-            string displayTitle = BuildLiveTitle();
-            string objectiveText = BuildLiveObjectiveText(compact: false);
-            _lastLiveText = string.Empty;
-            _lastLivePlainText = string.Empty;
-            _lastSemanticSignature = BuildLiveSemanticSignature();
-            ConsumeChangeDetection(seedOnly: true);
-            _collapseAt = Time.unscaledTime + IdleCollapseDelay;
-            _isCompact = false;
-            _isSettled = false;
-            _showingResult = false;
-
-            _cardRect.anchorMin = Vector2.one;
-            _cardRect.anchorMax = Vector2.one;
-            _cardRect.pivot = Vector2.one;
-            ResizeLiveCard(objectiveText, animate: false, titleText: displayTitle);
-            _cardRect.localScale = Vector3.one * SettledScale;
-            Canvas.ForceUpdateCanvases();
-            _cardRect.anchoredPosition = GetCenteredPosition();
-            _canvasGroup.alpha = 1f;
-            SetBorderVisible(true);
-            _titleText.text = displayTitle;
-            _objectiveText.text = string.Empty;
-            _objectiveText.maxVisibleCharacters = int.MaxValue;
-
-            yield return MoveToSettled();
-
-            SetBorderVisible(true);
-            yield return TypewriterText(_objectiveText, objectiveText, playAudio: true);
-            _lastLiveText = objectiveText;
-            _lastLivePlainText = ToPlainObjectiveText(objectiveText);
-            _liveCoroutine = StartCoroutine(LiveUpdateLoop());
+            yield return AnimateApprovedArrival();
         }
 
         private IEnumerator TypewriterText(TextMeshProUGUI tmp, string fullText, bool playAudio, int startVisibleCharacters = 0)
@@ -650,48 +935,30 @@ namespace Y4NGZCompany.Contracts._Shared
                 StopTypewriterSound();
         }
 
-        private IEnumerator MoveToSettled()
-        {
-            Vector2 startPos = _cardRect.anchoredPosition;
-
-            float elapsed = 0f;
-            while (elapsed < ShrinkMoveDuration)
-            {
-                elapsed += Time.unscaledDeltaTime;
-                float t = Mathf.Clamp01(elapsed / ShrinkMoveDuration);
-                float smooth = 1f - Mathf.Pow(1f - t, 3f);
-                _cardRect.anchoredPosition = Vector2.Lerp(startPos, GetMotionAdjustedSettledPosition(), smooth);
-                yield return null;
-            }
-
-            _cardRect.anchoredPosition = GetMotionAdjustedSettledPosition();
-            _cardRect.localScale = Vector3.one * SettledScale;
-            _isSettled = true;
-            UpdateReservedPromptTop();
-        }
-
         private Vector2 GetCenteredPosition()
         {
-            float scaleFactor = _canvas != null && _canvas.scaleFactor > 0.001f
-                ? _canvas.scaleFactor
-                : Mathf.Max(0.001f, Screen.height / 1080f);
-            float canvasWidth = Screen.width / scaleFactor;
-            float canvasHeight = Screen.height / scaleFactor;
-            Vector2 scaledSize = _cardRect.sizeDelta * SettledScale;
+            // #823: the adapter root is the card's whole coordinate space, sized in card units.
+            float hostWidth = _adapterRoot != null && _adapterRoot.rect.width > 1f
+                ? _adapterRoot.rect.width
+                : Screen.width / Mathf.Max(0.001f, Screen.height / ReferenceHeight);
+            float hostHeight = _adapterRoot != null && _adapterRoot.rect.height > 1f
+                ? _adapterRoot.rect.height
+                : ReferenceHeight;
+            Vector2 scaledSize = _cardRect.sizeDelta * _cardRect.localScale.x;
             return new Vector2(
-                -canvasWidth * 0.5f + scaledSize.x * 0.5f,
-                -canvasHeight * 0.5f + scaledSize.y * 0.5f);
+                -hostWidth * 0.5f + scaledSize.x * 0.5f,
+                -hostHeight * 0.5f + scaledSize.y * 0.5f);
         }
 
         private Vector2 GetSettledPosition()
         {
-            float scaleFactor = _canvas != null && _canvas.scaleFactor > 0.001f
-                ? _canvas.scaleFactor
-                : Mathf.Max(0.001f, Screen.height / 1080f);
+            float pixelsPerUnit = PixelsPerCardUnit();
             Rect safeArea = Screen.safeArea;
-            float rightInset = Mathf.Max(0f, Screen.width - safeArea.xMax) / scaleFactor;
-            float topInset = Mathf.Max(0f, Screen.height - safeArea.yMax) / scaleFactor;
-            return new Vector2(-(CornerMargin + rightInset), -(CornerMargin + topInset));
+            float rightInset = Mathf.Max(0f, Screen.width - safeArea.xMax) / pixelsPerUnit;
+            float topInset = Mathf.Max(0f, Screen.height - safeArea.yMax) / pixelsPerUnit;
+            float beltOffset = ((_isSettled && _alertBelt.IsActive) || (!_isSettled && _arrivalBeltReserved))
+                ? (ContractHudAlertBelt.Height + LiveCardBeltGap) * SettledScale : 0f;
+            return new Vector2(-(CornerMargin + rightInset), -(CornerMargin + topInset + beltOffset));
         }
 
         private Vector2 GetMotionAdjustedSettledPosition()
@@ -703,73 +970,152 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             while (_isShowing)
             {
-                ApplyPresentationVisibility(GameplayUiVisibility.IsVisible);
-                RenderLivePanel(force: false);
+                // E1: vanilla hides its own HUD for cutscenes, the death transition and the
+                // fired sequence. The card is a HUD surface, so it follows. The state is
+                // re-read every tick, so the card comes back on the next poll once the hide
+                // clears; nothing latches.
+                bool hudHidden = IsVanillaHudHidden();
+                // #823: the host rect can change with the resolution; one rect read per poll.
+                ApplyUnitAdapter(force: false);
+                ApplyPresentationVisibility(GameplayUiVisibility.IsVisibleUnderPauseMenu && !hudHidden);
+
+                // E1/B1: a dead or spectating local player cannot act on the card, so the whole
+                // poll body — including the salvage scans — is skipped until they respawn.
+                if (!hudHidden && !IsLocalPlayerSpectating())
+                {
+                    // #727: two vanilla field reads per poll; posts a belt segment on change.
+                    Core.Compatibility.WeatherChangeAlerts.Sample();
+                    RenderLivePanel(force: false);
+                    // #671. The vanilla tip stack changes with whatever the player is looking at, and
+                    // that never routes through a card layout event. Re-checking on the live tick keeps
+                    // a tip that lights up mid-round from landing on the card; the call writes only
+                    // when the required offset actually moved.
+                    UpdateReservedPromptTop();
+                }
+
                 yield return new WaitForSecondsRealtime(0.25f);
             }
         }
 
-        private void RenderLivePanel(bool force)
+        /// <summary>
+        /// E1. <c>HUDManager.HideHUD(bool)</c> is the vanilla entry point, but the state it
+        /// writes (<c>hudHidden</c>) is private, so it is read through a cached field ref
+        /// rather than patched. A failed resolve degrades to "not hidden", which is the
+        /// pre-E1 behaviour.
+        /// </summary>
+        private static bool IsVanillaHudHidden()
         {
-            if (_showingResult)
-                return;
-
-            if (_displayedContract == MoonContractType.None && !MoonContractState.CurrentLevelSupportsSalvageContract())
-                return;
-
-            bool wasCompact = _isCompact;
-            PruneExpiredFlashes();
-            string semanticSignature = BuildLiveSemanticSignature();
-            ConsumeChangeDetection(seedOnly: false);
-            bool semanticChange = force || !string.Equals(semanticSignature, _lastSemanticSignature, StringComparison.Ordinal);
-            if (semanticChange)
-            {
-                _lastSemanticSignature = semanticSignature;
-                _collapseAt = Time.unscaledTime + IdleCollapseDelay;
-                _isCompact = false;
-            }
-            else if (!_isCompact && Time.unscaledTime >= _collapseAt)
-            {
-                _isCompact = true;
-            }
-            bool compactChanged = wasCompact != _isCompact;
-
-            Vector2 settledPosition = GetMotionAdjustedSettledPosition();
-            if (_isSettled && (_cardRect.anchoredPosition - settledPosition).sqrMagnitude > 0.01f)
-                _cardRect.anchoredPosition = settledPosition;
-
-            SetBorderVisible(true);
-            string titleText = BuildLiveTitle();
-            string nextText = BuildLiveObjectiveText(_isCompact);
-            if (!force && !compactChanged && nextText == _lastLiveText)
-                return;
-
-            _titleText.color = ContractUiTheme.Accent;
-            _objectiveText.color = ContractUiTheme.Accent;
-            _titleText.text = titleText;
-            ApplyObjectiveText(nextText, force,
-                allowTypewriter: semanticChange && !_isCompact,
-                fadeSwap: compactChanged && !force);
-        }
-
-        private static bool ShouldShowObjective(MoonContractObjective objective, ref bool revealedNextIncomplete)
-        {
-            if (objective.IsComplete || objective.IsFailed)
-                return true;
-            if (revealedNextIncomplete)
+            var hud = HUDManager.Instance;
+            if (hud == null)
                 return false;
 
-            revealedNextIncomplete = true;
-            return true;
+            if (!_hudHiddenRefResolved)
+            {
+                _hudHiddenRefResolved = true;
+                try
+                {
+                    _hudHiddenRef = AccessTools.FieldRefAccess<HUDManager, bool>("hudHidden");
+                }
+                catch (Exception e)
+                {
+                    _hudHiddenRef = null;
+                    ContractsBootstrap.Log?.LogWarning(
+                        "[MoonContracts] HUDManager.hudHidden is unavailable; the contract card will not follow vanilla HUD hides: "
+                        + e.Message);
+                }
+            }
+
+            if (_hudHiddenRef == null)
+                return false;
+
+            try
+            {
+                return _hudHiddenRef(hud);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsLocalPlayerSpectating()
+        {
+            var network = GameNetworkManager.Instance;
+            var local = network != null ? network.localPlayerController : null;
+            if (local == null)
+                return false;
+
+            // Spectating always implies isPlayerDead, and vanilla only clears
+            // spectatedPlayerScript on revive, so the death flag is the safe signal: a stale
+            // spectate reference must never freeze a living player's card.
+            return local.isPlayerDead;
+        }
+
+        private void RenderLivePanel(bool force)
+        {
+            if (_showingResult || (_displayedContract == MoonContractType.None && !MoonContractState.CurrentLevelSupportsSalvageContract()))
+                return;
+            AppendLiveSemanticSignature(_signatureBuilder);
+            bool beltChanged = UpdateAlertBelt();
+            if (_isSettled) _cardRect.anchoredPosition = GetMotionAdjustedSettledPosition();
+            // The ticker and state gathering continue, but volatile counter updates must not
+            // interrupt the check/expand/type/collapse transaction.
+            var objectives = GetPresentedObjectives();
+            // #1196: judged before the busy gate, so the tracker always compares consecutive polls.
+            ConsumeChangeDetection(objectives, seedOnly: false);
+            var next = ContractHudObjectivePresentation.Select(objectives);
+            if (_presentationBusy)
+            {
+                if (!next.HasValue || !next.Value.IsFailed) return;
+                StopObjectiveTypewriter();
+                _objectiveText.alpha = 1f;
+            }
+            var completed = ContractHudObjectivePresentation.CompletedPrevious(objectives, _activeObjective, next);
+            _activeObjective = next;
+            if (!force && completed.HasValue && ContractHudObjectivePresentation.BlackoutPair(objectives) == null)
+            {
+                _objectiveTypeCoroutine = StartCoroutine(AnimateObjectiveAdvance(completed.Value, _audioEligibleForLastPoll));
+                return;
+            }
+            _isCompact = true;
+            string nextText = BuildLiveObjectiveText(compact: true);
+            if (!force && nextText == _lastLiveText)
+            {
+                // #1233 D6: the struck title follows the selected row, not the body text. The
+                // arrival and advance sequences write the body without passing here, so a card
+                // that reached the departed row that way strikes its title on the next poll.
+                if (ContractHudObjectivePresentation.IsDriveDeparted(next) != _titleStruck)
+                    ApplyLiveTitle(next);
+                if (beltChanged) { ApplyCardLayout(_cardRect.sizeDelta); UpdateReservedPromptTop(); }
+                return;
+            }
+            ApplyLiveTitle(next);
+            ApplyObjectiveText(nextText, force, allowTypewriter: false);
+        }
+
+        /// <summary>#1233 D6: writes the live title and its struck state together, then re-tints it.</summary>
+        private void ApplyLiveTitle(MoonContractObjective? selected)
+        {
+            _titleStruck = ContractHudObjectivePresentation.IsDriveDeparted(selected);
+            _titleText.text = BuildLiveTitle();
+            ApplyTheme();
         }
 
         private void ApplyObjectiveText(string nextText, bool force, bool allowTypewriter, bool fadeSwap = false)
         {
             string nextPlainText = ToPlainObjectiveText(nextText);
+            // E4: a compact <-> full layout swap changes the line count without adding any
+            // content, so it must never be read as an addition. The card grows from one line
+            // to two purely because it expanded, and typing the "new" line in from the old
+            // caret position is what produced the spurious retype on every scrap deposit.
             bool animateAddition = allowTypewriter
                 && !force
+                && !fadeSwap
                 && !string.IsNullOrEmpty(_lastLivePlainText)
                 && CountObjectiveLines(nextPlainText) > CountObjectiveLines(_lastLivePlainText);
+            // An expansion that a genuine objective change caused still retypes, but from the
+            // start of the body rather than mid-line.
+            bool retypeWholeBody = allowTypewriter && !force && fadeSwap;
             int startVisible = animateAddition ? GetCurrentObjectiveVisibleCharacters() : 0;
 
             StopObjectiveTypewriter();
@@ -777,7 +1123,7 @@ namespace Y4NGZCompany.Contracts._Shared
             _lastLivePlainText = nextPlainText;
             ResizeLiveCard(nextText, animate: !force);
 
-            if (animateAddition)
+            if (animateAddition || retypeWholeBody)
             {
                 _objectiveText.alpha = 1f;
                 _objectiveTypeCoroutine = StartCoroutine(TypewriterObjectiveUpdate(nextText, startVisible));
@@ -833,6 +1179,7 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private void StopObjectiveTypewriter()
         {
+            _presentationBusy = false;
             if (_objectiveTypeCoroutine != null)
             {
                 StopCoroutine(_objectiveTypeCoroutine);
@@ -917,170 +1264,128 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private string BuildLiveTitle()
         {
-            if (_displayedContract == MoonContractType.None)
-                return "SALVAGE";
+            // B1: the title depends on nothing but the displayed contract and, since #1233 D6,
+            // whether it is struck, so it is built once per pair instead of once per poll.
+            if (_cachedTitle != null && _cachedTitleContract == _displayedContract && _cachedTitleStruck == _titleStruck)
+                return _cachedTitle;
 
-            var definition = MoonContractCatalog.Get(_displayedContract);
-            return definition.DisplayName.ToUpperInvariant();
+            _cachedTitleContract = _displayedContract;
+            _cachedTitleStruck = _titleStruck;
+            _cachedTitle = ContractHudObjectivePresentation.Title(
+                _displayedContract == MoonContractType.None
+                    ? "SALVAGE"
+                    : MoonContractCatalog.Get(_displayedContract).DisplayName.ToUpperInvariant(),
+                _titleStruck);
+            return _cachedTitle;
+        }
+
+        /// <summary>
+        /// #880. The displayed contract's rows with the completion pins applied. Every card read
+        /// goes through here so the selection, the signature and the advance animation all see the
+        /// same monotonic list; a provider that steps a boolean action backwards is logged once.
+        /// </summary>
+        private List<MoonContractObjective> GetPresentedObjectives()
+        {
+            var objectives = MoonContractState.GetObjectives(_displayedContract);
+            _regressedKeyScratch.Clear();
+            ContractHudObjectivePresentation.PinCompletedActions(objectives, _pinnedCompleteKeys, _regressedKeyScratch);
+            for (int i = 0; i < _regressedKeyScratch.Count; i++)
+            {
+                string key = _regressedKeyScratch[i];
+                if (_regressionLoggedKeys.Add(key))
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts] Objective '{key}' on {_displayedContract} reported incomplete after completing; " +
+                        "the card keeps it complete for the round. The provider should latch it (#880).");
+            }
+            return objectives;
         }
 
         private string BuildLiveObjectiveText(bool compact)
         {
             if (_displayedContract == MoonContractType.None)
-            {
-                int shipValue = MoonContractState.GetShipScrapValue();
-                int totalValue = MoonContractState.GetKnownSalvageTotalValue();
-                int remaining = Mathf.Max(0, totalValue - shipValue);
-
-                var salvage = new StringBuilder();
-                salvage.Append($"SCRAP REMAINING \u00B7 ${remaining}");
-                if (!compact)
-                {
-                    salvage.AppendLine();
-                    salvage.Append($"RECOVERED \u00B7 ${shipValue}");
-                    AppendEscalationObjectives(salvage);
-                }
-                else
-                {
-                    AppendCompactEscalationObjectives(salvage);
-                }
-                return salvage.ToString().TrimEnd();
-            }
-
-            var objectives = MoonContractState.GetObjectives(_displayedContract);
-
-            var sb = new StringBuilder();
-            if (compact)
-            {
-                AppendCompactObjectiveSet(sb, objectives);
-                AppendCompactEscalationObjectives(sb);
-                return sb.ToString().TrimEnd();
-            }
-
-            bool anyFailed = false;
-            bool allComplete = objectives.Count > 0;
-            bool revealedNextIncomplete = false;
-            for (int i = 0; i < objectives.Count; i++)
-            {
-                var objective = objectives[i];
-                if (objective.IsFailed)
-                    anyFailed = true;
-                if (!objective.IsComplete)
-                    allComplete = false;
-                if (!ShouldShowObjective(objective, ref revealedNextIncomplete))
-                    continue;
-
-                sb.AppendLine(FormatObjectiveLine(objective));
-            }
-
-            if (anyFailed)
-            {
-                sb.AppendLine($"<color={ContractUiTheme.DimHex}>Contract voided. Salvage what remains.</color>");
-            }
-            else if (allComplete)
-            {
-                sb.AppendLine("[ ] Return to the ship");
-            }
-
-            AppendEscalationObjectives(sb);
-            return sb.ToString().TrimEnd();
+                return FormatObjectiveLine(new MoonContractObjective("Collect the scrap", 0, 1, key: "salvage.collect"));
+            var objectives = GetPresentedObjectives();
+            var pair = ContractHudObjectivePresentation.BlackoutPair(objectives);
+            if (pair != null)
+                return FormatObjectiveLine(pair[0]) + "\n" + FormatObjectiveLine(pair[1]);
+            var objective = ContractHudObjectivePresentation.Select(objectives);
+            if (!objective.HasValue)
+                return "Objectives complete";
+            // #1076: a failed row closes the card, so the voided line belongs under it here. Select
+            // returns the failed row first and WithStatusContext passes it straight through, so this
+            // is the one place the live card can say the contract is over instead of showing a lone
+            // red step. #1233 D6: the departed Shadow Raid drive is the exception; its struck title
+            // says the contract is over, so its row is the whole body.
+            if (objective.Value.IsFailed)
+                return ContractHudObjectivePresentation.AppendsVoidedLine(objective.Value)
+                    ? FormatObjectiveLine(objective.Value) + "\n" + FormatVoidedLine()
+                    : FormatObjectiveLine(objective.Value);
+            return FormatObjectiveLine(ContractHudObjectivePresentation.WithStatusContext(objective.Value, objectives));
         }
 
-        private static void AppendCompactObjectiveSet(StringBuilder sb, IReadOnlyList<MoonContractObjective> objectives)
-        {
-            if (objectives == null || objectives.Count == 0)
-                return;
-
-            MoonContractObjective? failed = null;
-            MoonContractObjective? status = null;
-            MoonContractObjective? action = null;
-            bool allComplete = true;
-
-            for (int i = 0; i < objectives.Count; i++)
-            {
-                MoonContractObjective objective = objectives[i];
-                if (!objective.IsComplete)
-                    allComplete = false;
-                if (objective.IsFailed && !failed.HasValue)
-                    failed = objective;
-                else if (!objective.IsComplete && objective.Kind == MoonContractObjectiveKind.Status && !status.HasValue)
-                    status = objective;
-                else if (!objective.IsComplete && objective.Kind == MoonContractObjectiveKind.Action && !action.HasValue)
-                    action = objective;
-            }
-
-            if (failed.HasValue)
-            {
-                sb.AppendLine(FormatObjectiveLine(failed.Value));
-                sb.Append($"<color={ContractUiTheme.DimHex}>Contract voided. Salvage what remains.</color>");
-                return;
-            }
-
-            if (allComplete)
-            {
-                sb.Append("[ ] Return to the ship");
-                return;
-            }
-
-            if (status.HasValue)
-                sb.AppendLine(FormatObjectiveLine(status.Value));
-            if (action.HasValue)
-                sb.Append(FormatObjectiveLine(action.Value));
-        }
+        /// <summary>#1076: the one wording for a contract that can no longer be completed.</summary>
+        private static string FormatVoidedLine() => $"<color={ContractUiTheme.DimHex}>Contract voided.</color>";
 
         private static string FormatObjectiveLine(MoonContractObjective objective)
         {
+            string text = ContractHudObjectivePresentation.Escape(objective.Text);
+            // #1076: a failed row is danger red because it is the crew's problem; a failed row that
+            // is also LOST is grey, because the object has left the moon and the red would be
+            // telling them to act on something that is gone. A live lethal row keeps the danger
+            // tier the row type has documented since #520 - "their ship has it" is the last moment
+            // the crew can still do something about it, so it reads as loud as it is.
+            string tint = objective.IsFailed
+                    ? (objective.Lost ? ContractUiTheme.DimHex : ContractUiTheme.DangerHex)
+                : objective.Lethal ? ContractUiTheme.DangerHex
+                : objective.IsComplete ? ContractUiTheme.DimHex : ContractUiTheme.HudAccentHex;
             if (objective.Kind == MoonContractObjectiveKind.Status)
-            {
-                string status = objective.IsFailed ? $"[!] {objective.Text}" : objective.Text;
-                if (objective.IsFailed)
-                    return $"<color={ContractUiTheme.DangerHex}>{status}</color>";
-                if (objective.IsComplete)
-                    return $"<color={ContractUiTheme.DimHex}>{status}</color>";
-                return status;
-            }
-
+                return $"<color={tint}>{text}</color>";
             string marker = objective.IsFailed ? "[!]" : objective.IsComplete ? "[X]" : "[ ]";
-            string line = objective.Total > 1
-                ? $"{marker} {objective.Text} [{objective.Complete}/{objective.Total}]"
-                : $"{marker} {objective.Text}";
-
-            if (objective.IsFailed)
-                return $"<color={ContractUiTheme.DimHex}><s>{line}</s></color>";
-            if (objective.IsComplete)
-            {
-                // Brief bright flash on the transition to complete, then settle to dim (#520 B4a).
-                if (IsFlashing(objective))
-                    return $"<color={ContractUiTheme.WhiteHex}><b>{line}</b></color>";
-                return $"<color={ContractUiTheme.DimHex}>{line}</color>";
-            }
-            return line;
+            if (objective.Total > 1) text += $" {objective.Complete}/{objective.Total}";
+            // Invisible marker characters carry row identity/metrics for procedural checkboxes.
+            // A TMP indent keeps wrapped lines aligned to the text, never under the box.
+            return $"<indent=32><pos=0><alpha=#00>{marker}<alpha=#FF><pos=32><color={tint}>{text}</color></indent>";
         }
 
         /// <summary>
-        /// Builds the semantic signature and refreshes the change-detection scratch sets
-        /// (<see cref="_currentCompleteKeys"/>, <see cref="_currentEscalationTitles"/>)
-        /// as a side effect, since both walk the same objective lists.
+        /// Builds the semantic signature from every objective list the card reads.
         /// </summary>
         private string BuildLiveSemanticSignature()
         {
-            _currentCompleteKeys.Clear();
-            _currentEscalationTitles.Clear();
-            var sb = new StringBuilder();
+            AppendLiveSemanticSignature(_signatureBuilder);
+            return _signatureBuilder.ToString();
+        }
+
+        /// <summary>
+        /// Writes the signature into <paramref name="sb"/> in place. See
+        /// <see cref="BuildLiveSemanticSignature"/> for what the signature means.
+        /// </summary>
+        private void AppendLiveSemanticSignature(StringBuilder sb)
+        {
+            sb.Length = 0;
             sb.Append((int)_displayedContract).Append('|');
-            if (_displayedContract == MoonContractType.None)
+            if (_displayedContract != MoonContractType.None)
             {
-                sb.Append(MoonContractState.GetShipScrapValue())
-                    .Append('/')
-                    .Append(MoonContractState.GetKnownSalvageTotalValue());
-            }
-            else
-            {
-                AppendObjectiveSignature(sb, MoonContractState.GetObjectives(_displayedContract));
+                AppendObjectiveSignature(sb, GetPresentedObjectives());
             }
 
+            // Salvage has fixed copy; only escalation changes affect its signature.
             AppendEscalationSignatures(sb);
-            return sb.ToString();
+        }
+
+        /// <summary>Ordinal compare against a built signature without allocating a string.</summary>
+        private static bool BuilderEquals(StringBuilder sb, string other)
+        {
+            if (other == null || sb.Length != other.Length)
+                return false;
+
+            for (int i = 0; i < other.Length; i++)
+            {
+                if (sb[i] != other[i])
+                    return false;
+            }
+
+            return true;
         }
 
         private static void AppendObjectiveSignature(StringBuilder sb, IReadOnlyList<MoonContractObjective> objectives)
@@ -1102,9 +1407,6 @@ namespace Y4NGZCompany.Contracts._Shared
                     .Append(objective.Complete).Append('/')
                     .Append(objective.Total).Append(':')
                     .Append(objective.IsFailed ? 'F' : objective.IsComplete ? 'C' : 'A');
-
-                if (objective.IsComplete)
-                    _currentCompleteKeys.Add(signatureKey);
             }
         }
 
@@ -1113,202 +1415,106 @@ namespace Y4NGZCompany.Contracts._Shared
             if (MoonEscalationState.HasActiveEscalation)
             {
                 sb.Append("|E:").Append(MoonEscalationState.ActiveTitle);
-                _currentEscalationTitles.Add(MoonEscalationState.ActiveTitle ?? string.Empty);
-                AppendObjectiveSignature(sb, MoonEscalationState.GetActiveObjectives());
+                var objectives = MoonEscalationState.GetActiveObjectives();
+                AppendObjectiveSignature(sb, objectives);
             }
 
             if (CodeRebirthCrashedShipObjectiveState.IsActive)
             {
                 sb.Append("|E:").Append(CodeRebirthCrashedShipObjectiveState.ActiveTitle);
-                _currentEscalationTitles.Add(CodeRebirthCrashedShipObjectiveState.ActiveTitle ?? string.Empty);
-                AppendObjectiveSignature(sb, CodeRebirthCrashedShipObjectiveState.GetActiveObjectives());
+                var objectives = CodeRebirthCrashedShipObjectiveState.GetActiveObjectives();
+                AppendObjectiveSignature(sb, objectives);
             }
 
             if (ShipPowerEscalationObjectiveState.IsActive)
             {
                 sb.Append("|E:").Append(ShipPowerEscalationObjectiveState.ActiveTitle);
-                _currentEscalationTitles.Add(ShipPowerEscalationObjectiveState.ActiveTitle ?? string.Empty);
-                AppendObjectiveSignature(sb, ShipPowerEscalationObjectiveState.GetActiveObjectives());
+                var objectives = ShipPowerEscalationObjectiveState.GetActiveObjectives();
+                AppendObjectiveSignature(sb, objectives);
             }
+
+            // Posted alerts also refresh the layout when they appear or expire. Their
+            // local reveal/read pause belongs to the belt, not to the objective card.
+            ContractHudAlerts.AppendSignature(sb);
         }
 
         /// <summary>
-        /// Diffs the freshly built scratch sets against the previous poll: newly completed
-        /// objectives start their line flash, and a newly appeared escalation section pulses
-        /// the card border. Swaps the set pairs so steady-state polling allocates nothing.
+        /// #724. Rebuilds the belt's segment list from every active source and hands it to
+        /// the belt. Returns true when the belt's content or activity changed. Segment text is
+        /// <c>NAME · objective</c>; a counted objective carries its counter inline.
         /// </summary>
-        private void ConsumeChangeDetection(bool seedOnly)
+        private bool UpdateAlertBelt()
         {
-            float now = Time.unscaledTime;
-            if (!seedOnly)
-            {
-                foreach (string key in _currentCompleteKeys)
-                {
-                    if (!_lastCompleteKeys.Contains(key))
-                        _flashKeys[key] = now + CompleteFlashDuration;
-                }
+            if (_showingResult)
+                return _alertBelt.SetSegments(null);
 
-                bool newEscalation = false;
-                foreach (string title in _currentEscalationTitles)
-                {
-                    if (!_lastEscalationTitles.Contains(title))
-                        newEscalation = true;
-                }
-
-                if (newEscalation)
-                    StartBorderPulse();
-            }
-
-            (_lastCompleteKeys, _currentCompleteKeys) = (_currentCompleteKeys, _lastCompleteKeys);
-            (_lastEscalationTitles, _currentEscalationTitles) = (_currentEscalationTitles, _lastEscalationTitles);
-        }
-
-        private static void PruneExpiredFlashes()
-        {
-            if (_flashKeys.Count == 0)
-                return;
-
-            float now = Time.unscaledTime;
-            _flashPruneScratch.Clear();
-            foreach (var pair in _flashKeys)
-            {
-                if (pair.Value <= now)
-                    _flashPruneScratch.Add(pair.Key);
-            }
-
-            for (int i = 0; i < _flashPruneScratch.Count; i++)
-                _flashKeys.Remove(_flashPruneScratch[i]);
-        }
-
-        private static bool IsFlashing(in MoonContractObjective objective)
-        {
-            return _flashKeys.Count > 0
-                && objective.IsComplete
-                && _flashKeys.TryGetValue(objective.SignatureKey, out float until)
-                && Time.unscaledTime < until;
-        }
-
-        private void StartBorderPulse()
-        {
-            if (_showingResult || !isActiveAndEnabled)
-                return;
-
-            if (_pulseCoroutine != null)
-                StopCoroutine(_pulseCoroutine);
-            _pulseCoroutine = StartCoroutine(BorderPulse());
-        }
-
-        /// <summary>Two warning-colored border flashes over ~0.8s when an escalation section
-        /// first appears (#520 B2). Colors only; no per-frame allocations.</summary>
-        private IEnumerator BorderPulse()
-        {
-            float elapsed = 0f;
-            Color warning = ContractUiTheme.Warning;
-            while (elapsed < BorderPulseDuration)
-            {
-                elapsed += Time.unscaledDeltaTime;
-                // Two full on/off cycles across the duration.
-                float blend = Mathf.Abs(Mathf.Sin(Mathf.Clamp01(elapsed / BorderPulseDuration) * Mathf.PI * 2f));
-                Color borderColor = Color.Lerp(ContractUiTheme.Border, warning, blend);
-                Color cornerColor = Color.Lerp(ContractUiTheme.Accent, warning, blend);
-                for (int i = 0; i < _borderImages.Count; i++)
-                {
-                    if (_borderImages[i] != null)
-                        _borderImages[i].color = borderColor;
-                }
-                for (int i = 0; i < _cornerImages.Count; i++)
-                {
-                    if (_cornerImages[i] != null)
-                        _cornerImages[i].color = cornerColor;
-                }
-                yield return null;
-            }
-
-            _pulseCoroutine = null;
-            if (!_showingResult)
-                ApplyTheme();
-        }
-
-        private static void AppendEscalationObjectives(StringBuilder sb)
-        {
-            bool hasEscalationSection = false;
+            _beltSegments.Clear();
             if (MoonEscalationState.HasActiveEscalation)
-                AppendEscalationSection(sb, MoonEscalationState.ActiveTitle, MoonEscalationState.GetActiveObjectives(), ref hasEscalationSection);
-
+                AppendBeltSegments(MoonEscalationState.ActiveTitle, MoonEscalationState.GetActiveObjectives());
             if (CodeRebirthCrashedShipObjectiveState.IsActive)
-                AppendEscalationSection(sb, CodeRebirthCrashedShipObjectiveState.ActiveTitle, CodeRebirthCrashedShipObjectiveState.GetActiveObjectives(), ref hasEscalationSection);
+                AppendBeltSegments(CodeRebirthCrashedShipObjectiveState.ActiveTitle, CodeRebirthCrashedShipObjectiveState.GetActiveObjectives());
+            // Ship Systems owns a persistent fault panel independently of this card (#889).
+            ContractHudAlerts.Collect(_beltSegments);
 
-            if (ShipPowerEscalationObjectiveState.IsActive)
-                AppendEscalationSection(sb, ShipPowerEscalationObjectiveState.ActiveTitle, ShipPowerEscalationObjectiveState.GetActiveObjectives(), ref hasEscalationSection);
+            // Preflight still collects the segments to reserve the settled destination,
+            // but SetSegments must never activate the nested strip before docking.
+            return _alertBelt.SetSegments(ContractHudArrival.ContentVisible(_isSettled, _beltSegments.Count > 0)
+                ? _beltSegments : null);
         }
 
-        private static void AppendCompactEscalationObjectives(StringBuilder sb)
+        // #1343 S2: read-only world corners of the alert strip, the escalation band's collapse target.
+        // False while the strip is not on screen (no card, result card, hidden HUD, no escalation segment).
+        internal static bool TryGetAlertBeltWorldCorners(Vector3[] corners)
         {
-            if (MoonEscalationState.HasActiveEscalation)
-            {
-                AppendCompactEscalationSection(sb, MoonEscalationState.ActiveTitle, MoonEscalationState.GetActiveObjectives());
-                return;
-            }
+            ContractHUDManager manager = Instance;
+            if (manager == null || corners == null || corners.Length < 4)
+                return false;
+            if (!manager._isShowing || manager._showingResult)
+                return false;
+            if (manager._adapterRoot == null || !manager._adapterRoot.gameObject.activeInHierarchy)
+                return false;
+            if (!manager._alertBelt.IsActive)
+                return false;
 
-            if (CodeRebirthCrashedShipObjectiveState.IsActive)
-            {
-                AppendCompactEscalationSection(sb, CodeRebirthCrashedShipObjectiveState.ActiveTitle, CodeRebirthCrashedShipObjectiveState.GetActiveObjectives());
-                return;
-            }
+            RectTransform root = manager._alertBelt.Root;
+            if (root == null || !root.gameObject.activeInHierarchy)
+                return false;
 
-            if (ShipPowerEscalationObjectiveState.IsActive)
-            {
-                AppendCompactEscalationSection(sb, ShipPowerEscalationObjectiveState.ActiveTitle, ShipPowerEscalationObjectiveState.GetActiveObjectives());
-                return;
-            }
+            root.GetWorldCorners(corners);
+            return true;
         }
 
-        private const string HazardSectionLabel = "ACTIVE HAZARD";
-        // Half-height blank line that separates an escalation section from the
-        // contract objectives above it.
-        private const string SectionSpacerLine = "<size=42%> </size>";
-
-        /// <summary>
-        /// True when any objective in the section marks an immediately lethal condition;
-        /// the whole section then renders in the danger tier instead of warning (#520 B2).
-        /// </summary>
-        private static bool IsLethalSection(IReadOnlyList<MoonContractObjective> objectives)
+        // #1343 S7: read-only world corners of the contract card body, the escalation toast's anchor.
+        // False while the card is not on screen (no card, result card, hidden HUD, no adapter) or still in its centred arrival.
+        internal static bool TryGetCardWorldCorners(Vector3[] corners)
         {
-            for (int i = 0; i < objectives.Count; i++)
-            {
-                if (objectives[i].Lethal)
-                    return true;
-            }
+            ContractHUDManager manager = Instance;
+            if (manager == null || corners == null || corners.Length < 4)
+                return false;
+            if (!manager._isShowing || manager._showingResult)
+                return false;
+            if (!manager._isSettled)
+                return false;
+            if (manager._adapterRoot == null || !manager._adapterRoot.gameObject.activeInHierarchy)
+                return false;
 
-            return false;
+            RectTransform card = manager._cardRect;
+            if (card == null || !card.gameObject.activeInHierarchy)
+                return false;
+
+            card.GetWorldCorners(corners);
+            return true;
         }
 
-        /// <summary>Left rule marking every line of an escalation section: a thick bold bar
-        /// in the section's severity color, rendered as text so it flows with the block.</summary>
-        private static string BuildEscalationRule(string tierHex)
-        {
-            return $"<color={tierHex}><b>|</b></color> ";
-        }
-
-        private static string BuildEscalationHeader(string title, string tierHex)
-        {
-            // The hazard label carries the section's severity color so an escalation
-            // reads as a threat at a glance; the escalation's name is the loudest
-            // element. The header always sits on its own line.
-            return $"{BuildEscalationRule(tierHex)}<size=72%><color={tierHex}>{HazardSectionLabel}</color>" +
-                $"<color={ContractUiTheme.DimHex}>  //  </color>" +
-                $"<color={ContractUiTheme.WhiteHex}>{(title ?? string.Empty).ToUpperInvariant()}</color></size>";
-        }
-
-        private static void AppendCompactEscalationSection(
-            StringBuilder sb,
-            string title,
-            IReadOnlyList<MoonContractObjective> objectives)
+        private static void AppendBeltSegments(string title, IReadOnlyList<MoonContractObjective> objectives)
         {
             if (objectives == null || objectives.Count == 0)
                 return;
 
-            MoonContractObjective selected = objectives[0];
+            // One segment per source: the first pending objective, or the last line when
+            // everything is settled (a failed disrupt, an extracted drive). The belt is a
+            // headline strip, not a checklist, so it never lists every line.
+            MoonContractObjective selected = objectives[objectives.Count - 1];
             for (int i = 0; i < objectives.Count; i++)
             {
                 if (!objectives[i].IsComplete)
@@ -1318,120 +1524,77 @@ namespace Y4NGZCompany.Contracts._Shared
                 }
             }
 
-            string tierHex = IsLethalSection(objectives) ? ContractUiTheme.DangerHex : ContractUiTheme.WarningHex;
-            EnsureSingleLineBreak(sb);
-            sb.AppendLine(SectionSpacerLine);
-            sb.AppendLine(BuildEscalationHeader(title, tierHex));
-            sb.Append($"{BuildEscalationRule(tierHex)}<size=82%>{FormatEscalationObjectiveLine(selected)}</size>");
+            bool lethal = false;
+            for (int i = 0; i < objectives.Count; i++)
+                lethal |= objectives[i].Lethal;
+
+            _beltSegmentBuilder.Length = 0;
+            ContractHudAlertText.Append(_beltSegmentBuilder, title, selected);
+
+            _beltSegments.Add(new ContractHudAlertSegment
+            {
+                Text = _beltSegmentBuilder.ToString(),
+                Key = ContractHudAlertText.Identity(title, selected, lethal),
+                Lethal = lethal
+            });
         }
 
-        private static void AppendEscalationSection(
-            StringBuilder sb,
-            string title,
-            System.Collections.Generic.IReadOnlyList<MoonContractObjective> objectives,
-            ref bool hasEscalationSection)
+        /// <summary>#724. The belt scroll is the one thing on the card that moves every
+        /// frame, so it has its own Update rather than riding the quarter-second poll. The
+        /// vanilla control-tip mirror (#671) rides the same Update because it must follow the
+        /// vanilla lines whether or not a card is showing.</summary>
+        private void Update()
         {
-            if (objectives == null || objectives.Count == 0)
+            VanillaControlTipMirror.Tick();
+            TickPowerFaultRow();
+            if (_isShowing) EnsureVanillaFont();
+            TickRowCues();
+            TickSideSection();
+
+            if (!_isShowing || _showingResult || !_alertBelt.IsActive)
                 return;
 
-            string tierHex = IsLethalSection(objectives) ? ContractUiTheme.DangerHex : ContractUiTheme.WarningHex;
-            EnsureSingleLineBreak(sb);
-            sb.AppendLine(SectionSpacerLine);
-            sb.AppendLine(BuildEscalationHeader(title, tierHex));
-            foreach (var objective in objectives)
-                sb.AppendLine($"{BuildEscalationRule(tierHex)}<size=92%>{FormatEscalationObjectiveLine(objective)}</size>");
-            hasEscalationSection = true;
-        }
-
-        private static string FormatEscalationObjectiveLine(MoonContractObjective objective)
-        {
-            string body;
-            if (objective.Kind == MoonContractObjectiveKind.Status)
-            {
-                // Hazards are conditions imposed on the player, not optional tasks.
-                // Omitting a checkbox avoids implying that the player accepted a new
-                // contract objective when an escalation merely became active.
-                body = objective.Text ?? string.Empty;
-            }
-            else
-            {
-                string marker = objective.IsFailed ? "[!]" : objective.IsComplete ? "[X]" : "[ ]";
-                body = $"{marker} {objective.Text ?? string.Empty}";
-                if (objective.Total > 1)
-                    body += $" [{objective.Complete}/{objective.Total}]";
-            }
-
-            if (objective.IsFailed)
-                return $"<color={ContractUiTheme.DangerHex}>{body}</color>";
-            if (objective.IsComplete)
-            {
-                if (IsFlashing(objective))
-                    return $"<color={ContractUiTheme.WhiteHex}><b>{body}</b></color>";
-                return $"<color={ContractUiTheme.DimHex}>{body}</color>";
-            }
-            return body;
-        }
-
-        private static void EnsureSingleLineBreak(StringBuilder sb)
-        {
-            if (sb == null || sb.Length == 0)
+            if (_adapterRoot == null || !_adapterRoot.gameObject.activeInHierarchy)
                 return;
 
-            char last = sb[sb.Length - 1];
-            if (last != '\n' && last != '\r')
-                sb.AppendLine();
+            _alertBelt.Tick(Time.unscaledDeltaTime);
         }
 
-        private static (int Complete, int Total) GetObjectiveSummary(System.Collections.Generic.IEnumerable<MoonContractObjective> objectives)
+        private Vector2 MeasureLiveCardSize(string objectiveText, bool compact)
         {
-            int complete = 0;
-            int total = 0;
-            if (objectives == null)
-                return (0, 0);
-
-            foreach (var objective in objectives)
-            {
-                int objectiveTotal = Mathf.Max(1, objective.Total);
-                total += objectiveTotal;
-                complete += Mathf.Clamp(objective.Complete, 0, objectiveTotal);
-            }
-
-            return (complete, total);
+            float width = LiveCardDefaultWidth;
+            float contentWidth = width - LiveCardInnerSidePadding * 2f;
+            float bodyHeight = _objectiveText.GetPreferredValues(objectiveText ?? string.Empty, contentWidth, 4000f).y;
+            float minimum = compact ? LiveCardCompactMinHeight : LiveCardMinHeight;
+            float height = ContractHudArrival.DockedHeight(bodyHeight, minimum, LiveCardTopPadding,
+                LiveCardTitleHeight, LiveCardTitleGap, LiveCardBottomPadding, PowerFaultRowHeight, SideSectionHeight);
+            return new Vector2(width, _sectionsOnly
+                ? ContractHudSideSectionLayout.SectionsOnlyHeight(LiveCardBottomPadding, PowerFaultRowHeight, SideSectionHeight)
+                : height);
         }
 
         private void ResizeLiveCard(string objectiveText, bool animate, string titleText = null)
         {
-            if (_cardRect == null || _titleText == null || _objectiveText == null)
-                return;
-
-            string measuredTitle = titleText ?? _titleText.text ?? BuildLiveTitle();
-            float titleWidth = _titleText.GetPreferredValues(measuredTitle, 1000f, LiveCardTitleHeight).x;
-            float objectiveWidth = _objectiveText.GetPreferredValues(objectiveText ?? string.Empty, 1000f, 4000f).x;
-            float targetWidth = Mathf.Clamp(
-                Mathf.Max(titleWidth, objectiveWidth) + LiveCardHorizontalPadding,
-                LiveCardMinWidth,
-                LiveCardMaxWidth);
-            float contentWidth = Mathf.Max(120f, targetWidth - LiveCardInnerSidePadding * 2f);
-            float objectiveHeight = _objectiveText.GetPreferredValues(objectiveText ?? string.Empty, contentWidth, 4000f).y;
-            float minimumHeight = _isCompact ? LiveCardCompactMinHeight : LiveCardMinHeight;
-            float targetHeight = Mathf.Clamp(
-                LiveCardTopPadding + LiveCardEyebrowHeight + LiveCardEyebrowGap + LiveCardTitleHeight + LiveCardTitleGap + objectiveHeight + LiveCardBottomPadding,
-                minimumHeight,
-                LiveCardMaxHeight);
-            Vector2 targetSize = new Vector2(targetWidth, targetHeight);
-
-            if (!animate)
+            if (_cardRect == null || _titleText == null || _objectiveText == null) return;
+            if (_isShowing && !_showingResult && _animCoroutine != null && _arrivalBaseHeight > 0f)
             {
-                StopLayoutTween();
-                ApplyCardLayout(targetSize);
+                // The power row may change while the intro, flight or typewriter is active.
+                // Preserve the measured first objective; never resize from its still-empty TMP
+                // text or start a competing layout tween during arrival.
+                _arrivalDockedHeight = ContractHudArrival.ArrivalDestinationHeight(
+                    _arrivalBaseHeight, PowerFaultRowHeight, SideSectionHeight);
+                _sideAppliedHeight = SideSectionHeight;
+                if (_isSettled)
+                    ApplyCardLayout(new Vector2(LiveCardDefaultWidth, _arrivalDockedHeight));
                 return;
             }
-
-            if ((targetSize - _cardRect.sizeDelta).sqrMagnitude <= 0.01f)
-                return;
-
+            // Width and text size stay fixed. Long objectives grow vertically instead of shrinking type.
+            Vector2 target = MeasureLiveCardSize(objectiveText, _isCompact);
+            _sideAppliedHeight = SideSectionHeight;
+            if (!animate) { StopLayoutTween(); ApplyCardLayout(target); return; }
+            if ((target - _cardRect.sizeDelta).sqrMagnitude <= .01f) return;
             StopLayoutTween();
-            _layoutTweenCoroutine = StartCoroutine(AnimateCardLayout(_cardRect.sizeDelta, targetSize));
+            _layoutTweenCoroutine = StartCoroutine(AnimateCardLayout(_cardRect.sizeDelta, target));
         }
 
         private IEnumerator AnimateCardLayout(Vector2 startSize, Vector2 targetSize)
@@ -1461,45 +1624,19 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private void ApplyCardLayout(Vector2 size)
         {
-            if (_cardRect == null || _titleRect == null || _objectiveRect == null)
-                return;
-
+            if (_cardRect == null || _titleRect == null || _objectiveRect == null) return;
             _cardRect.sizeDelta = size;
-
-            float headerTop = LiveCardTopPadding + LiveCardEyebrowHeight + LiveCardEyebrowGap;
-
-            if (_eyebrowRect != null)
-            {
-                _eyebrowRect.anchorMin = new Vector2(0f, 1f);
-                _eyebrowRect.anchorMax = new Vector2(1f, 1f);
-                _eyebrowRect.pivot = new Vector2(0.5f, 1f);
-                _eyebrowRect.anchoredPosition = new Vector2(0f, -LiveCardTopPadding);
-                _eyebrowRect.sizeDelta = new Vector2(0f, LiveCardEyebrowHeight);
-            }
-
-            _titleRect.anchorMin = new Vector2(0f, 1f);
-            _titleRect.anchorMax = new Vector2(1f, 1f);
-            _titleRect.pivot = new Vector2(0.5f, 1f);
-            _titleRect.anchoredPosition = new Vector2(0f, -headerTop);
-            _titleRect.sizeDelta = new Vector2(0f, LiveCardTitleHeight);
-
-            if (_ruleRect != null)
-            {
-                // 1px accent rule dividing the title block from the objective body.
-                float ruleTop = -(headerTop + LiveCardTitleHeight + 4f);
-                _ruleRect.anchorMin = new Vector2(0f, 1f);
-                _ruleRect.anchorMax = new Vector2(1f, 1f);
-                _ruleRect.pivot = new Vector2(0.5f, 1f);
-                _ruleRect.offsetMin = new Vector2(LiveCardInnerSidePadding, ruleTop - 1f);
-                _ruleRect.offsetMax = new Vector2(-LiveCardInnerSidePadding, ruleTop);
-            }
-
-            _objectiveRect.anchorMin = new Vector2(0f, 0f);
-            _objectiveRect.anchorMax = new Vector2(1f, 1f);
-            _objectiveRect.pivot = new Vector2(0.5f, 0.5f);
-            _objectiveRect.offsetMin = new Vector2(LiveCardInnerSidePadding, LiveCardBottomPadding);
-            _objectiveRect.offsetMax = new Vector2(-LiveCardInnerSidePadding, -(headerTop + LiveCardTitleHeight + LiveCardTitleGap));
-
+            LayoutPowerFaultRow();
+            LayoutSideSection();
+            ApplyHeaderPose(_headerExpansion);
+            // Separate strip above the card; no objective space is consumed by escalation text.
+            _alertBelt.Layout(-(ContractHudAlertBelt.Height + LiveCardBeltGap), 0f);
+            _objectiveRect.anchorMin = Vector2.zero;
+            _objectiveRect.anchorMax = Vector2.one;
+            _objectiveRect.pivot = new Vector2(.5f, .5f);
+            _objectiveRect.offsetMin = new Vector2(LiveCardInnerSidePadding,
+                ContractHudSideSectionLayout.BodyBottom(LiveCardBottomPadding, PowerFaultRowHeight, SideSectionHeight));
+            _objectiveRect.offsetMax = new Vector2(-LiveCardInnerSidePadding, -(LiveCardTopPadding + LiveCardTitleHeight + LiveCardTitleGap));
             UpdateReservedPromptTop();
         }
 
@@ -1507,7 +1644,7 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             if (_cardRect == null
                 || !_isShowing
-                || !GameplayUiVisibility.IsVisible
+                || !GameplayUiVisibility.IsVisibleUnderPauseMenu
                 || _canvasGroup == null
                 || _canvasGroup.alpha <= 0.001f)
             {
@@ -1515,39 +1652,121 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
             }
 
-            if (!_isSettled)
-            {
-                ContractHudLayoutBridge.SetReservedPromptTop(0f);
-                return;
-            }
-
-            float effectiveHeight = _cardRect.sizeDelta.y * _cardRect.localScale.y;
-            // The prompt overlay applies the same reference motion separately. Keep
-            // its reserved layout based on the resting card position so the motion
-            // is not counted twice and the inter-overlay gap remains stable.
+            // During arrival reserve the measured first-objective footprint rather than the
+            // transient 600x190 intro. Motion is applied separately by the prompt overlay.
+            float scale = _isSettled ? _cardRect.localScale.y : SettledScale;
+            float effectiveHeight = (_isSettled ? _cardRect.sizeDelta.y : _arrivalDockedHeight) * scale;
             float topInset = Mathf.Abs(GetSettledPosition().y);
             float reservedTop = topInset + effectiveHeight + LiveCardPromptClearance;
+            // #671: with Y4NGZUI absent, VanillaControlTipMirror reads this reservation on its
+            // own tick and keeps the mirrored vanilla tips below it.
             ContractHudLayoutBridge.SetReservedPromptTop(reservedTop);
         }
 
         private IEnumerator LoadTypewriterAudio()
         {
-            string path = ResolveTypewriterAudioPath();
-            if (string.IsNullOrEmpty(path))
-                yield break;
-
-            using (UnityWebRequest request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, AudioType.WAV))
+            string path = null;
+            Exception pathException = null;
+            try
             {
-                yield return request.SendWebRequest();
-                if (request.result != UnityWebRequest.Result.Success)
+                path = ResolveTypewriterAudioPath();
+            }
+            catch (Exception exception)
+            {
+                pathException = exception;
+            }
+
+            if (pathException != null)
+            {
+                MarkTypewriterAudioUnavailable(
+                    $"path lookup threw {pathException.GetType().Name}: {pathException.Message}");
+                yield break;
+            }
+
+            if (string.IsNullOrEmpty(path))
+            {
+                MarkTypewriterAudioUnavailable($"'{TypewriterClipFileName}' is missing.");
+                yield break;
+            }
+
+            UnityWebRequest request = null;
+            Exception requestCreationException = null;
+            try
+            {
+                request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, AudioType.WAV);
+            }
+            catch (Exception exception)
+            {
+                requestCreationException = exception;
+            }
+
+            if (requestCreationException != null || request == null)
+            {
+                string failure = requestCreationException != null
+                    ? $"{requestCreationException.GetType().Name}: {requestCreationException.Message}"
+                    : "Unity returned no request";
+                MarkTypewriterAudioUnavailable($"request creation for '{path}' failed: {failure}");
+                yield break;
+            }
+
+            using (request)
+            {
+                UnityWebRequestAsyncOperation sendOperation = null;
+                Exception sendException = null;
+                try
                 {
-                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts] Failed loading contract typewriter audio '{path}': {request.error}");
+                    sendOperation = request.SendWebRequest();
+                }
+                catch (Exception exception)
+                {
+                    sendException = exception;
+                }
+
+                if (sendException != null || sendOperation == null)
+                {
+                    string failure = sendException != null
+                        ? $"{sendException.GetType().Name}: {sendException.Message}"
+                        : "Unity returned no asynchronous operation";
+                    MarkTypewriterAudioUnavailable($"request for '{path}' could not start: {failure}");
                     yield break;
                 }
 
-                _typewriterClip = DownloadHandlerAudioClip.GetContent(request);
-                if (_typewriterClip != null)
-                    _typewriterClip.name = "LGU_ContractTypewriter";
+                yield return sendOperation;
+                if (request.result != UnityWebRequest.Result.Success)
+                {
+                    MarkTypewriterAudioUnavailable($"request for '{path}' failed: {request.error}");
+                    yield break;
+                }
+
+                AudioClip decodedClip = null;
+                Exception decodeException = null;
+                try
+                {
+                    decodedClip = DownloadHandlerAudioClip.GetContent(request);
+                    if (decodedClip != null)
+                        decodedClip.name = "LGU_ContractTypewriter";
+                }
+                catch (Exception exception)
+                {
+                    decodeException = exception;
+                }
+
+                if (decodeException != null)
+                {
+                    if (decodedClip != null)
+                        Destroy(decodedClip);
+                    MarkTypewriterAudioUnavailable(
+                        $"decoding '{path}' threw {decodeException.GetType().Name}: {decodeException.Message}");
+                    yield break;
+                }
+
+                if (decodedClip == null)
+                {
+                    MarkTypewriterAudioUnavailable($"decoding '{path}' returned no audio clip.");
+                    yield break;
+                }
+
+                _typewriterClip = decodedClip;
             }
         }
 
@@ -1569,17 +1788,47 @@ namespace Y4NGZCompany.Contracts._Shared
                     return candidate;
             }
 
-            ContractsBootstrap.Log?.LogWarning($"[MoonContracts] Contract typewriter audio missing: {TypewriterClipFileName}");
             return null;
+        }
+
+        private void MarkTypewriterAudioUnavailable(string reason)
+        {
+            _typewriterAudioLoadFailed = true;
+            if (_typewriterFallbackWarningLogged)
+                return;
+
+            _typewriterFallbackWarningLogged = true;
+            ContractsBootstrap.Log?.LogWarning(
+                $"[MoonContracts] Contract typewriter audio unavailable ({reason}); "
+                + "using vanilla HUDManager.dialogueBleeps[0] when available.");
+        }
+
+        private static AudioClip ResolveVanillaTypewriterClip()
+        {
+            HUDManager hudManager = HUDManager.Instance;
+            if (hudManager == null
+                || hudManager.dialogueBleeps == null
+                || hudManager.dialogueBleeps.Length == 0)
+            {
+                return null;
+            }
+
+            return hudManager.dialogueBleeps[0];
         }
 
         private void PlayTypewriterSound()
         {
-            if (_typewriterAudioSource == null || _typewriterClip == null)
+            if (_typewriterAudioSource == null)
+                return;
+
+            AudioClip clip = _typewriterClip;
+            if (clip == null && _typewriterAudioLoadFailed)
+                clip = ResolveVanillaTypewriterClip();
+            if (clip == null)
                 return;
 
             _typewriterAudioSource.Stop();
-            _typewriterAudioSource.clip = _typewriterClip;
+            _typewriterAudioSource.clip = clip;
             _typewriterAudioSource.pitch = TypewriterPitch;
             _typewriterAudioSource.volume = TypewriterVolume;
             _typewriterAudioSource.Play();
@@ -1599,80 +1848,97 @@ namespace Y4NGZCompany.Contracts._Shared
             while (elapsed < duration)
             {
                 elapsed += Time.unscaledDeltaTime;
+                // #823: the card can be destroyed with its scene mid-fade.
+                if (_canvasGroup == null)
+                {
+                    _fadeCoroutine = null;
+                    yield break;
+                }
                 _canvasGroup.alpha = Mathf.Lerp(start, 0f, elapsed / duration);
                 yield return null;
             }
 
-            _canvasGroup.alpha = 0f;
+            if (_canvasGroup != null)
+                _canvasGroup.alpha = 0f;
             _fadeCoroutine = null;
         }
 
         private void ApplyResultTheme(bool isWarning)
         {
-            Color color = isWarning ? ContractUiTheme.Warning : ContractUiTheme.Accent;
+            Color color = isWarning ? ContractUiTheme.Warning : ContractUiTheme.HudAccent;
             if (_titleText != null)
                 _titleText.color = color;
             if (_objectiveText != null)
                 _objectiveText.color = color;
-            if (_eyebrowText != null)
-            {
-                _eyebrowText.text = ReportEyebrowLabel;
-                _eyebrowText.color = ContractUiTheme.AccentDim;
-            }
-            if (_ruleImage != null)
-                _ruleImage.color = color;
-            if (_backgroundImage != null)
-                _backgroundImage.color = GetPanelBackgroundColor();
             for (int i = 0; i < _borderImages.Count; i++)
             {
                 if (_borderImages[i] != null)
                     _borderImages[i].color = color;
             }
-            for (int i = 0; i < _cornerImages.Count; i++)
-            {
-                if (_cornerImages[i] != null)
-                    _cornerImages[i].color = color;
-            }
         }
 
-        private void SetBorderVisible(bool visible)
+        private void SetBorderVisible(bool visible, bool reapplyTheme = true)
         {
-            ApplyTheme();
-            var card = _cardRect.transform;
-            for (int i = 0; i < card.childCount; i++)
+            if (reapplyTheme)
+                ApplyTheme();
+
+            if (_cardRect == null)
+                return;
+
+            // B1: the frame (or the four edges) is created once per card build and never
+            // reparented, so the name scan over the card's children only runs on the first call
+            // after a build instead of on every 0.25s poll.
+            if (!_borderObjectsCached)
             {
-                var child = card.GetChild(i);
-                if (child.name.StartsWith("Border"))
-                    child.gameObject.SetActive(visible);
+                _borderObjects.Clear();
+                var card = _cardRect.transform;
+                for (int i = 0; i < card.childCount; i++)
+                {
+                    var child = card.GetChild(i);
+                    if (child.name.StartsWith("Border"))
+                        _borderObjects.Add(child.gameObject);
+                }
+
+                _borderObjectsCached = true;
+                _borderVisible = !visible;
+            }
+
+            if (_borderVisible == visible)
+                return;
+
+            _borderVisible = visible;
+            for (int i = 0; i < _borderObjects.Count; i++)
+            {
+                if (_borderObjects[i] != null)
+                    _borderObjects[i].SetActive(visible);
             }
         }
 
         private void ApplyTheme()
         {
+            // #1233 D6: a struck title is dim, and the theme keeps it dim rather than repainting it.
             if (_titleText != null)
-                _titleText.color = ContractUiTheme.Accent;
+                _titleText.color = _titleStruck ? ContractUiTheme.AccentDim : ContractUiTheme.HudAccent;
             if (_objectiveText != null)
-                _objectiveText.color = ContractUiTheme.Accent;
-            if (_eyebrowText != null)
-                _eyebrowText.color = ContractUiTheme.AccentDim;
-            if (_ruleImage != null)
-                _ruleImage.color = ContractUiTheme.Accent;
-            if (_backgroundImage != null)
-                _backgroundImage.color = GetPanelBackgroundColor();
+                _objectiveText.color = ContractUiTheme.HudAccent;
+            _alertBelt.ApplyTheme();
+            if (_powerFaultText != null) _powerFaultText.color = ContractUiTheme.HudAccent;
+            if (_powerFaultDivider != null) _powerFaultDivider.color = ContractUiTheme.HudAccent;
+            ApplySideSectionTheme();
+            if (_contractIcon != null) _contractIcon.color = ContractUiTheme.HudAccent;
+            if (_objectiveMarks != null) _objectiveMarks.color = ContractUiTheme.HudAccent;
             for (int i = 0; i < _borderImages.Count; i++)
             {
                 if (_borderImages[i] != null)
-                    _borderImages[i].color = ContractUiTheme.Border;
+                    _borderImages[i].color = FrameColor;
             }
-            for (int i = 0; i < _cornerImages.Count; i++)
-            {
-                if (_cornerImages[i] != null)
-                    _cornerImages[i].color = ContractUiTheme.Accent;
-            }
+            ReapplyCardGlow();
         }
 
         private void OnUiThemeChanged(HudColorPreset preset)
         {
+            // #1195: the SIDE text carries its tints inline, so it is rebuilt on its next tick.
+            _sideTextDirty = true;
             if (_showingResult)
             {
                 ApplyResultTheme(_resultIsWarning);
@@ -1686,7 +1952,16 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private void OnGameplayUiVisibilityChanged(bool visible)
         {
-            ApplyPresentationVisibility(visible);
+            ApplyPresentationVisibility(visible && !IsVanillaHudHidden());
+        }
+
+        /// <summary>
+        /// E1. The card is presented when the shared gameplay-UI gate allows it and vanilla is
+        /// not hiding its own HUD.
+        /// </summary>
+        private bool ShouldPresent()
+        {
+            return GameplayUiVisibility.IsVisibleUnderPauseMenu && !IsVanillaHudHidden();
         }
 
         private void OnHudMotionSampled(Vector2 offset)
@@ -1697,10 +1972,30 @@ namespace Y4NGZCompany.Contracts._Shared
             _cardRect.anchoredPosition = GetSettledPosition() + offset * ContractMotionScale;
         }
 
+        /// <summary>
+        /// C4. The screen geometry changed, so the settled corner did too: re-anchor against it and
+        /// republish the reservation, since <see cref="GetSettledPosition"/> insets by
+        /// <c>Screen.safeArea</c> and the prompt stack's clearance is measured from it.
+        /// </summary>
+        private void OnHudLayoutChanged()
+        {
+            if (!_isShowing || _cardRect == null)
+                return;
+
+            // #823: the host rect follows the screen, so the adapter is re-derived first.
+            ApplyUnitAdapter(force: true);
+            if (_isSettled)
+                _cardRect.anchoredPosition = GetMotionAdjustedSettledPosition();
+
+            UpdateReservedPromptTop();
+        }
+
         private void ApplyPresentationVisibility(bool visible)
         {
-            if (_canvas != null)
-                _canvas.enabled = visible;
+            // #823: the whole card root is switched, not a canvas. Under the vanilla HUD
+            // container this is the same mechanism HideHUD uses one level up.
+            if (_adapterRoot != null && _adapterRoot.gameObject.activeSelf != visible)
+                _adapterRoot.gameObject.SetActive(visible);
 
             if (!visible)
             {
@@ -1725,6 +2020,11 @@ namespace Y4NGZCompany.Contracts._Shared
     public static class ContractHudLayoutBridge
     {
         private static float _contractReservedTop;
+        // E2: no caller in this repository, and that is correct — it is written from outside it.
+        // Y4NGZUpgrades' ammo counter publishes its own footprint here as it moves
+        // (Y4NGZUpgrades/src/Y4NGZUpgrades/HUD/AmmoCounterHud.cs, via SetAmmoReservedPromptTop),
+        // so the prompt stack clears the contract card and the ammo row together. Removing it
+        // would silently drop the ammo row out of the shared stack.
         private static float _ammoReservedTop;
 
         /// <summary>The first free top-right Y position below the contract card.</summary>

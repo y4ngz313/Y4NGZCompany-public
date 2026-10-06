@@ -141,7 +141,7 @@ public class BundyChainsawHandIK : MonoBehaviour
             _loggedEntry = true;
             string ctrl = animator != null && animator.runtimeAnimatorController != null ? animator.runtimeAnimatorController.name : "<null>";
             string avatar = animator != null && animator.avatar != null ? animator.avatar.name : "<null>";
-            Debug.Log($"[BundyIK] OnAnimatorIK_ENTERED layer={layerIndex}, animator={animator != null}, ctrl={ctrl}, avatar={avatar}, human={animator?.avatar?.isHuman}");
+            LogIkInfo($"[BundyIK] OnAnimatorIK_ENTERED layer={layerIndex}, animator={animator != null}, ctrl={ctrl}, avatar={avatar}, human={animator?.avatar?.isHuman}");
         }
 
         if (DiagnosticDisableAllIK)
@@ -149,7 +149,7 @@ public class BundyChainsawHandIK : MonoBehaviour
             if (!_loggedDisabled)
             {
                 _loggedDisabled = true;
-                Debug.LogWarning("[BundyIK] EARLY_EXIT: DiagnosticDisableAllIK=true");
+                LogIkWarning("[BundyIK] EARLY_EXIT: DiagnosticDisableAllIK=true");
             }
             return;
         }
@@ -160,7 +160,7 @@ public class BundyChainsawHandIK : MonoBehaviour
             {
                 _loggedMissingSetup = true;
                 string details = $"animator={animator != null}, target={rightHandTarget != null}, avatar={animator?.avatar != null}, human={animator?.avatar?.isHuman}";
-                Debug.LogWarning($"[BundyIK] EARLY_EXIT: missing setup; {details}");
+                LogIkWarning($"[BundyIK] EARLY_EXIT: missing setup; {details}");
             }
             return;
         }
@@ -271,7 +271,7 @@ public class BundyChainsawHandIK : MonoBehaviour
         if (debugLogs && !_loggedIkCallback)
         {
             _loggedIkCallback = true;
-            Debug.Log(
+            LogIkInfo(
                 $"[Bundy] Chainsaw right-hand Animator IK callback is active: " +
                 $"stateGated={stateGatedIK}, category={CategoryName(category)}, clip='{clipName}', " +
                 $"positionWeight={positionWeight:F2}, rotationWeight={rotationWeight:F2}.");
@@ -419,7 +419,7 @@ public class BundyChainsawHandIK : MonoBehaviour
         if (!RigDiagnosticsEnabled)
             return;
 
-        Debug.Log(
+        LogIkInfo(
             $"[Bundy] Facing yaw offset category={CategoryName(category)}, clip='{clipName}', " +
             $"active={active}, reason={reason}, speed={horizontalSpeed:F2}m/s, " +
             $"target={targetOffsetDegrees:F1}, current={currentOffsetDegrees:F1}");
@@ -703,7 +703,7 @@ public class BundyChainsawHandIK : MonoBehaviour
         string distance = active
             ? Vector3.Distance(_headBone.position, point).ToString("F2") + "m"
             : "<n/a>";
-        Debug.Log(
+        LogIkInfo(
             $"[Bundy] Head aim category={CategoryName(category)}, clip='{clipName}', active={active}, reason={reason}, " +
             $"blend={_headAimBlend:F2}, aimWeight={aimWeight:F2}, yaw={yaw:F1}, pitch={pitch:F1}, " +
             $"target={FormatVector(point)}, headToTarget={distance}");
@@ -770,7 +770,7 @@ public class BundyChainsawHandIK : MonoBehaviour
             if (!_loggedDisabled)
             {
                 _loggedDisabled = true;
-                Debug.LogWarning("[BundyIK] EARLY_EXIT: DiagnosticDisableAllIK=true (generic LateUpdate path)");
+                LogIkWarning("[BundyIK] EARLY_EXIT: DiagnosticDisableAllIK=true (generic LateUpdate path)");
             }
             return;
         }
@@ -825,7 +825,7 @@ public class BundyChainsawHandIK : MonoBehaviour
         if (directBoneFallback && !_loggedDirectFallbackDisabled)
         {
             _loggedDirectFallbackDisabled = true;
-            Debug.LogWarning(
+            LogIkWarning(
                 "[Bundy] Chainsaw right-hand direct bone fallback was requested but is permanently disabled in code.");
         }
     }
@@ -874,7 +874,9 @@ public class BundyChainsawHandIK : MonoBehaviour
 
     private void LogSetupOnce()
     {
-        if (_loggedSetup)
+        // #716 F3: check the gate before burning the once-flag, so a session that reopens
+        // diagnostics later still gets the setup receipt.
+        if (_loggedSetup || !RigDiagnosticsEnabled)
             return;
 
         _loggedSetup = true;
@@ -883,7 +885,7 @@ public class BundyChainsawHandIK : MonoBehaviour
         string avatarName = animator.avatar != null ? animator.avatar.name : "<generic/no-avatar>";
         string targetPath = rightHandTarget != null ? GetPath(transform, rightHandTarget) : "<missing>";
         string propPath = chainsawProp != null ? GetPath(transform, chainsawProp) : "<missing>";
-        Debug.Log(
+        LogIkInfo(
             $"[Bundy] Chainsaw hand IK setup: animator='{animator.name}', avatar='{avatarName}', " +
             $"leftHandBone='{leftBoneName}', rightHandBone='{boneName}', target='{targetPath}', prop='{propPath}', stateGated={stateGatedIK}, " +
             $"locoWeights=({rightHandPositionWeight:F2},{rightHandRotationWeight:F2}), " +
@@ -966,7 +968,7 @@ public class BundyChainsawHandIK : MonoBehaviour
             RigDiagnosticsEnabled)
         {
             _loggedClavicleProtraction = true;
-            Debug.Log(
+            LogIkInfo(
                 $"[BundyIK] Clavicle protraction active: left={leftDegrees:F1} " +
                 $"(raw={leftRawDegrees:F1}), right={rightDegrees:F1} " +
                 $"(raw={rightRawDegrees:F1}), clip='{clipName}'.");
@@ -1052,7 +1054,7 @@ public class BundyChainsawHandIK : MonoBehaviour
         if (!_loggedElbowsOut && RigDiagnosticsEnabled)
         {
             _loggedElbowsOut = true;
-            Debug.Log(
+            LogIkInfo(
                 $"[BundyIK] Elbows-out offset active: degrees={degrees:F1}, clip='{clipName}', " +
                 $"left={_leftUpperArmBone != null}, right={_rightUpperArmBone != null}.");
         }
@@ -1170,10 +1172,11 @@ public class BundyChainsawHandIK : MonoBehaviour
         if (rotationWeight > 0.001f)
             _rightHandBone.rotation = Quaternion.Slerp(_rightHandBone.rotation, rightHandTarget.rotation, rotationWeight);
 
-        if (!_loggedGenericSolver)
+        // #716 F3: gate first, so the once-flag is only spent on a line that printed.
+        if (!_loggedGenericSolver && RigDiagnosticsEnabled)
         {
             _loggedGenericSolver = true;
-            Debug.Log(
+            LogIkInfo(
                 $"[BundyIK] Canonical generic two-bone grip active: clip='{clipName}', " +
                 $"category={CategoryName(category)}, upperLength={upperLength:F3}m, lowerLength={lowerLength:F3}m, " +
                 $"handToTarget={Vector3.Distance(hand, rightHandTarget.position):F3}m, weight={positionWeight:F2}.");
@@ -1203,10 +1206,13 @@ public class BundyChainsawHandIK : MonoBehaviour
         animator.SetIKPositionWeight(AvatarIKGoal.RightHand, 0f);
         animator.SetIKRotationWeight(AvatarIKGoal.RightHand, 0f);
 
-        if (Time.time >= _nextReachRejectLogAt)
+        // #716 F3: REACH_REJECT is a per-second diagnostic of a normal outcome (the clip moved the
+        // hand past maxIkReach and IK stood down), not a fault - so it is gated Info with the rest
+        // of the rig diagnostics rather than a warning in a clean log.
+        if (RigDiagnosticsEnabled && Time.time >= _nextReachRejectLogAt)
         {
             _nextReachRejectLogAt = Time.time + 1f;
-            Debug.LogWarning(
+            LogIkInfo(
                 $"[BundyIK] REACH_REJECT category={CategoryName(category)}, clip='{clipName}', " +
                 $"handToTarget={distance:F3}m > maxReach={maxIkReach:F3}m, " +
                 $"targetWorld={FormatVector(rightHandTarget.position)}, handWorld={FormatVector(_rightHandBone.position)}");
@@ -1221,7 +1227,7 @@ public class BundyChainsawHandIK : MonoBehaviour
             return;
 
         _warnedMissingSetup = true;
-        Debug.LogWarning(
+        LogIkWarning(
             "[Bundy] Chainsaw right-hand IK is disabled because its Animator, target, or required arm chain is missing.");
     }
 
@@ -1413,7 +1419,7 @@ public class BundyChainsawHandIK : MonoBehaviour
         string handBoneName = _rightHandBone != null ? _rightHandBone.name : "<missing>";
 
         string prefix = earlyExit ? "[BundyIK] EARLY_EXIT" : "[BundyIK] ACTIVE";
-        Debug.Log(
+        LogIkInfo(
             $"{prefix} reason={reason}, category={CategoryName(category)}, clip='{clipName}', " +
             $"posW={posWeight:F2}, rotW={rotWeight:F2}, " +
             $"target='{targetPath}', targetWorld={FormatVector(targetWorldPos)}, " +
@@ -1483,7 +1489,7 @@ public class BundyChainsawHandIK : MonoBehaviour
         float activeWindowRemaining = _ai != null ? _ai.AttackActiveWindowRemainingForDiagnostics : 0f;
         bool lungeActive = _ai != null && _ai.AttackLungeActiveForDiagnostics;
 
-        Debug.Log(
+        LogIkInfo(
             $"[BundyIKGrip] category={CategoryName(category)}, clip='{clipName}', norm={(haveState ? state.normalizedTime.ToString("F3") : "<n/a>")}, " +
             $"inTransition={inTransition}, currentClips={currentClips}, nextClips={nextClips}, " +
             $"attackIndex={attackIndex}, aiPhase={aiPhase}, attackElapsed={attackElapsed:F3}, activeWindowRemaining={activeWindowRemaining:F3}, lunge={lungeActive}, " +
@@ -1557,5 +1563,30 @@ public class BundyChainsawHandIK : MonoBehaviour
     private static string FormatVector(Vector3 v)
     {
         return $"({v.x:F3}, {v.y:F3}, {v.z:F3})";
+    }
+
+    // #716 F3: the IK diagnostics wrote straight to UnityEngine.Debug, which put them in the log
+    // under Unity's own source with no Bundy gate of their own - a handful of the once-per-session
+    // lines had no gate at all. They now go through BepInEx's Bundy logger, and every Info line
+    // sits behind the same Anim/verbosity-2 tier RigDiagnosticsEnabled already used. The
+    // "[BundyIK]"/"[Bundy]" prefixes inside the messages are deliberately left as they are; a later
+    // pass unifies prefixes repo-wide.
+    private static void LogIkInfo(string message)
+    {
+        if (!RigDiagnosticsEnabled)
+            return;
+
+        if (BundyPlugin.Log != null)
+            BundyPlugin.Log.LogInfo(message);
+        else
+            Debug.Log(message);
+    }
+
+    private static void LogIkWarning(string message)
+    {
+        if (BundyPlugin.Log != null)
+            BundyPlugin.Log.LogWarning(message);
+        else
+            Debug.LogWarning(message);
     }
 }

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #802. The real member table the shim resolves against, not a copy: a test written
+         against a second list would only prove the second list is self-consistent. The file
+         is deliberately pure BCL so it compiles here without dragging Unity, BepInEx or
+         Harmony into this closure, the same technique ModuleLifecycleRegression uses. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Core\Compatibility\LategameUpgradesMembers.cs" Link="LategameUpgradesMembers.cs" />
+    <!-- #804. The trust rules the LGU objective runtime derives progress with, linked for the
+         same reason and kept pure BCL for the same reason: the checks below exercise the rules
+         the shipped runtime actually calls, not a second statement of them. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\Lgu\LguProgressRules.cs" Link="LguProgressRules.cs" />
+  </ItemGroup>
+</Project>

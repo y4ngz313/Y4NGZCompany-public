@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable>
+    <UpgradesRepo Condition="'$(UpgradesRepo)' == ''">$(MSBuildThisFileDirectory)../../../../Upgrades/Y4NGZUpgrades</UpgradesRepo>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpLedger.cs" Link="PerformanceReportXpLedger.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpPanelPlan.cs" Link="PerformanceReportXpPanelPlan.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportMotion.cs" Link="PerformanceReportMotion.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpAmounts.cs" Link="PerformanceReportXpAmounts.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportNoteContributions.cs" Link="PerformanceReportNoteContributions.cs" />
+    <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionReportNotePlan.cs" Link="ProgressionReportNotePlan.cs" />
+    <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionReportSource.cs" Link="ProgressionReportSource.cs" />
+    <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionReportLineKeys.cs" Link="ProgressionReportLineKeys.cs" />
+    <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionEconomyMath.cs" Link="ProgressionEconomyMath.cs" />
+    <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionReportShare.cs" Link="ProgressionReportShare.cs" />
+    <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/LguContractXpCatalog.cs" Link="LguContractXpCatalog.cs" />
+  </ItemGroup>
+</Project>

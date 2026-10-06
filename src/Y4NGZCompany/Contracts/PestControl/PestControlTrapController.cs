@@ -69,8 +69,23 @@ namespace Y4NGZCompany.Contracts.PestControl
         private Coroutine _rearmRoutine;
         private Coroutine _captureRoutine;
 
+        /// <summary>
+        /// #756. How often a caged specimen is handed a fresh point inside the fence to walk to,
+        /// and how far that point may be nudged to land on the NavMesh island under the cage.
+        /// </summary>
+        private const float PaceIntervalMinSeconds = 1.2f;
+        private const float PaceIntervalMaxSeconds = 2.8f;
+        private const float PaceSampleRadiusMeters = 1.0f;
+
+        /// <summary>Server-only. One live specimen the cage is holding, plus its pacing clock.</summary>
+        private sealed class ContainedSpecimen
+        {
+            public EnemyAI Enemy;
+            public float NextPaceAt;
+        }
+
         /// <summary>Server-only. Live specimens the cage is currently holding.</summary>
-        private readonly List<EnemyAI> _contained = new List<EnemyAI>(4);
+        private readonly List<ContainedSpecimen> _contained = new List<ContainedSpecimen>(4);
         private string _lastCaptureSummary = "none";
         private float _nextSpecimenCheckAt;
 
@@ -209,6 +224,7 @@ namespace Y4NGZCompany.Contracts.PestControl
             _audio.playOnAwake = false;
             _audio.loop = false;
             _propagation = ContractSpatialAudio.ApplyFacilityCarryProfile(_audio, AudioCarryMeters);
+            PestControlTrapAudio.EnsureLoaded(this);
         }
 
         private void Update()
@@ -231,6 +247,9 @@ namespace Y4NGZCompany.Contracts.PestControl
             {
                 _preview?.BeginLeverVisual(pushingDown, 0f);
                 PestControlLeverPlayerAnimation.Play(player, pushingDown, 0f, _preview);
+                // The puller hears the throw on the frame they press it; the ClientRpc below skips
+                // them so the same pull is never heard twice on their machine.
+                PlayLeverAudio();
             }
 
             PullLeverServerRpc();
@@ -258,6 +277,8 @@ namespace Y4NGZCompany.Contracts.PestControl
             float elapsed = Mathf.Max(0f, (float)(serverNow - serverStartedAt));
             _preview?.BeginLeverVisual(pushingDown, elapsed);
             PestControlLeverPlayerAnimation.Play(playerClientId, pushingDown, elapsed, _preview);
+            if (NetworkManager == null || playerClientId != NetworkManager.LocalClientId)
+                PlayLeverAudio();
         }
 
         /// <summary>
@@ -483,10 +504,21 @@ namespace Y4NGZCompany.Contracts.PestControl
         /// </summary>
         private void Contain(EnemyAI enemy)
         {
-            if (enemy == null || _contained.Contains(enemy))
+            if (enemy == null || IndexOfContained(enemy) >= 0)
                 return;
 
-            _contained.Add(enemy);
+            _contained.Add(new ContainedSpecimen { Enemy = enemy, NextPaceAt = 0f });
+        }
+
+        private int IndexOfContained(EnemyAI enemy)
+        {
+            for (int i = 0; i < _contained.Count; i++)
+            {
+                if (_contained[i].Enemy == enemy)
+                    return i;
+            }
+
+            return -1;
         }
 
         /// <summary>
@@ -499,6 +531,15 @@ namespace Y4NGZCompany.Contracts.PestControl
         /// each tick, anything that has left the volume is put back into it. That is deliberately
         /// the only restraint: the specimen keeps its AI, so it still thrashes, animates and
         /// vocalises inside the cage instead of freezing into a prop.
+        ///
+        /// #756. Keeping its AI is not the same as keeping it moving. Once the four carving
+        /// obstacles go up, the island of NavMesh under the specimen reaches none of the AI nodes
+        /// its search routine roams between, so every candidate is rejected as unreachable and the
+        /// routine never hands the agent a destination again: the specimen stands where the cage
+        /// caught it until a player steps in and gives it something to chase. So the cage paces it
+        /// itself: while nothing is being chased, it is handed a fresh point inside the fence every
+        /// couple of seconds. A live chase is left alone, which is what keeps a caged teammate in
+        /// danger.
         /// </summary>
         private void ServerTickContainment()
         {
@@ -510,7 +551,8 @@ namespace Y4NGZCompany.Contracts.PestControl
 
             for (int i = _contained.Count - 1; i >= 0; i--)
             {
-                EnemyAI enemy = _contained[i];
+                ContainedSpecimen entry = _contained[i];
+                EnemyAI enemy = entry.Enemy;
                 if (enemy == null || enemy.isEnemyDead || enemy.NetworkObject == null || !enemy.NetworkObject.IsSpawned)
                 {
                     _contained.RemoveAt(i);
@@ -521,15 +563,51 @@ namespace Y4NGZCompany.Contracts.PestControl
                 float clampedX = Mathf.Clamp(local.x, -half, half);
                 float clampedZ = Mathf.Clamp(local.z, -half, half);
                 float clampedY = Mathf.Clamp(local.y, 0f, CaptureHeightAbove);
-                if (Mathf.Approximately(clampedX, local.x)
-                    && Mathf.Approximately(clampedZ, local.z)
-                    && Mathf.Approximately(clampedY, local.y))
+                if (!Mathf.Approximately(clampedX, local.x)
+                    || !Mathf.Approximately(clampedZ, local.z)
+                    || !Mathf.Approximately(clampedY, local.y))
                 {
-                    continue;
+                    MoveEnemyTo(enemy, transform.TransformPoint(new Vector3(clampedX, clampedY, clampedZ)));
                 }
 
-                MoveEnemyTo(enemy, transform.TransformPoint(new Vector3(clampedX, clampedY, clampedZ)));
+                ServerPaceSpecimen(entry, half);
             }
+        }
+
+        /// <summary>
+        /// Hands a caged specimen a random point inside the fence to walk to, on the cadence in
+        /// <see cref="PaceIntervalMinSeconds"/>..<see cref="PaceIntervalMaxSeconds"/>. Writes the
+        /// same fields the AI's own search routine would (<c>destination</c> plus the two
+        /// steering flags) so <c>EnemyAI.DoAIInterval</c> keeps steering there, and pushes the
+        /// agent directly so it starts this frame rather than on the next interval.
+        /// </summary>
+        private void ServerPaceSpecimen(ContainedSpecimen entry, float half)
+        {
+            EnemyAI enemy = entry.Enemy;
+            if (Time.time < entry.NextPaceAt)
+                return;
+
+            entry.NextPaceAt = Time.time + Random.Range(PaceIntervalMinSeconds, PaceIntervalMaxSeconds);
+
+            // A live chase is the AI doing exactly what a caged monster should: leave it alone.
+            if (enemy.inSpecialAnimation || enemy.stunNormalizedTimer > 0f)
+                return;
+            if (enemy.movingTowardsTargetPlayer && enemy.targetPlayer != null && !enemy.targetPlayer.isPlayerDead)
+                return;
+
+            NavMeshAgent agent = enemy.agent;
+            if (agent == null || !agent.enabled || !agent.isOnNavMesh)
+                return;
+
+            Vector3 target = transform.TransformPoint(new Vector3(
+                Random.Range(-half, half), 0f, Random.Range(-half, half)));
+            if (NavMesh.SamplePosition(target, out NavMeshHit hit, PaceSampleRadiusMeters, NavMesh.AllAreas))
+                target = hit.position;
+
+            enemy.movingTowardsTargetPlayer = false;
+            enemy.moveTowardsDestination = true;
+            enemy.destination = target;
+            agent.SetDestination(target);
         }
 
         /// <summary>
@@ -684,13 +762,37 @@ namespace Y4NGZCompany.Contracts.PestControl
         }
 
         // --------------------------------------------------------------- audio
-        // PLACEHOLDER CLIPS: no pest-control audio exists in the bundle yet. The slam borrows
-        // vanilla's metal door slam (the same clip the Containment lockdown gate falls back to)
-        // and the winch borrows StartOfRound's start-game whir.
+        // #756. The authored cues live in ContractAudio\PestControl and load through
+        // PestControlTrapAudio. Each slot keeps the vanilla clip it used before as a fallback for a
+        // missing file or a pull in the first second of a round: the slam falls back to the metal
+        // door slam (the same clip the Containment lockdown gate uses) and the winch to
+        // StartOfRound's start-game whir. The lever has no vanilla stand-in and stays silent
+        // without its files.
+
+        private void PlayLeverAudio()
+        {
+            AudioClip clip = PestControlTrapAudio.PickLeverClip();
+            if (_audio == null || clip == null)
+                return;
+
+            _audio.pitch = Random.Range(0.95f, 1.05f);
+            _audio.PlayOneShot(clip, 0.9f);
+        }
 
         private void PlaySlamAudio()
         {
-            AudioClip clip = ResolveSlamClip();
+            AudioClip clip = PestControlTrapAudio.DropClip;
+            if (clip != null)
+            {
+                if (_audio == null)
+                    return;
+
+                _audio.pitch = Random.Range(0.97f, 1.03f);
+                _audio.PlayOneShot(clip, 1f);
+                return;
+            }
+
+            clip = ResolveSlamClip();
             if (_audio == null || clip == null)
                 return;
 
@@ -700,7 +802,18 @@ namespace Y4NGZCompany.Contracts.PestControl
 
         private void PlayWinchAudio()
         {
-            AudioClip clip = GetStartOfRoundAudioClip("startGameWhir");
+            AudioClip clip = PestControlTrapAudio.RaiseClip;
+            if (clip != null)
+            {
+                if (_audio == null)
+                    return;
+
+                _audio.pitch = Random.Range(0.97f, 1.03f);
+                _audio.PlayOneShot(clip, 0.9f);
+                return;
+            }
+
+            clip = GetStartOfRoundAudioClip("startGameWhir");
             if (_audio == null || clip == null)
                 return;
 

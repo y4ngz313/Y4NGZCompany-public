@@ -67,6 +67,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private const float MARKER_RATIO_PLAYER = 1.00f;
         private const float MARKER_RATIO_ENEMY = 1.15f;
         private const float MARKER_RATIO_OBJECTIVE = 1.75f;
+        private const float MARKER_RATIO_FACILITY = 1.35f;
         private const float MARKER_RATIO_CAMERA = 0.70f;
         private const float MARKER_RATIO_CAMERA_ACTIVE = 1.25f;
         private const float MARKER_RATIO_ITEM = 0.55f;
@@ -82,6 +83,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private const float PLAYER_MARKER_RADIUS_M = MARKER_BASE_RADIUS_M * MARKER_RATIO_PLAYER;
         private const float ENEMY_MARKER_RADIUS_M = MARKER_BASE_RADIUS_M * MARKER_RATIO_ENEMY;
         private const float OBJECTIVE_MARKER_RADIUS_M = MARKER_BASE_RADIUS_M * MARKER_RATIO_OBJECTIVE;
+        private const float FACILITY_MARKER_RADIUS_M = MARKER_BASE_RADIUS_M * MARKER_RATIO_FACILITY;
         private const float ITEM_MARKER_RADIUS_M = MARKER_BASE_RADIUS_M * MARKER_RATIO_ITEM;
 
         // MarkerSnapshot clamps Radius to 0.35-4 m, and the old marker used a flat
@@ -99,6 +101,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         // historical parity with the idle camera radius, offset with the active.
         private const float CAMERA_LABEL_OFFSET_M = ACTIVE_CAMERA_MARKER_RADIUS_M;
         private const float CAMERA_LABEL_HEIGHT_M = CAMERA_MARKER_RADIUS_M;
+        private const float FACILITY_LABEL_OFFSET_M = FACILITY_MARKER_RADIUS_M * 0.92f;
+        private const float FACILITY_LABEL_HEIGHT_M = MARKER_BASE_RADIUS_M * 0.58f;
         private const float PLAYER_LABEL_HEIGHT_M = MARKER_BASE_RADIUS_M * 0.62f;
         // Must clear the backing disc (PLAYER_BACKING_SCALE radii) plus half a
         // line of text, or the name lands on top of the blip it identifies.
@@ -160,11 +164,15 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static Material _playerGlyphMaterial;
         private static Material _enemyMarkerMaterial;
         private static Material _objectiveMarkerMaterial;
+        private static Material _mainframeMarkerMaterial;
+        private static Material _stashMarkerMaterial;
         private static Material _itemMarkerMaterial;
         private static Mesh _circleMesh;
         private static Mesh _ringMesh;
         private static Mesh _squareMesh;
         private static Mesh _diamondMesh;
+        private static Mesh _mainframeMesh;
+        private static Mesh _stashMesh;
         private static Mesh _triangleMesh;
         private static Mesh _coneMesh;
         private static Mesh _xMesh;
@@ -190,6 +198,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static readonly List<RadarLabel> _playerLabels = new List<RadarLabel>(8);
         private static readonly List<RadarMesh> _enemyMarkers = new List<RadarMesh>(32);
         private static readonly List<RadarMesh> _objectiveMarkers = new List<RadarMesh>(8);
+        private static readonly List<RadarMesh> _facilityMarkers = new List<RadarMesh>(8);
+        private static readonly List<RadarLabel> _facilityLabels = new List<RadarLabel>(8);
         private static readonly List<RadarMesh> _itemMarkers = new List<RadarMesh>(64);
         private static readonly List<GrabbableObject> _itemScanBuffer = new List<GrabbableObject>(64);
         private static readonly List<float> _floorYScratch = new List<float>(8);
@@ -207,6 +217,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static readonly Color PlayerHealthyMarkerColor = new Color(0.30f, 1.00f, 0.46f, 0.98f);
         private static readonly Color EnemyMarkerColor = new Color(1.00f, 0.18f, 0.10f, 1.00f);
         private static readonly Color ItemMarkerColor = new Color(0.46f, 1.00f, 0.84f, 0.94f);
+        private static readonly Color MainframeMarkerColor = new Color(0.22f, 1.00f, 0.42f, 1.00f);
+        private static readonly Color StashMarkerColor = new Color(0.28f, 0.79f, 1.00f, 1.00f);
 
         private static readonly Color CameraLabelColor = new Color(0.74f, 0.92f, 1.00f, 0.98f);
         private static readonly Color ActiveCameraLabelColor = new Color(1.00f, 0.68f, 0.12f, 1f);
@@ -834,12 +846,15 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             var players = new PlayerMarkerCounts();
             int enemyCount = 0;
             int objectiveCount = 0;
+            int facilityCount = 0;
+            int facilityLabelCount = 0;
             int itemCount = 0;
 
             UpdateCameraMarkers(active, target, ref cameraCount, ref coneCount, ref haloCount, ref labelCount);
             UpdatePlayerMarkers(active, target, ref players);
             UpdateEnemyMarkers(active, target, ref enemyCount);
             UpdateObjectiveMarkers(active, target, ref objectiveCount);
+            UpdateFacilityMarkers(target, ref facilityCount, ref facilityLabelCount);
             UpdateItemMarkers(active, target, ref itemCount);
 
             DeactivateUnused(_cameraMarkers, cameraCount);
@@ -853,6 +868,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             DeactivateUnused(_playerLabels, players.Labels);
             DeactivateUnused(_enemyMarkers, enemyCount);
             DeactivateUnused(_objectiveMarkers, objectiveCount);
+            DeactivateUnused(_facilityMarkers, facilityCount);
+            DeactivateUnused(_facilityLabels, facilityLabelCount);
             DeactivateUnused(_itemMarkers, itemCount);
         }
 
@@ -1340,6 +1357,54 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             }
         }
 
+        private static void UpdateFacilityMarkers(Vector3 target, ref int markerCount, ref int labelCount)
+        {
+            IReadOnlyList<FacilityRadarMarkerProvider.MarkerSnapshot> fixtures = FacilityRadarMarkerProvider.GetMarkers();
+            for (int i = 0; i < fixtures.Count; i++)
+            {
+                FacilityRadarMarkerProvider.MarkerSnapshot fixture = fixtures[i];
+                if (fixture.Target == null || !IsOnActiveInteriorFloor(fixture.Position, target))
+                    continue;
+
+                bool isMainframe = fixture.Kind == FacilityRadarMarkerProvider.MarkerKind.Mainframe;
+                Mesh mesh = isMainframe ? EnsureMainframeMesh() : EnsureStashMesh();
+                Material material = isMainframe ? _mainframeMarkerMaterial : _stashMarkerMaterial;
+                Color color = isMainframe ? MainframeMarkerColor : StashMarkerColor;
+                string shortLabel = isMainframe ? "MF" : "ST";
+
+                RadarMesh marker = EnsureRadarMesh(
+                    _facilityMarkers,
+                    markerCount++,
+                    "FacilityMarker",
+                    mesh,
+                    material);
+                Vector3 markerPosition = ProjectMarkerPosition(fixture.Position);
+                marker.Transform.position = markerPosition;
+                marker.Transform.rotation = Quaternion.identity;
+                marker.Transform.localScale = Vector3.one * FACILITY_MARKER_RADIUS_M * _markerScreenScale;
+
+                RadarLabel label = EnsureLabel(
+                    _facilityLabels,
+                    labelCount++,
+                    "FacilityLabel",
+                    FACILITY_LABEL_HEIGHT_M,
+                    color);
+                if (label?.Text != null)
+                {
+                    label.Text.text = shortLabel;
+                    label.Text.color = color;
+                    label.Text.fontSize = FACILITY_LABEL_HEIGHT_M;
+                }
+                if (label?.Transform != null)
+                {
+                    float offset = FACILITY_LABEL_OFFSET_M * _markerScreenScale;
+                    label.Transform.position = markerPosition + new Vector3(offset, 0.08f, offset * 0.58f);
+                    label.Transform.rotation = ResolveRadarTextRotation();
+                    label.Transform.localScale = Vector3.one * _markerScreenScale;
+                }
+            }
+        }
+
         /// <summary>
         /// #542 - loose scrap was the one thing the outline channel showed in the
         /// camera feed but the map never did. Behind its own config bool because a
@@ -1529,8 +1594,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         {
             if (floorYs == null || floorYs.Count == 0)
                 return 0;
-            if (!TryResolveInteriorMainEntranceY(out float entranceY))
+            EntranceTeleport entrance = CctvTargetRegistry.FindInteriorMainEntrance();
+            if (entrance == null)
                 return 0;
+            float entranceY = (entrance.entrancePoint != null ? entrance.entrancePoint : entrance.transform).position.y;
 
             int best = 0;
             float bestDiff = Mathf.Abs(floorYs[0] - entranceY);
@@ -1545,38 +1612,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             }
 
             return best;
-        }
-
-        private static bool TryResolveInteriorMainEntranceY(out float y)
-        {
-            EntranceTeleport[] entrances = UnityEngine.Object.FindObjectsByType<EntranceTeleport>(
-                FindObjectsInactive.Include,
-                FindObjectsSortMode.None);
-
-            EntranceTeleport best = null;
-            for (int i = 0; i < entrances.Length; i++)
-            {
-                EntranceTeleport entrance = entrances[i];
-                if (entrance == null || entrance.isEntranceToBuilding)
-                    continue;
-
-                if (best == null || entrance.entranceId == 0)
-                {
-                    best = entrance;
-                    if (entrance.entranceId == 0)
-                        break;
-                }
-            }
-
-            if (best != null)
-            {
-                Transform entrancePoint = best.entrancePoint != null ? best.entrancePoint : best.transform;
-                y = entrancePoint.position.y;
-                return true;
-            }
-
-            y = 0f;
-            return false;
         }
 
         private static string FormatFloorLabel(int floorRank)
@@ -1767,6 +1802,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             DeactivateUnused(_playerLabels, 0);
             DeactivateUnused(_enemyMarkers, 0);
             DeactivateUnused(_objectiveMarkers, 0);
+            DeactivateUnused(_facilityMarkers, 0);
+            DeactivateUnused(_facilityLabels, 0);
             DeactivateUnused(_itemMarkers, 0);
         }
 
@@ -1776,6 +1813,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _ringMesh = _ringMesh != null ? _ringMesh : CreateRingMesh();
             _squareMesh = _squareMesh != null ? _squareMesh : CreateSquareMesh();
             _diamondMesh = _diamondMesh != null ? _diamondMesh : CreateDiamondMesh();
+            _mainframeMesh = _mainframeMesh != null ? _mainframeMesh : CreateMainframeMesh();
+            _stashMesh = _stashMesh != null ? _stashMesh : CreateStashMesh();
             _triangleMesh = _triangleMesh != null ? _triangleMesh : CreateTriangleMesh();
             _coneMesh = _coneMesh != null ? _coneMesh : CreateConeMesh();
             _xMesh = _xMesh != null ? _xMesh : CreateXMesh();
@@ -1852,6 +1891,14 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 "LethalCCTV_RadarObjectiveMarker",
                 ObjectiveMarkerColor,
                 transparent: true);
+            _mainframeMarkerMaterial = _mainframeMarkerMaterial ?? CreateRadarMaterial(
+                "LethalCCTV_RadarMainframeMarker",
+                MainframeMarkerColor,
+                transparent: true);
+            _stashMarkerMaterial = _stashMarkerMaterial ?? CreateRadarMaterial(
+                "LethalCCTV_RadarStashMarker",
+                StashMarkerColor,
+                transparent: true);
             // Mint: the one hue not already spoken for by cameras (blue), the
             // active camera (orange), objectives (yellow), players
             // (green/amber/red) or monsters (red).
@@ -1864,6 +1911,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 && _ringMesh != null
                 && _squareMesh != null
                 && _diamondMesh != null
+                && _mainframeMesh != null
+                && _stashMesh != null
                 && _triangleMesh != null
                 && _coneMesh != null
                 && _xMesh != null
@@ -1879,6 +1928,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 && _playerGlyphMaterial != null
                 && _enemyMarkerMaterial != null
                 && _objectiveMarkerMaterial != null
+                && _mainframeMarkerMaterial != null
+                && _stashMarkerMaterial != null
                 && _itemMarkerMaterial != null;
         }
 
@@ -1900,6 +1951,16 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static Mesh EnsureDiamondMesh()
         {
             return _diamondMesh ?? (_diamondMesh = CreateDiamondMesh());
+        }
+
+        private static Mesh EnsureMainframeMesh()
+        {
+            return _mainframeMesh ?? (_mainframeMesh = CreateMainframeMesh());
+        }
+
+        private static Mesh EnsureStashMesh()
+        {
+            return _stashMesh ?? (_stashMesh = CreateStashMesh());
         }
 
         private static Mesh EnsureTriangleMesh()
@@ -2030,6 +2091,65 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 0, 4, 1, 0, 1, 4,
             };
             return CreateFlatMesh("LethalCCTV_RadarDiamondMesh", vertices, triangles);
+        }
+
+        /// <summary>A circuit-cross silhouette reserved for the mainframe.</summary>
+        private static Mesh CreateMainframeMesh()
+        {
+            const float armLength = 1.05f;
+            const float armHalfWidth = 0.23f;
+            Vector3[] vertices =
+            {
+                new Vector3(-armLength, 0f, -armHalfWidth),
+                new Vector3(-armLength, 0f, armHalfWidth),
+                new Vector3(armLength, 0f, armHalfWidth),
+                new Vector3(armLength, 0f, -armHalfWidth),
+                new Vector3(-armHalfWidth, 0f, -armLength),
+                new Vector3(-armHalfWidth, 0f, armLength),
+                new Vector3(armHalfWidth, 0f, armLength),
+                new Vector3(armHalfWidth, 0f, -armLength),
+            };
+            int[] triangles =
+            {
+                0, 1, 2, 0, 2, 1,
+                0, 2, 3, 0, 3, 2,
+                4, 5, 6, 4, 6, 5,
+                4, 6, 7, 4, 7, 6,
+            };
+            return CreateFlatMesh("LethalCCTV_RadarMainframeMesh", vertices, triangles);
+        }
+
+        /// <summary>A hollow vault door with a solid central lock, reserved for stashes.</summary>
+        private static Mesh CreateStashMesh()
+        {
+            const float outer = 1f;
+            const float inner = 0.58f;
+            const float hub = 0.17f;
+            Vector3[] vertices =
+            {
+                new Vector3(-outer, 0f, -outer),
+                new Vector3(-outer, 0f, outer),
+                new Vector3(outer, 0f, outer),
+                new Vector3(outer, 0f, -outer),
+                new Vector3(-inner, 0f, -inner),
+                new Vector3(-inner, 0f, inner),
+                new Vector3(inner, 0f, inner),
+                new Vector3(inner, 0f, -inner),
+                new Vector3(-hub, 0f, -hub),
+                new Vector3(-hub, 0f, hub),
+                new Vector3(hub, 0f, hub),
+                new Vector3(hub, 0f, -hub),
+            };
+            int[] triangles =
+            {
+                0, 1, 5, 0, 5, 1, 0, 5, 4, 0, 4, 5,
+                1, 2, 6, 1, 6, 2, 1, 6, 5, 1, 5, 6,
+                2, 3, 7, 2, 7, 3, 2, 7, 6, 2, 6, 7,
+                3, 0, 4, 3, 4, 0, 3, 4, 7, 3, 7, 4,
+                8, 9, 10, 8, 10, 9,
+                8, 10, 11, 8, 11, 10,
+            };
+            return CreateFlatMesh("LethalCCTV_RadarStashMesh", vertices, triangles);
         }
 
         private static Mesh CreateTriangleMesh()
@@ -2490,6 +2610,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _playerLabels.Clear();
             _enemyMarkers.Clear();
             _objectiveMarkers.Clear();
+            _facilityMarkers.Clear();
+            _facilityLabels.Clear();
             _itemMarkers.Clear();
             // The GameObjects the buffer's entries belong to are the level's, not
             // ours, but a stale list would outlive the interior it was scanned in.
@@ -2511,11 +2633,15 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             DestroyMaterial(ref _playerGlyphMaterial);
             DestroyMaterial(ref _enemyMarkerMaterial);
             DestroyMaterial(ref _objectiveMarkerMaterial);
+            DestroyMaterial(ref _mainframeMarkerMaterial);
+            DestroyMaterial(ref _stashMarkerMaterial);
             DestroyMaterial(ref _itemMarkerMaterial);
             DestroyMesh(ref _circleMesh);
             DestroyMesh(ref _ringMesh);
             DestroyMesh(ref _squareMesh);
             DestroyMesh(ref _diamondMesh);
+            DestroyMesh(ref _mainframeMesh);
+            DestroyMesh(ref _stashMesh);
             DestroyMesh(ref _triangleMesh);
             DestroyMesh(ref _coneMesh);
             DestroyMesh(ref _xMesh);

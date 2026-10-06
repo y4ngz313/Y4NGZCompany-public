@@ -3,7 +3,8 @@ namespace Y4NGZCompany.Contracts._Shared
     internal readonly struct MoonContractDefinition
     {
         internal readonly string DisplayName;
-        // Fits the terminal's 8-wide CONTRACT cell, so it never needs truncating.
+        // Lawson's short name (#874): at most one word, up to 11 characters. The moons page
+        // always shows it in the contract tag (#874 S6); DisplayName is for every other surface.
         internal readonly string ShortName;
         internal readonly string Title;
         internal readonly string Briefing;

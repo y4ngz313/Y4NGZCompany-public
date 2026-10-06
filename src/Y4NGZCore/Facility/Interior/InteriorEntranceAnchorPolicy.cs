@@ -71,6 +71,19 @@ namespace Y4NGZCompany.Facility.Interior
         internal const float MaxAdoptedNavMeshSnapMeters = 1f;
 
         /// <summary>
+        /// How far inside a tile's XZ footprint an entrance anchor has to stand for the tile to
+        /// hold it. The same inset <c>PlacementValidator.IsEntranceTile</c> uses: DunGen tiles
+        /// abut, and an anchor on the seam two tiles share must not be claimed by the neighbour.
+        /// </summary>
+        internal const float EntranceTileInsetMeters = 0.5f;
+
+        /// <summary>
+        /// How far outside a tile's vertical span an entrance anchor may sit and still be held by
+        /// it. Anchors are floor-resolved, so the anchor can rest on the tile's bottom face.
+        /// </summary>
+        internal const float EntranceTileVerticalToleranceMeters = 0.5f;
+
+        /// <summary>
         /// Whether a NavMesh sample's hit should replace the raw floor-resolved anchor it was
         /// probed from. Anything larger than a trivial correction is discarded: the probe exists
         /// to answer whether pathing can start here, not to move the entrance.
@@ -206,6 +219,30 @@ namespace Y4NGZCompany.Facility.Interior
 
             float tolerance = toleranceMeters > 0f ? toleranceMeters : 0f;
             return y >= bandMinY - tolerance && y <= bandMaxY + tolerance;
+        }
+
+        /// <summary>
+        /// Whether an entrance anchor stands inside a tile's bounds. The crew arrives in that
+        /// tile, so it is reachable from the entrance by definition: it needs no path probe, and
+        /// its verdict is not evidence for or against the reachability gate.
+        /// </summary>
+        internal static bool HoldsEntranceAnchor(
+            float anchorX,
+            float anchorY,
+            float anchorZ,
+            float tileMinX,
+            float tileMinY,
+            float tileMinZ,
+            float tileMaxX,
+            float tileMaxY,
+            float tileMaxZ)
+        {
+            return anchorX >= tileMinX + EntranceTileInsetMeters
+                && anchorX <= tileMaxX - EntranceTileInsetMeters
+                && anchorZ >= tileMinZ + EntranceTileInsetMeters
+                && anchorZ <= tileMaxZ - EntranceTileInsetMeters
+                && anchorY >= tileMinY - EntranceTileVerticalToleranceMeters
+                && anchorY <= tileMaxY + EntranceTileVerticalToleranceMeters;
         }
 
         /// <summary>

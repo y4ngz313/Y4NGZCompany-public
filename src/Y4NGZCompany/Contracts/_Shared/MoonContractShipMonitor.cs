@@ -13,6 +13,17 @@ namespace Y4NGZCompany.Contracts._Shared
         private const float RefreshIntervalSeconds = 0.15f;
         private static float _nextRefreshAt;
 
+        // #716/B14: the five lines only change when one of the raw inputs behind them
+        // changes, so the 0.15s tick compares a cheap key built from those inputs and
+        // skips the Split/Join/Replace formatting and the ten TMP property writes
+        // entirely on every other tick (including the whole time the ship is in orbit).
+        private static TextMeshProUGUI _styledText;
+        private static string _lastPlanetName;
+        private static MoonContractType _lastContract = (MoonContractType)(-1);
+        private static char _lastRiskTier;
+        private static LevelWeatherType _lastWeather = (LevelWeatherType)(-1);
+        private static string _lastText;
+
         internal static void Tick()
         {
             if (Time.unscaledTime < _nextRefreshAt)
@@ -31,10 +42,28 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
 
             MoonContractType contract = MoonContractState.GetCurrentContract();
+            char riskTier = MoonContractState.GetCurrentRiskTier();
+            LevelWeatherType weatherType = level.currentWeather;
+
+            // Allocation-free change gate over the raw inputs, checked before any
+            // formatting. The vanilla route display can still overwrite the label, so the
+            // gate also confirms our last rendered string is still the one on screen -
+            // one ordinal string compare instead of the whole formatting pass.
+            if (ReferenceEquals(text, _styledText)
+                && contract == _lastContract
+                && riskTier == _lastRiskTier
+                && weatherType == _lastWeather
+                && string.Equals(level.PlanetName, _lastPlanetName, StringComparison.Ordinal)
+                && string.Equals(text.text, _lastText, StringComparison.Ordinal))
+                return;
+
             string orbiting = CleanValue(level.PlanetName, "Unknown Moon");
             string contractName = CleanValue(MoonContractCatalog.Get(contract).DisplayName, "Salvage");
-            string risk = MoonContractState.GetCurrentRiskTier().ToString();
-            string weather = FormatIdentifier(level.currentWeather.ToString());
+            // #716/E12: an empty riskLevel makes GetCurrentRiskTier return '\0', which
+            // rendered as a stray control character. Route it through CleanValue so it
+            // falls back to a dash instead.
+            string risk = CleanValue(riskTier == '\0' ? string.Empty : riskTier.ToString(), "-");
+            string weather = FormatIdentifier(weatherType.ToString());
             string objective = GetObjectiveSummary(contract);
             string desiredText =
                 Line("ORBITING", orbiting) + "\n" +
@@ -42,6 +71,13 @@ namespace Y4NGZCompany.Contracts._Shared
                 Line("RISK", risk) + "\n" +
                 Line("WEATHER", weather) + "\n" +
                 Line("OBJECTIVE", objective);
+
+            _styledText = text;
+            _lastPlanetName = level.PlanetName;
+            _lastContract = contract;
+            _lastRiskTier = riskTier;
+            _lastWeather = weatherType;
+            _lastText = desiredText;
 
             text.richText = true;
             text.enableWordWrapping = true;

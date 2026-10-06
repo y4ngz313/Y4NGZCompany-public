@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile and execute the engine-free contracts directly. Engine-facing HUD and
+         network adapters require an engine-aware harness instead. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRewards.cs" Link="QuotaRewards.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRolloverNotifications.cs" Link="QuotaRolloverNotifications.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Objectives\ObjectiveContracts.cs" Link="ObjectiveContracts.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Presentation\PresentationContracts.cs" Link="PresentationContracts.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Environment\EnvironmentalNoiseContracts.cs" Link="EnvironmentalNoiseContracts.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Sales\SalesCapacityContracts.cs" Link="SalesCapacityContracts.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutNotifications.cs" Link="ShipLayoutNotifications.cs" />
+    <!-- #611 task 1.3 contracts. Same rule as everything above: the real sources, not copies. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Objectives\ObjectiveMetricsContracts.cs" Link="ObjectiveMetricsContracts.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaUnlockContracts.cs" Link="QuotaUnlockContracts.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ShipSystems\ShipSystemsContracts.cs" Link="ShipSystemsContracts.cs" />
+    <!-- The pure half of the netcode helper. NamedMessageRegistration itself needs
+         Unity.Netcode and cannot be linked here, but its latch DECISION - the #435 rule - is
+         engine-free and lives in its own file precisely so it can be executed here rather
+         than inferred from a grep. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Net\NamedMessageLatch.cs" Link="NamedMessageLatch.cs" />
+    <!-- #1159: the Core mob-ignore bridge is deliberately BCL-only (no Unity clock, one
+         latched lookup) so the path every profile without Y4NGZDebugTools takes - the
+         reflection miss - is executed here instead of inferred from a grep. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Compat\MobIgnoreBridge.cs" Link="MobIgnoreBridge.cs" />
+  </ItemGroup>
+</Project>

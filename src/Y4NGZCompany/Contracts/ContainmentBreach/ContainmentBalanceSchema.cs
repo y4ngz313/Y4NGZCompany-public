@@ -1,52 +1,45 @@
 using BepInEx.Configuration;
+using Y4NGZCompany.Contracts._Shared;
+using Y4NGZCompany.Core;
 
 namespace Y4NGZCompany.Contracts.ContainmentBreach
 {
+    // #694: one plain "Containment Breach" section; per-risk variation lives in
+    // tier-table entries. EnemiesPerWave was identical across tiers and is a single
+    // value now. ForRisk keeps the historical view shape so call sites are unchanged.
     internal sealed class ContainmentBalanceConfig
     {
-        private readonly RiskConfig _riskC;
-        private readonly RiskConfig _riskB;
-        private readonly RiskConfig _riskA;
-        private readonly RiskConfig _riskS;
+        private readonly RiskTierTable<int> _waveCount;
+        private readonly RiskTierTable<int> _waveDurationSeconds;
+        private readonly ConfigEntry<int> _enemiesPerWave;
 
         internal ContainmentBalanceConfig(ConfigFile config)
         {
-            _riskC = new RiskConfig(config, "41 - Containment Breach - Risk C", 1, 45, 2);
-            _riskB = new RiskConfig(config, "42 - Containment Breach - Risk B", 2, 60, 2);
-            _riskA = new RiskConfig(config, "43 - Containment Breach - Risk A", 3, 75, 2);
-            _riskS = new RiskConfig(config, "44 - Containment Breach - Risk S", 4, 90, 2);
+            _waveCount = RiskTierTable.BindInt(config, ContractedConfigSections.ContainmentBreach,
+                "Waves By Risk", "C=1, B=2, A=3, S=4", 1, 8,
+                "Host only. Enemy waves that must be survived.");
+            _waveDurationSeconds = RiskTierTable.BindInt(config, ContractedConfigSections.ContainmentBreach,
+                "Wave Duration Seconds By Risk", "C=45, B=60, A=75, S=90", 15, 300,
+                "Host only. Seconds players must survive each wave.");
+            _enemiesPerWave = config.Bind(ContractedConfigSections.ContainmentBreach, "Enemies Per Wave", 2,
+                new ConfigDescription(
+                    "Host only. Enemies spawned at the start of each wave.",
+                    new AcceptableValueRange<int>(1, 8)));
         }
 
-        internal RiskConfig ForRisk(char risk)
-        {
-            switch (char.ToUpperInvariant(risk))
-            {
-                case 'S': return _riskS;
-                case 'A': return _riskA;
-                case 'B': return _riskB;
-                default: return _riskC;
-            }
-        }
+        internal RiskConfig ForRisk(char risk) => new RiskConfig(this, risk);
 
         internal sealed class RiskConfig
         {
-            internal readonly ConfigEntry<int> WaveCount;
-            internal readonly ConfigEntry<int> WaveDurationSeconds;
+            internal readonly DerivedSetting<int> WaveCount;
+            internal readonly DerivedSetting<int> WaveDurationSeconds;
             internal readonly ConfigEntry<int> EnemiesPerWave;
 
-            internal RiskConfig(
-                ConfigFile config,
-                string section,
-                int waveCount,
-                int waveDurationSeconds,
-                int enemiesPerWave)
+            internal RiskConfig(ContainmentBalanceConfig owner, char risk)
             {
-                WaveCount = config.Bind(section, "WaveCount", waveCount,
-                    new ConfigDescription("Enemy waves required for this risk level.", new AcceptableValueRange<int>(1, 8)));
-                WaveDurationSeconds = config.Bind(section, "WaveDurationSeconds", waveDurationSeconds,
-                    new ConfigDescription("Seconds players must survive each wave.", new AcceptableValueRange<int>(15, 300)));
-                EnemiesPerWave = config.Bind(section, "EnemiesPerWave", enemiesPerWave,
-                    new ConfigDescription("Enemies spawned at the start of each wave.", new AcceptableValueRange<int>(1, 8)));
+                WaveCount = owner._waveCount.View(risk);
+                WaveDurationSeconds = owner._waveDurationSeconds.View(risk);
+                EnemiesPerWave = owner._enemiesPerWave;
             }
         }
     }

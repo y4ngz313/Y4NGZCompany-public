@@ -7,8 +7,8 @@ $preview = @{
     ReadmePath = "readmes\Contracted.md"
     OutputPath = "preview-thunderstore-contracted.html"
     PackageName = "Contracted"
-    PackageDescription = "Contracts, escalations including Bundy, ship systems, a custom terminal and shop, the monitor takeover, and quota progression for Lethal Company."
-    IconPath = "icon.png"
+    PackageDescription = "Contracts on every moon, with rewards, penalties and mid-round escalations."
+    IconPath = "icons\Contracted.png"
     RepositorySlug = "y4ngz313/Y4NGZCompany"
     Open = -not $NoOpen
 }

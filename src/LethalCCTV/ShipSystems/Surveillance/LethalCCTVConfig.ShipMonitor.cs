@@ -14,29 +14,52 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         // hot-reload event: there is no longer a runtime value to reload. See
         // MonitorPosition / MonitorRotation in LethalCCTVConfig.Core.cs.
 
-        // === #393 — Standalone store price ===
-        // Only consumed when the Contracted plugin (Y4NGZCompany / LGUShipSystems) is
-        // absent. With Contracted installed its own requisition shop sells the CCTV
-        // terminal and this entry is never read, so the section stays inert there.
+        [SyncedEntryField] public SyncedEntry<bool> ShipStartsWithCctvTerminal;
+
+        // Seller registration is identical on every peer, regardless of this host setting.
         private void BindShipTerminalStore(ConfigFile cfg)
         {
+            ShipStartsWithCctvTerminal = cfg.BindSyncedEntry(
+                new ConfigDefinition(GeneralSection, "Ship Starts With CCTV Terminal"),
+                true,
+                new ConfigDescription(
+                    "On by default: the ship already has the CCTV terminal, so nobody has to buy it. Turn off to sell it in the store for CCTV Terminal Price. Host decides."));
+
             CctvTerminalPrice = cfg.BindSyncedEntry(
-                new ConfigDefinition("80 - CCTV - Ship Terminal", "CCTV Terminal Price"),
+                new ConfigDefinition(GeneralSection, "CCTV Terminal Price"),
                 200,
                 new ConfigDescription(
-                    "Credit cost of the CCTV Terminal upgrade in the vanilla ship store. Host-authoritative. " +
-                    "Only used on a standalone LethalCCTV install; when the Y4NGZ Contracted plugin is present the " +
-                    "terminal is sold through its requisition shop instead and this value is ignored. The store node " +
-                    "is built once at plugin load, so a changed price applies from the next game launch."));
+                    "Credits the CCTV terminal costs in the ship store when Ship Starts With CCTV Terminal is off; the default is 200, and a change takes effect the next time you start the game. If both Y4NGZ Ship Systems and the Y4NGZ terminal shop are installed, their shop uses its own price instead. Host decides."));
         }
 
         private void BindShipMonitorHijack(ConfigFile cfg)
         {
             // === Phase 2 — Ship-Side Hijack ===
             CycleSeconds = cfg.BindSyncedEntry(
-                new ConfigDefinition("83 - CCTV - Ship Monitor", "Cycle Seconds"),
+                new ConfigDefinition(ShipMonitorSection, "Camera Cycle Seconds"),
                 8.0f,
-                new ConfigDescription("Seconds before the ship monitor advances to the next CCTV camera. Synced across clients so all players see the same camera at the same time."));
+                new ConfigDescription("Seconds before the ship monitor moves on to the next camera; everyone on the ship sees the same camera at the same time. The default is 8. Host decides."));
+
+            // === #597 — GeneralImprovements "UseBetterMonitors" screen placement ===
+            // Deliberately NOT synced. GI's UseBetterMonitors / AddMoreBetterMonitors are
+            // per-client settings, so a host that runs 14 screens and a client that runs 9
+            // do not even have the same set of indices; forcing one client's choice onto
+            // another would point at a screen that does not exist there.
+            GeneralImprovementsFeedScreenIndex = cfg.Bind(
+                ShipMonitorSection,
+                "General Improvements Feed Screen",
+                -1,
+                new ConfigDescription(
+                    "Picks which General Improvements screen shows the camera feed, counted in General Improvements' own order: 0 is its first monitor (ShipMonitor1), 12 and 13 are the big left and right screens when its extra monitors are on, and -2 is its big middle map screen. At the default of -1 the mod chooses, which puts the feed on the big middle map screen; only used when General Improvements replaces the monitor wall. Your own setting.",
+                    new AcceptableValueRange<int>(-2, 13)));
+
+            GeneralImprovementsRadarScreenIndex = cfg.Bind(
+                ShipMonitorSection,
+                "General Improvements Radar Screen",
+                -1,
+                new ConfigDescription(
+                    "Picks which General Improvements screen shows the radar, using the same numbers as General Improvements Feed Screen: 0 is its first monitor (ShipMonitor1), 12 and 13 are the big left and right screens when its extra monitors are on, and -2 is its big middle map screen. At the default of -1 the mod chooses, which puts the radar on the big right screen; picking the same screen as the feed leaves the radar off, and this is only used when General Improvements replaces the monitor wall. Your own setting.",
+                    new AcceptableValueRange<int>(-2, 13)));
         }
     }
 }

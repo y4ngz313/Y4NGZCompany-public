@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using GameNetcodeStuff;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.AI;
@@ -42,6 +43,33 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private static float _targetPercentSnapshot;
         private static int _successfulBurnValueSnapshot;
 
+        /// <summary>
+        /// #688, mirroring Pest Control's #672 latch. Sticky "this client has actually walked up
+        /// to the incinerator". Objectives are derived locally on every peer, so this is
+        /// deliberately per-client: the locate step is a reading aid for the player looking at
+        /// the card, not replicated contract state. The incinerator spawns server-side right
+        /// after landing, so gating on <c>ActiveIncinerator != null</c> ticked the step before
+        /// any player had seen the fixture.
+        ///
+        /// It can never stall completion: staged scrap or a finished burn implies located below,
+        /// so a crew that feeds the chamber without this client ever approaching still finishes.
+        /// </summary>
+        private static bool _located;
+
+        /// <summary>#1197. The locate row's key, shared with the pity timer's target read.</summary>
+        internal const string LocateKey = "waste.locate";
+
+        /// <summary>#1197. Read-only view of <see cref="_located"/> for the pity timer. It moves on the
+        /// same objective poll that ticks the card row, so the two never disagree.</summary>
+        internal static bool Located => _located;
+
+        /// <summary>
+        /// Distance from the fixture centre before it counts as found. Proximity-only, like the
+        /// pest rig's ring: a sightline test would leave the step unticked for a player standing
+        /// beside the fixture in the dark, which reads as a bug rather than as a rule.
+        /// </summary>
+        private const float LocateDistanceMeters = 8f;
+
         internal static WasteDisposalIncineratorController ActiveIncinerator { get; private set; }
 
         internal static void ResetRunState()
@@ -60,6 +88,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             _moonScrapValueSnapshot = 0;
             _targetPercentSnapshot = 0f;
             _successfulBurnValueSnapshot = 0;
+            _located = false;
         }
 
         internal static void RegisterIncinerator(WasteDisposalIncineratorController controller)
@@ -151,15 +180,40 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             bool malfunctioned = spawned
                                  && incinerator.State == WasteDisposalIncineratorController.IncineratorState.Malfunctioned;
             if (complete) staged = required;
+            _located |= complete || staged > 0 || (spawned && LocalPlayerHasReachedIncinerator(incinerator));
 
             return new List<MoonContractObjective>
             {
-                new MoonContractObjective("Locate the waste incinerator", spawned || complete ? 1 : 0, 1, key: "waste.locate"),
-                // Explicit key: the staged total in the text is a running counter and must
-                // stay out of the semantic signature (#520).
-                new MoonContractObjective($"Feed scrap into the chamber ({staged}/{required})", committed ? required : staged, required, key: "waste.load"),
-                new MoonContractObjective(malfunctioned ? "Clear the malfunction and resume the burn" : "Initiate the burn cycle", complete ? 1 : 0, 1, key: malfunctioned ? "waste.repair" : "waste.burn"),
+                new MoonContractObjective("Locate the waste incinerator", _located ? 1 : 0, 1, key: LocateKey),
+                // #687: no counter in the text — the HUD renderer already appends [staged/required]
+                // to any objective whose Total exceeds one, and this line carried both.
+                new MoonContractObjective("Load scrap into the chamber", committed ? required : staged, required, key: "waste.load"),
+                // #716 E13: the key stays "waste.burn" through a malfunction. Only the wording
+                // changes, so the card rewrites this row in place; swapping the key made the
+                // HUD's semantic signature see a different objective and replay the reveal on
+                // every fault and every repair.
+                new MoonContractObjective(malfunctioned ? "Repair the incinerator and restart the burn" : "Start the burn cycle", complete ? 1 : 0, 1, key: "waste.burn"),
             };
+        }
+
+        /// <summary>
+        /// #688. True once the local player has stood within <see cref="LocateDistanceMeters"/>
+        /// of the incinerator. Measured against the fixture's own transform, which replicates
+        /// with the networked spawn, so every peer evaluates the same point.
+        /// </summary>
+        private static bool LocalPlayerHasReachedIncinerator(WasteDisposalIncineratorController incinerator)
+        {
+            if (incinerator == null)
+                return false;
+
+            PlayerControllerB player = GameNetworkManager.Instance != null
+                ? GameNetworkManager.Instance.localPlayerController
+                : null;
+            if (player == null || player.isPlayerDead || !player.isPlayerControlled)
+                return false;
+
+            Vector3 offset = player.transform.position - incinerator.transform.position;
+            return offset.sqrMagnitude <= LocateDistanceMeters * LocateDistanceMeters;
         }
 
         private static void OnPlacementResolved(bool ok, Vector3 position, Quaternion rotation, Vector3 interactionPoint, string source)
@@ -583,8 +637,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             RoundManager round = RoundManager.Instance;
             if (round != null && round.IsServer)
                 return true;
-            StartOfRound start = StartOfRound.Instance;
-            return start != null && (start.IsServer || start.IsHost);
+            return NetRole.IsServerOrHost();
         }
     }
 }

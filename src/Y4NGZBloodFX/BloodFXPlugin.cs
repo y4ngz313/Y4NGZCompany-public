@@ -23,7 +23,7 @@ namespace Y4NGZBloodFX
     public sealed class BloodFXPlugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.y4ngz.bloodfx";
-        public const string PluginName = "Y4NGZBloodFX";
+        public const string PluginName = "BloodVFX";
         public const string PluginVersion = "1.0.0";
 
         public static BloodFXPlugin Instance { get; private set; }

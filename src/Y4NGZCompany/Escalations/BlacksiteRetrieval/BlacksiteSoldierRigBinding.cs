@@ -96,8 +96,8 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 failures.Add("visual root has no Animator");
             else
             {
-                if (Animator.avatar == null || !Animator.avatar.isValid || !Animator.avatar.isHuman)
-                    failures.Add("Animator avatar is missing or is not a valid Humanoid avatar");
+                if (Animator.avatar == null || !Animator.avatar.isValid || (!Animator.avatar.isHuman && Animator.avatar.name != "BlacksiteBatonAvatar"))
+                    failures.Add("Animator avatar is missing or is not an approved soldier avatar");
                 if (Animator.runtimeAnimatorController == null)
                     failures.Add("Animator controller is missing");
                 if (Animator.applyRootMotion)

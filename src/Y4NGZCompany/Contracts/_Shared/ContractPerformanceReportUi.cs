@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using BepInEx;
 using TMPro;
 using UnityEngine;
@@ -25,6 +26,25 @@ namespace Y4NGZCompany.Contracts._Shared
         internal ContractPerformanceReportBox RevisedQuota;
         internal IReadOnlyList<string> PlayerNotes;
         internal string GradeOverride;
+
+        /// <summary>
+        /// #1203: set only by the debug report preview. The preview renders through
+        /// <see cref="ContractPerformanceReportUi.TryApply"/> like a real report but owns no
+        /// round-end state: see <c>PerformanceReportPreview</c>.
+        /// </summary>
+        internal bool IsPreview;
+
+        /// <summary>
+        /// #1203: per-slot stand-ins for this round's XP note candidates, used instead of the
+        /// round stats when <see cref="IsPreview"/> is set.
+        /// </summary>
+        internal IReadOnlyList<PerformanceReportNoteEntry>[] PreviewXpNoteCandidates;
+
+        /// <summary>
+        /// #1200: the slot the preview's Your XP panel reads - the sample's ledger slot, which is
+        /// the local player's when it fits. A real report asks the local player controller.
+        /// </summary>
+        internal int PreviewLocalSlot = -1;
     }
 
     internal sealed class ContractPerformanceReportBox
@@ -98,10 +118,9 @@ namespace Y4NGZCompany.Contracts._Shared
         Penalty,
     }
 
-    internal static class ContractPerformanceReportUi
+    internal static partial class ContractPerformanceReportUi
     {
         private const string RowName = "LGU_ContractPerformanceQuotaSummaryRow";
-        private const string LegacyBottomLineName = "LGU_ContractPerformanceQuotaLine";
         // Every mod-owned object under the row is re-colored by name in
         // ApplyActiveReportTheme, so a new object needs its name known there or it keeps the
         // hue it was born with when the player switches theme mid-report.
@@ -114,7 +133,19 @@ namespace Y4NGZCompany.Contracts._Shared
         // #556: the row's own scanline wash and the distressed cell frame. Both are Images
         // under the row, so both have to be named here for ApplyActiveReportTheme to find.
         private const string ScanlineOverlayName = "LGU_QuotaReportScanlineOverlay";
+        // #747: the row's background is one of two objects. Preferred is a clone of the
+        // vanilla panel graphic itself - the strip is then literally the panel, continued,
+        // and follows the source's live color so the vanilla animator's fade and any theme
+        // retint of the panel carry over. The opaque scrub is the fallback when no panel
+        // graphic could be identified. Only the scrub is re-colored by the theme pass; the
+        // clone mirrors its source instead.
+        private const string VanillaBottomScrubName = "LGU_QuotaReportVanillaBottomScrub";
+        private const string VanillaPanelCloneName = "LGU_QuotaReportVanillaPanelClone";
         private const string CellFrameSliceName = "Frame";
+        // #716 (audit E12): named here for the same reason as everything above - the revised
+        // quota's direction arrow is re-colored by name in ApplyActiveReportTheme.
+        private const string DirectionArrowUpName = "FinalQuotaDirectionArrowUp";
+        private const string DirectionArrowDownName = "FinalQuotaDirectionArrowDown";
         private const string PerformanceReportAudioFolderName = "PerformanceReport";
         private const string PerformanceReportImageFolderName = "PerformanceReport";
         private const string CountdownClipFileName = "Countdown.wav";
@@ -159,13 +190,37 @@ namespace Y4NGZCompany.Contracts._Shared
         private const string VanillaEndgameStatsPenaltyTriggerName = "displayPenalty";
         private const string VanillaLevelUpShakeTriggerName = "Shake";
 
-        private static Color NeutralColor => UiTheme.Accent;
-        private static Color ActiveColor => Color.Lerp(UiTheme.Accent, UiTheme.White, 0.22f);
+        // #654: when vanilla recoloring sits at Default the vanilla report keeps its stock
+        // red family and nothing retints it, so a strip drawn from the orange theme palette
+        // reads as a different screen. In that state every hue below swaps to a vanilla-red
+        // report family; any configured preset keeps the shared theme palette, whose
+        // VanillaUiThemePolish retint makes the two halves match from the other side.
+        private static bool UseVanillaReportFamily => UiTheme.CurrentPreset == HudColorPreset.Default;
+
+        // #747: the two hues the vanilla report actually draws its text in, read from the
+        // hierarchy dump: player names, the quota figures and the grade letter are #FF3200,
+        // the notes are #FF521F. Under the vanilla family the row uses those and nothing
+        // else - values in the name hue, chrome (headings, connectors, qualifiers) in the
+        // notes hue. A separate danger red and a brownish dim were the "random colors".
+        private static readonly Color VanillaReportAccent = new Color(1.00f, 0.196f, 0.00f, 1f);
+        private static readonly Color VanillaReportDim = new Color(1.00f, 0.32f, 0.12f, 1f);
+        private static readonly Color VanillaReportMuted = VanillaReportDim;
+        private static readonly Color VanillaReportDanger = VanillaReportAccent;
+        private static readonly Color VanillaReportPanel = new Color(0.17f, 0.035f, 0.02f, 0.94f);
+
+        private static Color ThemeAccent => UseVanillaReportFamily ? VanillaReportAccent : UiTheme.Accent;
+        private static Color ThemeDim => UseVanillaReportFamily ? VanillaReportDim : UiTheme.Dim;
+        private static Color ThemeMuted => UseVanillaReportFamily ? VanillaReportMuted : UiTheme.Muted;
+        private static Color ThemeDanger => UseVanillaReportFamily ? VanillaReportDanger : UiTheme.Danger;
+        private static Color ThemePanel => UseVanillaReportFamily ? VanillaReportPanel : UiTheme.Panel;
+
+        private static Color NeutralColor => ThemeAccent;
+        private static Color ActiveColor => Color.Lerp(ThemeAccent, UiTheme.White, 0.22f);
         private static Color PanelColor
         {
             get
             {
-                Color color = UiTheme.Panel;
+                Color color = ThemePanel;
                 color.a = 0f;
                 return color;
             }
@@ -174,132 +229,38 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             get
             {
-                Color color = UiTheme.Panel;
+                Color color = ThemePanel;
                 color.a = 1f;
                 return color;
             }
         }
-        private static Color VanillaBottomRowRuleColor => UiPalette.WithAlpha(UiTheme.Dim, 0.38f);
+        private static Color VanillaBottomRowRuleColor => UiPalette.WithAlpha(ThemeDim, 0.38f);
 
         // #554: the ledger reads left-to-right as quota math, so a cell's primary value is
         // tinted by what it does to the quota rather than by which cell it sits in. Every
-        // hue here is a UiTheme lookup - see docs/UI_PRESENTATION_GUIDELINES.md.
-        private static Color LeadValueColor => UiTheme.White;
-        private static Color BenefitValueColor => UiTheme.Accent;
-        private static Color PenaltyValueColor => UiTheme.Danger;
+        // hue here is a report-family lookup - see docs/UI_PRESENTATION_GUIDELINES.md.
+        // #747: white is a palette slot only a colored preset owns. Vanilla's report has no
+        // white in it, so under its family the lead value takes the accent like every other
+        // value and the row stops introducing a hue the panel above it never uses.
+        private static Color LeadValueColor => UseVanillaReportFamily ? ThemeAccent : UiTheme.White;
+        private static Color BenefitValueColor => ThemeAccent;
+        private static Color PenaltyValueColor => ThemeDanger;
         // Also the resting hue of the qualifier band: a qualifier states a fact about the
         // value rather than being one, so it reads at the same weight as a neutral value.
-        private static Color NeutralValueColor => UiTheme.Muted;
+        private static Color NeutralValueColor => ThemeMuted;
         // The cell's structural glyphs - the heading above the value and the connector that
         // points at the cell. Neither is a value, so neither carries a valence.
-        private static Color CellChromeColor => UiTheme.Dim;
+        private static Color CellChromeColor => ThemeDim;
+
+        // An arrow pointing up is the quota rising, which is the row's Penalty sign; down is
+        // Benefit. Derived from the glyph's own direction so the theme pass can re-resolve it
+        // from the object's name alone, with no per-image box lookup.
+        private static Color DirectionArrowColor(bool pointsUp) =>
+            pointsUp ? PenaltyValueColor : BenefitValueColor;
 
         private static readonly Vector2 RowAnchorMin = new Vector2(0.135f, 0.035f);
         private static readonly Vector2 RowAnchorMax = new Vector2(0.865f, 0.135f);
 
-        /// <summary>
-        /// #553: every tunable number the bottom-row ledger lays out with. These were inline
-        /// literals scattered across the row placement, the cell solver and the per-band text
-        /// builder, which made the row impossible to resize without hunting them all down.
-        /// Nothing here is a color - hues come from <see cref="UiTheme"/> only.
-        /// </summary>
-        private static class ReportLayout
-        {
-            // --- Row band -------------------------------------------------------------
-            // The row grows DOWNWARD from the top of the measured vanilla bottom band into
-            // the panel's lower margin. It must never grow upward: the vanilla animator owns
-            // the player name/checkmark boxes directly above and we do not move them.
-            internal const float RowHeightMin = 56f;
-            internal const float RowHeightMax = 110f;
-            internal const float RowWidthMin = 160f;
-            internal const float RowWidthMax = 1200f;
-            internal const float RowTopPadding = 2f;
-            internal const float RowPanelBottomPadding = 4f;
-            // When the measured panel is narrower than the cells need, widen to the cells.
-            internal const float RowNarrowPanelFillFraction = 0.72f;
-
-            // --- Cell block -----------------------------------------------------------
-            // Cell width is derived from the row height but scaled independently, so the row
-            // can grow taller without the ledger turning into a strip of squares.
-            internal const float CellWidthPerRowHeight = 0.92f;
-            internal const float CellWidthScale = 1.45f;
-            internal const float CellGap = 15f;
-            internal const float CellGapMaxRowHeightFraction = 0.2f;
-            internal const float GradeCellWidthMultiplier = 1.85f;
-            internal const float CellVerticalMarginMin = 2f;
-            internal const float CellVerticalMarginRowFraction = 0.04f;
-
-            internal static float CellWidthForRowHeight(float rowHeight)
-            {
-                return Mathf.Max(1f, rowHeight) * CellWidthPerRowHeight * CellWidthScale;
-            }
-
-            // --- Cell anatomy (normalized inside one cell) ----------------------------
-            // Three bands, always in this order: small heading, the primary value, and a
-            // qualifier that states the fact behind that value. #556: the qualifier is no
-            // longer fine print - it renders at the primary's own weight, so the bottom band
-            // is as tall as the middle one and the row reads as one family of cells.
-            internal const float BandInsetX = 0.05f;
-            internal const float HeadingMinY = 0.82f;
-            internal const float HeadingMaxY = 1f;
-            internal const float PrimaryMinY = 0.43f;
-            internal const float PrimaryMaxY = 0.81f;
-            internal const float QualifierMinY = 0.04f;
-            internal const float QualifierMaxY = 0.42f;
-            // A cell with nothing to qualify (the revised quota, the grade) renders no bottom
-            // band at all and spends the whole lower block on its primary value. That is what
-            // makes the revised quota the row's dominant figure.
-            internal const float SoloPrimaryMinY = 0.06f;
-            internal const float SoloPrimaryMaxY = 0.80f;
-
-            internal const float HeadingFontSize = 7.6f;
-            internal const float PrimaryFontSize = 14f;
-            // Deliberately the primary size, not a smaller one: "SUCCESS" under "-15%" is a
-            // second statement about the same cell, not a footnote to it.
-            internal const float QualifierFontSize = PrimaryFontSize;
-            internal const float PrimaryFontSizeRevisedQuota = 24f;
-            internal const float PrimaryFontSizeGrade = 26f;
-            internal const float TextAutoSizeMin = 4.5f;
-
-            // The revised-quota cell keeps its up/down arrow beside the primary value.
-            internal const float RevisedQuotaPrimaryMaxX = 0.74f;
-            internal static readonly Vector2 RevisedQuotaArrowAnchorMin = new Vector2(0.78f, 0.3f);
-            internal static readonly Vector2 RevisedQuotaArrowAnchorMax = new Vector2(0.94f, 0.68f);
-
-            // --- Connectors -----------------------------------------------------------
-            // ASCII on purpose: the vanilla report font is a bitmap terminal face and we
-            // cannot verify a typographic chevron is in its atlas from outside the game.
-            internal const string ConnectorStep = ">";
-            internal const string ConnectorResult = ">>";
-            internal const float ConnectorFontSize = 11f;
-            internal const float ConnectorMinY = 0.3f;
-            internal const float ConnectorMaxY = 0.68f;
-            // The bare gap between two cells is only a dozen pixels wide, which would autosize
-            // the glyph down to nothing. The connector is allowed to bleed a little into the
-            // cells either side; their own text is inset far enough that nothing collides.
-            internal const float ConnectorBleedRowFraction = 0.012f;
-
-            // --- Row surfaces (#556) --------------------------------------------------
-            // The opaque scrub mask hides the vanilla CRT art behind the row, so the strip
-            // has to draw the scanline wash itself or it reads as a hole in the panel.
-            internal const float ScanlineOverlayAlpha = 0.16f;
-
-            // --- Notes column (#555) --------------------------------------------------
-            internal const float NoteFontSizeMin = 4.2f;
-            internal const float NoteFontSizeMax = 10.5f;
-            internal const float NoteLineSpacing = -8f;
-            internal const float NoteRectSideReclaim = 2f;
-            internal const float NoteRectTopReclaim = 5f;
-            // #556: the bottom edge is never reclaimed, and the label keeps a margin inside
-            // it, so the last wrapped line cannot land on the vanilla box's boundary rule.
-            // The cap stays at NoteFontSizeMax - the fix is space, not smaller type.
-            internal const float NoteBottomMargin = 4f;
-            // Ceiling on how far the reclaim may move an edge away from the label's own
-            // authored offsets. It bounds the delta, not the absolute offset: the label's
-            // starting inset is whatever the game (or another HUD mod) authored, and clamping
-            // the absolute value would drag a legitimately larger inset back to this number.
-            internal const float NoteRectMaxReclaim = 8f;
-        }
         private static readonly List<GameObject> HiddenVanillaBottomRowObjects = new List<GameObject>();
         private static AudioClip _countdownClip;
         private static AudioClip _countdownConfirmClip;
@@ -339,8 +300,72 @@ namespace Y4NGZCompany.Contracts._Shared
         private static readonly List<GameObject> SuppressedReportTooltips = new List<GameObject>();
         private static readonly List<CanvasGroup> SuppressedReportHudCanvasGroups = new List<CanvasGroup>();
         private static bool _themeSubscribed;
+
+        // #716 (audit B12): the three lookups below are polled from per-frame gates for the
+        // whole round-end presentation (WaitForPerformanceReportXpReplayClear,
+        // WaitForXpPopupEntrance, and the round-end patch's own wait), and each one used to
+        // walk every RectTransform or GameObject Unity has loaded - hidden and inactive
+        // objects included - on every one of those frames. Each is resolved once and held by
+        // reference. Unity's == reports a destroyed object as null, so a scene change
+        // re-resolves on its own; a miss is retried on an interval rather than every frame,
+        // which is what bounds the cost when the object genuinely does not exist yet.
+        private const float RoundEndLookupRetrySeconds = 0.5f;
+        private static bool _keepAliveStopFailureLogged;
+        private static RectTransform _cachedReportRow;
+        private static float _reportRowLookupRetryAtRealtime;
+        private static RectTransform _cachedLevelUpBox;
+        private static float _levelUpBoxLookupRetryAtRealtime;
+        private static readonly List<RectTransform> CachedUpgradeTokenStrips = new List<RectTransform>();
+        private static float _upgradeTokenStripLookupRetryAtRealtime;
+
         private static RectTransform _activeReportRow;
         private static TMP_Text _activeReportTitle;
+        // #747: the vanilla panel graphic the row measured itself against and clones for its
+        // own fill. Resolved per apply, dropped in Restore.
+        private static Graphic _vanillaPanelGraphic;
+        private static ReportBackingOpacity _reportBackingOpacity;
+        // #747: where the vanilla panel art's lower band plate (the COLLECTED/GRADE band) is
+        // drawn, in report-root units, for the report being shown. Null when the panel art
+        // could not be measured; the row then falls back to rect-based placement.
+        private static VanillaBandPlacement? _vanillaPanelBand;
+        // #747: the drawn panel's bounds in report-root units, kept so the note labels can be
+        // clamped inside the art after the row has been placed.
+        private static LocalRectBounds? _vanillaPanelBounds;
+        // The measured art the band came from, kept for the outline-sheet trim below.
+        private static PerformanceReportSurfaceSprites.VanillaPanelArt? _vanillaPanelArt;
+        private static float _vanillaPanelSpriteHeight;
+
+        // #747: the vanilla outline sheet (`EndgameStats/Lines`) bakes the COLLECTED box and
+        // the GRADE label into the same image as the player boxes, and the panel plate under
+        // them is translucent, so nothing drawn on top can hide them. Instead the sheet is
+        // swapped for a copy cut off at the band's top edge and its rect shrunk by the same
+        // amount, which leaves the player boxes exactly where vanilla draws them and the
+        // band bare for the row. Restored on every Restore.
+        private static Image _trimmedOutlineSheet;
+        private static Sprite _trimmedOutlineSheetOriginalSprite;
+        private static Sprite _trimmedOutlineSheetSprite;
+        // #747: objects the suppressor has had to re-hide this report, each logged once.
+        private static readonly HashSet<GameObject> ReassertedVanillaBottomRowObjects = new HashSet<GameObject>();
+        private static Vector2 _trimmedOutlineSheetOriginalSizeDelta;
+        private static Vector2 _trimmedOutlineSheetOriginalAnchoredPosition;
+        private static bool OutlineSheetTrimmed => _trimmedOutlineSheet != null;
+
+        private struct VanillaBandPlacement
+        {
+            internal float MinX;
+            internal float MaxX;
+            /// <summary>Top edge of the band plate.</summary>
+            internal float TopY;
+            /// <summary>Lowest edge at which the band still spans its full width (above the slant).</summary>
+            internal float FullBottomY;
+            /// <summary>Lowest drawn edge of the band, slant included.</summary>
+            internal float ArtBottomY;
+            internal float Width => MaxX - MinX;
+            internal float CenterX => (MinX + MaxX) * 0.5f;
+        }
+        // #747: one EndgameStats hierarchy dump per report, at Debug. It is what lets the
+        // vanilla art lookups be corrected from a single run instead of guessed at.
+        private static bool _hierarchyDumped;
         // #554: a primary value is colored by what it does to the quota, which the label's
         // own name cannot say. The live row keeps the value->box link so a theme change can
         // re-derive the valence hue instead of flattening every label to one color.
@@ -370,7 +395,7 @@ namespace Y4NGZCompany.Contracts._Shared
             var reportRoot = FindReportContentRoot(hud, titleText);
             if (titleText == null || canvasRoot == null || reportRoot == null)
             {
-                ContractsBootstrap.Log?.LogInfo(
+                ContractsBootstrap.Log?.LogDebug(
                     "[MoonContracts.ReportDiag] TryApply blocked: " +
                     $"titleFound={titleText != null}, canvasFound={canvasRoot != null}, " +
                     $"reportRootFound={reportRoot != null}, " +
@@ -386,18 +411,19 @@ namespace Y4NGZCompany.Contracts._Shared
 
             string titleBefore = titleText.text;
             titleText.text = string.IsNullOrWhiteSpace(report.Title) ? "PERFORMANCE REPORT" : report.Title;
-            titleText.color = Color.white;
+            // #716 (audit E12): the palette's white slot, not the literal. ApplyActiveReportTheme
+            // already re-derives this title through UiTheme.White on a theme change, so a literal
+            // here was simply the one frame of the report that ignored the palette.
+            titleText.color = UiTheme.White;
             titleText.fontSize = Mathf.Min(titleText.fontSize, 22f);
             titleText.enableWordWrapping = false;
             titleText.overflowMode = TextOverflowModes.Ellipsis;
 
-            DestroyChild(canvasRoot, LegacyBottomLineName);
             DestroyChild(canvasRoot, RowName);
             var legacyRoot = FindReportRoot(hud, titleText);
             if (legacyRoot != null && legacyRoot != canvasRoot && legacyRoot != reportRoot)
             {
                 DestroyChild(legacyRoot, RowName);
-                DestroyChild(legacyRoot, LegacyBottomLineName);
             }
 
             var boxes = BuildBottomRowBoxes(hud, report);
@@ -406,7 +432,7 @@ namespace Y4NGZCompany.Contracts._Shared
             TextMeshProUGUI textTemplate = FindBoxTextTemplate(hud, titleText);
             if (textTemplate == null)
             {
-                ContractsBootstrap.Log?.LogInfo(
+                ContractsBootstrap.Log?.LogDebug(
                     "[MoonContracts.ReportDiag] TryApply blocked: " +
                     $"textTemplateFound=False, title={DescribeText(titleText)}, row={DescribeTransform(row)}.");
                 if (logMissing)
@@ -418,23 +444,38 @@ namespace Y4NGZCompany.Contracts._Shared
 
             ApplyPlayerNotes(hud, report, textTemplate);
 
-            bool placedFromVanillaBottomRow = TryPlaceReportRowInVanillaBottomRow(row, hud, reportRoot, boxes.Count);
+            bool placedFromVanillaBottomRow = TryPlaceReportRowInVanillaBottomRow(row, hud, reportRoot, boxes);
             if (!placedFromVanillaBottomRow)
             {
                 DestroyChild(reportRoot, RowName);
                 RestoreVanillaBottomRowBlock();
-                ContractsBootstrap.Log?.LogInfo(
+                ContractsBootstrap.Log?.LogDebug(
                     "[MoonContracts.ReportDiag] Performance report bottom-row placement not ready; " +
                     "leaving custom quota cells hidden until vanilla bottom-row rects can be measured.");
                 return false;
             }
 
             ClearChildren(row);
-            HideVanillaBottomRowBlock(hud, reportRoot);
+            ApplyReportBackingOpacity(_vanillaPanelGraphic);
+            ClampPlayerNotesToPanel(hud, reportRoot);
             // #556: sourced before any cell is built, because the cell frames ask for the
-            // vanilla box sprite while they are being created.
+            // vanilla box sprite while they are being created. #747: and before the hide
+            // pass, which swaps the outline sheet for its trimmed copy - carving the box
+            // frame from the trimmed sheet landed on the wrong rows. #1200: and before the
+            // Your XP panel, whose frame is the cells' frame.
             PerformanceReportSurfaceSprites.PrimeFromVanilla(FindVanillaBottomRowCleanupRoot(hud, reportRoot));
-            CreateVanillaBottomRowScrubMask(row);
+            // #1200: the panel first, so a panel that has to sit over the report's right edge
+            // has pulled the note labels back before any Notes row is fitted to them.
+            bool xpPanelShown = BeginXpPanel(hud, report, row, reportRoot, canvasRoot, textTemplate);
+            if (hud.statsUIElements?.playerNotesText != null)
+                for (int playerIndex = 0; playerIndex < hud.statsUIElements.playerNotesText.Length; playerIndex++)
+                    ApplyXpNoteRow(hud, playerIndex, report.IsPreview ? GetPreviewXpNoteCandidates(report, playerIndex) : null,
+                        xpPanelShown && playerIndex == _xpPanelHost.LocalSlot);
+            // Dumped before the hide pass so the record shows vanilla's own state.
+            DumpEndgameStatsHierarchyOnce(hud, reportRoot);
+            HideVanillaBottomRowBlock(hud, reportRoot);
+            EnsureVanillaBottomRowSuppressor(row);
+            CreateVanillaBottomRowScrubMask(row, _vanillaPanelGraphic);
 
             ClearPrimaryValueRegistry();
             var visuals = new Dictionary<ContractPerformanceReportBox, ReportCellVisual>();
@@ -449,18 +490,48 @@ namespace Y4NGZCompany.Contracts._Shared
             _activeReportTitle = titleText;
             ApplyActiveReportTheme();
             row.gameObject.SetActive(boxes.Count > 0);
-            if (boxes.Count > 0)
-                hud.StartCoroutine(AnimateQuotaNumbers(hud, animated, boxes.Count));
+            if (report.IsPreview)
+                StartPreviewSequence(hud, animated, boxes.Count);
+            else if (boxes.Count > 0)
+                hud.StartCoroutine(AnimateQuotaNumbers(hud, animated, boxes.Count, preview: false));
             else
                 CancelPerformanceReportDelay(hud, "report applied with no boxes");
 
-            ContractsBootstrap.Log?.LogInfo(
+            // #716 (audit F5): the one Info line the report emits per round. Every other
+            // [ReportDiag] line - this one included - is Debug: they run to several hundred
+            // characters each and there are a dozen of them per round end, which is a
+            // diagnostic dump rather than a log the player's console should carry by default.
+            // #1203: a preview is not a round's report; it logs its own ReportDiag line and
+            // must not add a marker the playtest-log round splitter counts.
+            if (!report.IsPreview)
+            {
+                ContractsBootstrap.Log?.LogInfo(
+                    $"[MoonContracts] Performance report applied: cells={boxes.Count}, title='{titleText.text}'.");
+            }
+
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] TryApply success: " +
                 $"titleBefore='{titleBefore}', titleAfter='{titleText.text}', titlePath='{DescribeTransform(titleText.transform)}', " +
                 $"canvas='{DescribeTransform(canvasRoot)}', reportRoot='{DescribeTransform(reportRoot)}', row='{DescribeTransform(row)}', placedFromVanillaBottomRow={placedFromVanillaBottomRow}, layout=bottomRowCells, " +
                 $"rowActive={row.gameObject.activeSelf}, rowAnchors=({row.anchorMin.x:0.###},{row.anchorMin.y:0.###})-({row.anchorMax.x:0.###},{row.anchorMax.y:0.###}), " +
                 $"rowPos=({row.anchoredPosition.x:0.0},{row.anchoredPosition.y:0.0}), rowSize=({row.rect.width:0.0},{row.rect.height:0.0}), " +
                 $"boxes={boxes.Count}, children={row.childCount}, textTemplate='{DescribeTransform(textTemplate.transform)}'.");
+
+            // #1160: Y4NGZUI re-runs its own report restyle from this one success - the same
+            // retry that got here. Its FillEndGameStats postfix fires on the frame the panel
+            // appears, which is routinely before this hierarchy is measurable, so the vanilla
+            // player grid it recolours could stay un-themed for the whole report. Null when
+            // Y4NGZUI is absent; a handler must not call back into this method.
+            Action<HUDManager> restyle = Y4NGZCore.Modules.Hud.UiPresentationSeams.PerformanceReportRestyle;
+            if (restyle != null)
+            {
+                try { restyle(hud); }
+                catch (Exception e)
+                {
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts] Performance report restyle failed: {e.Message}");
+                }
+            }
             return true;
         }
 
@@ -478,8 +549,9 @@ namespace Y4NGZCompany.Contracts._Shared
             RestoreVanillaBottomRowBlock();
             RestoreXpPopupFadeGroup();
             RestoreNoteLabelStates();
+            RestoreReportBackingOpacity();
             ClearForeignPlayerNotes();
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] Restore requested: " +
                 $"title={DescribeText(titleText)}, canvas='{DescribeTransform(canvasRoot)}', " +
                 $"reportRoot='{DescribeTransform(reportContentRoot)}', " +
@@ -488,24 +560,31 @@ namespace Y4NGZCompany.Contracts._Shared
             if (canvasRoot != null)
             {
                 DestroyChild(canvasRoot, RowName);
-                DestroyChild(canvasRoot, LegacyBottomLineName);
             }
 
             if (reportContentRoot != null)
             {
                 DestroyChild(reportContentRoot, RowName);
-                DestroyChild(reportContentRoot, LegacyBottomLineName);
             }
 
             var reportRoot = FindReportRoot(hud, titleText);
             if (reportRoot != null && reportRoot != canvasRoot && reportRoot != reportContentRoot)
             {
                 DestroyChild(reportRoot, RowName);
-                DestroyChild(reportRoot, LegacyBottomLineName);
             }
+            // #1200: the panel is a child of the row and goes with it; this also drops the
+            // panel's host and the note limit it imposed, which RestoreNoteLabelStates undid.
+            ClearXpPanel();
             _activeReportRow = null;
+            _vanillaPanelBounds = null;
             _activeReportTitle = null;
+            _vanillaPanelGraphic = null;
+            _vanillaPanelBand = null;
+            _vanillaPanelArt = null;
+            _reportGlyphFont = null;
+            _hierarchyDumped = false;
             ClearPrimaryValueRegistry();
+            ResetRoundEndLookupCaches();
         }
 
 
@@ -538,15 +617,29 @@ namespace Y4NGZCompany.Contracts._Shared
 
                 string name = image.name ?? string.Empty;
                 Color color;
-                if (name == "VanillaBottomRowScrubMask")
+                // #747: the panel clone mirrors the vanilla graphic's own color every frame,
+                // and that graphic is what the theme retints; recoloring the clone here would
+                // fight the mirror.
+                if (name == VanillaPanelCloneName)
+                    continue;
+                else if (name == VanillaBottomScrubName)
                     color = VanillaBottomRowScrubColor;
                 else if (name == "TopRule" || name == "BottomRule")
+                    color = VanillaBottomRowRuleColor;
+                // #1200: the Your XP panel's own fill and the rule above its Shift total.
+                else if (name == XpPanelName)
+                    color = XpPanelFillColor;
+                else if (name == XpPanelRuleName)
                     color = VanillaBottomRowRuleColor;
                 // #556: the row's own CRT wash. It stands in for vanilla art the scrub mask
                 // covers, so it tracks the theme's chrome hue rather than the active accent -
                 // and it must be tested before the generic "Scanline" sweep match below.
                 else if (name == ScanlineOverlayName)
                     color = CellChromeColor;
+                else if (name == DirectionArrowUpName)
+                    color = DirectionArrowColor(true);
+                else if (name == DirectionArrowDownName)
+                    color = DirectionArrowColor(false);
                 else if (name.IndexOf("Accent", StringComparison.OrdinalIgnoreCase) >= 0
                     || name.IndexOf("Scanline", StringComparison.OrdinalIgnoreCase) >= 0
                     || name.IndexOf("Tick", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -578,6 +671,10 @@ namespace Y4NGZCompany.Contracts._Shared
                     color = NeutralValueColor;
                 else if (name.StartsWith(ConnectorNamePrefix, StringComparison.Ordinal))
                     color = CellChromeColor;
+                else if (name == XpPanelLabelName)
+                    color = XpPanelLabelColor;
+                else if (name == XpPanelAmountName)
+                    color = XpPanelAmountColor;
                 else if (ActiveReportPrimaryValues.TryGetValue(text, out ContractPerformanceReportBox box))
                     color = GetValenceColor(box);
                 else
@@ -703,7 +800,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 Detail = string.Empty,
                 // #554: the collected figure is the ledger's lead value, so it fills the
                 // primary band and the qualifier only names what the figure is.
-                Qualifier = "DELIVERED",
+                Qualifier = "RECOVERED",
                 Amount = Mathf.Max(0, numerator),
                 Animate = parsedNumerator && numerator > 0,
                 PlayConfirmWhenStatic = true,
@@ -831,6 +928,94 @@ namespace Y4NGZCompany.Contracts._Shared
             return _foreignPlayerNotes[index];
         }
 
+        /// <summary>
+        /// Upgrades' entry, through <see cref="PerformanceReportXpPresenter"/>, once it has
+        /// recorded its ledger - which can land after the report was applied. #1200: for the
+        /// local slot the Your XP panel is rebuilt from the ledger as it now stands before the
+        /// slot's Notes row is written.
+        /// </summary>
+        internal static bool TryApplyXpNotes(HUDManager hud, int playerIndex)
+        {
+            bool xpPanelShown = _xpPanelHost != null
+                && playerIndex == _xpPanelHost.LocalSlot
+                && ApplyXpPanel(hud, playerIndex, null);
+            return ApplyXpNoteRow(hud, playerIndex, null, xpPanelShown);
+        }
+
+        /// <param name="previewCandidates">
+        /// #1203: the debug preview's stand-in for this round's Company XP note candidates.
+        /// Null reads the round stats, which is every real report.
+        /// </param>
+        /// <param name="xpPanelShown">
+        /// #1200: the slot's Your XP panel is on screen and lists every source, so its Notes row
+        /// keeps only its top line. A slot without the panel keeps its top two - every remote
+        /// slot with a snapshot (#458).
+        /// </param>
+        private static bool ApplyXpNoteRow(
+            HUDManager hud,
+            int playerIndex,
+            IEnumerable<PerformanceReportNoteEntry> previewCandidates,
+            bool xpPanelShown)
+        {
+            var slots = hud?.statsUIElements?.playerNotesText;
+            if (!PerformanceReportXpLedger.HasPlayer(playerIndex) || slots == null
+                || playerIndex < 0 || playerIndex >= slots.Length || slots[playerIndex] == null
+                || !NoteLabelStates.ContainsKey(slots[playerIndex]) || !_vanillaPanelBounds.HasValue)
+                return false;
+
+            TextMeshProUGUI text = slots[playerIndex];
+            IReadOnlyList<PerformanceReportNoteEntry> entries = PerformanceReportXpLedger.ComposeRow(
+                playerIndex,
+                previewCandidates ?? MoonContractRoundStats.BuildXpNoteCandidates(playerIndex),
+                GetForeignPlayerNote(hud, playerIndex),
+                xpPanelShown ? ReportLayout.XpNoteLinesWithPanel : ReportLayout.XpNoteLinesWithoutPanel);
+            // ComposeRow puts the survival fact, when the slot has one, first.
+            bool hasSurvivalFact = entries.Count > 0 && entries[0].IsSurvivalFact;
+
+            text.richText = false;
+            // A survival fact is never shortened. It wraps - every other line is fitted to one
+            // line below, so it is the only line wrapping can reach - the autosize may shrink
+            // the row within the Notes' own size range, and past the smallest size the row
+            // overflows rather than cutting it. A row without one keeps its ellipsis.
+            text.enableWordWrapping = hasSurvivalFact;
+            text.overflowMode = hasSurvivalFact ? TextOverflowModes.Overflow : TextOverflowModes.Ellipsis;
+            text.enableAutoSizing = true;
+            // fontSize and rect height share the label's local units: no canvas-scale conversion.
+            Vector2 noteFontRange = ReportLayout.NoteFontRangeForSlotHeight(text.rectTransform.rect.height);
+            text.fontSizeMin = noteFontRange.x;
+            text.fontSizeMax = noteFontRange.y;
+            text.fontSize = noteFontRange.y;
+            float width = Mathf.Max(1f, text.rectTransform.rect.width - text.margin.x - text.margin.z - 2f);
+            int count = entries.Count;
+            if (hasSurvivalFact)
+            {
+                // The fact takes its whole wrapped height first, at the largest size, and the
+                // XP lines give way to it.
+                float wrapWidth = Mathf.Max(1f, text.rectTransform.rect.width - text.margin.x - text.margin.z);
+                float available = text.rectTransform.rect.height - text.margin.y - text.margin.w;
+                float factHeight = text.GetPreferredValues("Notes:\n" + entries[0].Render(), wrapWidth, float.PositiveInfinity).y;
+                float lineHeight = text.GetPreferredValues("A\nA", wrapWidth, float.PositiveInfinity).y
+                    - text.GetPreferredValues("A", wrapWidth, float.PositiveInfinity).y;
+                count = 1 + PerformanceReportXpLedger.PersonalLinesUnderSurvivalFact(
+                    available, factHeight, lineHeight, entries.Count - 1);
+            }
+
+            var lines = new List<string>(count);
+            for (int i = 0; i < count; i++)
+                lines.Add(entries[i].IsSurvivalFact ? entries[i].Render() : FitXpNoteLine(text, entries[i], width, noteFontRange.y));
+            text.text = "Notes:\n" + string.Join("\n", lines);
+            return true;
+        }
+
+        private static string FitXpNoteLine(TextMeshProUGUI text, PerformanceReportNoteEntry entry, float width, float fontSizeMax)
+        {
+            // Shorten only the prose; the paid amount must remain readable at the right.
+            // Measure at the largest allowed size, then let TMP fit the combined row height.
+            text.fontSize = fontSizeMax;
+            return PerformanceReportXpLedger.FitLine(entry, width,
+                line => text.GetPreferredValues(line, float.PositiveInfinity, float.PositiveInfinity).x);
+        }
+
         private static void ApplyPlayerNotes(HUDManager hud, ContractPerformanceReportData report, TextMeshProUGUI template)
         {
             IReadOnlyList<string> notes = report?.PlayerNotes;
@@ -858,9 +1043,6 @@ namespace Y4NGZCompany.Contracts._Shared
                 // a property of the TMP we write to - the vanilla animator's transforms are
                 // left alone.
                 text.enableAutoSizing = true;
-                text.fontSizeMin = ReportLayout.NoteFontSizeMin;
-                text.fontSizeMax = ReportLayout.NoteFontSizeMax;
-                text.fontSize = ReportLayout.NoteFontSizeMax;
                 text.lineSpacing = ReportLayout.NoteLineSpacing;
                 // #556: TMP margin is (left, top, right, bottom). Only the bottom is spent,
                 // so a third line that wraps to a fourth cannot sit on the vanilla box's
@@ -868,6 +1050,12 @@ namespace Y4NGZCompany.Contracts._Shared
                 text.margin = new Vector4(0f, 0f, 0f, ReportLayout.NoteBottomMargin);
                 text.color = NeutralColor;
                 ReclaimNoteRectPadding(text);
+                // #874 S6: the range reads the reclaimed rect, the same rect ApplyXpNoteRow reads,
+                // so a slot with an XP row and one without size their notes alike.
+                Vector2 noteFontRange = ReportLayout.NoteFontRangeForSlotHeight(text.rectTransform.rect.height);
+                text.fontSizeMin = noteFontRange.x;
+                text.fontSizeMax = noteFontRange.y;
+                text.fontSize = noteFontRange.y;
             }
         }
 
@@ -887,6 +1075,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 OffsetMin = rect != null ? rect.offsetMin : Vector2.zero,
                 OffsetMax = rect != null ? rect.offsetMax : Vector2.zero,
                 HasRect = rect != null,
+                RichText = note.richText,
                 WordWrapping = note.enableWordWrapping,
                 OverflowMode = note.overflowMode,
                 Alignment = note.alignment,
@@ -914,6 +1103,7 @@ namespace Y4NGZCompany.Contracts._Shared
                     continue;
 
                 NoteLabelState original = pair.Value;
+                note.richText = original.RichText;
                 note.enableWordWrapping = original.WordWrapping;
                 note.overflowMode = original.OverflowMode;
                 note.alignment = original.Alignment;
@@ -965,6 +1155,70 @@ namespace Y4NGZCompany.Contracts._Shared
             noteRect.offsetMax = new Vector2(original.OffsetMax.x + side, original.OffsetMax.y + top);
         }
 
+        /// <summary>
+        /// #747: pulls every note label this report wrote back inside the drawn panel. The
+        /// labels' authored rects overhang the art like the BGBoxes rect does, and TMP wraps
+        /// at the rect, so a long line ran past the panel's right edge. Only the right edge
+        /// moves, only for labels whose snapshot exists (the ones this report rewrote), only
+        /// once the panel has been measured, and always from the label's current rect - which
+        /// <see cref="ReclaimNoteRectPadding"/> has just rebuilt from the snapshot, so the
+        /// retried apply pass lands on the same edge every time. Restore puts the snapshot back.
+        /// </summary>
+        private static void ClampPlayerNotesToPanel(HUDManager hud, RectTransform coordinateRoot)
+        {
+            if (coordinateRoot == null || !_vanillaPanelBounds.HasValue || !_vanillaPanelBounds.Value.HasAny)
+                return;
+
+            var noteTexts = hud?.statsUIElements?.playerNotesText;
+            if (noteTexts == null)
+                return;
+
+            float limit = _vanillaPanelBounds.Value.MaxX - ReportLayout.NotePanelRightMargin;
+            // #1200: a Your XP panel with no room beside the report sits over its right edge,
+            // and the Notes column then ends left of it.
+            if (_xpPanelNoteLimitX.HasValue)
+                limit = Mathf.Min(limit, _xpPanelNoteLimitX.Value);
+            var clamped = new List<string>();
+            for (int i = 0; i < noteTexts.Length; i++)
+            {
+                TextMeshProUGUI text = noteTexts[i];
+                if (text == null || !NoteLabelStates.ContainsKey(text))
+                    continue;
+
+                RectTransform rect = text.rectTransform;
+                if (rect == null
+                    || !(rect.parent is RectTransform parent)
+                    || !TryGetLocalRectBounds(rect, coordinateRoot, out LocalRectBounds bounds)
+                    || !bounds.HasAny)
+                {
+                    continue;
+                }
+
+                float overshoot = bounds.MaxX - limit;
+                // A label that starts past the limit cannot be pulled back without inverting
+                // its rect; it stays where the game put it.
+                if (overshoot <= 0.5f || bounds.MinX >= limit)
+                    continue;
+
+                // The bounds are in the report root's units; the offset is in the label's
+                // parent's. The two differ only by the scale between them.
+                float rootScale = Mathf.Abs(coordinateRoot.lossyScale.x);
+                float parentScale = Mathf.Abs(parent.lossyScale.x);
+                float localOvershoot = parentScale > 0.0001f && rootScale > 0.0001f
+                    ? overshoot * rootScale / parentScale
+                    : overshoot;
+                rect.offsetMax = new Vector2(rect.offsetMax.x - localOvershoot, rect.offsetMax.y);
+                clamped.Add($"slot {i} by {overshoot:0.0}u");
+            }
+
+            if (clamped.Count > 0)
+            {
+                ContractsBootstrap.Log?.LogDebug(
+                    "[MoonContracts.ReportDiag] Note labels clamped inside the drawn panel: " +
+                    $"limitX={limit:0.0}, {string.Join(", ", clamped.ToArray())}.");
+            }
+        }
+
         private static List<ContractPerformanceReportBox> BuildBoxes(ContractPerformanceReportData report)
         {
             var boxes = new List<ContractPerformanceReportBox>();
@@ -1006,28 +1260,36 @@ namespace Y4NGZCompany.Contracts._Shared
         private static bool TryPlaceReportRowInVanillaBottomRow(
             RectTransform row,
             HUDManager hud,
-            RectTransform canvasRoot,
-            int itemCount)
+            RectTransform coordinateRoot,
+            IReadOnlyList<ContractPerformanceReportBox> boxes)
         {
             ApplyFallbackRowAnchors(row);
-            if (row == null || hud?.statsUIElements == null || canvasRoot == null)
+            if (row == null || hud?.statsUIElements == null || coordinateRoot == null)
                 return false;
 
-            if (!TryGetVanillaBottomRowBounds(hud, canvasRoot, out var collectedBounds, out var gradeBounds, out var lowerBounds))
+            if (!TryGetVanillaBottomRowBounds(hud, coordinateRoot, out var collectedBounds, out var gradeBounds, out var lowerBounds))
                 return false;
 
-            if (!IsReasonableBounds(lowerBounds, canvasRoot))
+            if (!IsReasonableBounds(lowerBounds, coordinateRoot))
             {
                 ContractsBootstrap.Log?.LogWarning(
                     "[MoonContracts.ReportDiag] Rejected quota report lower bounds as unreasonable: " +
-                    $"lower={FormatBounds(lowerBounds)}, canvas='{DescribeTransform(canvasRoot)}'.");
+                    $"lower={FormatBounds(lowerBounds)}, coordinate='{DescribeTransform(coordinateRoot)}'.");
                 return false;
             }
 
             if (!lowerBounds.HasAny)
                 return false;
 
-            bool hasFullPanelBounds = FindFullReportPanelBounds(hud, canvasRoot, out var panelBounds);
+            // #874 S6: the clamp is what the camera shows, not the Canvas rect: a row fitted to
+            // the Canvas rect put cell 0 on its edge and the camera clipped it. The viewport keeps
+            // RowScreenMargin clear on both sides.
+            if (!TryGetViewportX(coordinateRoot, out Canvas canvas, out float viewportMinX, out float viewportMaxX))
+                return false;
+
+            bool hasFullPanelBounds = FindFullReportPanelBounds(
+                hud, coordinateRoot, lowerBounds, out var panelBounds, out string panelSource);
+            int itemCount = boxes != null ? boxes.Count : 0;
 
             // #553: the taller ledger row grows DOWNWARD only. Its top edge is pinned just
             // above the measured vanilla bottom band, so the extra height is spent in the
@@ -1035,58 +1297,447 @@ namespace Y4NGZCompany.Contracts._Shared
             // owns. Note that the bottom-row hiding heuristics
             // (IsLikelyVanillaBottomRowGraphic) measure against lowerBounds, not against this
             // row, so they are unaffected by how tall we end up drawing.
-            float bandTop = lowerBounds.MaxY + ReportLayout.RowTopPadding;
-            float bandBottom = hasFullPanelBounds
-                ? Mathf.Min(lowerBounds.MinY, panelBounds.MinY + ReportLayout.RowPanelBottomPadding)
-                : lowerBounds.MinY;
+            // #747: with the panel art measured, the row IS the lower band plate of that art:
+            // the plates' shared width, and the band's full-width rows for its height. That
+            // is the drawn panel, and the row follows it through the panel Image's rect when
+            // More Company widens it. Without the art (a swapped, non-Simple, or
+            // unreadable panel) the row falls back to the measured vanilla text band, growing
+            // downward into the panel's lower margin as before.
+            float bandTop;
+            float bandBottom;
+            float minX;
+            float maxX;
+            if (_vanillaPanelBand.HasValue)
+            {
+                VanillaBandPlacement band = _vanillaPanelBand.Value;
+                float insetX = Mathf.Max(ReportLayout.RowPlateInsetXMin, band.Width * ReportLayout.RowPlateInsetXFraction);
+                float insetY = Mathf.Max(
+                    ReportLayout.RowPlateInsetYMin,
+                    (band.TopY - band.FullBottomY) * ReportLayout.RowPlateInsetYFraction);
+                bandTop = band.TopY - insetY;
+                bandBottom = band.FullBottomY + insetY;
+                minX = band.MinX + insetX;
+                maxX = band.MaxX - insetX;
+            }
+            else
+            {
+                bandTop = lowerBounds.MaxY + ReportLayout.RowTopPadding;
+                bandBottom = hasFullPanelBounds
+                    ? Mathf.Min(lowerBounds.MinY, panelBounds.MinY + ReportLayout.RowPanelBottomPadding)
+                    : lowerBounds.MinY;
+                minX = hasFullPanelBounds ? panelBounds.MinX : lowerBounds.MinX;
+                maxX = hasFullPanelBounds ? panelBounds.MaxX : lowerBounds.MaxX;
+            }
+
+            // The measured panel/bottom row is the preferred width, but it is not allowed to
+            // outrun the viewport. This intersection is shared by the drawn-panel and
+            // measured-vanilla fallback paths; only the preferred vertical band differs.
+            if (!PerformanceReportCellLayout.TryFitRowToViewport(
+                    minX,
+                    maxX,
+                    viewportMinX + ReportLayout.RowScreenMargin,
+                    viewportMaxX - ReportLayout.RowScreenMargin,
+                    ReportLayout.RowWidthMin,
+                    ReportLayout.RowWidthMax,
+                    out ReportRowPlacement horizontalPlacement))
+            {
+                return false;
+            }
+
+            float width = horizontalPlacement.Width;
+            float heightForWidth = itemCount > 0
+                ? PerformanceReportCellLayout.RowHeightForWidth(
+                    ReportLayout.CellLayout, width, itemCount, GetGradeCellIndex(boxes))
+                : ReportLayout.RowHeightMax;
             float height = Mathf.Clamp(
-                bandTop - bandBottom,
+                Mathf.Min(bandTop - bandBottom, heightForWidth),
                 ReportLayout.RowHeightMin,
                 ReportLayout.RowHeightMax);
-            float centerY = bandTop - height * 0.5f;
-
-            float minX = hasFullPanelBounds ? panelBounds.MinX : lowerBounds.MinX;
-            float maxX = hasFullPanelBounds ? panelBounds.MaxX : lowerBounds.MaxX;
-            float desiredCellWidth = ReportLayout.CellWidthForRowHeight(height);
-            float desiredWidth = desiredCellWidth * Mathf.Max(1, itemCount)
-                + ReportLayout.CellGap * Mathf.Max(0, itemCount - 1);
-            if (maxX - minX < desiredWidth * ReportLayout.RowNarrowPanelFillFraction)
-                maxX = minX + desiredWidth;
-
-            float width = Mathf.Clamp(maxX - minX, ReportLayout.RowWidthMin, ReportLayout.RowWidthMax);
-            float panelCenterX = hasFullPanelBounds
-                ? (panelBounds.MinX + panelBounds.MaxX) * 0.5f
-                : (minX + maxX) * 0.5f;
-            float centerX = panelCenterX;
+            // On the measured plate the inset band is the ceiling, whatever the minimum says:
+            // a row taller than the inset plate is a row back on the plate's edges.
+            if (_vanillaPanelBand.HasValue)
+                height = Mathf.Min(height, Mathf.Max(1f, bandTop - bandBottom));
+            // On the band plate the row sits centered in the plate's full-width rows, the way
+            // vanilla's COLLECTED box does; the band fill (the panel clone) covers the whole
+            // plate regardless of how tall the cells came out. Otherwise it grows downward
+            // from the top of the text band so the extra height is spent in the panel's
+            // lower margin and never reaches the player boxes the animator owns.
+            float centerY = _vanillaPanelBand.HasValue
+                ? (bandTop + bandBottom) * 0.5f
+                : bandTop - height * 0.5f;
+            float centerX = horizontalPlacement.CenterX;
+            float anchoredX = PerformanceReportCellLayout.AnchoredPositionForLocalCenter(
+                centerX, coordinateRoot.rect.width, coordinateRoot.pivot.x);
+            float anchoredY = PerformanceReportCellLayout.AnchoredPositionForLocalCenter(
+                centerY, coordinateRoot.rect.height, coordinateRoot.pivot.y);
 
             row.anchorMin = new Vector2(0.5f, 0.5f);
             row.anchorMax = new Vector2(0.5f, 0.5f);
             row.pivot = new Vector2(0.5f, 0.5f);
-            row.anchoredPosition = new Vector2(centerX, centerY);
+            row.anchoredPosition = new Vector2(anchoredX, anchoredY);
             row.sizeDelta = new Vector2(width, height);
 
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] Placed quota report in vanilla bottom row: " +
                 $"collected={FormatBounds(collectedBounds)}, grade={FormatBounds(gradeBounds)}, lower={FormatBounds(lowerBounds)}, " +
-                $"fullPanel={(hasFullPanelBounds ? FormatBounds(panelBounds) : "<none>")} from BGBoxes/Lines, " +
-                $"center=({centerX:0.0},{centerY:0.0}), size=({width:0.0},{height:0.0}), items={itemCount}, parentSize=({canvasRoot.rect.width:0.0},{canvasRoot.rect.height:0.0}), " +
-                $"canvas='{DescribeTransform(canvasRoot)}'.");
+                $"fullPanel={(hasFullPanelBounds ? FormatBounds(panelBounds) : "<none>")} from {panelSource}, " +
+                $"viewport=({viewportMinX:0.0}..{viewportMaxX:0.0}), " +
+                $"heightForWidth={heightForWidth:0.0}, " +
+                $"center=({centerX:0.0},{centerY:0.0}), size=({width:0.0},{height:0.0}), items={itemCount}, parentSize=({coordinateRoot.rect.width:0.0},{coordinateRoot.rect.height:0.0}), " +
+                $"canvas='{DescribeTransform(canvas)}'.");
             return true;
         }
 
+        /// <summary>
+        /// #874 S6: the root canvas's screen rect, mapped into <paramref name="coordinateRoot"/>
+        /// local units through the camera that renders it.
+        /// </summary>
+        private static bool TryGetViewportX(RectTransform coordinateRoot, out Canvas canvas, out float minX, out float maxX)
+        {
+            minX = float.PositiveInfinity;
+            maxX = float.NegativeInfinity;
+            canvas = FindCanvas(coordinateRoot);
+            if (canvas == null)
+                return false;
+
+            canvas = canvas.rootCanvas;
+            Camera camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            Rect screenRect = CanvasScreenRect(canvas);
+            for (int i = 0; i < 4; i++)
+            {
+                var corner = new Vector2(i < 2 ? screenRect.xMin : screenRect.xMax, (i & 1) == 0 ? screenRect.yMin : screenRect.yMax);
+                if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(coordinateRoot, corner, camera, out Vector2 local))
+                    return false;
+                minX = Mathf.Min(minX, local.x);
+                maxX = Mathf.Max(maxX, local.x);
+            }
+
+            return maxX > minX;
+        }
+
+        private static Rect CanvasScreenRect(Canvas canvas)
+        {
+            Rect screenRect = canvas.pixelRect;
+            return screenRect.width > 0f && screenRect.height > 0f
+                ? screenRect
+                : new Rect(0f, 0f, Screen.width, Screen.height);
+        }
+
+
+        /// <summary>
+        /// #747: the bounds the row sizes itself to. Preferred source is the vanilla panel
+        /// graphic itself - the thing the player actually sees - found by
+        /// <see cref="FindVanillaPanelGraphic"/>. The BGBoxes/Lines container rects are the
+        /// fallback; on the live build they measured about 1.4x the drawn panel in both axes,
+        /// which is exactly the overhang this replaces.
+        /// </summary>
         private static bool FindFullReportPanelBounds(
             HUDManager hud,
             RectTransform coordinateRoot,
-            out LocalRectBounds panelBounds)
+            LocalRectBounds lowerBounds,
+            out LocalRectBounds panelBounds,
+            out string source)
         {
             panelBounds = new LocalRectBounds();
+            source = "<none>";
             if (coordinateRoot == null)
                 return false;
 
             RectTransform cleanupRoot = FindVanillaBottomRowCleanupRoot(hud, coordinateRoot);
+            Graphic panel = FindVanillaPanelGraphic(cleanupRoot, coordinateRoot, lowerBounds);
+            _vanillaPanelGraphic = null;
+            _vanillaPanelBand = null;
+            _vanillaPanelBounds = null;
+            _vanillaPanelArt = null;
+            if (panel != null)
+            {
+                // The drawn art, not the rect: endgameStatsBG carries transparent padding
+                // inside its rect (about 11% of the width and 14% of the height on the
+                // vanilla asset), so the rect overhangs what the player sees on every side.
+                if (TryGetDrawnPanelBounds(panel, coordinateRoot, out LocalRectBounds drawnBounds, out VanillaBandPlacement? band, out string artSource)
+                    && IsReasonableBounds(drawnBounds, coordinateRoot))
+                {
+                    _vanillaPanelGraphic = panel;
+                    _vanillaPanelBand = band;
+                    _vanillaPanelBounds = drawnBounds;
+                    panelBounds = drawnBounds;
+                    source = $"drawn art of '{GetTransformPath(panel.transform)}' [{artSource}]";
+                    return true;
+                }
+
+                if (TryGetLocalRectBounds(panel.rectTransform, coordinateRoot, out LocalRectBounds graphicBounds)
+                    && IsReasonableBounds(graphicBounds, coordinateRoot))
+                {
+                    _vanillaPanelGraphic = panel;
+                    _vanillaPanelBounds = graphicBounds;
+                    panelBounds = graphicBounds;
+                    source = $"panel graphic rect '{GetTransformPath(panel.transform)}' ({panel.GetType().Name})";
+                    return true;
+                }
+            }
+
             TryEncapsulateRect(FindChildRectByName(cleanupRoot, "BGBoxes"), coordinateRoot, ref panelBounds);
             TryEncapsulateRect(FindChildRectByName(cleanupRoot, "Lines"), coordinateRoot, ref panelBounds);
+            source = "BGBoxes/Lines";
             return panelBounds.HasAny && IsReasonableBounds(panelBounds, coordinateRoot);
+        }
+
+        /// <summary>
+        /// #747: the bounds of what the panel Image actually draws, mapped through its rect.
+        /// A Simple Image stretches its sprite's whole rect over its RectTransform (fitted
+        /// when preserveAspect is set), so a drawn edge measured in sprite pixels lands at the
+        /// same fraction of the rect - and follows the rect when More Company widens it. The
+        /// band placement is the lower plate of the art (behind COLLECTED/GRADE) when the art
+        /// has one, which is where the row goes.
+        /// </summary>
+        private static bool TryGetDrawnPanelBounds(
+            Graphic panel,
+            RectTransform coordinateRoot,
+            out LocalRectBounds drawnBounds,
+            out VanillaBandPlacement? band,
+            out string artSource)
+        {
+            drawnBounds = new LocalRectBounds();
+            band = null;
+            artSource = "<none>";
+            if (!(panel is Image image)
+                || image.sprite == null
+                || image.type != Image.Type.Simple
+                || coordinateRoot == null
+                || !PerformanceReportSurfaceSprites.TryGetPanelArt(image.sprite, out PerformanceReportSurfaceSprites.VanillaPanelArt art))
+            {
+                return false;
+            }
+
+            Rect spriteRect = image.sprite.rect;
+            if (spriteRect.width < 1f || spriteRect.height < 1f)
+                return false;
+
+            RectTransform rect = image.rectTransform;
+            Rect local = rect.rect;
+            if (image.preserveAspect)
+                local = FitSpriteRect(local, spriteRect.size, rect.pivot);
+
+            _vanillaPanelArt = art;
+            _vanillaPanelSpriteHeight = spriteRect.height;
+            float scaleX = local.width / spriteRect.width;
+            float scaleY = local.height / spriteRect.height;
+            float left = local.xMin + art.PlateLeft * scaleX;
+            float right = local.xMin + art.PlateRight * scaleX;
+            drawnBounds = TransformLocalRect(rect, coordinateRoot,
+                left, local.yMin + art.ArtBottom * scaleY,
+                right, local.yMin + art.ArtTop * scaleY);
+            if (art.HasBand)
+            {
+                LocalRectBounds bandBounds = TransformLocalRect(rect, coordinateRoot,
+                    left, local.yMin + art.BandArtBottom * scaleY,
+                    right, local.yMin + art.BandTop * scaleY);
+                LocalRectBounds fullBounds = TransformLocalRect(rect, coordinateRoot,
+                    left, local.yMin + art.BandFullBottom * scaleY,
+                    right, local.yMin + art.BandTop * scaleY);
+                band = new VanillaBandPlacement
+                {
+                    MinX = bandBounds.MinX,
+                    MaxX = bandBounds.MaxX,
+                    TopY = bandBounds.MaxY,
+                    FullBottomY = fullBounds.MinY,
+                    ArtBottomY = bandBounds.MinY,
+                };
+            }
+
+            artSource = art.ToString();
+            return drawnBounds.HasAny;
+        }
+
+        // Image.PreserveSpriteAspectRatio, reproduced: the sprite is fitted inside the rect
+        // and the slack is distributed by the pivot.
+        private static Rect FitSpriteRect(Rect rect, Vector2 spriteSize, Vector2 pivot)
+        {
+            if (spriteSize.x <= 0f || spriteSize.y <= 0f || rect.width <= 0f || rect.height <= 0f)
+                return rect;
+
+            float spriteRatio = spriteSize.x / spriteSize.y;
+            float rectRatio = rect.width / rect.height;
+            if (spriteRatio > rectRatio)
+            {
+                float oldHeight = rect.height;
+                rect.height = rect.width * (1f / spriteRatio);
+                rect.y += (oldHeight - rect.height) * pivot.y;
+            }
+            else
+            {
+                float oldWidth = rect.width;
+                rect.width = rect.height * spriteRatio;
+                rect.x += (oldWidth - rect.width) * pivot.x;
+            }
+
+            return rect;
+        }
+
+        private static LocalRectBounds TransformLocalRect(
+            RectTransform rect,
+            RectTransform coordinateRoot,
+            float minX,
+            float minY,
+            float maxX,
+            float maxY)
+        {
+            var bounds = new LocalRectBounds();
+            bounds.Encapsulate(coordinateRoot.InverseTransformPoint(rect.TransformPoint(new Vector3(minX, minY, 0f))));
+            bounds.Encapsulate(coordinateRoot.InverseTransformPoint(rect.TransformPoint(new Vector3(maxX, minY, 0f))));
+            bounds.Encapsulate(coordinateRoot.InverseTransformPoint(rect.TransformPoint(new Vector3(minX, maxY, 0f))));
+            bounds.Encapsulate(coordinateRoot.InverseTransformPoint(rect.TransformPoint(new Vector3(maxX, maxY, 0f))));
+            return bounds;
+        }
+
+        // #747: what qualifies as "the panel". A drawn (active, enabled, non-transparent)
+        // non-text graphic under EndgameStats that spans the vanilla bottom boxes
+        // horizontally and is at least this many bottom-box heights tall - which rules out
+        // the title bar and the box outlines - and, among those, the smallest one, which
+        // rules out any full-screen backdrop that also happens to contain the boxes.
+        private const float PanelMinimumHeightInLowerBoxHeights = 2f;
+
+        private static Graphic FindVanillaPanelGraphic(
+            RectTransform cleanupRoot,
+            RectTransform coordinateRoot,
+            LocalRectBounds lowerBounds)
+        {
+            if (cleanupRoot == null || coordinateRoot == null || !lowerBounds.HasAny)
+                return null;
+
+            Graphic best = null;
+            float bestArea = float.MaxValue;
+            Graphic[] graphics = cleanupRoot.GetComponentsInChildren<Graphic>(false);
+
+            // The vanilla panel art is the sprite named endgameStatsBG (see
+            // docs/UI_PRESENTATION_GUIDELINES.md). When an Image draws it, that is the panel
+            // and no geometry needs guessing. The geometric pass below is for a build or a
+            // HUD mod that renamed it.
+            for (int i = 0; i < graphics.Length; i++)
+            {
+                if (graphics[i] is Image image
+                    && image.enabled
+                    && image.sprite != null
+                    && image.sprite.name.IndexOf("endgameStatsBG", StringComparison.OrdinalIgnoreCase) >= 0
+                    && !IsCustomReportTransform(image.transform))
+                {
+                    return image;
+                }
+            }
+
+            for (int i = 0; i < graphics.Length; i++)
+            {
+                Graphic graphic = graphics[i];
+                // Alpha is deliberately not a criterion: the first apply attempt lands one
+                // frame after FillEndGameStats, while the endgame animator may still have
+                // the panel at the start of its fade-in.
+                if (graphic == null
+                    || !graphic.enabled
+                    || graphic is TMP_Text
+                    || IsTextMeshProSubMeshGraphic(graphic)
+                    || IsCustomReportTransform(graphic.transform))
+                {
+                    continue;
+                }
+
+                if (!(graphic.transform is RectTransform rect)
+                    || !TryGetLocalRectBounds(rect, coordinateRoot, out LocalRectBounds bounds)
+                    || !bounds.HasAny)
+                {
+                    continue;
+                }
+
+                if (bounds.MinX > lowerBounds.MinX + 1f || bounds.MaxX < lowerBounds.MaxX - 1f)
+                    continue;
+                if (bounds.Height < lowerBounds.Height * PanelMinimumHeightInLowerBoxHeights)
+                    continue;
+
+                float area = bounds.Width * bounds.Height;
+                if (area < bestArea)
+                {
+                    bestArea = area;
+                    best = graphic;
+                }
+            }
+
+            return best;
+        }
+
+        /// <summary>
+        /// #747: one Debug dump of everything under EndgameStats - path, activity, bounds in
+        /// the report root's units, and for a graphic its type, color, sprite (with 9-slice
+        /// border) and texture. This is the record the vanilla art lookups and the panel
+        /// heuristic above are corrected against; nothing else in the repo describes the
+        /// hierarchy. Once per report, so a 90-attempt retry loop cannot flood the log.
+        /// </summary>
+        private static void DumpEndgameStatsHierarchyOnce(HUDManager hud, RectTransform coordinateRoot)
+        {
+            if (_hierarchyDumped || coordinateRoot == null)
+                return;
+
+            _hierarchyDumped = true;
+            RectTransform root = FindVanillaBottomRowCleanupRoot(hud, coordinateRoot);
+            if (root == null)
+                return;
+
+            const int MaxEntries = 400;
+            var builder = new StringBuilder();
+            builder.Append("[MoonContracts.ReportDiag] EndgameStats hierarchy (#747), bounds in '")
+                .Append(GetTransformPath(coordinateRoot))
+                .Append("' units:");
+            RectTransform[] rects = root.GetComponentsInChildren<RectTransform>(true);
+            int written = 0;
+            for (int i = 0; i < rects.Length && written < MaxEntries; i++)
+            {
+                RectTransform rect = rects[i];
+                if (rect == null || IsCustomReportTransform(rect))
+                    continue;
+
+                written++;
+                builder.Append('\n').Append(GetTransformPath(rect));
+                builder.Append(" active=").Append(rect.gameObject.activeInHierarchy ? "Y" : "N");
+                if (TryGetLocalRectBounds(rect, coordinateRoot, out LocalRectBounds bounds))
+                    builder.Append(" bounds=").Append(FormatBounds(bounds));
+                builder.Append(" size=(").Append(rect.rect.width.ToString("0.#")).Append(',')
+                    .Append(rect.rect.height.ToString("0.#")).Append(')');
+                builder.Append(" scale=").Append(rect.localScale.x.ToString("0.##"));
+
+                Graphic graphic = rect.GetComponent<Graphic>();
+                if (graphic == null)
+                    continue;
+
+                builder.Append(" graphic=").Append(graphic.GetType().Name);
+                builder.Append(graphic.enabled ? "" : "(disabled)");
+                builder.Append(" color=#").Append(ColorUtility.ToHtmlStringRGBA(graphic.color));
+                if (graphic is Image image)
+                {
+                    builder.Append(" type=").Append(image.type);
+                    if (image.sprite != null)
+                    {
+                        builder.Append(" sprite='").Append(image.sprite.name).Append('\'');
+                        builder.Append(" spriteRect=(").Append(image.sprite.rect.width.ToString("0"))
+                            .Append('x').Append(image.sprite.rect.height.ToString("0")).Append(')');
+                        builder.Append(" border=").Append(image.sprite.border);
+                        if (image.sprite.texture != null)
+                            builder.Append(" tex='").Append(image.sprite.texture.name).Append('\'');
+                    }
+                }
+                else if (graphic is RawImage raw)
+                {
+                    builder.Append(" tex='").Append(raw.texture != null ? raw.texture.name : "<null>").Append('\'');
+                    builder.Append(" uv=").Append(raw.uvRect);
+                }
+
+                if (graphic.material != null)
+                    builder.Append(" mat='").Append(graphic.material.name).Append('\'');
+            }
+
+            if (written >= MaxEntries)
+                builder.Append("\n... (truncated)");
+            // #1200: the walk skips everything under the row, the Your XP panel included, so
+            // its bounds are stated here in the same units.
+            AppendXpPanelDump(builder);
+            ContractsBootstrap.Log?.LogDebug(builder.ToString());
         }
 
         private static RectTransform FindChildRectByName(RectTransform root, string name)
@@ -1158,8 +1809,9 @@ namespace Y4NGZCompany.Contracts._Shared
             HideVanillaBottomRowElement(hud.statsUIElements.quotaNumerator, reportRoot, hud.statsUIElements.gradeLetter, hiddenDescriptions);
             HideVanillaBottomRowElement(hud.statsUIElements.quotaDenominator, reportRoot, hud.statsUIElements.gradeLetter, hiddenDescriptions);
             HideVanillaBottomRowElement(hud.statsUIElements.gradeLetter, reportRoot, hud.statsUIElements.quotaNumerator, hiddenDescriptions);
+            TrimVanillaOutlineSheet(cleanupRoot, reportRoot, hiddenDescriptions);
 
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] Hidden vanilla bottom-row objects: " +
                 $"count={hiddenDescriptions.Count}, lower={FormatBounds(lowerBounds)}, cleanupRoot='{DescribeTransform(cleanupRoot)}', " +
                 $"textCandidates={(textCandidateDescriptions.Count > 0 ? string.Join("; ", textCandidateDescriptions.Take(8).ToArray()) : "<none>")}, " +
@@ -1356,6 +2008,182 @@ namespace Y4NGZCompany.Contracts._Shared
             }
 
             HiddenVanillaBottomRowObjects.Clear();
+            ReassertedVanillaBottomRowObjects.Clear();
+            RestoreVanillaOutlineSheet();
+        }
+
+        /// <summary>
+        /// #747 (Lawson, 2026-09-04): the hide pass ran once, and vanilla's endgame animator
+        /// activates the grade letter - and can activate the quota texts and other band
+        /// graphics - late in its own timeline, which undid the one-shot SetActive(false) and
+        /// drew a second grade over the GRADE cell. One component on the row re-asserts every
+        /// hidden object, and the trimmed outline sheet, in LateUpdate - after the animator has
+        /// written for the frame - for as long as the row exists. It dies with the row, and
+        /// Restore has already re-activated and forgotten the objects before that.
+        /// </summary>
+        private static void EnsureVanillaBottomRowSuppressor(RectTransform row)
+        {
+            if (row == null || row.GetComponent<VanillaBottomRowSuppressor>() != null)
+                return;
+
+            row.gameObject.AddComponent<VanillaBottomRowSuppressor>();
+        }
+
+        private static void ReassertVanillaBottomRowHidden()
+        {
+            for (int i = 0; i < HiddenVanillaBottomRowObjects.Count; i++)
+            {
+                GameObject obj = HiddenVanillaBottomRowObjects[i];
+                if (obj == null || !obj.activeSelf)
+                    continue;
+
+                obj.SetActive(false);
+                if (ReassertedVanillaBottomRowObjects.Add(obj))
+                {
+                    ContractsBootstrap.Log?.LogDebug(
+                        "[MoonContracts.ReportDiag] Re-hid a vanilla bottom-row object the animator " +
+                        $"re-activated: {DescribeTransform(obj.transform)}.");
+                }
+            }
+
+            if (_trimmedOutlineSheet != null
+                && _trimmedOutlineSheetSprite != null
+                && _trimmedOutlineSheet.sprite != _trimmedOutlineSheetSprite)
+            {
+                _trimmedOutlineSheet.sprite = _trimmedOutlineSheetSprite;
+            }
+        }
+
+        private sealed class VanillaBottomRowSuppressor : MonoBehaviour
+        {
+            private void LateUpdate()
+            {
+                ReassertVanillaBottomRowHidden();
+            }
+        }
+
+        // The sheet and the panel must share their vertical edges to share pixel rows; a HUD
+        // mod that moves one up or down without the other makes the cut land in the wrong
+        // place. Widths are free (#928): More Company stretches the panel and not the sheet.
+        private const float OutlineSheetRectToleranceUnits = 2f;
+
+        /// <summary>
+        /// #747: swaps the vanilla outline sheet for a copy cut off at the measured band's
+        /// top edge and shrinks its rect from the bottom by the same amount, so the player
+        /// boxes stay put and the baked COLLECTED box and GRADE label are gone. Needs the
+        /// measured panel art; a sheet whose rect does not match the panel's is left alone
+        /// (the band clone then covers what it can).
+        /// </summary>
+        private static void TrimVanillaOutlineSheet(
+            RectTransform cleanupRoot,
+            RectTransform coordinateRoot,
+            List<string> hiddenDescriptions)
+        {
+            RestoreVanillaOutlineSheet();
+            if (cleanupRoot == null
+                || coordinateRoot == null
+                || !_vanillaPanelArt.HasValue
+                || !_vanillaPanelArt.Value.HasBand
+                || _vanillaPanelGraphic == null
+                || _vanillaPanelSpriteHeight <= 0f)
+            {
+                return;
+            }
+
+            Image sheet = PerformanceReportSurfaceSprites.FindVanillaOutlineSheetImage(cleanupRoot);
+            string skipReason = DescribeOutlineSheetTrimBlocker(sheet, coordinateRoot, out RectTransform sheetRect);
+            if (skipReason != null)
+            {
+                ContractsBootstrap.Log?.LogDebug(
+                    "[MoonContracts.ReportDiag] Vanilla outline sheet left untrimmed: " +
+                    $"sheet={(sheet != null ? DescribeTransform(sheet.transform) : "<none>")}, " +
+                    $"type={(sheet != null ? sheet.type.ToString() : "-")}, reason={skipReason}.");
+                return;
+            }
+
+            float cutRows = _vanillaPanelArt.Value.BandTop;
+            Sprite trimmed = PerformanceReportSurfaceSprites.GetOutlineSheetAboveBand(sheet.sprite, cutRows);
+            if (trimmed == null)
+                return;
+
+            float cutUnits = sheetRect.rect.height * (cutRows / _vanillaPanelSpriteHeight);
+            _trimmedOutlineSheet = sheet;
+            _trimmedOutlineSheetOriginalSprite = sheet.sprite;
+            _trimmedOutlineSheetOriginalSizeDelta = sheetRect.sizeDelta;
+            _trimmedOutlineSheetOriginalAnchoredPosition = sheetRect.anchoredPosition;
+
+            // Shrinking from the bottom: the height drops by the cut and the pivot moves up
+            // by the pivot's share of it, which keeps the top edge exactly where it was for
+            // any anchor setup.
+            sheet.sprite = trimmed;
+            _trimmedOutlineSheetSprite = trimmed;
+            sheetRect.sizeDelta = new Vector2(sheetRect.sizeDelta.x, sheetRect.sizeDelta.y - cutUnits);
+            sheetRect.anchoredPosition = new Vector2(
+                sheetRect.anchoredPosition.x,
+                sheetRect.anchoredPosition.y + (1f - sheetRect.pivot.y) * cutUnits);
+            hiddenDescriptions?.Add(
+                $"outline sheet trimmed {cutRows:0}px/{cutUnits:0.0}u: {DescribeTransform(sheet.transform)}");
+        }
+
+        /// <summary>
+        /// #928: why the outline sheet cannot be trimmed, or null when it can. The cut is
+        /// vertical - it removes rows from the bottom of the sheet's own sprite and shrinks the
+        /// sheet's own rect by the same fraction - so it depends on the sheet sharing the panel
+        /// sprite's height and the panel's vertical edges, never on the sheet's width. More
+        /// Company scales `BGBoxes` 2.5x on X and leaves `Lines` at scale 1, which made the
+        /// former four-edge equality check bail and left the baked GRADE label showing through
+        /// the row; the sheet only has to sit horizontally inside the panel.
+        /// </summary>
+        private static string DescribeOutlineSheetTrimBlocker(Image sheet, RectTransform coordinateRoot, out RectTransform sheetRect)
+        {
+            sheetRect = null;
+            if (sheet == null)
+                return "no vanilla outline sheet under the cleanup root";
+            if (sheet.type != Image.Type.Simple)
+                return $"sheet image type {sheet.type} is not Simple";
+
+            sheetRect = sheet.transform as RectTransform;
+            if (sheetRect == null)
+                return "sheet has no RectTransform";
+            if (!Mathf.Approximately(sheet.sprite.rect.height, _vanillaPanelSpriteHeight))
+                return $"sheet sprite height {sheet.sprite.rect.height:0} differs from panel sprite height {_vanillaPanelSpriteHeight:0}";
+            if (!TryGetLocalRectBounds(sheetRect, coordinateRoot, out LocalRectBounds sheetBounds))
+                return "sheet bounds could not be measured";
+            if (!TryGetLocalRectBounds(_vanillaPanelGraphic.rectTransform, coordinateRoot, out LocalRectBounds panelBounds))
+                return "panel bounds could not be measured";
+
+            float tolerance = OutlineSheetRectToleranceUnits;
+            string boundsText = $"sheet={FormatBounds(sheetBounds)}, panel={FormatBounds(panelBounds)}";
+            if (Mathf.Abs(sheetBounds.MinY - panelBounds.MinY) > tolerance
+                || Mathf.Abs(sheetBounds.MaxY - panelBounds.MaxY) > tolerance)
+            {
+                return "sheet vertical edges do not match the panel's (" + boundsText + ")";
+            }
+
+            if (sheetBounds.MinX < panelBounds.MinX - tolerance
+                || sheetBounds.MaxX > panelBounds.MaxX + tolerance)
+            {
+                return "sheet extends horizontally past the panel (" + boundsText + ")";
+            }
+
+            return null;
+        }
+
+        private static void RestoreVanillaOutlineSheet()
+        {
+            if (_trimmedOutlineSheet != null)
+            {
+                _trimmedOutlineSheet.sprite = _trimmedOutlineSheetOriginalSprite;
+                if (_trimmedOutlineSheet.transform is RectTransform rect)
+                {
+                    rect.sizeDelta = _trimmedOutlineSheetOriginalSizeDelta;
+                    rect.anchoredPosition = _trimmedOutlineSheetOriginalAnchoredPosition;
+                }
+            }
+
+            _trimmedOutlineSheet = null;
+            _trimmedOutlineSheetOriginalSprite = null;
+            _trimmedOutlineSheetSprite = null;
         }
 
         private static ReportCellVisual CreateCompactCategoryFrame(
@@ -1416,17 +2244,24 @@ namespace Y4NGZCompany.Contracts._Shared
                 // The cell already has its own fill behind this; the sprite contributes the
                 // outline only, so its centre is dropped rather than doubling the panel.
                 frame.fillCenter = false;
+                // #747: the 9-slice border is in sheet pixels, and Image draws it at canvas
+                // scale unless told otherwise - about 1.7x heavier than the sheet as vanilla
+                // stretches it. Draw it at the sheet's own pixels-per-unit instead.
+                frame.pixelsPerUnitMultiplier = PerformanceReportSurfaceSprites.VanillaBoxFramePixelsPerUnitMultiplier(rect);
                 return new List<Image> { frame };
             }
 
+            // #747: the fallback rules are as thick as vanilla's, measured from the sheet
+            // (about 6 px at about 1.72 px per unit), not a fixed 2 units.
+            float rule = PerformanceReportSurfaceSprites.VanillaRuleThicknessUnits();
             Sprite horizontalGrain = PerformanceReportSurfaceSprites.GetDistressSprite(true);
             Sprite verticalGrain = PerformanceReportSurfaceSprites.GetDistressSprite(false);
             return new List<Image>
             {
-                CreateBorderLine(rect, "Top", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -2f), new Vector2(0f, 0f), NeutralColor, horizontalGrain),
-                CreateBorderLine(rect, "Bottom", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(0f, 2f), NeutralColor, horizontalGrain),
-                CreateBorderLine(rect, "Left", new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(2f, 0f), NeutralColor, verticalGrain),
-                CreateBorderLine(rect, "Right", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-2f, 0f), new Vector2(0f, 0f), NeutralColor, verticalGrain),
+                CreateBorderLine(rect, "Top", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -rule), new Vector2(0f, 0f), NeutralColor, horizontalGrain),
+                CreateBorderLine(rect, "Bottom", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(0f, rule), NeutralColor, horizontalGrain),
+                CreateBorderLine(rect, "Left", new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(rule, 0f), NeutralColor, verticalGrain),
+                CreateBorderLine(rect, "Right", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-rule, 0f), new Vector2(0f, 0f), NeutralColor, verticalGrain),
             };
         }
 
@@ -1436,7 +2271,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 return null;
 
             bool pointsUp = box.Amount > box.StartAmount;
-            var obj = new GameObject(pointsUp ? "FinalQuotaDirectionArrowUp" : "FinalQuotaDirectionArrowDown");
+            var obj = new GameObject(pointsUp ? DirectionArrowUpName : DirectionArrowDownName);
             obj.transform.SetParent(parent, false);
             var rect = obj.AddComponent<RectTransform>();
             rect.anchorMin = ReportLayout.RevisedQuotaArrowAnchorMin;
@@ -1447,7 +2282,10 @@ namespace Y4NGZCompany.Contracts._Shared
             var image = obj.AddComponent<Image>();
             image.raycastTarget = false;
             image.preserveAspect = true;
-            image.color = Color.white;
+            // #716 (audit E12): the arrow states the sign of the quota move, so it takes the
+            // sign convention's hue like every other value in the row rather than a literal
+            // white that no preset and no theme change could reach.
+            image.color = DirectionArrowColor(pointsUp);
             AssignFinalQuotaDirectionArrowSprite(obj, box);
 
             obj.SetActive(false);
@@ -1498,12 +2336,24 @@ namespace Y4NGZCompany.Contracts._Shared
             visual.DirectionArrow.SetActive(visible);
         }
 
-        private static void CreateVanillaBottomRowScrubMask(RectTransform row)
+        private static void CreateVanillaBottomRowScrubMask(RectTransform row, Graphic vanillaPanel)
         {
             if (row == null)
                 return;
 
-            var obj = new GameObject("LGU_QuotaReportVanillaBottomScrub");
+            // #747: with the outline sheet trimmed there is nothing under the row but the
+            // vanilla band plate itself, which is the one fill that cannot fail to match it.
+            // The plate is translucent, so even a 1:1 clone drawn over it doubles its alpha
+            // and reads as a darker strip; the row draws no fill at all.
+            if (OutlineSheetTrimmed)
+                return;
+
+            // Otherwise the band plate is cloned 1:1 over the sheet to cover what it can:
+            // same pixels, same material, same live color.
+            if (TryCreateVanillaPanelClone(row, vanillaPanel))
+                return;
+
+            var obj = new GameObject(VanillaBottomScrubName);
             obj.transform.SetParent(row, false);
 
             var rect = obj.AddComponent<RectTransform>();
@@ -1519,6 +2369,139 @@ namespace Y4NGZCompany.Contracts._Shared
             CreateScanlineOverlay(rect);
             CreateBottomRowScrubRule(rect, "TopRule", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -0.75f), new Vector2(0f, 0.75f));
             CreateBottomRowScrubRule(rect, "BottomRule", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, -0.75f), new Vector2(0f, 0.75f));
+        }
+
+        /// <summary>
+        /// #747: clones the vanilla panel graphic as the row's fill. The clone copies what
+        /// the source draws with (sprite or texture, image type, material) and then tracks the
+        /// source's color every frame through <see cref="VanillaPanelCloneFollower"/>, so the
+        /// endgame animator's fade-in and any theme retint of the panel reach the strip too.
+        /// If Y4NGZUI has hung a theme mesh effect on the source, the same effect is mirrored
+        /// onto the clone, or a colored preset would retint the panel and leave the strip red.
+        /// The native graphic's color/material remain animator-owned; the same small mesh
+        /// opacity adjustment used on its backing is applied independently to the clone.
+        /// </summary>
+        private static bool TryCreateVanillaPanelClone(RectTransform row, Graphic source)
+        {
+            // Only the band plate is cloned, and only 1:1. The previous pass stretched the
+            // whole padded endgameStatsBG sprite into the row, which squeezed its baked
+            // scanlines and its transparent padding into a washed band; without the measured
+            // band there is nothing honest to clone, so the opaque scrub takes over.
+            if (row == null
+                || !(source is Image sourceImage)
+                || sourceImage.sprite == null
+                || !_vanillaPanelBand.HasValue)
+            {
+                return false;
+            }
+
+            Sprite bandSprite = PerformanceReportSurfaceSprites.GetPanelBandSprite(sourceImage.sprite);
+            if (bandSprite == null)
+                return false;
+
+            var obj = new GameObject(VanillaPanelCloneName);
+            obj.transform.SetParent(row, false);
+
+            // Sized to the whole band plate - slant included - and positioned from the row's
+            // own placement, so it covers the vanilla COLLECTED box and labels on the Lines
+            // sheet even when the cells made the row shorter than the plate. The row is
+            // centre-anchored and centre-pivoted, so its anchoredPosition is its centre in
+            // the same units the band was measured in.
+            VanillaBandPlacement band = _vanillaPanelBand.Value;
+            float rowTopY = row.anchoredPosition.y + row.sizeDelta.y * 0.5f;
+            var rect = obj.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 1f);
+            rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = new Vector2(band.CenterX - row.anchoredPosition.x, band.TopY - rowTopY);
+            rect.sizeDelta = new Vector2(band.Width, band.TopY - band.ArtBottomY);
+
+            var image = obj.AddComponent<Image>();
+            image.sprite = bandSprite;
+            image.type = Image.Type.Simple;
+            image.preserveAspect = false;
+            image.material = source.material;
+            image.color = source.color;
+            image.raycastTarget = false;
+            PerformanceReportThemeMeshEffect.TryMirror(source, image);
+            if (_reportBackingOpacity != null && _reportBackingOpacity.enabled)
+                obj.AddComponent<ReportBackingOpacity>();
+            obj.AddComponent<VanillaPanelCloneFollower>().Bind(source, image);
+            return true;
+        }
+
+        /// <summary>
+        /// Keeps a panel clone's color equal to its source's. One component per report, one
+        /// color copy per frame, and it removes its own object if the source goes away.
+        /// </summary>
+        private sealed class VanillaPanelCloneFollower : MonoBehaviour
+        {
+            private Graphic _source;
+            private Graphic _target;
+
+            internal void Bind(Graphic source, Graphic target)
+            {
+                _source = source;
+                _target = target;
+            }
+
+            private void LateUpdate()
+            {
+                if (_target == null)
+                    return;
+
+                if (_source == null)
+                {
+                    Destroy(gameObject);
+                    return;
+                }
+
+                if (_target.color != _source.color)
+                    _target.color = _source.color;
+            }
+        }
+
+        private static void ApplyReportBackingOpacity(Graphic backing)
+        {
+            // Only known background art. A HUD replacement selected by the placement
+            // heuristic might combine text/outlines in one graphic, so leave it untouched.
+            if (!(backing is Image image) || image.sprite == null
+                || image.sprite.name.IndexOf("endgameStatsBG", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                RestoreReportBackingOpacity();
+                return;
+            }
+            var effect = backing.GetComponent<ReportBackingOpacity>();
+            if (_reportBackingOpacity != effect) RestoreReportBackingOpacity();
+            _reportBackingOpacity = effect ?? backing.gameObject.AddComponent<ReportBackingOpacity>();
+            _reportBackingOpacity.enabled = true;
+            backing.SetVerticesDirty();
+        }
+
+        private static void RestoreReportBackingOpacity()
+        {
+            if (_reportBackingOpacity != null) _reportBackingOpacity.enabled = false;
+            _reportBackingOpacity = null;
+        }
+
+        // Rebuilt from the graphic's original vertices on each Canvas pass, so neither
+        // retries nor the animator's fade multiply opacity repeatedly. Disabling the effect
+        // restores the native mesh; RGB, sprite scanlines, frames and text are untouched.
+        private sealed class ReportBackingOpacity : BaseMeshEffect
+        {
+            public override void ModifyMesh(VertexHelper vertices)
+            {
+                if (!IsActive() || vertices == null) return;
+                UIVertex vertex = default;
+                for (int i = 0; i < vertices.currentVertCount; i++)
+                {
+                    vertices.PopulateUIVertex(ref vertex, i);
+                    Color color = vertex.color;
+                    color.a *= ReportLayout.BackingOpacityMultiplier;
+                    vertex.color = color;
+                    vertices.SetUIVertex(vertex, i);
+                }
+            }
         }
 
         private static void CreateBottomRowScrubRule(
@@ -1563,10 +2546,11 @@ namespace Y4NGZCompany.Contracts._Shared
                 "ActiveScanlineSweep",
                 new Vector2(0.08f, 0f),
                 new Vector2(0.92f, 0f),
-                new Vector2(0f, -1f),
-                new Vector2(0f, 1f),
-                ActiveColor);
-            sweep.color = new Color(ActiveColor.r, ActiveColor.g, ActiveColor.b, 0.55f);
+                new Vector2(0f, -0.35f),
+                new Vector2(0f, 0.35f),
+                NeutralColor,
+                PerformanceReportSurfaceSprites.GetDistressSprite(horizontal: true));
+            sweep.color = new Color(NeutralColor.r, NeutralColor.g, NeutralColor.b, 0.30f);
             sweep.gameObject.SetActive(false);
             return sweep;
         }
@@ -1638,13 +2622,29 @@ namespace Y4NGZCompany.Contracts._Shared
             float primaryMaxX = isRevisedQuota
                 ? ReportLayout.RevisedQuotaPrimaryMaxX
                 : 1f - ReportLayout.BandInsetX;
-            float primaryFontSize = isGrade
+            // #1204: the cell takes its size from the row, so the type takes its size from the
+            // cell. Without this a wide five-cell row carried the same 10pt heading a narrow
+            // six-cell one does and the bands read as fine print lost in the frame. The bands
+            // themselves are fractions of the cell, so they already follow it.
+            float cellHeight = (row != null ? row.rect.height : 0f) * (anchorMax.y - anchorMin.y);
+            float fontScale = ReportLayout.FontScaleForCellHeight(cellHeight);
+            float headingFontSize = ReportLayout.HeadingFontSize * fontScale;
+            float qualifierFontSize = ReportLayout.QualifierFontSize * fontScale;
+            float primaryFontSize = fontScale * (isGrade
                 ? ReportLayout.PrimaryFontSizeGrade
                 : isRevisedQuota
                     ? ReportLayout.PrimaryFontSizeRevisedQuota
-                    : ReportLayout.PrimaryFontSize;
-            float primaryMinY = hasQualifier ? ReportLayout.PrimaryMinY : ReportLayout.SoloPrimaryMinY;
-            float primaryMaxY = hasQualifier ? ReportLayout.PrimaryMaxY : ReportLayout.SoloPrimaryMaxY;
+                    : ReportLayout.PrimaryFontSize);
+            // Reserve enough vertical room above the common baseline for the actual font.
+            // This keeps the larger quota/grade from touching the heading on a short row.
+            if (template.font != null && rect.rect.height > 0f)
+            {
+                var face = template.font.faceInfo;
+                float ascentPerPoint = face.pointSize > 0f ? face.ascentLine * face.scale / face.pointSize : 0f;
+                if (ascentPerPoint > 0f)
+                    primaryFontSize = Mathf.Min(primaryFontSize,
+                        rect.rect.height * (ReportLayout.PrimaryMaxY - ReportLayout.PrimaryMinY) / ascentPerPoint);
+            }
 
             var headingText = CreateText(
                 rect,
@@ -1655,7 +2655,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 ReportLayout.HeadingMinY,
                 1f - ReportLayout.BandInsetX,
                 ReportLayout.HeadingMaxY,
-                ReportLayout.HeadingFontSize,
+                headingFontSize,
                 TextAlignmentOptions.Center);
             headingText.color = CellChromeColor;
 
@@ -1665,15 +2665,15 @@ namespace Y4NGZCompany.Contracts._Shared
                 PrimaryTextName,
                 FormatInitialAmount(box),
                 ReportLayout.BandInsetX,
-                primaryMinY,
+                2f * ReportLayout.PrimaryMinY - ReportLayout.PrimaryMaxY,
                 primaryMaxX,
-                primaryMaxY,
+                ReportLayout.PrimaryMaxY,
                 primaryFontSize,
-                TextAlignmentOptions.Center);
+                TextAlignmentOptions.Baseline);
             RegisterPrimaryValue(primaryText, box);
 
-            // #556: no qualifier means no bottom band - not a row of dashes standing in for
-            // one. The primary already took the space back above.
+            // #556: no qualifier means no bottom band or dash placeholder. Every value
+            // keeps the same baseline regardless of whether it has a footer.
             TextMeshProUGUI qualifierText = null;
             if (hasQualifier)
             {
@@ -1686,7 +2686,7 @@ namespace Y4NGZCompany.Contracts._Shared
                     ReportLayout.QualifierMinY,
                     1f - ReportLayout.BandInsetX,
                     ReportLayout.QualifierMaxY,
-                    ReportLayout.QualifierFontSize,
+                    qualifierFontSize,
                     TextAlignmentOptions.Center);
                 qualifierText.color = NeutralValueColor;
                 if (box.QualifierCarriesValence)
@@ -1774,6 +2774,12 @@ namespace Y4NGZCompany.Contracts._Shared
             return string.IsNullOrEmpty(value) ? "Cell" : value.Replace(" ", string.Empty);
         }
 
+        /// <summary>
+        /// Where cell <paramref name="index"/> goes inside the row. The geometry itself is
+        /// <see cref="PerformanceReportCellLayout"/>, a pure function of the row rect and the
+        /// cell count: the cells always span the row, so a five-cell round fills the bottom
+        /// row exactly the way a six-cell one does (#1204).
+        /// </summary>
         private static void GetCompactCategoryAnchors(
             RectTransform row,
             int index,
@@ -1781,38 +2787,16 @@ namespace Y4NGZCompany.Contracts._Shared
             out Vector2 anchorMin,
             out Vector2 anchorMax)
         {
-            int count = boxes != null ? boxes.Count : 0;
-            count = Mathf.Max(1, count);
-            index = Mathf.Clamp(index, 0, count - 1);
+            ReportCellRect cell = PerformanceReportCellLayout.Solve(
+                ReportLayout.CellLayout,
+                row != null ? row.rect.width : 1f,
+                row != null ? row.rect.height : 1f,
+                boxes != null ? boxes.Count : 0,
+                GetGradeCellIndex(boxes),
+                index);
 
-            float rowWidth = row != null ? Mathf.Max(1f, row.rect.width) : 1f;
-            float rowHeight = row != null ? Mathf.Max(1f, row.rect.height) : 1f;
-            float gap = Mathf.Min(ReportLayout.CellGap, rowHeight * ReportLayout.CellGapMaxRowHeightFraction);
-            float baseCellWidth = ReportLayout.CellWidthForRowHeight(rowHeight);
-            float totalMultiplier = 0f;
-            for (int i = 0; i < count; i++)
-                totalMultiplier += GetCompactCategoryCellWidthMultiplier(boxes != null && i < boxes.Count ? boxes[i] : null);
-
-            float naturalWidth = baseCellWidth * totalMultiplier + gap * (count - 1);
-            float scale = naturalWidth > rowWidth && naturalWidth > 0f ? rowWidth / naturalWidth : 1f;
-            float cellStart = 0f;
-            for (int i = 0; i < index; i++)
-                cellStart += (baseCellWidth * GetCompactCategoryCellWidthMultiplier(boxes != null && i < boxes.Count ? boxes[i] : null) + gap) * scale;
-
-            float cellWidth = baseCellWidth * GetCompactCategoryCellWidthMultiplier(boxes != null && index < boxes.Count ? boxes[index] : null) * scale;
-            float totalWidth = naturalWidth * scale;
-            float startX = (rowWidth - totalWidth) * 0.5f;
-            float minX = startX + cellStart;
-            float verticalMargin = Mathf.Max(
-                ReportLayout.CellVerticalMarginMin,
-                rowHeight * ReportLayout.CellVerticalMarginRowFraction);
-
-            anchorMin = new Vector2(
-                Mathf.Clamp01(minX / rowWidth),
-                Mathf.Clamp01(verticalMargin / rowHeight));
-            anchorMax = new Vector2(
-                Mathf.Clamp01((minX + cellWidth) / rowWidth),
-                Mathf.Clamp01((rowHeight - verticalMargin) / rowHeight));
+            anchorMin = new Vector2(cell.MinX, cell.MinY);
+            anchorMax = new Vector2(cell.MaxX, cell.MaxY);
         }
 
         /// <summary>
@@ -1837,8 +2821,9 @@ namespace Y4NGZCompany.Contracts._Shared
         }
 
         /// <summary>
-        /// The glyph that joins cell <paramref name="leftIndex"/> to the one after it, or
-        /// null where the two cells are not two steps of the same piece of quota math.
+        /// The glyph that joins cell <paramref name="leftIndex"/> to the one after it: the
+        /// result connector where a modifier step hands over to the revised quota, null
+        /// everywhere else (#747: modifier-to-modifier gaps carry no glyph).
         /// </summary>
         private static string GetConnectorGlyph(IReadOnlyList<ContractPerformanceReportBox> boxes, int leftIndex)
         {
@@ -1850,10 +2835,9 @@ namespace Y4NGZCompany.Contracts._Shared
             if (left == null || right == null || !IsQuotaModifierBox(left))
                 return null;
 
-            if (right.Kind == ReportPerformanceBoxKind.RevisedQuota)
-                return ReportLayout.ConnectorResult;
-
-            return IsQuotaModifierBox(right) ? ReportLayout.ConnectorStep : null;
+            return right.Kind == ReportPerformanceBoxKind.RevisedQuota
+                ? ReportLayout.ConnectorResult
+                : null;
         }
 
         private static bool IsQuotaModifierBox(ContractPerformanceReportBox box)
@@ -1862,11 +2846,23 @@ namespace Y4NGZCompany.Contracts._Shared
                 && (box.Kind == ReportPerformanceBoxKind.Impact || box.Kind == ReportPerformanceBoxKind.Amount);
         }
 
-        private static float GetCompactCategoryCellWidthMultiplier(ContractPerformanceReportBox box)
+        /// <summary>
+        /// The GRADE cell's position in the row, or -1 when the round has none. It is the one
+        /// cell that is wider than its neighbours (<see cref="ReportLayout.GradeCellWidthMultiplier"/>),
+        /// so the solver only needs to know where it is.
+        /// </summary>
+        private static int GetGradeCellIndex(IReadOnlyList<ContractPerformanceReportBox> boxes)
         {
-            return box != null && box.Kind == ReportPerformanceBoxKind.Grade
-                ? ReportLayout.GradeCellWidthMultiplier
-                : 1f;
+            if (boxes == null)
+                return -1;
+
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                if (boxes[i] != null && boxes[i].Kind == ReportPerformanceBoxKind.Grade)
+                    return i;
+            }
+
+            return -1;
         }
 
         private static TextMeshProUGUI CreateText(
@@ -1927,10 +2923,9 @@ namespace Y4NGZCompany.Contracts._Shared
                 $"reason='{reason ?? "unspecified"}', alreadyArmed={alreadyArmed}, " +
                 $"pendingHold={PerformanceReportPendingDelaySeconds:0.00}s, " +
                 $"failsafe={PerformanceReportDelayFailsafeSeconds:0.00}s, pending={pendingDescription ?? "<none>"}.";
-            if (alreadyArmed)
-                ContractsBootstrap.Log?.LogDebug(message);
-            else
-                ContractsBootstrap.Log?.LogInfo(message);
+            // #716 (audit F5): Debug either way now - the report's single Info summary is
+            // emitted by TryApply, and this line's own reason/failsafe detail is diagnostic.
+            ContractsBootstrap.Log?.LogDebug(message);
         }
 
         internal static void CancelPerformanceReportDelay(HUDManager hud, string reason)
@@ -1951,13 +2946,18 @@ namespace Y4NGZCompany.Contracts._Shared
             RestoreControlTipLinesAfterReportClose(hud);
             if (wasArmed)
             {
-                ContractsBootstrap.Log?.LogInfo(
+                ContractsBootstrap.Log?.LogDebug(
                     "[MoonContracts.ReportDiag] Cancelled performance report XP/token delay: " +
                     $"reason='{reason ?? "unspecified"}'.");
             }
         }
 
-        private static IEnumerator AnimateQuotaNumbers(HUDManager hud, List<AnimatedAmount> amounts, int visibleBoxCount)
+        /// <param name="preview">
+        /// #1203: the debug preview plays the same sequence but owns no round-end state. It
+        /// never arms the XP/token gate, never hides the control tips, and leaves the endgame
+        /// animator paused at the end so the panel holds until the preview is closed.
+        /// </param>
+        private static IEnumerator AnimateQuotaNumbers(HUDManager hud, List<AnimatedAmount> amounts, int visibleBoxCount, bool preview)
         {
             float originalAnimatorSpeed = 1f;
             bool animatorPaused = false;
@@ -1965,13 +2965,16 @@ namespace Y4NGZCompany.Contracts._Shared
             int sequenceItemCount = amounts != null ? amounts.Count : 0;
             int animatedValueCount = CountAnimatedReportValueCells(amounts);
             bool staticHold = animatedValueCount == 0;
-            ArmPerformanceReportXpDelay();
-            _reportSequenceActive = true;
-            SuppressControlTipLinesForReport(hud, true);
-            ContractsBootstrap.Log?.LogInfo(
+            if (!preview)
+            {
+                ArmPerformanceReportXpDelay();
+                _reportSequenceActive = true;
+                SuppressControlTipLinesForReport(hud, true);
+            }
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] Performance report sequence engaged: " +
                 $"boxes={visibleBoxCount}, sequenceItems={sequenceItemCount}, " +
-                $"animatedValues={animatedValueCount}, staticHold={staticHold}.");
+                $"animatedValues={animatedValueCount}, staticHold={staticHold}, preview={preview}.");
 
             yield return LoadPerformanceReportAudio();
             yield return LoadPerformanceReportImages();
@@ -1991,7 +2994,13 @@ namespace Y4NGZCompany.Contracts._Shared
 
             yield return WaitForPerformanceReportIntro(hud);
             animatorPaused = SetEndgameStatsAnimatorPaused(hud, true, ref originalAnimatorSpeed);
-            yield return new WaitForSeconds(ReportSequencePreAnimationHoldSeconds);
+            // #716 (audit E12): every beat and every tween in this sequence runs on unscaled
+            // time. The report is presentation over a game that has already ended, and the
+            // guidelines require unscaled time for presentation-only animation - on scaled
+            // time, opening the pause menu mid-report parked the ledger on whatever cell it
+            // had reached. The endgame animator and the vanilla XP audio keep their own
+            // clocks; nothing here touches either.
+            yield return new WaitForSecondsRealtime(ReportSequencePreAnimationHoldSeconds);
 
             try
             {
@@ -2022,7 +3031,7 @@ namespace Y4NGZCompany.Contracts._Shared
                     else
                     {
                         item.Text.text = FormatAmount(item.Box, GetTargetAmount(item.Box));
-                        yield return new WaitForSeconds(0.05f);
+                        yield return new WaitForSecondsRealtime(0.05f);
                     }
 
                     if (item.Box.IsFinalQuota)
@@ -2032,28 +3041,31 @@ namespace Y4NGZCompany.Contracts._Shared
 
                     yield return FlashCellConfirm(item.Visual, item.Box.IsFinalQuota);
                     SetCellActive(item.Visual, false);
-                    yield return new WaitForSeconds(ConfirmBeatSeconds);
+                    yield return new WaitForSecondsRealtime(ConfirmBeatSeconds);
                 }
 
-                yield return new WaitForSeconds(ReportSequencePostAnimationHoldSeconds);
+                yield return new WaitForSecondsRealtime(ReportSequencePostAnimationHoldSeconds);
             }
             finally
             {
                 StopCountdown(audioSource);
-                SetEndgameStatsAnimatorPaused(hud, false, ref originalAnimatorSpeed, animatorPaused);
-                _delayXpPopupUntilRealtime = Mathf.Max(
-                    _delayXpPopupUntilRealtime,
-                    Time.realtimeSinceStartup + ReportCloseXpBufferSeconds);
-                _delayDaysLeftUntilRealtime = Mathf.Max(
-                    _delayDaysLeftUntilRealtime,
-                    Time.realtimeSinceStartup + ReportCloseXpBufferSeconds + PostReportXpPopupBufferSeconds);
-                HoldRoundEndHudChrome(hud, ReportCloseXpBufferSeconds + PostReportXpPopupBufferSeconds);
-                _reportSequenceActive = false;
-                XpPopupGateSnapshot gate = GetXpPopupGateSnapshot(hud);
-                ContractsBootstrap.Log?.LogInfo(
-                    "[MoonContracts.ReportDiag] Performance report sequence handing off to the existing XP window: " +
-                    gate.FormatForLog());
-                RestoreControlTipLinesAfterReportClose(hud);
+                if (!preview)
+                {
+                    SetEndgameStatsAnimatorPaused(hud, false, ref originalAnimatorSpeed, animatorPaused);
+                    _delayXpPopupUntilRealtime = Mathf.Max(
+                        _delayXpPopupUntilRealtime,
+                        Time.realtimeSinceStartup + ReportCloseXpBufferSeconds);
+                    _delayDaysLeftUntilRealtime = Mathf.Max(
+                        _delayDaysLeftUntilRealtime,
+                        Time.realtimeSinceStartup + ReportCloseXpBufferSeconds + PostReportXpPopupBufferSeconds);
+                    HoldRoundEndHudChrome(hud, ReportCloseXpBufferSeconds + PostReportXpPopupBufferSeconds);
+                    _reportSequenceActive = false;
+                    XpPopupGateSnapshot gate = GetXpPopupGateSnapshot(hud);
+                    ContractsBootstrap.Log?.LogDebug(
+                        "[MoonContracts.ReportDiag] Performance report sequence handing off to the existing XP window: " +
+                        gate.FormatForLog());
+                    RestoreControlTipLinesAfterReportClose(hud);
+                }
             }
         }
 
@@ -2266,7 +3278,7 @@ namespace Y4NGZCompany.Contracts._Shared
             }
 
             gate = GetXpPopupGateSnapshot(hud);
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] Delayed XP/token replay gate clear: " +
                 $"owner='{owner ?? "unspecified"}', elapsed={Time.realtimeSinceStartup - start:0.00}s, " +
                 gate.FormatForLog());
@@ -2274,15 +3286,50 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static RectTransform FindPerformanceReportRow()
         {
+            // The row this assembly built is the row this assembly is looking for, so the
+            // scene walk is only ever a fallback for a row an earlier report left behind.
+            if (_activeReportRow != null)
+            {
+                _cachedReportRow = _activeReportRow;
+                return _activeReportRow;
+            }
+
+            if (_cachedReportRow != null)
+                return _cachedReportRow;
+
+            float now = Time.realtimeSinceStartup;
+            if (now < _reportRowLookupRetryAtRealtime)
+                return null;
+
+            _reportRowLookupRetryAtRealtime = now + RoundEndLookupRetrySeconds;
             RectTransform[] rects = Resources.FindObjectsOfTypeAll<RectTransform>();
             for (int i = 0; i < rects.Length; i++)
             {
                 RectTransform rect = rects[i];
                 if (rect != null && string.Equals(rect.name, RowName, StringComparison.Ordinal))
+                {
+                    _cachedReportRow = rect;
                     return rect;
+                }
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Drops every held reference from the round-end lookups. Called wherever the
+        /// presentation ends, so the next round never reads a row or a level-up box that
+        /// belonged to the last one - a destroyed object would resolve to null on its own,
+        /// but one that merely got re-used would not.
+        /// </summary>
+        private static void ResetRoundEndLookupCaches()
+        {
+            _cachedReportRow = null;
+            _cachedLevelUpBox = null;
+            CachedUpgradeTokenStrips.Clear();
+            _reportRowLookupRetryAtRealtime = 0f;
+            _levelUpBoxLookupRetryAtRealtime = 0f;
+            _upgradeTokenStripLookupRetryAtRealtime = 0f;
         }
 
         internal static void BeginXpPopupSequence(HUDManager hud, string owner, object xpBreakdownLog)
@@ -2312,7 +3359,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 + XpPopupExitFailsafeSeconds
                 + 0.5f;
             HoldRoundEndHudChrome(hud, chromeHold);
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] XP/token presentation attached to the existing endgame pass: " +
                 _xpPopupReplayPlan.FormatForLog());
         }
@@ -2420,7 +3467,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 yield return null;
             }
 
-            ContractsBootstrap.Log?.LogInfo(
+            ContractsBootstrap.Log?.LogDebug(
                 "[MoonContracts.ReportDiag] Delayed XP/token UI wait finished: " +
                 $"elapsed={Time.realtimeSinceStartup - start:0.00}s, hold={plan.HoldSeconds:0.00}s, " +
                 $"failsafe={failsafeSeconds:0.00}s, timedOut={timedOut}.");
@@ -2792,7 +3839,8 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static bool IsXpRectOnScreen(RectTransform rect, Canvas canvas)
         {
-            if (Screen.width <= 0 || Screen.height <= 0)
+            Rect screenRect = CanvasScreenRect(canvas);
+            if (screenRect.width <= 0f || screenRect.height <= 0f)
                 return true;
 
             Camera camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay
@@ -2813,10 +3861,6 @@ namespace Y4NGZCompany.Contracts._Shared
                 maxY = Mathf.Max(maxY, point.y);
             }
 
-            Rect screenRect = canvas.pixelRect;
-            if (screenRect.width <= 0f || screenRect.height <= 0f)
-                screenRect = new Rect(0f, 0f, Screen.width, Screen.height);
-
             return maxX >= screenRect.xMin
                 && minX <= screenRect.xMax
                 && maxY >= screenRect.yMin
@@ -2825,9 +3869,25 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static RectTransform FindVisibleVanillaLevelUpBox(HUDManager hud)
         {
+            // #716 (audit B12): IsXpPopupVisible calls this every frame of the XP window, and
+            // this used to be a GameObject.Find backed by a walk of every loaded GameObject.
+            // The box is a fixed part of the endgame canvas, so one resolve holds for the
+            // life of the scene.
+            if (_cachedLevelUpBox != null)
+                return _cachedLevelUpBox;
+
+            float now = Time.realtimeSinceStartup;
+            if (now < _levelUpBoxLookupRetryAtRealtime)
+                return null;
+
+            _levelUpBoxLookupRetryAtRealtime = now + RoundEndLookupRetrySeconds;
+
             GameObject levelUpBox = GameObject.Find("/Systems/UI/Canvas/EndgameStats/LevelUp/LevelUpBox");
             if (levelUpBox != null && levelUpBox.TryGetComponent(out RectTransform directRect))
+            {
+                _cachedLevelUpBox = directRect;
                 return directRect;
+            }
 
             GameObject[] all = Resources.FindObjectsOfTypeAll<GameObject>();
             for (int i = 0; i < all.Length; i++)
@@ -2837,7 +3897,10 @@ namespace Y4NGZCompany.Contracts._Shared
                     continue;
 
                 if (obj.TryGetComponent(out RectTransform rect))
+                {
+                    _cachedLevelUpBox = rect;
                     return rect;
+                }
             }
 
             return null;
@@ -2889,18 +3952,44 @@ namespace Y4NGZCompany.Contracts._Shared
 
         private static bool IsUpgradeTokenStripVisible()
         {
+            // #716 (audit B12): reached every frame from IsXpMeterAnimating, which the XP gate
+            // polls. The three strips are Y4NGZUpgrades objects with fixed names, so the
+            // answer is an activeInHierarchy read on cached references. Only a negative
+            // re-scans - a strip created after the last scan is picked up within the retry
+            // interval - so the walk runs at most twice a second instead of once a frame.
+            for (int i = CachedUpgradeTokenStrips.Count - 1; i >= 0; i--)
+            {
+                RectTransform cached = CachedUpgradeTokenStrips[i];
+                if (cached == null || cached.gameObject == null)
+                {
+                    CachedUpgradeTokenStrips.RemoveAt(i);
+                    continue;
+                }
+
+                if (cached.gameObject.activeInHierarchy)
+                    return true;
+            }
+
+            float now = Time.realtimeSinceStartup;
+            if (now < _upgradeTokenStripLookupRetryAtRealtime)
+                return false;
+
+            _upgradeTokenStripLookupRetryAtRealtime = now + RoundEndLookupRetrySeconds;
+            CachedUpgradeTokenStrips.Clear();
+
+            bool visible = false;
             RectTransform[] rects = Resources.FindObjectsOfTypeAll<RectTransform>();
             for (int i = 0; i < rects.Length; i++)
             {
                 RectTransform rect = rects[i];
-                if (rect == null || rect.gameObject == null)
+                if (rect == null || rect.gameObject == null || !IsUpgradeTokenStripName(rect.name))
                     continue;
 
-                if (rect.gameObject.activeInHierarchy && IsUpgradeTokenStripName(rect.name))
-                    return true;
+                CachedUpgradeTokenStrips.Add(rect);
+                visible |= rect.gameObject.activeInHierarchy;
             }
 
-            return false;
+            return visible;
         }
 
         private static bool IsUpgradeTokenStripName(string name)
@@ -3006,7 +4095,7 @@ namespace Y4NGZCompany.Contracts._Shared
                     yield return null;
                 }
 
-                yield return new WaitForSeconds(0.15f);
+                yield return new WaitForSecondsRealtime(0.15f);
                 if (!ShouldSuppressRoundEndHudChrome())
                 {
                     RestoreSuppressedControlTipLines();
@@ -3058,7 +4147,24 @@ namespace Y4NGZCompany.Contracts._Shared
             if (_tooltipRestoreCoroutine != null)
             {
                 MonoBehaviour host = Plugin.CoroutineHost;
-                try { host?.StopCoroutine(_tooltipRestoreCoroutine); } catch { }
+                try
+                {
+                    host?.StopCoroutine(_tooltipRestoreCoroutine);
+                }
+                catch (Exception ex)
+                {
+                    // #716 (audit G5): swallowed on purpose - this is the failsafe, and a host
+                    // that cannot stop its own coroutine must not stop the HUD being handed
+                    // back. Named once at Debug so it is at least provable from a log.
+                    if (!_keepAliveStopFailureLogged)
+                    {
+                        _keepAliveStopFailureLogged = true;
+                        ContractsBootstrap.Log?.LogDebug(
+                            "[MoonContracts.ReportDiag] Round-end keep-alive stop threw " +
+                            $"{ex.GetType().Name}; continuing the force-restore.");
+                    }
+                }
+
                 _tooltipRestoreCoroutine = null;
             }
 
@@ -3066,6 +4172,7 @@ namespace Y4NGZCompany.Contracts._Shared
 
             RestoreSuppressedControlTipLines();
             RestoreXpPopupFadeGroup();
+            ResetRoundEndLookupCaches();
 
             ContractsBootstrap.Log?.LogWarning(
                 $"[MoonContracts.ReportDiag] Force-restored round-end HUD suppression ({reason}): " +
@@ -3287,8 +4394,24 @@ namespace Y4NGZCompany.Contracts._Shared
             if (canvasGroup == null)
                 return;
 
+            // #716 (audit B12): SuppressRoundEndHudChromeObjects re-asserts about twenty of
+            // these every frame for the length of the report, and each assert was a registry
+            // lookup plus four component writes. The re-assert exists for the frames where
+            // vanilla writes an element's target alpha back, so it is kept - but only as a
+            // write when something actually moved. The first claim always goes through,
+            // because that is the call the registry captures the pre-suppression snapshot and
+            // the HUDElement half from.
             if (!SuppressedReportHudCanvasGroups.Contains(canvasGroup))
+            {
                 SuppressedReportHudCanvasGroups.Add(canvasGroup);
+            }
+            else if (canvasGroup.alpha <= 0f
+                && !canvasGroup.interactable
+                && !canvasGroup.blocksRaycasts
+                && (element == null || element.targetAlpha <= 0f))
+            {
+                return;
+            }
 
             HudSuppressionRegistry.Suppress(canvasGroup, HudSuppressionHolders.RoundEndReport, element);
         }
@@ -3307,8 +4430,12 @@ namespace Y4NGZCompany.Contracts._Shared
             if (obj == null)
                 return;
 
+            // Same write-on-change rule as SuppressCanvasGroup above: an object we already
+            // claimed and that is still inactive needs no SetActive(false) this frame.
             if (!SuppressedReportTooltips.Contains(obj))
                 SuppressedReportTooltips.Add(obj);
+            else if (!obj.activeSelf)
+                return;
 
             HudSuppressionRegistry.SuppressObject(obj, HudSuppressionHolders.RoundEndReport);
         }
@@ -3362,7 +4489,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 return string.Empty;
 
             if (box.Kind == ReportPerformanceBoxKind.Impact)
-                return FormatImpactPercent(box, 0f);
+                return string.IsNullOrWhiteSpace(box.ValueOverride) ? FormatImpactPercent(box, 0f) : box.ValueOverride;
 
             if (!string.IsNullOrWhiteSpace(box.ValueOverride))
                 return box.ValueOverride;
@@ -3384,8 +4511,10 @@ namespace Y4NGZCompany.Contracts._Shared
             if (box.Kind == ReportPerformanceBoxKind.Grade)
                 return string.IsNullOrWhiteSpace(box.ValueOverride) ? "-----" : box.ValueOverride;
 
+            // #747: an impact cell with nothing to report states a plain figure instead of a
+            // signed zero percent - CASUALTIES over "0", not over "+0%".
             if (box.Kind == ReportPerformanceBoxKind.Impact)
-                return FormatImpactPercent(box, amount);
+                return string.IsNullOrWhiteSpace(box.ValueOverride) ? FormatImpactPercent(box, amount) : box.ValueOverride;
 
             int value = Mathf.Max(0, amount);
             if (box.Kind == ReportPerformanceBoxKind.Collected)
@@ -3396,11 +4525,10 @@ namespace Y4NGZCompany.Contracts._Shared
                 return $"{value}/{box.SecondaryValue}";
             }
 
-            if (!box.HasSign)
-                return $"${value}";
-
-            string sign = box.IsIncrease ? "+" : "-";
-            return $"{sign}${value}";
+            // #747: a bare figure. The report font's currency glyph draws as a block even
+            // though the font reports it present, and the revised quota's direction is the
+            // arrow beside it, so neither a sign nor a currency mark is written.
+            return value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private static bool ShouldAnimateNumeric(ContractPerformanceReportBox box)
@@ -3455,7 +4583,7 @@ namespace Y4NGZCompany.Contracts._Shared
         private static string FormatImpactPercent(ContractPerformanceReportBox box, float percent)
         {
             float value = Mathf.Max(0f, percent);
-            string sign = box != null && box.IsIncrease ? "+" : "-";
+            string sign = FigureGlyph(box != null && box.IsIncrease ? "+" : "-");
             if (value <= 0.001f)
                 return box != null && box.ShowSignAtZero ? sign + "0%" : "0%";
 
@@ -3508,6 +4636,7 @@ namespace Y4NGZCompany.Contracts._Shared
 
             int start = GetStartAmount(item.Box);
             int target = GetTargetAmount(item.Box);
+            int direction = Math.Sign(target - start);
             bool showFinalQuotaDirection = item.Box.IsFinalQuota
                 && item.Box.HasStartAmount
                 && item.Box.Amount != item.Box.StartAmount;
@@ -3515,7 +4644,7 @@ namespace Y4NGZCompany.Contracts._Shared
             if (duration <= 0.01f)
             {
                 item.Text.text = FormatAmount(item.Box, target);
-                SetActiveScanlineProgress(item.Visual, 1f);
+                SetActiveScanlineProgress(item.Visual, 1f, direction);
                 yield break;
             }
 
@@ -3524,14 +4653,14 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 float progress = Mathf.Clamp01(elapsed / duration);
                 item.Text.text = FormatAmount(item.Box, GetSettlingAmount(start, target, progress));
-                SetActiveScanlineProgress(item.Visual, progress);
-                elapsed += Time.deltaTime;
+                SetActiveScanlineProgress(item.Visual, progress, direction);
+                elapsed += Time.unscaledDeltaTime;
                 yield return null;
             }
 
             if (item.Text != null)
                 item.Text.text = FormatAmount(item.Box, target);
-            SetActiveScanlineProgress(item.Visual, 1f);
+            SetActiveScanlineProgress(item.Visual, 1f, direction);
         }
 
         private static IEnumerator AnimateImpactBox(AnimatedAmount item, AudioSource audioSource)
@@ -3540,8 +4669,13 @@ namespace Y4NGZCompany.Contracts._Shared
                 yield break;
 
             RestoreQualifierBand(item);
+            if (!string.IsNullOrWhiteSpace(item.Box.ValueOverride))
+            {
+                item.Text.text = item.Box.ValueOverride;
+                yield break;
+            }
 
-            yield return new WaitForSeconds(0.18f);
+            yield return new WaitForSecondsRealtime(0.18f);
 
             float targetPercent = Mathf.Abs(item.Box.ImpactPercent);
             float duration = GetCountdownDuration(item.Box);
@@ -3560,7 +4694,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 float eased = 1f - Mathf.Pow(1f - progress, 3f);
                 item.Text.text = FormatImpactPercent(item.Box, Mathf.Lerp(0f, targetPercent, eased));
                 SetActiveScanlineProgress(item.Visual, progress);
-                elapsed += Time.deltaTime;
+                elapsed += Time.unscaledDeltaTime;
                 yield return null;
             }
 
@@ -3575,8 +4709,11 @@ namespace Y4NGZCompany.Contracts._Shared
             if (item.Text == null || item.Box == null)
                 yield break;
 
+            // #716 (audit E12): the grade cell is a bare letter (guidelines, "The LGU_ report
+            // row"), so a missing grade is one glyph wide like every grade that resolves - a
+            // five-dash rule read as a redacted field rather than as "no grade".
             string finalGrade = string.IsNullOrWhiteSpace(item.Box.ValueOverride)
-                ? "-----"
+                ? "-"
                 : item.Box.ValueOverride.Trim();
             string[] flicker = { "F", "D", "C", "B", "A", "S" };
             float elapsed = 0f;
@@ -3585,7 +4722,7 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 int index = Mathf.Clamp(Mathf.FloorToInt((elapsed / duration) * flicker.Length), 0, flicker.Length - 1);
                 item.Text.text = flicker[index];
-                elapsed += Time.deltaTime;
+                elapsed += Time.unscaledDeltaTime;
                 yield return null;
             }
 
@@ -3607,7 +4744,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 ApplyBorderColor(visual, border);
                 if (visual.Fill != null)
                 visual.Fill.color = new Color(ActiveColor.r, ActiveColor.g, ActiveColor.b, strong ? 0.20f * pulse : 0.12f * pulse);
-                elapsed += Time.deltaTime;
+                elapsed += Time.unscaledDeltaTime;
                 yield return null;
             }
         }
@@ -3655,7 +4792,7 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 float progress = Mathf.Clamp01(elapsed / duration);
                 ApplyCellAlpha(visual, progress);
-                elapsed += Time.deltaTime;
+                elapsed += Time.unscaledDeltaTime;
                 yield return null;
             }
 
@@ -3709,19 +4846,19 @@ namespace Y4NGZCompany.Contracts._Shared
             }
         }
 
-        private static void SetActiveScanlineProgress(ReportCellVisual visual, float progress)
+        private static void SetActiveScanlineProgress(ReportCellVisual visual, float progress, int direction = 1)
         {
             if (visual?.Sweep == null)
                 return;
 
-            visual.Sweep.gameObject.SetActive(true);
+            visual.Sweep.gameObject.SetActive(direction != 0);
             if (visual.Sweep.rectTransform != null)
             {
-                float y = Mathf.Lerp(0.12f, 0.88f, Mathf.Clamp01(progress));
+                float y = PerformanceReportMotion.SweepPosition(progress, direction);
                 visual.Sweep.rectTransform.anchorMin = new Vector2(0.08f, y);
                 visual.Sweep.rectTransform.anchorMax = new Vector2(0.92f, y);
-                visual.Sweep.rectTransform.offsetMin = new Vector2(0f, -1f);
-                visual.Sweep.rectTransform.offsetMax = new Vector2(0f, 1f);
+                visual.Sweep.rectTransform.offsetMin = new Vector2(0f, -0.35f);
+                visual.Sweep.rectTransform.offsetMax = new Vector2(0f, 0.35f);
             }
         }
 
@@ -3972,19 +5109,93 @@ namespace Y4NGZCompany.Contracts._Shared
             return null;
         }
 
+        // #747: the glyphs the row's figures need beyond letters and digits. The vanilla
+        // report font does not carry all of them - "+$240" rendered as a fallback-font plus
+        // and a missing-glyph box - so the template is the first vanilla report text whose
+        // own font (no fallbacks) has every one, and any glyph still missing is dropped
+        // from the figure rather than drawn by a font the panel never uses.
+        private const string ReportFigureGlyphs = "$+-%/";
+        private static TMP_FontAsset _reportGlyphFont;
+
         private static TextMeshProUGUI FindBoxTextTemplate(HUDManager hud, TextMeshProUGUI fallback)
         {
+            var candidates = new List<TextMeshProUGUI>();
             var playerNames = hud?.statsUIElements?.playerNamesText;
             if (playerNames != null)
             {
                 for (int i = 0; i < playerNames.Length; i++)
                 {
                     if (playerNames[i] != null)
-                        return playerNames[i];
+                        candidates.Add(playerNames[i]);
                 }
             }
 
-            return fallback;
+            if (hud?.statsUIElements?.quotaNumerator != null)
+                candidates.Add(hud.statsUIElements.quotaNumerator);
+            if (hud?.statsUIElements?.gradeLetter != null)
+                candidates.Add(hud.statsUIElements.gradeLetter);
+            if (fallback != null)
+                candidates.Add(fallback);
+            if (candidates.Count == 0)
+                return null;
+
+            TextMeshProUGUI chosen = candidates[0];
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (FontHasGlyphs(candidates[i].font, ReportFigureGlyphs))
+                {
+                    chosen = candidates[i];
+                    break;
+                }
+            }
+
+            if (_reportGlyphFont != chosen.font)
+            {
+                _reportGlyphFont = chosen.font;
+                ContractsBootstrap.Log?.LogDebug(
+                    "[MoonContracts.ReportDiag] Report text template: " +
+                    $"'{DescribeTransform(chosen.transform)}' font='{(chosen.font != null ? chosen.font.name : "<none>")}', " +
+                    $"missing figure glyphs='{MissingGlyphs(chosen.font, ReportFigureGlyphs)}'.");
+            }
+
+            return chosen;
+        }
+
+        private static bool FontHasGlyphs(TMP_FontAsset font, string glyphs)
+        {
+            return font != null && MissingGlyphs(font, glyphs).Length == 0;
+        }
+
+        private static string MissingGlyphs(TMP_FontAsset font, string glyphs)
+        {
+            if (font == null)
+                return glyphs;
+
+            var missing = new StringBuilder();
+            for (int i = 0; i < glyphs.Length; i++)
+            {
+                if (!font.HasCharacter(glyphs[i], false, false))
+                    missing.Append(glyphs[i]);
+            }
+
+            return missing.ToString();
+        }
+
+        /// <summary>A figure with every glyph the report font cannot draw removed.</summary>
+        private static string FigureGlyph(string glyph)
+        {
+            if (string.IsNullOrEmpty(glyph) || _reportGlyphFont == null)
+                return glyph;
+
+            var kept = new StringBuilder(glyph.Length);
+            for (int i = 0; i < glyph.Length; i++)
+            {
+                char c = glyph[i];
+                if (ReportFigureGlyphs.IndexOf(c) < 0 || _reportGlyphFont.HasCharacter(c, false, false))
+                    kept.Append(c);
+            }
+
+            return kept.ToString();
         }
 
         private static RectTransform FindCanvasRoot(HUDManager hud, TextMeshProUGUI titleText)
@@ -4180,7 +5391,15 @@ namespace Y4NGZCompany.Contracts._Shared
                 return false;
 
             string value = text.Trim();
-            return value.StartsWith("CONTRACT COMPLETE:", StringComparison.OrdinalIgnoreCase)
+            // #749: the live format is "<CONTRACT> \u00B7 SUCCESSFUL/FAILURE" - subject first,
+            // so it is a suffix match. The #716 FULFILLED/VOIDED suffixes and the status-first
+            // prefixes before them stay recognized: Restore has to hand back a title written
+            // by an older build of this assembly that a save/session carried across.
+            return value.EndsWith(" \u00B7 SUCCESSFUL", StringComparison.OrdinalIgnoreCase)
+                || value.EndsWith(" \u00B7 FAILURE", StringComparison.OrdinalIgnoreCase)
+                || value.EndsWith(" \u00B7 FULFILLED", StringComparison.OrdinalIgnoreCase)
+                || value.EndsWith(" \u00B7 VOIDED", StringComparison.OrdinalIgnoreCase)
+                || value.StartsWith("CONTRACT COMPLETE:", StringComparison.OrdinalIgnoreCase)
                 || value.StartsWith("CONTRACT FAILED:", StringComparison.OrdinalIgnoreCase)
                 || value.StartsWith("DIRECTIVE COMPLETE:", StringComparison.OrdinalIgnoreCase)
                 || value.StartsWith("DIRECTIVE FAILED:", StringComparison.OrdinalIgnoreCase);
@@ -4203,8 +5422,7 @@ namespace Y4NGZCompany.Contracts._Shared
         {
             for (Transform current = transform; current != null; current = current.parent)
             {
-                if (string.Equals(current.name, RowName, StringComparison.Ordinal)
-                    || string.Equals(current.name, LegacyBottomLineName, StringComparison.Ordinal))
+                if (string.Equals(current.name, RowName, StringComparison.Ordinal))
                 {
                     return true;
                 }
@@ -4388,6 +5606,7 @@ namespace Y4NGZCompany.Contracts._Shared
             internal Vector2 OffsetMin;
             internal Vector2 OffsetMax;
             internal bool HasRect;
+            internal bool RichText;
             internal bool WordWrapping;
             internal TextOverflowModes OverflowMode;
             internal TextAlignmentOptions Alignment;

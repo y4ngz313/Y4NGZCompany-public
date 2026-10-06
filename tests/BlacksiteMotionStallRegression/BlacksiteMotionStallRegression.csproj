@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionPolicy.cs" Link="MotionPolicy.cs"/>
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionResult.cs" Link="MotionResult.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteArrivalPolicy.cs" Link="ArrivalPolicy.cs"/>
+    <!-- #874 S4 / #1293 R2: the progress ledger's Unity-free rules (the static half; BlacksiteMotionMonitor.Server.cs is the host tick and is not linked). -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionMonitor.cs" Link="MotionMonitor.cs"/><!-- #874 S8.5: the ground corridor follower, driven headlessly against the UnityEngine.Vector3 stub beside it. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteGroundRouteFollower.cs" Link="GroundRouteFollower.cs"/><!-- #990 S16 D2: the pursuit floor is derived from the recovery ladder own definition of moved, so the ladder comes with the motion policy. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="RecoveryLadder.cs"/>
+    <!-- #1305 H (C2): the brain's decision rule and retained-behaviour state; the combat policy comes
+         with the threat table's band constants. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBehaviourSelector.cs" Link="BehaviourSelector.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCombatPolicy.cs" Link="CombatPolicy.cs" />
+    <!-- BlacksiteCombatPolicy derives its impact lead from the baton's authored ActiveFrom
+         frame, so the (Unity-free) baton policy comes with it. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBatonPolicy.cs" Link="BatonPolicy.cs" />
+    <!-- #1019 S5: the one type that owns reach, stand-off, arrival tolerance and the hit test's
+         band for every body profile, with the ArrivalTolerance <= (MaxReach - MinReach) / 2 proof
+         as a const-expression division that fails the BUILD. Unity-free, and it comes with
+         BlacksiteCombatPolicy, whose melee constants become forwarders to its Humanoid row. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEngagementGeometry.cs" Link="EngagementGeometry.cs" />
+    <!-- #1019 S5: the threat table and its vocabulary. Unity-free. The support-level
+         enum comes with it; it was moved out of the Unity-bound BlacksiteThreatCompatibility.cs so
+         a headless suite can carry it at all. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMonsterSupportLevel.cs" Link="MonsterSupportLevel.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteThreatResponse.cs" Link="ThreatResponse.cs" />
+    <!-- #874 P-S1: the guard leash is the Guard DUTY's goal selection, so the leash rows drive the
+         production rule with the duty kinds it is decided by. BlacksiteRaidJob.cs carries
+         BlacksiteJobKind and is Unity-free; BlacksiteDeploymentPolicy.cs is Vector3-only. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRaidJob.cs" Link="RaidJob.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteDeploymentPolicy.cs" Link="DeploymentPolicy.cs" />
+    <!-- #874 Q6: the leash is a route test on the Unity-free patrol policy, which owns its value. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePatrolPolicy.cs" Link="PatrolPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePatrolPolicy.Duty.cs" Link="PatrolPolicy.Duty.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWait.cs" Link="Wait.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteExtractionSequence.cs" Link="ExtractionSequence.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteLandingGearPolicy.cs" Link="LandingGearPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLease.cs" Link="ResourceLease.cs" />
+    <!-- #874 (2026-09-25): the sweep-hold floor is derived from the slowest idle turn, the rest
+         set's rate; the stance policy is Unity-free and reads the one locomotion speed table. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteStancePolicy.cs" Link="StancePolicy.cs" />
+    <!-- #1305 S3: the member order owns the entrance band, so the row builds the production order. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadOrder.cs" Link="SquadOrder.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteLocomotionSpeedTable.cs" Link="LocomotionSpeedTable.cs" />
+  </ItemGroup></Project>

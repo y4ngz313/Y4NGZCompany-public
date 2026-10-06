@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCombatPolicy.cs" Link="BlacksiteCombatPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCombatAcquisition.cs" Link="BlacksiteCombatAcquisition.cs" />
+    <!-- #874 S10.1: BlacksiteCombatPolicy derives its impact lead from the baton's authored
+         ActiveFrom frame, so the (Unity-free) baton policy comes with it. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBatonPolicy.cs" Link="BlacksiteBatonPolicy.cs" />
+    <!-- #874 S10.1: the contact-velocity estimator is Unity-free for exactly this reason. The
+         predictive commit is arithmetic, so it is pinned here and not only in the native run. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteContactVelocity.cs" Link="BlacksiteContactVelocity.cs" />
+    <!-- #1019 S5: the one type that owns reach, stand-off, arrival tolerance and the hit test's
+         band for every body profile, with the ArrivalTolerance <= (MaxReach - MinReach) / 2 proof
+         as a const-expression division that fails the BUILD. Unity-free, and linked here because
+         BlacksiteCombatPolicy's melee constants become forwarders to its Humanoid row. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEngagementGeometry.cs" Link="BlacksiteEngagementGeometry.cs" />
+    <!-- #1019 S5: the threat table and its vocabulary. Unity-free. It reads the geometry above and
+         the score table's own two constants, so the (Unity-free) selector and the support-level
+         enum come with it - the enum was moved out of the Unity-bound BlacksiteThreatCompatibility.cs
+         for exactly this reason. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMonsterSupportLevel.cs" Link="BlacksiteMonsterSupportLevel.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBehaviourSelector.cs" Link="BlacksiteBehaviourSelector.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteThreatResponse.cs" Link="BlacksiteThreatResponse.cs" />
+    <!-- #1083 (WP I): the combat give-up clock. Its decision - three confirmed hits that move a
+         contact's enemyHP by nothing, and that INSTANCE is weapons-excluded for the round - is a
+         count and a comparison, so it lives in a Unity-free class and is pinned here beside the
+         threat table whose WeaponsExcluded it feeds. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteFutileDamageMemo.cs" Link="BlacksiteFutileDamageMemo.cs" />
+    <!-- #874 N8: the Old Bird warning budget - two bursts per member, closed by one attack on the
+         squad - is a count and a latch, so it is Unity-free and pinned beside the give-up clock. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWarningFireMemo.cs" Link="BlacksiteWarningFireMemo.cs" />
+    <!-- #1077: the aim-pose numbers, and the pure "may the aimed pose be requested at this speed"
+         decision that keeps an armed member out of a static aimed idle he would slide in. Unity-free
+         on purpose (its own summary says so), and it reads BlacksiteCombatPolicy's moving-shot
+         threshold above, so the two can be pinned against each other rather than transcribed. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteAimPosePolicy.cs" Link="BlacksiteAimPosePolicy.cs" />
+    <!-- #874 Q7: the stance owner's rule, the rest turn, the gesture gate and the one locomotion
+         speed table. Both Unity-free; the fire-pose table rides in BlacksiteAimPosePolicy above. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteStancePolicy.cs" Link="BlacksiteStancePolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteLocomotionSpeedTable.cs" Link="BlacksiteLocomotionSpeedTable.cs" />
+    <!-- #874 Q1: CanBeginEntrance reads the hand-off from the one arrival table, which derives its
+         margin from the (Unity-free) motion policy; the lease vocabulary comes with that. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteArrivalPolicy.cs" Link="BlacksiteArrivalPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionPolicy.cs" Link="BlacksiteMotionPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionResult.cs" Link="BlacksiteMotionResult.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="BlacksiteRecoveryLadder.cs" />
+  </ItemGroup>
+</Project>

@@ -231,7 +231,45 @@ namespace Y4NGZCompany.Contracts.PestControl
             LeverPulled?.Invoke(player);
         }
 
+        /// <summary>Hover text while the authored art is still being instantiated (#716).</summary>
+        private const string AssemblingTip = "[ Assembling rig... ]";
+
+        private bool _assemblyPending;
+        private string _requestedTip = "Drop cage : [LMB]";
+        private bool _requestedInteractable = true;
+
+        /// <summary>
+        /// #716. The rig's shape is final the moment the build returns, but its meshes arrive over
+        /// the next few frames. The lever is held shut for that window so nobody drops a cage whose
+        /// panels are still appearing; the tip the controller asked for in the meantime is
+        /// remembered and applied when the last part lands.
+        /// </summary>
+        internal void BeginDeferredAssembly()
+        {
+            _assemblyPending = true;
+            ApplyLeverTrigger(AssemblingTip, false);
+        }
+
+        internal void CompleteDeferredAssembly()
+        {
+            if (!_assemblyPending)
+                return;
+
+            _assemblyPending = false;
+            ApplyLeverTrigger(_requestedTip, _requestedInteractable);
+        }
+
         internal void SetLeverHoverTip(string tip, bool interactable)
+        {
+            _requestedTip = tip;
+            _requestedInteractable = interactable;
+            if (_assemblyPending)
+                return;
+
+            ApplyLeverTrigger(tip, interactable);
+        }
+
+        private void ApplyLeverTrigger(string tip, bool interactable)
         {
             if (_trigger == null)
                 return;
@@ -239,6 +277,7 @@ namespace Y4NGZCompany.Contracts.PestControl
             _trigger.interactable = interactable;
             _trigger.hoverTip = tip;
             _trigger.disabledHoverTip = tip;
+            PestControlTrapAssembler.ApplyLeverHoverIcon(_trigger);
         }
 
         internal bool TryDrop(out string reason)

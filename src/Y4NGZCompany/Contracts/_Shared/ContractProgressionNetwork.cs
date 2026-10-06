@@ -121,6 +121,12 @@ namespace Y4NGZCompany.Contracts._Shared
             if (network.IsServer || messaging == null || !network.IsConnectedClient)
                 return;
 
+            // #716/B13: this runs every frame on every client. The round-change check cannot
+            // move below the _replaySatisfied early-out — a satisfied client would then never
+            // notice the next round and never ask for its ledger — so the fix is on the other
+            // side: CurrentRoundId() now compares the seed and level ints and only rebuilds
+            // the string when they actually move, and the comparison below short-circuits on
+            // reference equality for the cached instance.
             string roundId = ContractProgressionEvents.CurrentRoundId();
             if (!string.Equals(roundId, _clientRoundId, StringComparison.Ordinal))
                 ResetClientReplayState(roundId);
@@ -352,6 +358,11 @@ namespace Y4NGZCompany.Contracts._Shared
             WriteText(ref writer, progressionEvent.ContractType);
             WriteText(ref writer, progressionEvent.SourceLabel);
             WriteText(ref writer, progressionEvent.RiskLevel);
+            // #1201: appended after the last string, so the message name stays .v1. An older
+            // client stops reading before it and ignores it; an older host never sends it and the
+            // reader below defaults it to false. Replay re-writes the stored event, so a late
+            // joiner gets the flag too.
+            writer.WriteValueSafe(progressionEvent.CrewWide ? (byte)1 : (byte)0);
         }
 
         private static void OnProgressionMessage(ulong senderClientId, FastBufferReader reader)
@@ -374,6 +385,12 @@ namespace Y4NGZCompany.Contracts._Shared
                 ReadText(ref reader, out string contractType);
                 ReadText(ref reader, out string sourceLabel);
                 ReadText(ref reader, out string riskLevel);
+                bool crewWide = false;
+                if (reader.TryBeginRead(1))
+                {
+                    reader.ReadByte(out byte crewWideByte);
+                    crewWide = crewWideByte != 0;
+                }
 
                 if (!Enum.IsDefined(typeof(ContractProgressionEventKind), kind))
                     return;
@@ -395,7 +412,8 @@ namespace Y4NGZCompany.Contracts._Shared
                     RiskLevel = riskLevel,
                     Count = count,
                     Seconds = seconds,
-                    ContractSucceeded = succeeded != 0
+                    ContractSucceeded = succeeded != 0,
+                    CrewWide = crewWide
                 });
             }
             catch (Exception ex)

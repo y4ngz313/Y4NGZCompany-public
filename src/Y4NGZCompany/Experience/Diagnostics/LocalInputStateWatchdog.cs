@@ -9,6 +9,7 @@ using GameNetcodeStuff;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Y4NGZCore.Diagnostics;
 
 namespace Y4NGZCompany.Experience.Diagnostics
 {
@@ -59,8 +60,11 @@ namespace Y4NGZCompany.Experience.Diagnostics
     {
         internal const string LogTag = "[InputWatchdog]";
 
-        /// <summary>Seconds a monitored flag may stay set before it counts as stuck.</summary>
-        private const float StuckSeconds = 3f;
+        /// <summary>
+        /// Seconds a monitored flag may stay set before it counts as stuck. The seated-station
+        /// exception lives in <see cref="LocalInputStuckThreshold"/>, which owns both numbers.
+        /// </summary>
+        private const float StuckSeconds = LocalInputStuckThreshold.StuckSeconds;
 
         /// <summary>
         /// Gap, in seconds, between successive warns within one stuck episode. The first warn is
@@ -94,6 +98,19 @@ namespace Y4NGZCompany.Experience.Diagnostics
         private const int FlagIsMenuOpen = 9;
         private const int FlagCount = 10;
 
+        /// <summary>
+        /// #1087: the four flags a seated operator station (the CCTV monitor desk) holds together
+        /// for the whole session, which is minutes, not seconds. Asserted as a set they get
+        /// <see cref="LocalInputStuckThreshold.SeatedStationStuckSeconds"/>; any partial subset
+        /// keeps the 3s threshold, so a flag left behind after the station releases the player is
+        /// still reported promptly. Mask only — no dependency on whichever plugin seats them.
+        /// </summary>
+        private const int SeatedStationMask =
+            (1 << FlagInSpecialInteractAnimation)
+            | (1 << FlagDisableInteract)
+            | (1 << FlagDisableMoveInput)
+            | (1 << FlagDisableLookInput);
+
         private static readonly string[] FlagNames =
         {
             "inSpecialInteractAnimation",
@@ -122,7 +139,18 @@ namespace Y4NGZCompany.Experience.Diagnostics
         private static int _writerRingCount;
 
         private static ManualLogSource _log;
+        // #694: always on; retired from the config surface. The watchdog costs nothing
+        // while every flag is clear, so there was no reason for players to touch it.
         private static ConfigEntry<bool> _enabled;
+        /// <summary>
+        /// Per flag: true while that flag's stuck state was actually reported at Warning.
+        /// The recovery line matches it — a Warning episode is worth an Info recovery, a
+        /// landing-window Debug episode is not. Per flag rather than one global, because
+        /// <see cref="LogCleared"/> reports one named flag and ten can be stuck at once, and
+        /// because <c>_reportedStuck</c> is set even on passes where the backoff throttles the
+        /// report away, which must not leave a flag claiming a Warning that never printed.
+        /// </summary>
+        private static readonly bool[] _stuckReportedAtWarning = new bool[FlagCount];
         private static bool _initialized;
         private static bool _anyTracked;
 
@@ -131,6 +159,15 @@ namespace Y4NGZCompany.Experience.Diagnostics
         private static int _warnEpisodeStep;
         private static float _nextClearLogAt;
         private static int _suppressedClearLines;
+
+        /// <summary>
+        /// #1087: true while every <see cref="SeatedStationMask"/> flag is asserted, and the time
+        /// that stopped being true. The hold timers in <see cref="_trueSince"/> are per flag and
+        /// keep pointing at the start of the seated session, so this is what a flag left behind
+        /// after the station releases the player is timed from.
+        /// </summary>
+        private static bool _seatedStationMaskComplete;
+        private static float _seatedStationMaskReleasedAt = float.NegativeInfinity;
 
         /// <summary>
         /// Opt-in "some non-vanilla UI owns input right now" counter, driven by
@@ -175,6 +212,16 @@ namespace Y4NGZCompany.Experience.Diagnostics
         /// <c>PestControlLeverPlayerAnimation/&lt;HoldRoutine&gt;.MoveNext</c>) are deliberately
         /// not hooked: their names are unstable across compilations and a per-MoveNext postfix
         /// runs every frame of the coroutine.
+        ///
+        /// <para><b>Vanilla only, since #612 task 1.4.</b> This array used to carry six more
+        /// entries naming <c>PestControlLeverPlayerAnimation</c>, three <c>BundyVictim*</c>
+        /// types and <c>ShipSystemsController</c> — that is, one static field with compile-time
+        /// <c>typeof</c> references to all three future DLLs at once, inside a type the plan
+        /// moves to Core, where none of those types exist. Those six now arrive through
+        /// <see cref="InputWatchdogWriterRegistry"/>, which each feature calls at startup. The
+        /// vanilla entries stay here because Assembly-CSharp is referenced by every assembly
+        /// including Core, so there is nothing to invert, and because the "verified against v81
+        /// IL" reasoning above belongs next to the list it justifies.</para>
         /// </summary>
         private static readonly (Type Owner, string TypeName, string MethodName)[] WriterAttributionTargets =
         {
@@ -186,16 +233,21 @@ namespace Y4NGZCompany.Experience.Diagnostics
             (typeof(InteractTrigger), null, "StopSpecialAnimation"),
             (typeof(InteractTrigger), null, "CancelLadderAnimation"),
             (typeof(EnemyAI), null, "CancelSpecialAnimationWithPlayer"),
-
-            // This assembly's own writers (grep of src\Y4NGZCompany for the field). Named through
-            // typeof so a rename is a compile error here rather than a silent runtime miss.
-            (typeof(Y4NGZCompany.Contracts.PestControl.PestControlLeverPlayerAnimation), null, "Release"),
-            (typeof(Y4NGZCompany.Escalations.Bundy.BundyVictimInteractionsBridge), null, "ClearVictimSpecialAnimationForDeath"),
-            (typeof(Y4NGZCompany.Escalations.Bundy.BundyVictimPlayableController), null, "RefreshPlayerLockState"),
-            (typeof(Y4NGZCompany.Escalations.Bundy.BundyVictimPlayableController), null, "RestorePlayerState"),
-            (typeof(Y4NGZCompany.Escalations.Bundy.BundyVictimPlayableController), null, "ClearBundyLocks"),
-            (typeof(Y4NGZCompany.ShipSystems.Layout.ShipSystemsController), null, "RestorePlayersAfterRefit"),
         };
+
+        /// <summary>
+        /// The Harmony instance feature-registered writers are patched with, captured at
+        /// <see cref="Initialize"/>.
+        ///
+        /// <para>While the build is monolithic this is Contracted's instance for every feature,
+        /// exactly as before. After the split each plugin patches its own writers under its own
+        /// owner id, and this field becomes the one Core holds for whichever plugin owns the
+        /// watchdog — at which point a feature registering a writer it wants unpatched with its
+        /// own DLL needs to pass its own Harmony. That is a deliberate follow-up, not an
+        /// oversight: today all six writers are unpatched by the same
+        /// <c>UnpatchSelf()</c> that unpatched them before this change, so nothing regresses.</para>
+        /// </summary>
+        private static Harmony _writerAttributionHarmony;
 
         private struct WriterEvent
         {
@@ -237,27 +289,51 @@ namespace Y4NGZCompany.Experience.Diagnostics
                 return;
 
             _log = log;
-            _enabled = config.Bind(
-                "99 - Diagnostics",
+
+            // #612 task 1.4: registered before the config bind and before the enable check,
+            // because the pre-split host called Tick() every frame regardless of both. Tick()
+            // self-guards on _initialized and _enabled, so registering unconditionally is exact
+            // parity, and the registry's order table is what keeps this last in the frame.
+            // Owner is Contracted because Contracted initialises the watchdog today and its host
+            // is what tears it down. The plan moves this file to Y4NGZCore, which has no host of
+            // its own — at that point the owner becomes whichever plugin calls Initialize, and
+            // this argument is where that decision gets recorded.
+            Y4NGZCore.Lifecycle.ModuleTickRegistry.RegisterTick(
+                Y4NGZCore.Lifecycle.ModuleHarmonyIds.Contracted,
+                Y4NGZCore.Lifecycle.ModuleTickOrder.LocalInputStateWatchdog,
                 "LocalInputStateWatchdog",
+                Tick);
+
+            // A real bind, not a constant. The constant it replaces made the "Disabled by
+            // config" branch below unreachable. The key is new on purpose: the old name was
+            // never written to any .cfg, so binding it now would be binding whatever a hand
+            // edit happened to leave there.
+            _enabled = config?.Bind(
+                Y4NGZCompany.Core.ContractedConfigSections.Diagnostics,
+                "Local Input State Watchdog Enabled",
                 true,
-                "When true, the local player's interact-gating flags (inSpecialInteractAnimation, "
-                + "disableInteract, twoHanded and friends), the enabled state of the Interact/Discard/"
-                + "ActivateItem/SwitchItem input actions, and the last known writers of "
-                + "inSpecialInteractAnimation are logged once a flag has been stuck for more than 3 "
-                + "seconds outside a legitimate context, then at a geometrically backing-off rate for "
-                + "as long as that same episode lasts. Costs nothing while every flag "
-                + "is clear. Turn off only if a stuck-input false positive is spamming the log.");
+                "Watches the local player's input flags and reports only when one stays set long "
+                + "enough to mean the player has genuinely lost interact, movement or look "
+                + "control. Costs ten field reads per frame while nothing is wrong. Replaces an "
+                + "older watchdog key that was never bound and so never had any effect.");
 
             _initialized = true;
 
-            if (!_enabled.Value)
+            // Applied before the enable check, and unconditionally. Tick() re-reads the key
+            // live, so the watchdog can be switched on mid-session through a config manager —
+            // but the writer ring is what names the culprit, and a ring that only started
+            // filling at the moment the key flipped would hand that session reports with empty
+            // writers[]. The patches are postfix-only bookkeeping into a fixed-size ring, so
+            // paying for them while the watchdog is off is cheaper than the report being
+            // useless when it is turned on. Same argument as the tick registration above.
+            ApplyWriterAttributionPatches(harmony);
+
+            if (_enabled == null || !_enabled.Value)
             {
                 _log?.LogInfo($"{LogTag} Disabled by config; no flags are monitored.");
                 return;
             }
 
-            ApplyWriterAttributionPatches(harmony);
             _log?.LogInfo(
                 $"{LogTag} Monitoring {FlagCount} local-player input flags "
                 + $"(stuck threshold {StuckSeconds:0.#}s, then backing off to one line per "
@@ -276,6 +352,13 @@ namespace Y4NGZCompany.Experience.Diagnostics
             _nextTerminalLookupAt = 0f;
             _writerRingNext = 0;
             _writerRingCount = 0;
+
+            // #612 task 1.4: drop the late-registration subscription. The Harmony patches
+            // themselves are removed by the owner's UnpatchSelf, but a live subscription would
+            // keep this static type reachable from Core's registry and would try to patch
+            // through a Harmony instance that has already unpatched itself.
+            InputWatchdogWriterRegistry.TargetRegistered -= OnWriterTargetRegistered;
+            _writerAttributionHarmony = null;
         }
 
         /// <summary>
@@ -312,6 +395,23 @@ namespace Y4NGZCompany.Experience.Diagnostics
             _current[FlagInTerminalMenu] = player.inTerminalMenu;
             _current[FlagIsMenuOpen] = quickMenu != null && quickMenu.isMenuOpen;
 
+            // #1087: seated-station mask bookkeeping, before the per-flag pass that uses it.
+            int assertedMask = 0;
+            for (int i = 0; i < FlagCount; i++)
+            {
+                if (_current[i])
+                    assertedMask |= 1 << i;
+            }
+
+            bool seatedStationMaskComplete =
+                LocalInputStuckThreshold.IsSeatedStationMask(assertedMask, SeatedStationMask);
+            if (seatedStationMaskComplete)
+                _seatedStationMaskReleasedAt = float.NegativeInfinity;
+            else if (_seatedStationMaskComplete)
+                _seatedStationMaskReleasedAt = now;
+            _seatedStationMaskComplete = seatedStationMaskComplete;
+            float secondsSinceSeatedRelease = now - _seatedStationMaskReleasedAt;
+
             bool anyTrue = false;
             bool anyStuck = false;
             bool risingSpecialInteract = false;
@@ -330,8 +430,14 @@ namespace Y4NGZCompany.Experience.Diagnostics
                         continue;
                     }
 
-                    if (now - _trueSince[i] >= StuckSeconds)
+                    if (LocalInputStuckThreshold.IsStuck(
+                            (SeatedStationMask & (1 << i)) != 0,
+                            seatedStationMaskComplete,
+                            now - _trueSince[i],
+                            secondsSinceSeatedRelease))
+                    {
                         anyStuck = true;
+                    }
                 }
                 else if (_wasTrue[i])
                 {
@@ -368,11 +474,20 @@ namespace Y4NGZCompany.Experience.Diagnostics
                     continue;
 
                 float duration = now - _trueSince[i];
-                if (duration < StuckSeconds)
+                if (!LocalInputStuckThreshold.IsStuck(
+                        (SeatedStationMask & (1 << i)) != 0,
+                        seatedStationMaskComplete,
+                        duration,
+                        secondsSinceSeatedRelease))
+                {
                     continue;
+                }
 
                 anomalousMask |= 1 << i;
                 _reportedStuck[i] = true;
+                // Cleared here and set only by an EmitStuckWarning that actually printed at
+                // Warning, so a pass the backoff throttles below leaves this false.
+                _stuckReportedAtWarning[i] = false;
                 // Longest among the *anomalous* flags: a legitimately two-handed shovel carried
                 // for five minutes would otherwise always win and bury the real signal.
                 if (duration > longestDuration)
@@ -411,7 +526,15 @@ namespace Y4NGZCompany.Experience.Diagnostics
             int step = _warnEpisodeStep;
             _warnEpisodeStep = Math.Min(step + 1, WarnBackoffSeconds.Length);
             _nextWarnAt = now + WarnBackoffSeconds[Math.Min(step, WarnBackoffSeconds.Length - 1)];
-            EmitStuckWarning(player, quickMenu, now, longestIndex, longestDuration, terminalUiOpen);
+            // Vanilla's landing and leaving sequences hold disableLookInput (and friends) for
+            // the whole cinematic, which is well past the stuck threshold. That is not a fault,
+            // and warning on it every single landing trains the reader to ignore the line. The
+            // window is "a round is in progress but the ship has not settled": between leaving
+            // orbit and shipHasLanded, and again from the moment it lifts off. Inside it the
+            // same report is still emitted, at Debug, so a genuine fault that starts during
+            // landing is still on record.
+            bool landingSequence = round != null && !round.inShipPhase && !round.shipHasLanded;
+            EmitStuckWarning(player, quickMenu, now, longestIndex, longestDuration, terminalUiOpen, landingSequence, anomalousMask);
         }
 
         /// <summary>
@@ -448,43 +571,115 @@ namespace Y4NGZCompany.Experience.Diagnostics
             if (harmony == null)
                 return;
 
-            var postfix = new HarmonyMethod(
-                AccessTools.Method(typeof(LocalInputStateWatchdog), nameof(WriterAttributionPostfix)));
+            _writerAttributionHarmony = harmony;
 
             int patched = 0;
             int missed = 0;
 
             foreach (var target in WriterAttributionTargets)
             {
-                try
+                if (TryPatchWriter(
+                        harmony,
+                        target.Owner,
+                        target.TypeName,
+                        target.MethodName,
+                        "vanilla"))
                 {
-                    Type owner = target.Owner ?? AccessTools.TypeByName(target.TypeName);
-                    MethodInfo method = owner != null ? AccessTools.Method(owner, target.MethodName) : null;
-                    if (method == null || method.IsAbstract || method.ContainsGenericParameters)
-                    {
-                        missed++;
-                        _log?.LogDebug(
-                            $"{LogTag} Writer-attribution hook target not found: "
-                            + $"{target.TypeName ?? target.Owner?.FullName}.{target.MethodName}");
-                        continue;
-                    }
-
-                    harmony.Patch(method, postfix: postfix);
                     patched++;
                 }
-                catch (Exception ex)
+                else
                 {
                     missed++;
-                    _log?.LogDebug(
-                        $"{LogTag} Writer-attribution hook failed for "
-                        + $"{target.TypeName ?? target.Owner?.FullName}.{target.MethodName}: {ex.Message}");
                 }
             }
+
+            // #612 task 1.4: drain whatever features registered before the watchdog initialised,
+            // then keep hooking new registrations as they arrive. The watchdog is deliberately
+            // initialised ahead of every module (Plugin.Awake), so in practice every feature
+            // registration arrives through the event — but draining first makes the order
+            // irrelevant, which is what a registry has to guarantee if a future plugin's Awake
+            // ever runs before this one's.
+            var registered = InputWatchdogWriterRegistry.Targets;
+            for (int i = 0; i < registered.Count; i++)
+            {
+                if (TryPatchWriter(
+                        harmony,
+                        registered[i].Owner,
+                        null,
+                        registered[i].MethodName,
+                        registered[i].FeatureLabel))
+                {
+                    patched++;
+                }
+                else
+                {
+                    missed++;
+                }
+            }
+
+            InputWatchdogWriterRegistry.TargetRegistered += OnWriterTargetRegistered;
 
             _log?.LogInfo(
                 $"{LogTag} inSpecialInteractAnimation is a public field, so no setter hook exists; "
                 + $"attribution runs off {patched} known writer method(s) ({missed} unavailable) plus a "
                 + "rising-edge stack capture.");
+        }
+
+        /// <summary>
+        /// Hooks a writer a feature registered after the watchdog went live. Silent on success:
+        /// the startup line above already states the count, and one line per late registration
+        /// would be noise in the log of every session.
+        /// </summary>
+        private static void OnWriterTargetRegistered(InputWatchdogWriterTarget target)
+        {
+            Harmony harmony = _writerAttributionHarmony;
+            if (harmony == null)
+                return;
+
+            TryPatchWriter(harmony, target.Owner, null, target.MethodName, target.FeatureLabel);
+        }
+
+        /// <summary>
+        /// Resolve and postfix one writer method. Returns false, having logged one Debug line,
+        /// for every reason a target can be unavailable — a vanilla rename, a type that did not
+        /// load, an abstract or generic method, or Harmony refusing the patch. A diagnostic
+        /// hook that cannot be applied must never fail the load of the feature that asked
+        /// for it.
+        /// </summary>
+        private static bool TryPatchWriter(
+            Harmony harmony,
+            Type owner,
+            string typeName,
+            string methodName,
+            string sourceLabel)
+        {
+            try
+            {
+                Type resolved = owner ?? AccessTools.TypeByName(typeName);
+                MethodInfo method = resolved != null ? AccessTools.Method(resolved, methodName) : null;
+                if (method == null || method.IsAbstract || method.ContainsGenericParameters)
+                {
+                    _log?.LogDebug(
+                        $"{LogTag} Writer-attribution hook target not found ({sourceLabel}): "
+                        + $"{typeName ?? owner?.FullName}.{methodName}");
+                    return false;
+                }
+
+                harmony.Patch(
+                    method,
+                    postfix: new HarmonyMethod(
+                        AccessTools.Method(
+                            typeof(LocalInputStateWatchdog),
+                            nameof(WriterAttributionPostfix))));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _log?.LogDebug(
+                    $"{LogTag} Writer-attribution hook failed ({sourceLabel}) for "
+                    + $"{typeName ?? owner?.FullName}.{methodName}: {ex.Message}");
+                return false;
+            }
         }
 
         /// <summary>
@@ -571,7 +766,9 @@ namespace Y4NGZCompany.Experience.Diagnostics
             float now,
             int longestIndex,
             float longestDuration,
-            bool terminalUiOpen)
+            bool terminalUiOpen,
+            bool landingSequence,
+            int anomalousMask)
         {
             var builder = _builder ?? (_builder = new StringBuilder(768));
             builder.Length = 0;
@@ -618,6 +815,7 @@ namespace Y4NGZCompany.Experience.Diagnostics
                 .Append(" quickMenuContainer=").Append(quickMenu != null && quickMenu.menuContainer != null && quickMenu.menuContainer.activeSelf)
                 .Append(" extMenuLatches=").Append(_externalMenuLatches)
                 .Append(" cursorLock=").Append(Cursor.lockState)
+                .Append(" landingSequence=").Append(landingSequence)
                 .Append(" sinking=").Append(player.sinkingValue.ToString("0.00"))
                 .Append("] upgrades[");
             Y4NGZUpgradesInputProbe.Append(builder, player);
@@ -627,7 +825,18 @@ namespace Y4NGZCompany.Experience.Diagnostics
 
             builder.Append("] frame=").Append(Time.frameCount);
 
-            _log?.LogWarning(builder.ToString());
+            // Every flag this line reported as anomalous carries the level it was reported at,
+            // so each one's own recovery matches its own episode.
+            for (int i = 0; i < FlagCount; i++)
+            {
+                if ((anomalousMask & (1 << i)) != 0)
+                    _stuckReportedAtWarning[i] = !landingSequence;
+            }
+
+            if (landingSequence)
+                _log?.LogDebug(builder.ToString());
+            else
+                _log?.LogWarning(builder.ToString());
         }
 
         private static void AppendHeldItem(StringBuilder builder, PlayerControllerB player)
@@ -716,9 +925,16 @@ namespace Y4NGZCompany.Experience.Diagnostics
                 : string.Empty;
             _suppressedClearLines = 0;
 
-            _log?.LogInfo(
+            // A recovery is only news at Info when the episode it closes was news at Warning.
+            // A landing-window episode reported at Debug gets a Debug recovery to match.
+            string recovered =
                 $"{LogTag} Recovered: {FlagNames[index]} cleared after {duration:0.0}s stuck "
-                + $"(frame={Time.frameCount}, t={now:0.0}){suffix}");
+                + $"(frame={Time.frameCount}, t={now:0.0}){suffix}";
+            if (_stuckReportedAtWarning[index])
+                _log?.LogInfo(recovered);
+            else
+                _log?.LogDebug(recovered);
+            _stuckReportedAtWarning[index] = false;
         }
 
         /// <summary>
@@ -826,9 +1042,12 @@ namespace Y4NGZCompany.Experience.Diagnostics
                 _trueSince[i] = 0f;
                 _reportedStuck[i] = false;
                 _legitimate[i] = false;
+                _stuckReportedAtWarning[i] = false;
             }
 
             _anyTracked = false;
+            _seatedStationMaskComplete = false;
+            _seatedStationMaskReleasedAt = float.NegativeInfinity;
             _nextWarnAt = 0f;
             _warnEpisodeMask = 0;
             _warnEpisodeStep = 0;

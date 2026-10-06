@@ -29,10 +29,10 @@ namespace Y4NGZCompany.Core.Compat
         internal const int ShipTurretFire = 9;
 
         private const string SupportTypeName =
-            "Y4NGZCompany.Escalations.Bundy.BundyWorldNoisePatchSupport, Y4NGZCompany";
+            "Y4NGZCompany.Escalations.Bundy.BundyWorldNoisePatchSupport";
 
         private const string NoiseEnumTypeName =
-            "Y4NGZCompany.Escalations.Bundy.AI.BundyWorldNoise, Y4NGZCompany";
+            "Y4NGZCompany.Escalations.Bundy.AI.BundyWorldNoise";
 
         private static bool _resolved;
         private static MethodInfo _report;
@@ -71,8 +71,8 @@ namespace Y4NGZCompany.Core.Compat
 
             try
             {
-                Type support = Type.GetType(SupportTypeName, throwOnError: false);
-                _noiseEnumType = Type.GetType(NoiseEnumTypeName, throwOnError: false);
+                Type support = CompanyAssemblyBridge.ResolveContractedType(SupportTypeName);
+                _noiseEnumType = CompanyAssemblyBridge.ResolveContractedType(NoiseEnumTypeName);
                 if (support == null || _noiseEnumType == null)
                     return;
 

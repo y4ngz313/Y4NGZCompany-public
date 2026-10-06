@@ -20,6 +20,12 @@ public abstract partial class BundyAIBase
     // enough that the sample still lands inside the finisher rather than its exit.
     private const float FinisherAnimatorBranchSampleDelaySeconds = 0.4f;
 
+    // #716 F4: both of these describe a steady state (Y4NGZInteractions absent, or a variant the
+    // bundle cannot play), not an event. They fired at Warning on every single finisher; once per
+    // Bundy is enough to diagnose either.
+    private bool _warnedChainsawInteractionsUnavailable;
+    private bool _warnedChainsawVariantSubstituted;
+
     protected bool BeginChainsawFinisherVictim(PlayerControllerB victim, int bodyIndex)
     {
         if (BundyVictimInteractionsBridge.ConfigEnabled)
@@ -30,9 +36,11 @@ public abstract partial class BundyAIBase
                 return true;
             }
 
-            LogWarning(
+            WarnOnce(
+                ref _warnedChainsawInteractionsUnavailable,
                 $"Chainsaw victim Interactions path unavailable for {PlayerLabel(victim)}; " +
-                $"bodyIndex={bodyIndex}. Falling back to legacy victim presentation mode.");
+                $"bodyIndex={bodyIndex}. Falling back to legacy victim presentation mode. " +
+                "Logged once per Bundy.");
         }
 
         _activeChainsawFinisherUsesInteractions = false;
@@ -104,10 +112,11 @@ public abstract partial class BundyAIBase
             if (!IsChainsawFinisherBodyIndexSelectable(candidate))
                 continue;
 
-            LogWarning(
+            WarnOnce(
+                ref _warnedChainsawVariantSubstituted,
                 $"Chainsaw finisher variant bodyIndex={bodyIndex} is unavailable " +
                 $"(interaction='{BundyVictimInteractionsBridge.DescribeInteractionId(bodyIndex)}'); " +
-                $"substituting bodyIndex={candidate}.");
+                $"substituting bodyIndex={candidate}. Logged once per Bundy.");
             return candidate;
         }
 
@@ -347,7 +356,10 @@ public abstract partial class BundyAIBase
         bool attackerPlayableStarted = shouldStartAttackerPlayable &&
             BundyAttackerPlayableController.Begin(this, pairedActionId, startTime);
         _activePairedActionId = !string.IsNullOrEmpty(pairedActionId) ? pairedActionId : null;
-        LogInfo(
+        // #716 F5: the arguments (clip-sequence formatting, the attacker debug-state dump) were
+        // built before LogInfo could refuse them, so this ran in full with diagnostics off.
+        if (ShouldLog(BundyLogCategory.Core, BundyLogGate.DefaultVerbosity))
+            LogInfo(
             $"BundyFinisherFlow BeginPairedVictimSequence: player={PlayerLabel(victim)}, action='{pairedActionId ?? "<none>"}', " +
             $"clipIds={FormatClipSequence(clipIds)}, attackerPlayableRequested={shouldStartAttackerPlayable}, " +
             $"BundyAttackerPlayableController.Begin returned {attackerPlayableStarted}, " +
@@ -600,7 +612,10 @@ public abstract partial class BundyAIBase
         if (!shouldStartAttackerPlayable && !IsServer && IsChainsawFinisherActionId(pairedActionId))
             PlayFinisherAnimation(0, GetChainsawFinisherBodyIndexFromActionId(pairedActionId));
         // #277: routine success, downgraded from warning to gated info.
-        LogInfo(BundyLogCategory.Anim, 1,
+        // #716 F5: gate the call site too - sequence.ToArray() and the attacker debug-state dump
+        // were evaluated before LogInfo's own gate could drop the line.
+        if (ShouldLog(BundyLogCategory.Anim, 1))
+            LogInfo(BundyLogCategory.Anim, 1,
             $"Paired action client root lock: playerIndex={playerIndex}, sequence={FormatClipSequence(sequence.ToArray())}, " +
             $"attackerRoot={FormatVector(attackerRootPosition)}, victimOrigin={FormatVector(pairedOrigin)}, " +
             $"yaw={attackerRootRotation.eulerAngles.y:F1}, action='{pairedActionId}', " +
@@ -779,6 +794,7 @@ public abstract partial class BundyAIBase
             bodyIndex,
             pairedOrigin,
             pairedRotation,
+            networkStartTime,
             out object handle);
         LogInfo(
             $"Chainsaw victim Interactions local start: player={PlayerLabel(victim)}, " +

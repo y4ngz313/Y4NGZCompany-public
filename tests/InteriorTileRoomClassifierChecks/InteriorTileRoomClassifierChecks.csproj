@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\InteriorPlacementReservationChecks\UnityEngineStubs.cs" Link="UnityEngineStubs.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Cameras\Placement\CameraTileShape.cs" Link="CameraTileShape.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Cameras\Placement\TileShapeClassifier.cs" Link="TileShapeClassifier.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\TileRoomClassifier.cs" Link="TileRoomClassifier.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\MainframePlacementPolicy.cs" Link="MainframePlacementPolicy.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\InteriorCandidateGates.cs" Link="InteriorCandidateGates.cs" />
+  </ItemGroup>
+</Project>

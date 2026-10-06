@@ -13,6 +13,9 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         Cornered,
         Escape,
         LastStand,
+        // #963 S14 U1: appended, never renumbered. Every client maps the replicated behaviour
+        // state to one of these, so a renumber would repose the four states that already ship.
+        Custody,
     }
 
     internal enum WhistleblowerAnimationAction
@@ -61,6 +64,10 @@ namespace Y4NGZCompany.Contracts.Whistleblower
 
         private const float ActionFadeIn = 0.15f;
         private const float ActionFadeOut = 0.25f;
+        // #983: the evade and both get-ups end in a crouch. Cross-fading that into a
+        // standing idle in 250 ms read as a half-kneel hitch on the way up, so the
+        // crouch-exit actions get their own longer window through FadeOutFor.
+        private const float CrouchExitFadeOut = 0.45f;
         private const float ActionCrossFade = 0.22f;
 
         // Locomotion blend/selection tuning.
@@ -96,6 +103,30 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         // entries in ActionPlaybackRates must stay expressed through the const.
         internal const float PunchPlaybackRate = 1.25f;
 
+        // #765: closing on a target in the cornered state is a walk, not a boxing
+        // shuffle stride-scaled past its authored pace. Ground speed at or above this
+        // (moving forward) selects the walk cycle.
+        internal const float AdvanceLocomotionSpeed = 1.7f;
+        // Round 2: the advance jogs now; above this the run cycle carries it, since the
+        // walk would hit StrideScaleMax and skate.
+        internal const float AdvanceRunSpeed = 3f;
+
+        // #765: the sanitized clips lock root translation INTO the pose (see
+        // docs/assets/11-whistleblower-animation-inventory-and-selection.md), so a one-shot such as the
+        // evade or the fall carries the hips away from the root and the fade back to
+        // locomotion snaps them home again. The driver measures that hip travel in the
+        // root frame every frame, holds the hips at their pre-action offset, and hands
+        // the travel to the owner as RootDisplacement so the enemy actually moves where
+        // the clip says he moved. Once the action is over the hold eases off over this
+        // window so the locomotion pose takes over without a hop. #983: 0.2 s was
+        // shorter than the crouch-exit blend that produces the offset it has to unwind.
+        private const float DisplacementReleaseDuration = 0.5f;
+
+        // #983: the crawl clip loops, so clamping it to an arbitrary wall-clock figure cut
+        // it mid-reach with one arm in the air. The chain plays whole cycles instead: one,
+        // or as many as it takes to cover this, so a short clip still reads as a crawl.
+        private const float CrawlMinDuration = 1.5f;
+
         // Playback multipliers applied to the clip playables. Every weight-timing
         // duration derived from a clip length must be divided by the matching rate,
         // otherwise the blend windows drift away from what the graph actually plays.
@@ -116,13 +147,19 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         {
             PunchPlaybackRate, // ActionPunchLeft
             PunchPlaybackRate, // ActionPunchRight
-            1.2f,              // ActionEvade
+            // #983: movement is now locked for the whole evade (EvadeDuration), so the
+            // rate is what decides how long discovery pins him. 1.2 meant 3.08 s of
+            // standing still; 1.5 keeps the clip whole at 2.47 s.
+            1.5f,              // ActionEvade
             1.15f,             // ActionHeadHit
             1.15f,             // ActionBodyHit
             1.15f,             // ActionRibHit
             1f,                // ActionFallFront
             1f,                // ActionFallBack
-            1f,                // ActionCrawl
+            // #983: one whole cycle of the ~3.97 s crawl at 1.35 is 2.94 s, close to the
+            // 2.4 s the clamped cut used to run for, and a man scrambling back from the
+            // boot that floored him is hurried.
+            1.35f,             // ActionCrawl
             1.15f,             // ActionGetUpFront
             1.15f,             // ActionGetUpBack
             1.35f,             // ActionStepBack
@@ -160,7 +197,25 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         private bool _deathLocked;
         private bool _ready;
 
+        private Transform _hips;
+        private bool _displacementTracking;
+        private bool _displacementPushing;
+        private Vector3 _displacementBaseline;
+        // #983: the hold offset inherited from the sequence steps that already finished.
+        // The baseline re-bases per step so each clip measures its own travel, but the
+        // root was already pushed by the earlier steps' travel, so the hold has to keep
+        // carrying it - dropping it at a boundary would lurch him forward by the fall.
+        private Vector3 _displacementCarry;
+        private Vector3 _displacementApplied;
+        private Vector3 _lastRawHipOffset;
+        private float _displacementReleaseStartedAt = -1f;
+
         internal event Action<float> Footstep;
+
+        /// <summary>World-space hip travel baked into the playing one-shot, reported per
+        /// frame so the owner can move the root along with it. Only raised for actions
+        /// that are meant to carry him (evade, stumble, hit staggers, fall, get up).</summary>
+        internal event Action<Vector3> RootDisplacement;
 
         internal bool IsReady => _ready && _graph.IsValid();
         internal bool IsKnockdownPlaying =>
@@ -170,6 +225,11 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         internal bool IsCrawling => IsKnockdownPlaying && _activeAction == ActionCrawl;
         internal float StumbleDuration =>
             DurationFor(ContractAssetLoader.WhistleblowerStumbleClip, 0.8f) / ActionPlaybackRate(ActionStumble);
+        /// <summary>#983: how long the evade one-shot actually plays. The owner locks
+        /// movement for exactly this, so the combat ladder cannot drive the agent and the
+        /// stride scaler underneath a crouched body.</summary>
+        internal float EvadeDuration =>
+            DurationFor(ContractAssetLoader.WhistleblowerEvadeClip, 1.6f) / ActionPlaybackRate(ActionEvade);
 
         internal void Configure(Animator animator)
         {
@@ -177,6 +237,21 @@ namespace Y4NGZCompany.Contracts.Whistleblower
                 _animator = animator;
 
             EnsureGraph();
+        }
+
+        internal float PunchDuration(bool left)
+        {
+            return DurationFor(left ? ContractAssetLoader.WhistleblowerPunchLeftClip
+                : ContractAssetLoader.WhistleblowerPunchRightClip, 1f) / PunchPlaybackRate;
+        }
+
+        internal float PunchContactDelay(bool left)
+        {
+            // #1023: measured maximum forward hand reach on the scavenger avatar,
+            // at 55% of PunchLeft and 40% of PunchRight. Re-audit on clip replacement.
+            float length = DurationFor(left ? ContractAssetLoader.WhistleblowerPunchLeftClip
+                : ContractAssetLoader.WhistleblowerPunchRightClip, 1f);
+            return WhistleblowerFugitivePolicy.PunchContactTime(left, length, PunchPlaybackRate);
         }
 
         internal void SetMovement(
@@ -274,7 +349,7 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         // or less ground per cycle, so the measured references are rescaled to it
         // once per graph build. An unreadable or absurd scale falls back to the
         // baseline rather than driving the playback rate to an extreme.
-        private void RefreshStrideModelScale()
+        internal void RefreshStrideModelScale()
         {
             float scale = _animator != null ? Mathf.Abs(_animator.transform.lossyScale.y) : 0f;
             _strideModelScale = scale > 0.01f && scale < 100f
@@ -389,10 +464,36 @@ namespace Y4NGZCompany.Contracts.Whistleblower
                 / ActionPlaybackRate(ActionGetUpFront);
         }
 
+        // #983: whole cycles only. The clip loops, so the previous 2.4 s clamp ended it
+        // wherever the cycle happened to be and the get-up cross-faded out of a
+        // half-finished reach. KnockdownDuration/CrawlStartTime/CrawlEndTime all read this
+        // helper, so the server's _knockdownEndsAt follows the client chain automatically.
         private static float CrawlDuration()
         {
-            return Mathf.Clamp(DurationFor(ContractAssetLoader.WhistleblowerCrawlBackwardsClip, 1.4f), 1f, 2.4f)
+            float cycle = DurationFor(ContractAssetLoader.WhistleblowerCrawlBackwardsClip, 1.4f)
                 / ActionPlaybackRate(ActionCrawl);
+            if (cycle <= 0.05f)
+                return CrawlMinDuration;
+
+            int cycles = Mathf.Max(1, Mathf.CeilToInt(CrawlMinDuration / cycle));
+            return cycle * cycles;
+        }
+
+        // #983: the blend window back to locomotion is per action. Everything that ends on
+        // its feet can leave in 0.25 s; a crouch has further to travel. UpdateActionWeights
+        // and the displacement push-off both read this, so the window the pose blends over
+        // is the same one the root hold stops pushing through.
+        private static float FadeOutFor(int action)
+        {
+            switch (action)
+            {
+                case ActionEvade:
+                case ActionGetUpFront:
+                case ActionGetUpBack:
+                    return CrouchExitFadeOut;
+                default:
+                    return ActionFadeOut;
+            }
         }
 
         private static float ActionPlaybackRate(int index)
@@ -424,7 +525,145 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         private void LateUpdate()
         {
             UpdateActionWeights();
+            ApplyDisplacementCompensation();
             UpdateFootsteps();
+        }
+
+        private static bool ActionPushesRoot(int action)
+        {
+            switch (action)
+            {
+                case ActionEvade:
+                case ActionHeadHit:
+                case ActionBodyHit:
+                case ActionRibHit:
+                case ActionFallFront:
+                case ActionFallBack:
+                case ActionGetUpFront:
+                case ActionGetUpBack:
+                case ActionStumble:
+                    return true;
+                default:
+                    // Punches stay planted, the step-back and crawl are already moved by
+                    // the agent, and the death pose settles where he stood.
+                    return false;
+            }
+        }
+
+        // Round 2: measured in the frame the tracking started in, not the live root
+        // rotation. FaceTarget spins the root during evades and staggers, and a pure
+        // turn used to read as hip travel and shove him sideways.
+        private Quaternion _displacementFrame = Quaternion.identity;
+
+        private Vector3 MeasureHipOffset()
+        {
+            Quaternion frame = _displacementTracking ? _displacementFrame : transform.rotation;
+            Vector3 offset = Quaternion.Inverse(frame) * (_hips.position - transform.position);
+            offset.y = 0f;
+            return offset;
+        }
+
+        private void BeginDisplacementTracking(int action)
+        {
+            if (_hips == null)
+                return;
+
+            if (!_displacementTracking)
+            {
+                // The animator has not evaluated this action yet, so the last raw
+                // offset is the pre-action pose: that is the offset to hold.
+                _displacementFrame = transform.rotation;
+                _displacementBaseline = _lastRawHipOffset;
+                _displacementCarry = Vector3.zero;
+                _displacementApplied = Vector3.zero;
+                _displacementTracking = true;
+            }
+            else
+            {
+                // A sequence step or an interrupting one-shot. #983: the baseline re-bases
+                // to the pose the outgoing clip actually ended on, so the release at the end
+                // of a ~7 s chain unwinds the get-up's own travel rather than seven seconds
+                // of stale pre-fall offset, and the push measures increments from here
+                // instead of re-applying travel the previous action already handed over.
+                // What the earlier steps are still holding moves into the carry, which keeps
+                // the compensation continuous across the boundary frame.
+                _displacementCarry += _lastRawHipOffset - _displacementBaseline;
+                _displacementBaseline = _lastRawHipOffset;
+                _displacementApplied = Vector3.zero;
+            }
+
+            _displacementReleaseStartedAt = -1f;
+            _displacementPushing = ActionPushesRoot(action);
+        }
+
+        private void EndDisplacementTracking()
+        {
+            _displacementTracking = false;
+            _displacementPushing = false;
+            _displacementReleaseStartedAt = -1f;
+            _displacementApplied = Vector3.zero;
+            _displacementCarry = Vector3.zero;
+        }
+
+        private void ApplyDisplacementCompensation()
+        {
+            if (!IsReady || _hips == null)
+                return;
+
+            Vector3 raw = MeasureHipOffset();
+            _lastRawHipOffset = raw;
+            if (!_displacementTracking)
+                return;
+
+            Vector3 delta = raw - _displacementBaseline;
+            float hold = 1f;
+            if (_activeAction < 0)
+            {
+                _displacementPushing = false;
+                if (_displacementReleaseStartedAt < 0f)
+                    _displacementReleaseStartedAt = Time.time;
+                float t = (Time.time - _displacementReleaseStartedAt) / DisplacementReleaseDuration;
+                if (t >= 1f)
+                {
+                    EndDisplacementTracking();
+                    return;
+                }
+
+                hold = 1f - t;
+            }
+            else if (_displacementPushing && !_deathLocked)
+            {
+                // The fade-out blends the hips back toward the locomotion pose; pushing
+                // through it would drag the root back with them.
+                bool hasFollowingAction = _actionSequence.Length > 0
+                    && _sequenceCursor + 1 < _actionSequence.Length;
+                float remaining = _actionDuration - (Time.time - _actionStartedAt);
+                if (!hasFollowingAction && remaining <= FadeOutFor(_activeAction))
+                    _displacementPushing = false;
+            }
+
+            if (_displacementPushing)
+            {
+                if (_previousAction >= 0)
+                {
+                    // A cross-fade between two clips with different baked offsets (the
+                    // crawl into the get-up, a hit landing mid-evade) is not travel: the
+                    // hold keeps it invisible, and the push re-bases so it never becomes one.
+                    _displacementApplied = delta;
+                }
+                else
+                {
+                    Vector3 step = delta - _displacementApplied;
+                    _displacementApplied = delta;
+                    if (step.sqrMagnitude > 1e-8f)
+                        RootDisplacement?.Invoke(_displacementFrame * step);
+                }
+            }
+
+            // The hold is the whole offset the chain has accumulated, not just this step's.
+            Vector3 worldDelta = _displacementFrame * (delta + _displacementCarry);
+            if (worldDelta.sqrMagnitude > 1e-10f)
+                _hips.position -= worldDelta * hold;
         }
 
         private void UpdateFootsteps()
@@ -432,6 +671,12 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             if (!IsReady || _deathLocked || Footstep == null)
                 return;
 
+            // The gates here are animation-local: no locomotion intensity, effectively no
+            // movement, the action layer (fall, crawl, get-up, staggers) holding the root, or
+            // the picked locomotion clip barely blended in. #984: they stay exactly as they
+            // are, and WhistleblowerEnemyAI.OnDriverFootstep adds the one thing they cannot
+            // see — the replicated knockdown state, which outlives the blend back down under
+            // 0.5 while he is still on the floor.
             float intensity = FootstepIntensity(_activeLocomotion);
             if (intensity <= 0f
                 || _movementSpeed < 0.06f
@@ -467,6 +712,9 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             return previous < mark || current >= mark;
         }
 
+        // #984: these three values are the anchors WhistleblowerEnemyAI.FootstepVolume maps
+        // onto vanilla's 0.6 walk / 0.9 sprint pair (WalkFootstepIntensity /
+        // RunFootstepIntensity there). Changing them changes footstep loudness too.
         private static float FootstepIntensity(int locomotion)
         {
             switch (locomotion)
@@ -583,7 +831,36 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             output.SetSourcePlayable(_rootMixer);
             _graph.Play();
             _ready = true;
+
+            _hips = _animator.isHuman ? _animator.GetBoneTransform(HumanBodyBones.Hips) : null;
+            EndDisplacementTracking();
+            _lastRawHipOffset = _hips != null ? MeasureHipOffset() : Vector3.zero;
+            RestoreDeathPose();
             return true;
+        }
+
+        // #983: DestroyGraph keeps the death lock, so a rebuilt graph must come back holding
+        // the pose he died in instead of standing the corpse up in a breathing idle. The
+        // death clip is parked on its last frame at full weight; nothing replays.
+        private void RestoreDeathPose()
+        {
+            if (!_deathLocked
+                || ActionDeath >= _actionPlayables.Length
+                || !_actionPlayables[ActionDeath].IsValid())
+                return;
+
+            _previousAction = -1;
+            _activeAction = ActionDeath;
+            _actionSwitchedAt = Time.time;
+            _actionStartedAt = Time.time;
+            _actionDuration = 999f;
+
+            AnimationClipPlayable playable = _actionPlayables[ActionDeath];
+            playable.SetDone(false);
+            playable.SetTime(Mathf.Max(0f, DurationFor(ActionClip(ActionDeath), 1f) - 0.02f));
+            playable.SetSpeed(0f);
+            playable.Play();
+            UpdateActionWeights(force: true);
         }
 
         private AnimationClipPlayable ConnectClip(AnimationMixerPlayable mixer, int input, AnimationClip clip, bool loop)
@@ -662,16 +939,32 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             switch (mode)
             {
                 case WhistleblowerAnimationMode.Hiding:
-                    return LocomotionNervousIdle;
+                    // #765: he roams before discovery, so hiding has a walk.
+                    return normalizedSpeed > LocomotionMoveThreshold ? LocomotionWalk : LocomotionNervousIdle;
+                case WhistleblowerAnimationMode.Custody:
+                    // #963 S14 U1, decision 6: a man being marched out walks, and stands nervous
+                    // when his escort stops. Same branch as hiding on purpose; a bound-hands clip
+                    // is a later, purely additive change (one locomotion slot, one ConnectClip).
+                    return normalizedSpeed > LocomotionMoveThreshold ? LocomotionWalk : LocomotionNervousIdle;
                 case WhistleblowerAnimationMode.Escape:
                     return normalizedSpeed > LocomotionMoveThreshold ? LocomotionRun : LocomotionNervousIdle;
                 case WhistleblowerAnimationMode.LastStand:
-                    return normalizedSpeed > LocomotionMoveThreshold ? LocomotionWalk : LocomotionBreathingIdle;
+                    if (normalizedSpeed <= LocomotionMoveThreshold)
+                        return LocomotionBreathingIdle;
+                    // The final stand closes at 5 m/s; a capped walk cycle cannot
+                    // cover that distance without skating.
+                    return worldVelocity.magnitude >= AdvanceRunSpeed ? LocomotionRun : LocomotionWalk;
                 case WhistleblowerAnimationMode.Cornered:
                     if (normalizedSpeed <= LocomotionMoveThreshold || worldVelocity.sqrMagnitude <= 0.01f)
-                        return LocomotionCombatIdle;
+                        // Existing nervous idle until a frightened guard is authored.
+                        return LocomotionNervousIdle;
 
-                    return PickBoxingLocomotion(transform.InverseTransformDirection(worldVelocity.normalized));
+                    Vector3 local = transform.InverseTransformDirection(worldVelocity.normalized);
+                    // #765: an advance on the target is a walk; the shuffle only covers
+                    // the short in-range bursts it was measured for.
+                    if (worldVelocity.magnitude >= AdvanceLocomotionSpeed && local.z > 0.5f)
+                        return worldVelocity.magnitude >= AdvanceRunSpeed ? LocomotionRun : LocomotionWalk;
+                    return PickBoxingLocomotion(local);
                 default:
                     return LocomotionNervousIdle;
             }
@@ -722,6 +1015,10 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         {
             if (_deathLocked || actions == null || actions.Length == 0)
                 return;
+            // Round 2: a second knockdown request while the chain plays restarted it from
+            // the fall at full weight; the server never sends one, but nothing stopped it.
+            if (IsKnockdownPlaying)
+                return;
 
             _actionSequence = actions;
             _sequenceCursor = 0;
@@ -759,6 +1056,7 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             if (downed && _activeAction >= 0 && _activeAction < _actionPlayables.Length)
             {
                 _deathLocked = true;
+                _displacementPushing = false;
                 AnimationClipPlayable playable = _actionPlayables[_activeAction];
                 if (playable.IsValid())
                     playable.SetSpeed(0);
@@ -780,6 +1078,7 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             _deathLocked = lockAction;
             _actionStartedAt = Time.time;
             _actionDuration = Mathf.Max(0.2f, duration);
+            BeginDisplacementTracking(index);
 
             AnimationClipPlayable playable = _actionPlayables[index];
             if (playable.IsValid())
@@ -837,7 +1136,7 @@ namespace Y4NGZCompany.Contracts.Whistleblower
                     && _sequenceCursor + 1 < _actionSequence.Length;
                 float fadeOut = hasFollowingAction
                     ? 1f
-                    : Mathf.Clamp01((_actionDuration - elapsed) / ActionFadeOut);
+                    : Mathf.Clamp01((_actionDuration - elapsed) / FadeOutFor(_activeAction));
                 weight = Mathf.Min(fadeIn, fadeOut);
             }
 
@@ -903,12 +1202,17 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             _lastLocomotionPhase = -1f;
             _actionSequence = Array.Empty<int>();
             _sequenceCursor = 0;
-            _deathLocked = false;
+            // #983: _deathLocked is deliberately kept. A graph rebuild after he died (a
+            // disable/enable, a late Configure) used to clear the lock and replay the death
+            // clip from the top, standing a corpse up to fall over again.
             _idleCandidateSince = -1f;
             _hasMode = false;
             _strideLocomotion = -1;
             _strideScale = 1f;
             _strideModelScale = 1f;
+            _hips = null;
+            EndDisplacementTracking();
+            _lastRawHipOffset = Vector3.zero;
             _locomotionWeights = Array.Empty<float>();
             _actionPlayables = Array.Empty<AnimationClipPlayable>();
             _locomotionPlayables = Array.Empty<AnimationClipPlayable>();

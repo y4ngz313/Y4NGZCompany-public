@@ -47,6 +47,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 HasActiveLocalPlayerObstructors())
             {
                 ReassertLocalPlayerObstructors();
+                // #601: LethalPhones parents the owner's phone under the
+                // arms-only rig, so every one of its renderers reads as a
+                // "real first-person arm renderer" and is deliberately kept
+                // visible by the sweep below. It is suppressed through the
+                // mod's own local-visual setter instead.
+                LethalPhonesCompat.SuppressLocalPhone(player, reason);
                 LogLocalObstructorCallOnce("suppress", reason);
                 return;
             }
@@ -122,6 +128,12 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 }
                 catch { }
             }
+
+            // Soft-dep obstructor (#601): third-party viewmodels attached to the
+            // arms-only rig are invisible to the sweep above by design. They are
+            // registered here so the same suppress/reassert/restore lifecycle
+            // owns them and every exit path restores them.
+            LethalPhonesCompat.SuppressLocalPhone(player, reason);
 
             LogLocalObstructorCallOnce("suppress", reason);
         }
@@ -1385,11 +1397,17 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             {
                 try { _focusHiddenLocalVisor.position = _focusHiddenLocalVisorHiddenWorldPosition; } catch { }
             }
+
+            // LethalPhones re-shows the phone from its own per-frame input
+            // handling whenever the owner toggles it, so the hidden state has to
+            // be re-asserted alongside the vanilla obstructors.
+            LethalPhonesCompat.ReassertLocalPhoneSuppression();
         }
 
         private static void RestoreLocalPlayerObstructors(string reason)
         {
             LogLocalObstructorCallOnce("restore", reason);
+            LethalPhonesCompat.RestoreLocalPhone(reason);
             FinishFirstPersonArmsOffsetEditing();
             RestorePreviewForcedLocalRenderers();
 

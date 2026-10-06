@@ -42,4 +42,4 @@ If you previously ran the merged Y4NGZ Company package, your audio mix is import
 
 ## Bugs & Feedback
 
-Open an issue on [GitHub](https://github.com/y4ngz313/Y4NGZCompany) with your log (`BepInEx/LogOutput.log`).
+Include `BepInEx/LogOutput.log` and the installed module set when reporting a problem through the author's public [GitHub profile](https://github.com/y4ngz313).

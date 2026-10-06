@@ -12,6 +12,10 @@ public abstract partial class BundyAIBase
     private const float ForcedCriticalFinisherFrontArcMinDot = 0.25f;
     private const float ForcedCriticalApproachLogIntervalSeconds = 0.5f;
 
+    // #716 G6: vanilla's player "Limp" bool was reasserted by string name on every frame of the
+    // six-second window, hashing the name each time. Pre-hash it and write only on change.
+    private static readonly int VanillaLimpHash = Animator.StringToHash("Limp");
+
     private int _forcedCriticalPlayerIndex = -1;
     private int _forcedCriticalGeneration;
     private double _forcedCriticalExpiresAt = double.NegativeInfinity;
@@ -207,8 +211,9 @@ public abstract partial class BundyAIBase
 
         victim.criticallyInjured = true;
         victim.bleedingHeavily = true;
-        if (victim.playerBodyAnimator != null)
-            victim.playerBodyAnimator.SetBool("Limp", true);
+        Animator victimAnimator = victim.playerBodyAnimator;
+        if (victimAnimator != null && !victimAnimator.GetBool(VanillaLimpHash))
+            victimAnimator.SetBool(VanillaLimpHash, true);
     }
 
     private void ReleaseForcedCriticalFinisherWindow(string reason)
@@ -277,7 +282,7 @@ public abstract partial class BundyAIBase
         }
 
         if (victim.playerBodyAnimator != null)
-            victim.playerBodyAnimator.SetBool("Limp", false);
+            victim.playerBodyAnimator.SetBool(VanillaLimpHash, false);
     }
 
     private void ClearForcedCriticalFinisherStateOnTeardown(string reason)

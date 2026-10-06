@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Y4NGZCompany.Contracts._Shared
 {
     /// <summary>
@@ -29,11 +31,44 @@ namespace Y4NGZCompany.Contracts._Shared
             return actorClientId != UnknownPlayerClientId;
         }
 
+        /// <summary>
+        /// #1201 (Lawson, 2026-09-22): whether one occurrence was a crew award - every player in
+        /// the round received it - rather than something a player did. The host decides this
+        /// once per occurrence at publish time and stamps it on every copy as
+        /// <c>ContractProgressionEvent.CrewWide</c>; the report hides crew awards from its lines
+        /// and its remainder while the shift total still counts them.
+        ///
+        /// Crew-wide means the credited set IS the participant set and holds at least two
+        /// players. A solo round is never crew-wide (the one player sees everything), an
+        /// attributed single actor never is, and a partial fan-out - a containment wave closed
+        /// after someone died - is not, because the survivors did earn it and the dead did not.
+        /// Participant ids are unique, so equal counts plus containment is set equality.
+        /// </summary>
+        internal static bool IsCrewWide(ICollection<ulong> credited, ICollection<ulong> participants)
+        {
+            if (credited == null || participants == null || credited.Count < 2 || credited.Count != participants.Count)
+                return false;
+
+            foreach (ulong participant in participants)
+            {
+                if (!credited.Contains(participant))
+                    return false;
+            }
+
+            return true;
+        }
+
         // ---- existing kinds (ids unchanged; only the credited player can now differ) ----
 
         internal static string BlackoutAuditRestored(string roundId, ulong playerClientId)
         {
             return $"blackout.restored.{roundId}.{playerClientId}";
+        }
+
+        /// <summary>#794: once per breaker zone per credited player.</summary>
+        internal static string BlackoutBreakerRestored(string roundId, int zoneIndex, ulong playerClientId)
+        {
+            return $"blackout.breaker.{roundId}.{Clamp(zoneIndex, 0)}.{playerClientId}";
         }
 
         internal static string PestControlCompleted(string roundId, ulong playerClientId)
@@ -79,6 +114,54 @@ namespace Y4NGZCompany.Contracts._Shared
             return $"contract.{stage}.{roundId}.{contractName}.{playerClientId}";
         }
 
+        // ---- Whistleblower and breach drill (#1201: ids moved here from inline composition) ----
+        //
+        // The attributed shapes are unchanged and carry no player: one actor, one id. The fan-out
+        // shapes used to be the same string for every participant, so the client mirror - which
+        // dedupes on the id alone - kept the first copy and dropped the rest, and every other
+        // client was never paid. Each fan-out copy now ends `.crew.{player}` like the survey
+        // payout, which makes it unique per credited player and marks it as not personally done.
+
+        internal static string WhistleblowerSighted(string roundId, ulong enemyNetworkId, int sightingIndex)
+        {
+            return $"whistleblower.sighting.{roundId}.{enemyNetworkId}.{Clamp(sightingIndex, 1)}";
+        }
+
+        internal static string WhistleblowerSightedCrewWide(string roundId, ulong enemyNetworkId, int sightingIndex, ulong playerClientId)
+        {
+            return $"whistleblower.sighting.{roundId}.{enemyNetworkId}.{Clamp(sightingIndex, 1)}.crew.{playerClientId}";
+        }
+
+        internal static string WhistleblowerNeutralized(string roundId, ulong enemyNetworkId)
+        {
+            return $"whistleblower.neutralized.{roundId}.{enemyNetworkId}";
+        }
+
+        internal static string WhistleblowerNeutralizedCrewWide(string roundId, ulong enemyNetworkId, ulong playerClientId)
+        {
+            return $"whistleblower.neutralized.{roundId}.{enemyNetworkId}.crew.{playerClientId}";
+        }
+
+        internal static string ShadowRaidDrillAttached(string roundId, ulong containerNetworkId)
+        {
+            return $"shadowraid.drill.attached.{roundId}.{containerNetworkId}";
+        }
+
+        internal static string ShadowRaidDrillAttachedCrewWide(string roundId, ulong containerNetworkId, ulong playerClientId)
+        {
+            return $"shadowraid.drill.attached.{roundId}.{containerNetworkId}.crew.{playerClientId}";
+        }
+
+        internal static string ShadowRaidDrillCompleted(string roundId, ulong containerNetworkId)
+        {
+            return $"shadowraid.drill.completed.{roundId}.{containerNetworkId}";
+        }
+
+        internal static string ShadowRaidDrillCompletedCrewWide(string roundId, ulong containerNetworkId, ulong playerClientId)
+        {
+            return $"shadowraid.drill.completed.{roundId}.{containerNetworkId}.crew.{playerClientId}";
+        }
+
         // ---- kinds added by #406 ----
 
         /// <summary>One credit per survived wave per surviving participant.</summary>
@@ -103,6 +186,108 @@ namespace Y4NGZCompany.Contracts._Shared
         internal static string PestControlCapture(string roundId, int captureIndex, ulong playerClientId)
         {
             return $"pestcontrol.capture.{roundId}.{Clamp(captureIndex, 2)}.{playerClientId}";
+        }
+
+        // ---- kinds added by #805 (Lategame Upgrades-backed directives) ----
+        //
+        // LGU announces every progress transition through a ClientRpc whose body carries the
+        // object and not the player who acted on it, and Contracted adds no networking of its
+        // own for these contracts (#804). Nine of the ten steps therefore have no attributed
+        // shape at all: the host fans them out to the crew, and every id says so with the same
+        // `.crew.` segment the survey payout uses, so a consumer counting personally earned acts
+        // rejects them by shape alone rather than having to know which contract they came from.
+        //
+        // The one exception is the extermination cull, which is counted off the vanilla
+        // `EnemyAI.KillEnemy` postfix the report already attributes through its enemy-hit
+        // ledger. It carries both shapes, exactly like the survey placement.
+
+        /// <summary>The laptop's login screen was opened. Once per round per participant.</summary>
+        internal static string LguLaptopLogin(string roundId, ulong playerClientId)
+        {
+            return $"lgu.data.login.{roundId}.crew.{playerClientId}";
+        }
+
+        /// <summary>survey.db left the laptop. Once per round per participant.</summary>
+        internal static string LguDataRecovered(string roundId, ulong playerClientId)
+        {
+            return $"lgu.data.recovered.{roundId}.crew.{playerClientId}";
+        }
+
+        /// <summary>The attributed cull shape: this player landed the killing blow on the nth bug.</summary>
+        internal static string LguHoardingBugExterminated(string roundId, int killIndex, ulong playerClientId)
+        {
+            return $"lgu.extermination.bug.{roundId}.{Clamp(killIndex, 1)}.{playerClientId}";
+        }
+
+        /// <summary>The crew-wide payout for the nth bug, used when no killer could be resolved.</summary>
+        internal static string LguHoardingBugExterminatedCrewWide(string roundId, int killIndex, ulong playerClientId)
+        {
+            return $"lgu.extermination.bug.{roundId}.{Clamp(killIndex, 1)}.crew.{playerClientId}";
+        }
+
+        internal static string LguNestDestroyed(string roundId, ulong playerClientId)
+        {
+            return $"lgu.extermination.nest.{roundId}.crew.{playerClientId}";
+        }
+
+        internal static string LguScavengerTreated(string roundId, ulong playerClientId)
+        {
+            return $"lgu.extraction.treated.{roundId}.crew.{playerClientId}";
+        }
+
+        internal static string LguScavengerRecovered(string roundId, ulong playerClientId)
+        {
+            return $"lgu.extraction.recovered.{roundId}.crew.{playerClientId}";
+        }
+
+        /// <summary>Repeatable: the altar takes several items, so the placement index keys the credit.</summary>
+        internal static string LguRitualItemPlaced(string roundId, int itemIndex, ulong playerClientId)
+        {
+            return $"lgu.exorcism.item.{roundId}.{Clamp(itemIndex, 1)}.crew.{playerClientId}";
+        }
+
+        internal static string LguDemonIdentified(string roundId, ulong playerClientId)
+        {
+            return $"lgu.exorcism.demon.{roundId}.crew.{playerClientId}";
+        }
+
+        /// <summary>Repeatable: three wires, so the cut index keys the credit.</summary>
+        internal static string LguWireCut(string roundId, int wireIndex, ulong playerClientId)
+        {
+            return $"lgu.defusal.wire.{roundId}.{Clamp(wireIndex, 1)}.crew.{playerClientId}";
+        }
+
+        internal static string LguDeviceDefused(string roundId, ulong playerClientId)
+        {
+            return $"lgu.defusal.defused.{roundId}.crew.{playerClientId}";
+        }
+
+        // ---- kinds added by #1195 (side objectives) ----
+        //
+        // Keyed by source and entry as well as the round, so #1198's trials can publish through
+        // the same kinds without colliding with an interior's objective. The crew-wide shape carries
+        // the `.crew.` segment every fan-out uses, so a per-player statistic can reject it by shape.
+
+        /// <summary>Once per step per round per credited player: a step reached again after the
+        /// count fell is the same id.</summary>
+        internal static string SideObjectiveStepCompleted(string roundId, string source, string entry, int step, ulong playerClientId, bool crewWide)
+        {
+            return $"side.step.{roundId}.{source}.{entry}.{Clamp(step, 1)}.{Player(playerClientId, crewWide)}";
+        }
+
+        internal static string SideObjectiveCompleted(string roundId, string source, string entry, ulong playerClientId, bool crewWide)
+        {
+            return $"side.completed.{roundId}.{source}.{entry}.{Player(playerClientId, crewWide)}";
+        }
+
+        internal static string SideObjectiveRewardClaimed(string roundId, string source, string entry, ulong playerClientId, bool crewWide)
+        {
+            return $"side.claimed.{roundId}.{source}.{entry}.{Player(playerClientId, crewWide)}";
+        }
+
+        private static string Player(ulong playerClientId, bool crewWide)
+        {
+            return crewWide ? "crew." + playerClientId : playerClientId.ToString();
         }
 
         private static int Clamp(int value, int minimum)

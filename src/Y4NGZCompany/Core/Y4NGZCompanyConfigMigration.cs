@@ -12,13 +12,51 @@ namespace Y4NGZCompany.Core
 {
     internal static class Y4NGZCompanyConfigMigration
     {
-        internal const int CurrentSchemaVersion = 15;
+        // v17 (#1020 S6): subtractive. `Escalations / Blacksite Decision Core` is retired, because
+        // the soldier has one decision core and the key selects nothing. The bump is what forces
+        // the one migration that drops it: MigrateConfig returns early at
+        // `previousSchemaVersion >= CurrentSchemaVersion`, so a v16 profile - which is every profile
+        // that has ever seen the key, since it was added additively inside v16 - would otherwise
+        // carry the orphaned line forever.
+        internal const int CurrentSchemaVersion = 17;
         private const string MigrationSection = "00 - Migration";
         private const string MigrationVersionKey = "ConfigSchemaVersion";
         private const string MigrationFingerprintKey = "LegacySourceFingerprint";
         private const string MigrationStampFileName = "com.y4ngz.company.migration.complete";
         private const string LegacyMigrationStampFileName = "com.y4ngz.company.migration-v2.complete";
 
+        /// <summary>
+        /// The pre-fold standalone plugin config files this migration will read once, in this
+        /// order, on a profile that has never been migrated.
+        ///
+        /// <para><b>Order is load-bearing:</b> <see cref="MergeLegacySourceValues"/> keys on
+        /// (section, key) across ALL of these, and the first file to supply a pair wins. Two of
+        /// these files can legitimately carry the same generic section name — <c>[Settings]</c>
+        /// and <c>[Diagnostics]</c> are not unique to any one plugin — so reordering or removing
+        /// an entry silently changes which file's value a colliding key takes.</para>
+        ///
+        /// <para><b>#613 task 2.1 and #614 task 3.1 did NOT remove the ship-side and takeover
+        /// entries, and that is deliberate.</b> Both features left this assembly and neither's
+        /// sections may be imported here any more, but the refusal is enforced by
+        /// <see cref="ResolvesToShipSystemsSection"/> and
+        /// <see cref="ResolvesToMonitorTakeoverSection"/> at the point of import rather than by
+        /// deleting the source. Two reasons. First, the predicates guard values arriving from
+        /// <em>any</em> of these files, not just the feature's own — <c>[Terminal]</c> in
+        /// <c>lguterminal.cfg</c> and <c>[Settings]</c> in any of them both resolve to another
+        /// plugin's sections — so deleting a file would close one door and leave the others open.
+        /// Second, and specifically for <c>com.y4ngz.lgumonitortakeover.cfg</c>: not every mapping
+        /// its sections can produce lands on a Takeover-owned destination.
+        /// <see cref="GetDefinitionMigration"/> maps <c>[Diagnostics]</c> to
+        /// <c>79 - Monitor Takeover - Diagnostics</c> for exactly two keys
+        /// (<c>Verbose Logging</c>, <c>Dump Monitor Hierarchy On Orbit</c>) and returns
+        /// <see cref="DefinitionMigrationAction.None"/> for every other key in that section, which
+        /// means those keys still import into Contracted's own <c>[Diagnostics]</c>. The key gate
+        /// exists precisely because that section name is shared. Dropping this file from the list
+        /// would hand any such colliding key to <c>com.lawson.lethalcctv.cfg</c> or
+        /// <c>com.lawsonwww.bundy.cfg</c> instead, because both sit after it here — a behaviour
+        /// change on an import path Contracted still owns, in exchange for nothing the predicate
+        /// does not already do.</para>
+        /// </summary>
         private static readonly string[] LegacyConfigFiles =
         {
             "com.lguhud.contracthud.cfg",
@@ -135,9 +173,6 @@ namespace Y4NGZCompany.Core
             bool importExternalLegacy = previousSchemaVersion == 0
                 && !HasMigrationStamp(stampPath, 1)
                 && !HasMigrationStamp(legacyStampPath, 2);
-            int externalImported = importExternalLegacy
-                ? MergeLegacySourceValues(values)
-                : 0;
 
             Dictionary<string, string> sectionMoves = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -183,6 +218,16 @@ namespace Y4NGZCompany.Core
                 ["05 - Reactive Audio"] = "05 - Audio",
                 ["07 - Interior Ambience"] = "05 - Audio"
             };
+
+            // #613 task 2.1 (V1). The table above is built before the legacy merge, not after,
+            // because the merge now has to know where each legacy value WOULD land in order to
+            // refuse the ones bound for a Ship Systems section. See MergeLegacySourceValues.
+            int externalSkippedShipSystems;
+            int externalSkippedMonitorTakeover = 0;
+            int externalImported = importExternalLegacy
+                ? MergeLegacySourceValues(
+                    values, sectionMoves, out externalSkippedShipSystems, out externalSkippedMonitorTakeover)
+                : (externalSkippedShipSystems = 0);
 
             Dictionary<ConfigDefinition, string> normalized = new Dictionary<ConfigDefinition, string>();
             foreach (KeyValuePair<ConfigDefinition, string> pair in values)
@@ -232,6 +277,16 @@ namespace Y4NGZCompany.Core
             if (previousSchemaVersion < 14)
                 migrated += MigrateMonitorRowContentValues(normalized);
 
+            // #694 (schema v16): the numbered-section schema itself is retired. This pass
+            // runs LAST, on the fully normalized numbered-schema dictionary the passes
+            // above produce, so every older profile funnels through one door: first to the
+            // numbered schema, then to the plain-section schema. It moves the surviving
+            // keys to their plain sections, assembles the per-risk sections into tier-table
+            // values, and then drops every numbered section (00 - Migration excepted) plus
+            // the retired Bundy and orphaned split-plugin sections outright.
+            if (previousSchemaVersion < 16)
+                migrated += MigrateV16PlainSections(normalized, ref removed);
+
             normalized[new ConfigDefinition(MigrationSection, MigrationVersionKey)] = CurrentSchemaVersion.ToString();
             normalized[new ConfigDefinition(MigrationSection, MigrationFingerprintKey)] = fingerprint;
 
@@ -240,13 +295,369 @@ namespace Y4NGZCompany.Core
             EnsureMigrationStamp(stampPath, fingerprint);
             log.LogInfo(
                 $"Completed config schema v{CurrentSchemaVersion} migration: " +
-                $"external={externalImported}, mapped={migrated}, removed={removed}. " +
-                "New-format values were preserved.");
+                $"external={externalImported}, mapped={migrated}, removed={removed}, " +
+                $"shipSystemsSkipped={externalSkippedShipSystems}, " +
+                $"monitorTakeoverSkipped={externalSkippedMonitorTakeover}. " +
+                "New-format values were preserved." +
+                (externalSkippedShipSystems > 0
+                    // #613 task 2.1 (V1): say so out loud. A user who had pre-fold ship settings
+                    // is being told, once, that they were neither imported nor destroyed - which
+                    // is the difference between "my settings vanished" and "my settings are
+                    // waiting". No path is printed: the file names are fixed and public, and the
+                    // config directory is machine-local.
+                    ? $" {externalSkippedShipSystems} pre-fold ship systems / shop / terminal value(s)"
+                      + " were left in their original config files for the Y4NGZShipSystems plugin"
+                      + " to import; nothing was deleted."
+                    : string.Empty)
+                + (externalSkippedMonitorTakeover > 0
+                    // #614 task 3.1: the same sentence for the same reason. Its own conditional,
+                    // not a shared one: a profile can easily refuse Takeover values and no ship
+                    // ones (or the reverse), and folding the two into one message gated on either
+                    // count would name a plugin that skipped nothing. Without this, a user in that
+                    // position got a bare "monitorTakeoverSkipped=12" and no way to tell a refusal
+                    // from a loss - which is exactly the confusion the ship-systems line exists to
+                    // prevent.
+                    ? $" {externalSkippedMonitorTakeover} pre-fold monitor takeover / quota"
+                      + " progression value(s) were left in their original config files for the"
+                      + " Y4NGZMonitorTakeover plugin to import; nothing was deleted."
+                    : string.Empty));
         }
 
-        private static int MergeLegacySourceValues(Dictionary<ConfigDefinition, string> values)
+        /// <summary>
+        /// #694 (schema v16): numbered sections to plain sections. Consumes the fully
+        /// normalized numbered-schema dictionary, emits the plain-section schema, and
+        /// purges everything the plain schema does not carry: the orphaned split-plugin
+        /// sections, the retired Bundy tuning surface, and the retired diagnostic keys.
+        /// </summary>
+        private static int MigrateV16PlainSections(Dictionary<ConfigDefinition, string> normalized, ref int removed)
+        {
+            int migrated = 0;
+
+            // Per-contract selection sections: enum name in the old dotted key -> plain section.
+            var contractSections = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Whistleblower"] = "Whistleblower",
+                ["BlackoutAudit"] = "Blackout Audit",
+                ["ShadowRaid"] = "Shadow Raid",
+                ["ContainmentBreach"] = "Containment Breach",
+                ["Survey"] = "Survey",
+                ["Defuse"] = "Defuse",
+                ["Payload"] = "Payload",
+                ["PestControl"] = "Pest Control",
+                ["WasteDisposal"] = "Waste Disposal"
+            };
+            var selectionKeyRenames = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Weight"] = "Selection Weight",
+                ["UnlockAtCompletedQuota"] = "Unlock After Completed Quotas",
+                ["MoonAllowList"] = "Moon Allow List",
+                ["MoonDenyList"] = "Moon Deny List",
+                ["ConstellationAllowList"] = "Constellation Allow List",
+                ["ConstellationDenyList"] = "Constellation Deny List",
+                ["InteriorAllowList"] = "Interior Allow List",
+                ["InteriorDenyList"] = "Interior Deny List"
+            };
+
+            ConfigDefinition Def(string section, string key) => new ConfigDefinition(section, key);
+
+            // Exact key moves (old definition -> new definition).
+            var moves = new Dictionary<ConfigDefinition, ConfigDefinition>
+            {
+                [Def("02 - Contract Selection - Scoped Weights", "MoonContractWeights")] = Def("Contracts", "Moon Contract Weights"),
+                [Def("02 - Contract Selection - Scoped Weights", "ConstellationContractWeights")] = Def("Contracts", "Constellation Contract Weights"),
+                [Def("03 - Contract Rewards", "RewardPenaltyPercentByTier")] = Def("Contracts", "Reward And Penalty Percent By Risk"),
+                [Def("04 - Quota Overhaul", "QuotaHazardPayPercentByWeather")] = Def("Contracts", "Hazard Pay Percent By Weather"),
+                [Def("01 - Contract Selection", "None.Weight")] = Def("Contracts", "No Contract Weight"),
+
+                [Def("04 - Quota Overhaul", "Enabled")] = Def("Quota", "Enabled"),
+                [Def("04 - Quota Overhaul", "StartingQuota")] = Def("Quota", "Starting Quota"),
+                [Def("04 - Quota Overhaul", "PlayerMultiplierEnabled")] = Def("Quota", "First Quota Player Scaling"),
+                [Def("04 - Quota Overhaul", "PlayerMultiplierPerPlayer")] = Def("Quota", "First Quota Multiplier Per Player"),
+                [Def("04 - Quota Overhaul", "PlayerMultiplierThreshold")] = Def("Quota", "First Quota Player Threshold"),
+                [Def("04 - Quota Overhaul", "PlayerMultiplierCap")] = Def("Quota", "First Quota Player Cap"),
+                [Def("04 - Quota Overhaul", "QuotaBaseIncreasePercent")] = Def("Quota", "Quota Increase Percent"),
+                [Def("04 - Quota Overhaul", "DeathPenaltyPercentPerPlayer")] = Def("Quota", "Death Penalty Percent Per Player"),
+                [Def("04 - Quota Overhaul", "DeathPenaltyDynamicCap")] = Def("Quota", "Death Penalty Dynamic Cap"),
+                [Def("04 - Quota Overhaul", "DeathPenaltyRecoveryBonus")] = Def("Quota", "Death Penalty Recovery Bonus"),
+
+                [Def("StashLoot", "Extra Ammo Rolls")] = Def("Company Stash Loot", "Extra Loot Rolls"),
+                [Def("StashLoot", "Ammo Items")] = Def("Company Stash Loot", "Loot Items"),
+
+                [Def("30 - Defuse - Shared", "InteractDistanceMeters")] = Def("Defuse", "Interact Distance Meters"),
+                [Def("30 - Defuse - Shared", "ElevatedBombPlacement")] = Def("Defuse", "Elevated Bomb Placement"),
+                // The four Defuse and Payload per-risk sections shipped identical defaults, so
+                // the C tier is the representative source for the new single values.
+                [Def("31 - Defuse - Risk C", "DeadlineNormalizedTime")] = Def("Defuse", "Deadline Normalized Time"),
+                [Def("31 - Defuse - Risk C", "ExplosionRadiusMeters")] = Def("Defuse", "Explosion Radius Meters"),
+                [Def("31 - Defuse - Risk C", "MinCorrectWireInputs")] = Def("Defuse", "Min Correct Wire Inputs"),
+                [Def("31 - Defuse - Risk C", "MaxCorrectWireInputs")] = Def("Defuse", "Max Correct Wire Inputs"),
+                [Def("41 - Containment Breach - Risk C", "EnemiesPerWave")] = Def("Containment Breach", "Enemies Per Wave"),
+                [Def("60 - Payload - Shared", "RunawayEnabled")] = Def("Payload", "Runaway Cart Enabled"),
+                [Def("61 - Payload - Risk C", "CargoValue")] = Def("Payload", "Cargo Value"),
+                [Def("61 - Payload - Risk C", "PushSpeedMultiplier")] = Def("Payload", "Push Speed Multiplier"),
+                [Def("61 - Payload - Risk C", "ReverseInputMultiplier")] = Def("Payload", "Reverse Input Multiplier"),
+                [Def("61 - Payload - Risk C", "UphillMinimumSpeedMultiplier")] = Def("Payload", "Uphill Minimum Speed Multiplier"),
+                [Def("65 - Whistleblower - Shared", "UseVanillaFriendlyModel")] = Def("Whistleblower", "Use Vanilla-Friendly Model"),
+
+                [Def("70 - Waste Disposal - Shared", "RepairHoldSeconds")] = Def("Waste Disposal", "Repair Hold Seconds"),
+                [Def("70 - Waste Disposal - Shared", "MalfunctionIntervalMinSeconds")] = Def("Waste Disposal", "Malfunction Interval Min Seconds"),
+                [Def("70 - Waste Disposal - Shared", "MalfunctionIntervalMaxSeconds")] = Def("Waste Disposal", "Malfunction Interval Max Seconds"),
+
+                [Def("90 - Escalations - Shared", "NoneChance")] = Def("Escalations", "No Escalation Weight"),
+                [Def("91 - Escalations - Stranger", "Enabled")] = Def("Escalations", "Stranger Enabled"),
+                [Def("91 - Escalations - Stranger", "Chance")] = Def("Escalations", "Stranger Chance"),
+                [Def("91 - Escalations - Stranger", "ForceEveryRound")] = Def("Escalations", "Stranger Force Every Round"),
+                [Def("91 - Escalations - Stranger", "MinDelaySeconds")] = Def("Escalations", "Stranger Min Delay Seconds"),
+                [Def("91 - Escalations - Stranger", "MaxDelaySeconds")] = Def("Escalations", "Stranger Max Delay Seconds"),
+                [Def("92 - Escalations - Blacksite Retrieval", "Enabled")] = Def("Escalations", "Blacksite Retrieval Enabled"),
+                [Def("92 - Escalations - Blacksite Retrieval", "Chance")] = Def("Escalations", "Blacksite Retrieval Chance"),
+                [Def("92 - Escalations - Blacksite Retrieval", "ForceEveryRound")] = Def("Escalations", "Blacksite Retrieval Force Every Round"),
+                [Def("92 - Escalations - Blacksite Retrieval", "MinDelaySeconds")] = Def("Escalations", "Blacksite Retrieval Min Delay Seconds"),
+                [Def("92 - Escalations - Blacksite Retrieval", "MaxDelaySeconds")] = Def("Escalations", "Blacksite Retrieval Max Delay Seconds"),
+                [Def("92 - Escalations - Blacksite Retrieval", "SoldierCount")] = Def("Escalations", "Blacksite Retrieval Soldier Count"),
+                [Def("93 - Escalations - Congregation", "Enabled")] = Def("Escalations", "Congregation Enabled"),
+                [Def("93 - Escalations - Congregation", "Chance")] = Def("Escalations", "Congregation Chance"),
+                [Def("93 - Escalations - Congregation", "ForceEveryRound")] = Def("Escalations", "Congregation Force Every Round"),
+                [Def("93 - Escalations - Congregation", "MinDelaySeconds")] = Def("Escalations", "Congregation Min Delay Seconds"),
+                [Def("93 - Escalations - Congregation", "MaxDelaySeconds")] = Def("Escalations", "Congregation Max Delay Seconds"),
+                [Def("93 - Escalations - Congregation", "RedCultists")] = Def("Escalations", "Congregation Red Cultists"),
+                [Def("93 - Escalations - Congregation", "BlackCultists")] = Def("Escalations", "Congregation Black Cultists"),
+                [Def("93 - Escalations - Congregation", "WhiteCultists")] = Def("Escalations", "Congregation White Cultists"),
+                [Def("93 - Escalations - Congregation", "CultistHealth")] = Def("Escalations", "Congregation Cultist Health"),
+                [Def("93 - Escalations - Congregation", "AttackDamage")] = Def("Escalations", "Congregation Attack Damage"),
+
+                [Def("95 - Interior Support", "DetailedPlacementRejectLogging")] = Def("Diagnostics", "Detailed Placement Reject Logging"),
+                [Def("99 - Diagnostics", "DungeonSizeSoftCap")] = Def("Diagnostics", "Dungeon Size Soft Cap"),
+                [Def("99 - Diagnostics", "ShadowRaidDebugLogging")] = Def("Diagnostics", "Shadow Raid Debug Logging"),
+                [Def("99 - Diagnostics", "DefuseDebugLogging")] = Def("Diagnostics", "Defuse Debug Logging"),
+
+                // The curated Stranger surface; every other Bundy key is dropped below.
+                [Def("Gameplay", "ChainsawWalkSpeed")] = Def("The Stranger", "Walk Speed"),
+                [Def("Gameplay", "ChainsawRunSpeed")] = Def("The Stranger", "Run Speed"),
+                [Def("Gameplay", "ChainsawSprintSpeed")] = Def("The Stranger", "Sprint Speed"),
+                [Def("Gameplay", "ChainsawSprintChance")] = Def("The Stranger", "Sprint Chance"),
+                [Def("Combat", "StaggerBarMax")] = Def("The Stranger", "Stagger Bar Max"),
+                [Def("Combat", "StaggerBarDamagePerForce")] = Def("The Stranger", "Stagger Damage Per Force"),
+                [Def("Combat", "StaggerBarStunThresholdPercent")] = Def("The Stranger", "Stagger Stun Threshold Percent"),
+                [Def("Combat", "KnockdownImmunitySeconds")] = Def("The Stranger", "Knockdown Immunity Seconds"),
+                [Def("Combat", "ChainsawFinisherChancePercent")] = Def("The Stranger", "Finisher Chance Percent"),
+                [Def("Combat", "ChainsawFinisherUsesBloodFX")] = Def("The Stranger", "Finisher Uses BloodFX"),
+                [Def("Audio", "ChainsawLoopBaseVolume")] = Def("The Stranger", "Chainsaw Volume"),
+                [Def("Audio", "BundyVoiceVolume")] = Def("The Stranger", "Voice Volume"),
+                [Def("Audio", "BundyFootstepVolume")] = Def("The Stranger", "Footstep Volume")
+            };
+
+            // Old Enabled/Dynamic boolean pair -> one Death Penalty Mode value.
+            bool hasPenaltyEnabled = TryGetBool(normalized, Def("04 - Quota Overhaul", "DeathPenaltyEnabled"), out bool penaltyEnabled);
+            bool hasPenaltyDynamic = TryGetBool(normalized, Def("04 - Quota Overhaul", "DeathPenaltyDynamic"), out bool penaltyDynamic);
+            if (hasPenaltyEnabled || hasPenaltyDynamic)
+            {
+                string mode = hasPenaltyEnabled && !penaltyEnabled
+                    ? "Off"
+                    : hasPenaltyDynamic && !penaltyDynamic ? "Static" : "Dynamic";
+                ConfigDefinition modeDef = Def("Quota", "Death Penalty Mode");
+                if (!normalized.ContainsKey(modeDef))
+                {
+                    normalized[modeDef] = mode;
+                    migrated++;
+                }
+            }
+
+            // Per-risk sections -> one tier-table value per key, built from whatever the
+            // old sections carried (customized or default alike).
+            migrated += AssembleTierTable(normalized, "{0} - Blackout Audit - Risk {1}", new[] { "11", "12", "13", "14" }, "BreakerCount", Def("Blackout Audit", "Breakers Required By Risk"));
+            migrated += AssembleTierTable(normalized, "{0} - Blackout Audit - Risk {1}", new[] { "11", "12", "13", "14" }, "AmbientFlickerIntervalSeconds", Def("Blackout Audit", "Ambient Flicker Interval Seconds By Risk"));
+            migrated += AssembleTierTable(normalized, "{0} - Survey - Risk {1}", new[] { "21", "22", "23", "24" }, "DroneCount", Def("Survey", "Drones Required By Risk"));
+            migrated += AssembleTierTable(normalized, "{0} - Containment Breach - Risk {1}", new[] { "41", "42", "43", "44" }, "WaveCount", Def("Containment Breach", "Waves By Risk"));
+            migrated += AssembleTierTable(normalized, "{0} - Containment Breach - Risk {1}", new[] { "41", "42", "43", "44" }, "WaveDurationSeconds", Def("Containment Breach", "Wave Duration Seconds By Risk"));
+            migrated += AssembleTierTable(normalized, "{0} - Shadow Raid - Risk {1}", new[] { "51", "52", "53", "54" }, "DrillDurationSeconds", Def("Shadow Raid", "Drill Duration Seconds By Risk"));
+            migrated += AssembleTierTable(normalized, "{0} - Shadow Raid - Risk {1}", new[] { "51", "52", "53", "54" }, "ContainerCount", Def("Shadow Raid", "Containers By Risk"));
+            migrated += AssembleTierTable(normalized, "{0} - Whistleblower - Risk {1}", new[] { "66", "67", "68", "69" }, "Health", Def("Whistleblower", "Health By Risk"));
+            migrated += AssembleTierTable(normalized, "{0} - Waste Disposal - Risk {1}", new[] { "71", "72", "73", "74" }, "RequiredMoonScrapPercent", Def("Waste Disposal", "Required Moon Scrap Percent By Risk"));
+
+            // Apply the exact moves plus the per-contract selection-key transform.
+            foreach (KeyValuePair<ConfigDefinition, string> pair in new List<KeyValuePair<ConfigDefinition, string>>(normalized))
+            {
+                ConfigDefinition target = null;
+                if (moves.TryGetValue(pair.Key, out ConfigDefinition mapped))
+                {
+                    target = mapped;
+                }
+                else if (string.Equals(pair.Key.Section, "01 - Contract Selection", StringComparison.Ordinal))
+                {
+                    int dot = pair.Key.Key.IndexOf('.');
+                    if (dot > 0
+                        && contractSections.TryGetValue(pair.Key.Key.Substring(0, dot), out string section)
+                        && selectionKeyRenames.TryGetValue(pair.Key.Key.Substring(dot + 1), out string newKey))
+                    {
+                        target = Def(section, newKey);
+                    }
+                }
+
+                if (target == null)
+                    continue;
+
+                normalized.Remove(pair.Key);
+                if (!normalized.ContainsKey(target))
+                {
+                    normalized[target] = pair.Value;
+                    migrated++;
+                }
+            }
+
+            // Purge ONLY the sections Contracted itself owned in the numbered schema plus
+            // the retired Bundy surface. The other-plugin orphans (05 - Audio,
+            // 06 - UI Theme, 08 - Blood FX, Monitor Takeover, Terminal/Shop, Ship
+            // Systems, CCTV, 95 - Interior Support, CCTV Radar, Quota Progression)
+            // deliberately stay in the file: they are the recovery inputs the sibling
+            // plugins' one-time importers read when a module is installed later
+            // (ARCHITECTURE_DLL_SPLIT.md section 4), and mod managers do not display
+            // orphaned entries, so leaving them costs the player nothing.
+            var deadSections = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "01 - Contract Selection",
+                "02 - Contract Selection - Scoped Weights",
+                "03 - Contract Rewards",
+                "04 - Quota Overhaul",
+                "30 - Defuse - Shared",
+                "40 - Containment Breach - Shared",
+                "50 - Shadow Raid - Shared",
+                "60 - Payload - Shared",
+                "65 - Whistleblower - Shared",
+                "70 - Waste Disposal - Shared",
+                "90 - Escalations - Shared",
+                "91 - Escalations - Stranger",
+                "92 - Escalations - Blacksite Retrieval",
+                "93 - Escalations - Congregation",
+                "94 - Escalations - Congregation Seraphim",
+                "96 - CCTV Security - Shared",
+                "97 - CCTV Security - Alarms",
+                "98 - CCTV Security - Protocols",
+                "99 - Diagnostics",
+                "StashLoot", "AI", "Audio", "Combat", "Debug", "Gameplay",
+                "PairedAnimations", "Experimental", "Spawning",
+                "Performance Diagnostics"
+            };
+            var riskFamilies = new (string Family, int FirstNumber)[]
+            {
+                ("Blackout Audit", 11), ("Survey", 21), ("Defuse", 31),
+                ("Containment Breach", 41), ("Shadow Raid", 51), ("Payload", 61),
+                ("Whistleblower", 66), ("Waste Disposal", 71)
+            };
+            string[] riskTiers = { "C", "B", "A", "S" };
+            foreach ((string family, int firstNumber) in riskFamilies)
+                for (int i = 0; i < riskTiers.Length; i++)
+                    deadSections.Add((firstNumber + i).ToString(CultureInfo.InvariantCulture) + " - " + family + " - Risk " + riskTiers[i]);
+            foreach (KeyValuePair<ConfigDefinition, string> pair in new List<KeyValuePair<ConfigDefinition, string>>(normalized))
+            {
+                if (deadSections.Contains(pair.Key.Section ?? string.Empty))
+                {
+                    normalized.Remove(pair.Key);
+                    removed++;
+                }
+            }
+
+            return migrated;
+        }
+
+        private static bool TryGetBool(Dictionary<ConfigDefinition, string> values, ConfigDefinition definition, out bool parsed)
+        {
+            parsed = false;
+            return values.TryGetValue(definition, out string raw) && bool.TryParse(raw, out parsed);
+        }
+
+        /// <summary>
+        /// Builds one "C=x, B=y, A=z, S=w" tier-table value from a key spread across the
+        /// four old per-risk sections. Emits only when at least one source key exists and
+        /// the target is not already present; missing tiers are simply omitted (the
+        /// runtime falls back to the C column, matching the old ForRisk default).
+        /// </summary>
+        private static int AssembleTierTable(
+            Dictionary<ConfigDefinition, string> values,
+            string sectionFormat,
+            string[] sectionNumbers,
+            string key,
+            ConfigDefinition target)
+        {
+            if (values.ContainsKey(target))
+                return 0;
+
+            char[] tiers = { 'C', 'B', 'A', 'S' };
+            var parts = new List<string>(4);
+            for (int i = 0; i < tiers.Length; i++)
+            {
+                var source = new ConfigDefinition(string.Format(sectionFormat, sectionNumbers[i], tiers[i]), key);
+                if (values.TryGetValue(source, out string raw) && !string.IsNullOrWhiteSpace(raw))
+                    parts.Add(tiers[i] + "=" + raw.Trim());
+            }
+
+            if (parts.Count == 0)
+                return 0;
+
+            values[target] = string.Join(", ", parts);
+            return 1;
+        }
+
+        /// <summary>
+        /// Imports the pre-fold standalone plugins' config files into this one.
+        ///
+        /// <para><b>Read-only against those files, and that is load-bearing.</b> Every source is
+        /// opened through <see cref="ReadLegacyValues"/>, which is a
+        /// <c>File.ReadAllLines</c> and nothing else. No legacy source in
+        /// <see cref="LegacyConfigFiles"/> is ever deleted, moved or rewritten by this class -
+        /// the only config file it retires is the standalone <c>Y4NGZ_UITheme.cfg</c>, in
+        /// <see cref="RetireStandaloneUiThemeConfig"/>, and that name is deliberately not in the
+        /// list. So a user's <c>com.y4ngz.lgushipsystems.cfg</c>, <c>lgushop.cfg</c> and
+        /// <c>lguterminal.cfg</c> survive this migration untouched.</para>
+        ///
+        /// <para><b>#613 task 2.1 (V1): Ship-Systems-bound values are refused.</b> Ship Systems
+        /// left this assembly and binds its own <c>com.y4ngz.company.shipsystems.cfg</c>.
+        /// Importing a legacy fuel or store value into <c>com.y4ngz.company.cfg</c> would now
+        /// write it to a destination nothing reads, and - worse for the task that has to clean
+        /// this up - would give that one value two provenances: the original legacy file, still
+        /// on disk, and a dead copy here. The Ship Systems split importer would then have to decide which of
+        /// two identical-looking sources is authoritative, having been handed the ambiguity by
+        /// us. Refusing the import leaves each such value in exactly one place, which is the
+        /// pristine input the new owner reads.</para>
+        ///
+        /// <para><b>What is NOT skipped, deliberately:</b> the in-file section normalisation
+        /// further down <see cref="MigrateConfig"/> (<see cref="IsLegacyDefinition"/> plus the
+        /// mapping loop that follows it). That renames Ship Systems entries a user already has
+        /// <em>inside</em> <c>com.y4ngz.company.cfg</c> (a monolith-era <c>[Battery]</c> becoming
+        /// <c>[78 - Ship Systems - Battery]</c>). Those values are already single-provenance and
+        /// already in this file. Normalising keeps the monolith readable when Contracted runs
+        /// alone or awakens first. The standalone importer also accepts these settled pre-fold
+        /// spellings because Ship Systems deliberately awakens before Contracted and Monitor
+        /// Takeover has no Contracted dependency; migration correctness cannot depend on plugin
+        /// load order.</para>
+        ///
+        /// <para><b>#614 task 3.1: the same is true of Monitor Takeover, and for the same
+        /// reason.</b> A monolith-era <c>[Settings]</c> or <c>[Ending]</c> block already inside
+        /// <c>com.y4ngz.company.cfg</c> is still normalised to
+        /// <c>[71/72 - Monitor Takeover - …]</c> and <c>[73 - Monitor Takeover - Ending]</c> by
+        /// that loop, and still lands in this file rather than in the takeover's. That is not an
+        /// oversight and is not the ambiguity the predicates exist to prevent: nothing is being
+        /// copied, so the value keeps its single provenance either way, and the choice is only
+        /// between one canonical section name and one dead one. The two refusal predicates guard
+        /// the <em>import</em> boundary — a value crossing from another file into this one — which
+        /// is the only place a second copy can be created. The #616 importer recognizes either
+        /// spelling and moves the owned blocks into
+        /// <c>com.y4ngz.company.monitortakeover.cfg</c>; the sibling Ship Systems importer applies
+        /// the same rule to its sections.</para>
+        ///
+        /// <para><paramref name="skippedShipSystems"/> and
+        /// <paramref name="skippedMonitorTakeover"/> report how many were refused, for the startup
+        /// log line - a silent skip and a silent import look identical in a bug report.</para>
+        /// </summary>
+        private static int MergeLegacySourceValues(
+            Dictionary<ConfigDefinition, string> values,
+            Dictionary<string, string> sectionMoves,
+            out int skippedShipSystems,
+            out int skippedMonitorTakeover)
         {
             int imported = 0;
+            skippedShipSystems = 0;
+            skippedMonitorTakeover = 0;
             foreach (string fileName in LegacyConfigFiles)
             {
                 string sourcePath = Path.Combine(Paths.ConfigPath, fileName);
@@ -254,11 +665,139 @@ namespace Y4NGZCompany.Core
                 {
                     ConfigDefinition definition = new ConfigDefinition(value.Section, value.Key);
                     if (values.ContainsKey(definition)) continue;
+                    if (ResolvesToShipSystemsSection(definition, sectionMoves))
+                    {
+                        skippedShipSystems++;
+                        continue;
+                    }
+                    // #614 task 3.1: the same refusal for Monitor Takeover, which left this
+                    // assembly in the same way Ship Systems did. Checked second only because the
+                    // two destination sets are disjoint - order cannot change the outcome.
+                    if (ResolvesToMonitorTakeoverSection(definition, sectionMoves))
+                    {
+                        skippedMonitorTakeover++;
+                        continue;
+                    }
                     values[definition] = value.Value;
                     imported++;
                 }
             }
             return imported;
+        }
+
+        /// <summary>
+        /// True when <paramref name="section"/> is one of the config sections Ship Systems binds
+        /// in its own file since #613 task 2.1.
+        ///
+        /// <para>Matched on the numeric prefix rather than an enumerated list because
+        /// <c>76 - Shop - Category &lt;Name&gt;</c> is generated per configured store category
+        /// (<c>ShopConfig.cs:90</c>) and cannot be enumerated here. Verified against the Ship
+        /// Systems sources: every section it binds begins with one of these five prefixes, and no
+        /// section Contracted, Bundy or Monitor Takeover binds does. The prefixes include the
+        /// trailing space, so a future <c>"780 - ..."</c> could not be swept up by accident.</para>
+        /// </summary>
+        private static bool IsShipSystemsOwnedSection(string section)
+        {
+            if (string.IsNullOrEmpty(section))
+                return false;
+
+            return section.StartsWith("74 - Terminal ", StringComparison.Ordinal)
+                || section.StartsWith("75 - Shop ", StringComparison.Ordinal)
+                || section.StartsWith("76 - Shop ", StringComparison.Ordinal)
+                || section.StartsWith("77 - Ship Upgrades ", StringComparison.Ordinal)
+                || section.StartsWith("78 - Ship Systems ", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// True when <paramref name="definition"/> is already in a Ship-Systems-owned section, or
+        /// would be moved into one by this migration.
+        ///
+        /// <para>The destination is resolved through <see cref="GetDefinitionMigration"/> - the
+        /// same function that performs the move - rather than by re-deriving it. A second copy of
+        /// the mapping rules would drift from the real one, and the rules are not simple: besides
+        /// the <paramref name="sectionMoves"/> table they include the <c>Category.*</c> prefix
+        /// and the <c>[Terminal]</c> section, which splits by key between
+        /// <c>74 - Terminal - Shared</c> and <c>77 - Ship Upgrades - Prices</c>.</para>
+        /// </summary>
+        private static bool ResolvesToShipSystemsSection(
+            ConfigDefinition definition, Dictionary<string, string> sectionMoves)
+        {
+            if (IsShipSystemsOwnedSection(definition.Section))
+                return true;
+
+            return GetDefinitionMigration(definition, sectionMoves, out ConfigDefinition target)
+                    == DefinitionMigrationAction.Map
+                && target != null
+                && IsShipSystemsOwnedSection(target.Section);
+        }
+
+        /// <summary>
+        /// True when <paramref name="section"/> is one of the config sections Monitor Takeover
+        /// binds in its own file since #614 task 3.1.
+        ///
+        /// <para><b>Keyed on the full section name, not the numeric prefix, and that is not a
+        /// style choice.</b> Contracted binds <c>70 - Waste Disposal - Shared</c> and
+        /// <c>71/72/73 - Waste Disposal - Risk C/B/A</c>
+        /// (<c>WasteDisposalConfig</c>), so the numbers 70 through 73 are double-booked between a
+        /// Contracted feature and a Monitor Takeover one. A prefix match on <c>"71 - "</c> would
+        /// refuse to import the player's Waste Disposal risk tuning and there would be nothing in
+        /// the log to connect the loss to this predicate. Every match below carries the feature
+        /// name, so the two families cannot collide. The sibling
+        /// <see cref="IsShipSystemsOwnedSection"/> already has this property for the same reason
+        /// (<c>74 - Terminal </c> versus <c>74 - Waste Disposal - Risk S</c>); it is stated here
+        /// because Monitor Takeover collides with four of Waste Disposal's five sections rather
+        /// than one.</para>
+        ///
+        /// <para>The four <c>Monitor Takeover</c> sections are enumerated exactly, because
+        /// <c>TakeoverBootstrap.BindConfig</c> binds exactly those four and no more. The quota
+        /// family is a prefix because it cannot be enumerated:
+        /// <c>QuotaProgressionRegistry.cs:148</c> generates
+        /// <c>70 - Quota Progression - Quota NN</c> per milestone, alongside the fixed
+        /// <c>70 - Quota Progression - Shared</c> at <c>:256</c>. The prefix keeps the feature
+        /// name and a trailing space, so neither Waste Disposal nor a future
+        /// <c>"700 - ..."</c> can be swept up by accident.</para>
+        /// </summary>
+        private static bool IsMonitorTakeoverOwnedSection(string section)
+        {
+            if (string.IsNullOrEmpty(section))
+                return false;
+
+            switch (section)
+            {
+                case "71 - Monitor Takeover - Shared":
+                case "72 - Monitor Takeover - Presentation":
+                case "73 - Monitor Takeover - Ending":
+                case "79 - Monitor Takeover - Diagnostics":
+                    return true;
+            }
+
+            return section.StartsWith("70 - Quota Progression ", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// True when <paramref name="definition"/> is already in a Monitor-Takeover-owned section,
+        /// or would be moved into one by this migration.
+        ///
+        /// <para>Resolved through <see cref="GetDefinitionMigration"/> for the reason spelled out
+        /// on <see cref="ResolvesToShipSystemsSection"/>: a second copy of the mapping rules would
+        /// drift from the real one. It matters more here, because two of the three Takeover
+        /// mappings are conditional rather than table-driven — <c>[Settings]</c> splits by key
+        /// between <c>71 - Monitor Takeover - Shared</c> and
+        /// <c>72 - Monitor Takeover - Presentation</c>, and <c>[Diagnostics]</c> maps to
+        /// <c>79 - Monitor Takeover - Diagnostics</c> for exactly two keys and to nothing at all
+        /// for every other key in that shared section. Asking the mapping function is what makes
+        /// the refusal exactly as narrow as the move.</para>
+        /// </summary>
+        private static bool ResolvesToMonitorTakeoverSection(
+            ConfigDefinition definition, Dictionary<string, string> sectionMoves)
+        {
+            if (IsMonitorTakeoverOwnedSection(definition.Section))
+                return true;
+
+            return GetDefinitionMigration(definition, sectionMoves, out ConfigDefinition target)
+                    == DefinitionMigrationAction.Map
+                && target != null
+                && IsMonitorTakeoverOwnedSection(target.Section);
         }
 
         private static int GetSchemaVersion(Dictionary<ConfigDefinition, string> values)
@@ -470,6 +1009,17 @@ namespace Y4NGZCompany.Core
             if (definition.Section == "98 - CCTV Security - Protocols")
                 return definition.Key == "FireAlarmTestCooldownSeconds"
                     || definition.Key == "CalibrationSweepCooldownSeconds";
+            // Schema v17 (#1020 S6): the Blacksite decision core key. A soldier has ONE decision
+            // core now, so the key selects nothing; it is RETIRED rather than re-defaulted, because
+            // "Legacy" no longer names a path that exists. Every other Escalations value is kept.
+            //
+            // The section is the literal, not ContractedConfigSections.Escalations, for the same
+            // reason every other arm in this method is a literal: this file is compiled on its own
+            // by ConfigMigrationRegression, which links no section table, and a retirement rule has
+            // to keep naming a section long after the constant for it is gone (see "Abilities",
+            // "Evidence Run" and "State" above, which have no constant at all any more).
+            if (definition.Section == "Escalations")
+                return definition.Key == "Blacksite Decision Core";
             if (definition.Section == "40 - Containment Breach - Shared")
                 return definition.Key == "EnhancedTracking";
             if (definition.Section == "41 - Containment Breach - Risk C"

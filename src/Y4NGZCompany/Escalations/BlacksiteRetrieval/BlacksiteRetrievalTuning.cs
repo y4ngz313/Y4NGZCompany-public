@@ -7,8 +7,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
         private const float BaseAcceleration = 18f;
         private const float MinAccelerationMultiplier = 0.94f;
         private const float MaxAccelerationMultiplier = 1.06f;
-        private const float MinLookCadenceMultiplier = 0.92f;
-        private const float MaxLookCadenceMultiplier = 1.08f;
         private const float MinAcquisitionRampSeconds = 0.35f;
         private const float MaxAcquisitionRampSeconds = 0.9f;
         private const float MinBurstCadenceWindowSeconds = 2f;
@@ -61,27 +59,7 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             int memberIndex,
             int animationSeed)
         {
-            float baseDelay;
-            switch (tacticalRole)
-            {
-                case BlacksiteSoldierTacticalRole.Pointman:
-                    baseDelay = 0.4f;
-                    break;
-                case BlacksiteSoldierTacticalRole.Leader:
-                    baseDelay = 1f;
-                    break;
-                case BlacksiteSoldierTacticalRole.Support:
-                    baseDelay = 1.55f;
-                    break;
-                case BlacksiteSoldierTacticalRole.RearGuard:
-                    baseDelay = 2.1f;
-                    break;
-                default:
-                    baseDelay = 0.28f + Mathf.Clamp(memberIndex, 0, 3) * 0.31f;
-                    break;
-            }
-
-            return Mathf.Max(0.15f, baseDelay + GetSignedUnit(animationSeed, 11) * 0.08f);
+            return .05f + Mathf.Max(0, memberIndex) * .08f;
         }
 
         internal static float GetMovementAcceleration(int animationSeed)
@@ -90,14 +68,6 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 MinAccelerationMultiplier,
                 MaxAccelerationMultiplier,
                 GetUnit(animationSeed, 23));
-        }
-
-        internal static float GetLookCadenceMultiplier(int animationSeed)
-        {
-            return Mathf.Lerp(
-                MinLookCadenceMultiplier,
-                MaxLookCadenceMultiplier,
-                GetUnit(animationSeed, 37));
         }
 
         // Each soldier tracks a target for his own beat before the first shot, so a squad opens
@@ -115,34 +85,35 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             return GetUnit(animationSeed, 53);
         }
 
-        internal static float GetInitialThinkDelay(int memberIndex, int animationSeed)
-        {
-            return (Mathf.Max(0, memberIndex) % 7) * 0.027f
-                + Mathf.Lerp(0.01f, 0.055f, GetUnit(animationSeed, 71));
-        }
+        /// <summary>
+        /// #957 S12A U4. The idle facing sweep's per-target hold. The value, the 3 to 6 s band and
+        /// their derivations live in BlacksiteMotionPolicy.FacingSweepHold, which is pinned
+        /// headlessly by tests/BlacksiteMotionStallRegression; this file cannot be compiled there
+        /// because GetDeploymentDelay needs BlacksiteSoldierTacticalRole.
+        /// </summary>
+        internal const float SweepHoldMinSeconds = BlacksiteMotionPolicy.SweepHoldMinSeconds;
+        internal const float SweepHoldMaxSeconds = BlacksiteMotionPolicy.SweepHoldMaxSeconds;
+
+        internal static float GetFacingSweepHoldSeconds(int animationSeed, int targetIndex)
+            => BlacksiteMotionPolicy.FacingSweepHold(animationSeed, targetIndex);
+
+        /// <summary>
+        /// #957 S12A U4. The step a member takes through its sweep list, seeded and coprime with the
+        /// target count so two members cannot shadow each other round the room. Derivation beside
+        /// BlacksiteMotionPolicy.FacingSweepStride.
+        /// </summary>
+        internal static int GetFacingSweepStride(int animationSeed, int targetCount)
+            => BlacksiteMotionPolicy.FacingSweepStride(animationSeed, targetCount);
 
         private static float GetSignedUnit(int seed, int salt)
         {
             return GetUnit(seed, salt) * 2f - 1f;
         }
 
-        private static float GetUnit(int seed, int salt)
-        {
-            unchecked
-            {
-                uint value = Mix((uint)seed ^ ((uint)salt * 0x85EBCA6Bu));
-                return (value & 0x00FFFFFFu) / 16777215f;
-            }
-        }
+        // #956 S12A U3: one hash in the runtime. It lives in BlacksiteMotionPolicy so the seeded
+        // values drawn from it can be pinned headlessly.
+        private static float GetUnit(int seed, int salt) => BlacksiteMotionPolicy.SeededUnit(seed, salt);
 
-        private static uint Mix(uint value)
-        {
-            value ^= value >> 16;
-            value *= 0x7FEB352Du;
-            value ^= value >> 15;
-            value *= 0x846CA68Bu;
-            value ^= value >> 16;
-            return value;
-        }
+        private static uint Mix(uint value) => BlacksiteMotionPolicy.Mix(value);
     }
 }

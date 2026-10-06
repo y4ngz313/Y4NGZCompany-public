@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using DunGen;
+using GameNetcodeStuff;
+using Y4NGZCompany.Facility.Interior.Placement;
 using Y4NGZCompany.Facility.Interior.Placement.Authored;
 using Unity.Netcode;
 using UnityEngine;
@@ -61,6 +63,7 @@ namespace Y4NGZCompany.Contracts.Defuse
         private const float AsgsBriefcaseMaxRuntimeScaleRepair = 100f;
         private const float AsgsBriefcaseBaseYawOffsetDegrees = 0f;
         private const float BundledBombVisualPitchOffsetDegrees = -90f;
+
         private const float BundledBombVisualRollOffsetDegrees = 0f;
         private const float DefuseModularKitPitchOffsetDegrees = 0f;
         private const float DefuseModularKitYawOffsetDegrees = 0f;
@@ -68,8 +71,41 @@ namespace Y4NGZCompany.Contracts.Defuse
         private static GameObject _bombPrefab;
         private static bool _spawnAttempted;
         private static float _nextSpawnAttemptAt;
+        private static bool _floorSearchStarted;
+
+        // #716 (WP-B8): per-frame cache for the risk-resolved deadline fraction.
+        private static int _deadlineNormalizedFrame = -1;
+        private static float _deadlineNormalizedCache = 9f / 16f;
         private static bool _defused;
         private static bool _failed;
+
+        /// <summary>
+        /// #688, mirroring Pest Control's #672 latch. Sticky "this client has actually walked up
+        /// to the armed case". Objectives are derived locally on every peer, so this is
+        /// deliberately per-client: the locate step is a reading aid for the player looking at
+        /// the card, not replicated contract state. The bomb spawns server-side right after
+        /// landing, so gating on <c>ActiveBomb != null</c> ticked the step before any player had
+        /// seen the case.
+        ///
+        /// It can never stall completion: a solved wire phase or a defusal implies located below,
+        /// so a crew that disarms the case without this client ever approaching still finishes.
+        /// </summary>
+        private static bool _located;
+
+        /// <summary>#1197. The locate row's key, shared with the pity timer's target read.</summary>
+        internal const string LocateKey = "defuse.locate";
+
+        /// <summary>#1197. Read-only view of <see cref="_located"/> for the pity timer. It moves on the
+        /// same objective poll that ticks the card row, so the two never disagree.</summary>
+        internal static bool Located => _located;
+
+        /// <summary>
+        /// Distance from the case before it counts as found. Proximity-only, like the pest rig's
+        /// ring: a sightline test would leave the step unticked for a player standing over the
+        /// case in the dark, which reads as a bug rather than as a rule.
+        /// </summary>
+        private const float LocateDistanceMeters = 6f;
+
         private static string _failureReason;
         private static DefuseProfile? _profile;
         private static DefuseDiagnosticSnapshot _diagnostic;
@@ -172,11 +208,15 @@ namespace Y4NGZCompany.Contracts.Defuse
             _nextSpawnAttemptAt = 0f;
             _defused = false;
             _failed = false;
+            _located = false;
             _failureReason = null;
             _profile = null;
             _diagnostic = null;
             ActiveBomb = null;
             DefuseElevatedBombPlacer.ResetScanState();
+            DefuseFloorBombPlacer.Reset();
+            DefuseElevatedBombPlacer.ReleaseReservation();
+            _floorSearchStarted = false;
         }
 
         internal static void RegisterBomb(DefuseBombController bomb)
@@ -188,7 +228,10 @@ namespace Y4NGZCompany.Contracts.Defuse
         internal static void UnregisterBomb(DefuseBombController bomb)
         {
             if (ActiveBomb == bomb)
+            {
                 ActiveBomb = null;
+                DefuseElevatedBombPlacer.ReleaseReservation();
+            }
         }
 
         internal static void UpdateRuntime()
@@ -233,6 +276,9 @@ namespace Y4NGZCompany.Contracts.Defuse
             bool wireSolved = spawned && ActiveBomb.WirePhaseComplete;
             bool defused = _defused || (spawned && ActiveBomb.IsDefused);
             bool failed = _failed || (spawned && ActiveBomb.IsFailed);
+            bool identified = spawned && (ActiveBomb.DiagnosticIdentified || ActiveBomb.CutMask != 0);
+            identified |= wireSolved || defused;
+            _located |= identified || (spawned && LocalPlayerHasReachedBomb(ActiveBomb));
             int remainingSeconds = GetDeadlineRemainingSeconds();
             // #216: the box shows the countdown itself, not the wall-clock hour the case is
             // set for. A player looking at the HUD mid-round wants "how long have I got",
@@ -240,7 +286,7 @@ namespace Y4NGZCompany.Contracts.Defuse
             string timerLabel = defused
                 ? "DETONATION \u00B7 SUSPENDED"
                 : failed
-                    ? "DETONATION \u00B7 ASSET LOST"
+                    ? "DETONATION \u00B7 CASE LOST"
                     : $"DETONATION \u00B7 {FormatCountdown(remainingSeconds)}";
 
             return new List<MoonContractObjective>
@@ -248,10 +294,34 @@ namespace Y4NGZCompany.Contracts.Defuse
                 // Explicit key: the countdown payload changes every second and must not
                 // read as a new objective in the HUD's semantic signature (#520).
                 new MoonContractObjective(timerLabel, defused ? 1 : 0, 1, failed, MoonContractObjectiveKind.Status, key: "defuse.timer"),
-                new MoonContractObjective("Locate the armed case", spawned ? 1 : 0, 1, failed, key: "defuse.locate"),
-                new MoonContractObjective("Sever the specified wire sequence", wireSolved ? 1 : 0, 1, failed, key: "defuse.wires"),
-                new MoonContractObjective("Input the disarm code", defused ? 1 : 0, 1, failed, key: "defuse.keypad"),
+                new MoonContractObjective("Locate the armed explosive", _located ? 1 : 0, 1, failed, key: LocateKey),
+                // #725: plain verbs. The wire order and code both come off the Field Support
+                // page, which the briefing already names, so the lines say so instead of
+                // "specified" and "input".
+                new MoonContractObjective("Ask Field Support on the ship which explosive is armed", identified ? 1 : 0, 1, failed, key: "defuse.identify"),
+                new MoonContractObjective("Cut the wires", wireSolved ? 1 : 0, 1, failed, key: "defuse.wires"),
+                new MoonContractObjective("Enter the disarm code", defused ? 1 : 0, 1, failed, key: "defuse.keypad"),
             };
+        }
+
+        /// <summary>
+        /// #688. True once the local player has stood within <see cref="LocateDistanceMeters"/>
+        /// of the armed case. Measured against the case's own transform, which replicates with
+        /// the networked spawn, so every peer evaluates the same point.
+        /// </summary>
+        private static bool LocalPlayerHasReachedBomb(DefuseBombController bomb)
+        {
+            if (bomb == null)
+                return false;
+
+            PlayerControllerB player = GameNetworkManager.Instance != null
+                ? GameNetworkManager.Instance.localPlayerController
+                : null;
+            if (player == null || player.isPlayerDead || !player.isPlayerControlled)
+                return false;
+
+            Vector3 offset = player.transform.position - bomb.transform.position;
+            return offset.sqrMagnitude <= LocateDistanceMeters * LocateDistanceMeters;
         }
 
         internal static void NotifyDefused(DefuseBombController bomb)
@@ -300,7 +370,7 @@ namespace Y4NGZCompany.Contracts.Defuse
             return
                 "Defuse case file is active.\n\n" +
                 $"Status: {status}\n" +
-                $"Deadline: 5:00 PM ({FormatCountdown(GetDeadlineRemainingSeconds())})\n" +
+                $"Deadline: {FormatDeadlineClock()}\n" +
                 $"Diagnostic: {diagnostic}\n" +
                 $"Briefcase code: {code}\n\n" +
                 "Complete the Defuse Diagnostic before any wire is cut.";
@@ -315,8 +385,25 @@ namespace Y4NGZCompany.Contracts.Defuse
             if (time == null || time.totalTime <= 0f)
                 return false;
 
-            float deadline = ContractsBootstrap.DefuseBalance?.GetEffective().DeadlineNormalizedTime ?? (9f / 16f);
-            return time.currentDayTime >= time.totalTime * deadline;
+            return time.currentDayTime >= time.totalTime * GetDeadlineNormalizedTime();
+        }
+
+        /// <summary>
+        /// The configured deadline fraction, resolved at most once per frame. #716 (WP-B8): the
+        /// bomb's Update calls <see cref="IsDeadlineExpired"/> and
+        /// <see cref="GetDeadlineRemainingSeconds"/> every frame, and the terminal renders on the
+        /// same frame, so the risk-resolved settings struct was rebuilt three or more times a
+        /// frame. The balance object exposes no change event, so the cache is keyed on
+        /// <c>Time.frameCount</c>: a config reload is picked up on the very next frame.
+        /// </summary>
+        private static float GetDeadlineNormalizedTime()
+        {
+            if (_deadlineNormalizedFrame == Time.frameCount)
+                return _deadlineNormalizedCache;
+
+            _deadlineNormalizedFrame = Time.frameCount;
+            _deadlineNormalizedCache = ContractsBootstrap.DefuseBalance?.GetEffective().DeadlineNormalizedTime ?? (9f / 16f);
+            return _deadlineNormalizedCache;
         }
 
         /// <summary>
@@ -337,8 +424,7 @@ namespace Y4NGZCompany.Contracts.Defuse
             if (time == null || time.totalTime <= 0f)
                 return 0;
 
-            float normalizedDeadline = ContractsBootstrap.DefuseBalance?.GetEffective().DeadlineNormalizedTime ?? (9f / 16f);
-            float deadline = time.totalTime * normalizedDeadline;
+            float deadline = time.totalTime * GetDeadlineNormalizedTime();
             float remaining = Mathf.Max(0f, deadline - time.currentDayTime);
 
             float dayTimeUnitsPerSecond = time.globalTimeSpeedMultiplier
@@ -347,6 +433,33 @@ namespace Y4NGZCompany.Contracts.Defuse
                 remaining /= dayTimeUnitsPerSecond;
 
             return Mathf.CeilToInt(remaining);
+        }
+
+        /// <summary>
+        /// The configured deadline as an in-game clock time. #716 (WP-E12): the terminal used to
+        /// print a hard-coded "5:00 PM (mm:ss)" whatever <c>DeadlineNormalizedTime</c> said, which
+        /// contradicted both the config and the HUD countdown. The arithmetic is vanilla
+        /// <c>HUDManager.GetClockTimeFormatted</c>'s verbatim (06:00 origin, 12-hour + AM/PM), so
+        /// the line reads as the same clock the crew sees; it is reproduced here rather than
+        /// called so the terminal never mutates the live HUD's shared <c>amPM</c>/<c>newLine</c>
+        /// fields.
+        /// </summary>
+        internal static string FormatDeadlineClock()
+        {
+            TimeOfDay time = TimeOfDay.Instance;
+            if (time == null)
+                return "--:--";
+
+            int totalMinutes = (int)(GetDeadlineNormalizedTime() * (60f * time.numberOfHours)) + 360;
+            int hour = totalMinutes / 60;
+            if (hour >= 24)
+                return "12:00 AM";
+
+            string suffix = hour < 12 ? "AM" : "PM";
+            if (hour > 12)
+                hour %= 12;
+
+            return $"{hour:00}:{totalMinutes % 60:00}".TrimStart('0') + " " + suffix;
         }
 
         internal static string FormatCountdown(int seconds)
@@ -460,6 +573,8 @@ namespace Y4NGZCompany.Contracts.Defuse
                 match.Procedure,
                 profile.Code);
 
+            if (ActiveBomb != null && ActiveBomb.IsSpawned)
+                ActiveBomb.IdentifyDiagnosticServerRpc(Array.IndexOf(DefuseRules.Archetypes, match));
             return "DIAGNOSTIC SAVED\nDiagnostic Info has been updated.";
         }
 
@@ -518,8 +633,7 @@ namespace Y4NGZCompany.Contracts.Defuse
             if (round != null && round.IsServer)
                 return true;
 
-            StartOfRound start = StartOfRound.Instance;
-            return start != null && (start.IsServer || start.IsHost);
+            return NetRole.IsServerOrHost();
         }
 
         /// <remarks>
@@ -777,67 +891,76 @@ namespace Y4NGZCompany.Contracts.Defuse
                 return false;
             }
 
-            // The elevated tier reserved the bomb footprint when it resolved this pose; every
-            // failure exit below must give the claim back or the retry leaks one reservation
-            // per attempt.
-            bool elevated = source.StartsWith("elevated-prop", StringComparison.Ordinal);
-
-            GameObject prefab = EnsureBombPrefab();
-            if (prefab == null)
+            // Every placement tier owns the same claim. Keep it only after a successful spawn.
+            bool spawned = false;
+            GameObject instance = null;
+            try
             {
-                AuthoredPlacementRoundReport.RecordResolvedButUnused(
-                    authoredRecord,
-                    "consumer=dead-drop-bomb reason=prefab-unavailable");
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.Defuse] Defuse bomb prefab unavailable.");
-                if (elevated)
+
+                GameObject prefab = EnsureBombPrefab();
+                if (prefab == null)
+                {
+                    AuthoredPlacementRoundReport.RecordResolvedButUnused(
+                        authoredRecord,
+                        "consumer=dead-drop-bomb reason=prefab-unavailable");
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts.Defuse] Defuse bomb prefab unavailable.");
+                    return false;
+                }
+
+                instance = UnityEngine.Object.Instantiate(prefab, position, rotation);
+                if (instance == null)
+                {
+                    AuthoredPlacementRoundReport.RecordResolvedButUnused(
+                        authoredRecord,
+                        "consumer=dead-drop-bomb reason=instantiate-returned-null");
+                    return false;
+                }
+
+                instance.name = "DefuseBomb";
+                instance.transform.localScale = prefab.transform.localScale * DefuseBalanceConfig.BombScale;
+                RepairBundledBombVisuals(instance, "spawned");
+                EnsureRuntimeComponents(instance);
+                if (!instance.activeSelf)
+                    instance.SetActive(true);
+
+                NetworkObject networkObject = instance.GetComponent<NetworkObject>();
+                if (networkObject == null)
+                {
+                    ContractsBootstrap.Log?.LogError("[MoonContracts.Defuse] Defuse bomb prefab has no NetworkObject; the bomb would exist on the host only. Aborting spawn.");
+                    AuthoredPlacementRoundReport.RecordResolvedButUnused(
+                        authoredRecord,
+                        "consumer=dead-drop-bomb reason=prefab-missing-network-object");
+                    return false;
+                }
+
+                if (!networkObject.IsSpawned)
+                {
+                    networkObject.Spawn();
+                    if (StartOfRound.Instance?.propsContainer != null)
+                        networkObject.TrySetParent(StartOfRound.Instance.propsContainer);
+                }
+
+                DefuseBombController controller = instance.GetComponent<DefuseBombController>();
+                ActiveBomb = controller;
+                controller?.ConfigureServer(EnsureProfile());
+                AuthoredPlacementRoundReport.RecordSpawned(authoredRecord);
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Defuse] Spawned Defuse bomb via {source} at {FormatVector(position)}.");
+                spawned = true;
+                return true;
+            }
+            finally
+            {
+                if (!spawned)
+                {
                     DefuseElevatedBombPlacer.ReleaseReservation();
-                return false;
+                    if (instance != null)
+                    {
+                        var network = instance.GetComponent<NetworkObject>();
+                        if (network != null && network.IsSpawned) network.Despawn();
+                        else UnityEngine.Object.Destroy(instance);
+                    }
+                }
             }
-
-            GameObject instance = UnityEngine.Object.Instantiate(prefab, position, rotation);
-            if (instance == null)
-            {
-                AuthoredPlacementRoundReport.RecordResolvedButUnused(
-                    authoredRecord,
-                    "consumer=dead-drop-bomb reason=instantiate-returned-null");
-                if (elevated)
-                    DefuseElevatedBombPlacer.ReleaseReservation();
-                return false;
-            }
-
-            instance.name = "DefuseBomb";
-            instance.transform.localScale = prefab.transform.localScale * DefuseBalanceConfig.BombScale;
-            RepairBundledBombVisuals(instance, "spawned");
-            EnsureRuntimeComponents(instance);
-            if (!instance.activeSelf)
-                instance.SetActive(true);
-
-            NetworkObject networkObject = instance.GetComponent<NetworkObject>();
-            if (networkObject == null)
-            {
-                ContractsBootstrap.Log?.LogError("[MoonContracts.Defuse] Defuse bomb prefab has no NetworkObject; the bomb would exist on the host only. Aborting spawn.");
-                UnityEngine.Object.Destroy(instance);
-                AuthoredPlacementRoundReport.RecordResolvedButUnused(
-                    authoredRecord,
-                    "consumer=dead-drop-bomb reason=prefab-missing-network-object");
-                if (elevated)
-                    DefuseElevatedBombPlacer.ReleaseReservation();
-                return false;
-            }
-
-            if (!networkObject.IsSpawned)
-            {
-                networkObject.Spawn();
-                if (StartOfRound.Instance?.propsContainer != null)
-                    networkObject.TrySetParent(StartOfRound.Instance.propsContainer);
-            }
-
-            DefuseBombController controller = instance.GetComponent<DefuseBombController>();
-            ActiveBomb = controller;
-            controller?.ConfigureServer(EnsureProfile());
-            AuthoredPlacementRoundReport.RecordSpawned(authoredRecord);
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Defuse] Spawned Defuse bomb via {source} at {FormatVector(position)}.");
-            return true;
         }
 
         /// <summary>
@@ -1081,7 +1204,21 @@ namespace Y4NGZCompany.Contracts.Defuse
 
         private static void RepairBundledBombVisuals(GameObject root, string context)
         {
-            if (root == null || !HasAsgsBriefcaseBase(root))
+            if (root == null)
+                return;
+
+            // #716 (WP-A4): the repair is latched with a marker component on the root. The prefab
+            // is repaired once and Instantiate copies the marker along with the repaired shared
+            // materials, local scales and active states, so the spawned bomb and the placement
+            // preview no longer redo a ~65-renderer, ~20-property-call-per-material pass on the
+            // frame they appear. A generated (non-ASGS) rig latches too: it has nothing to repair,
+            // and the marker skips its hierarchy walk on every later clone.
+            if (root.GetComponent<DefuseVisualsRepairMarker>() != null)
+                return;
+
+            root.AddComponent<DefuseVisualsRepairMarker>();
+
+            if (!HasAsgsBriefcaseBase(root))
                 return;
 
             Renderer[] renderers = root.GetComponentsInChildren<Renderer>(includeInactive: true);
@@ -1175,7 +1312,14 @@ namespace Y4NGZCompany.Contracts.Defuse
                 renderer.sharedMaterials = materials;
             }
 
+            if (DefuseBombPresentation.Apply(root))
+                RefreshBoundsCollider(root);
+
+            // #716 (WP-F5): a ~500-character diagnostic per spawn belongs behind the debug gate;
+            // the one-line Info above it is what a normal log needs.
             ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.Defuse] Visual check {context}: repaired {materialSlotsRepaired} material slot(s) across {renderers.Length} renderer(s).");
+            ContractsBootstrap.Log?.LogDebug(
                 $"[MoonContracts.Defuse] Visual check {context}: renderers={renderers.Length}, customRenderers={customRenderers}, " +
                 $"asgsBaseRenderers={baseRenderers}, asgsBaseMeshes={baseMeshFilters}, asgsBaseVertices={baseMeshVertices}, " +
                 $"builtInSlotsRebound={builtInSlotsRebound}, builtInRepair='{(string.IsNullOrEmpty(builtInRepairSummary) ? "none" : builtInRepairSummary)}', " +
@@ -1281,11 +1425,25 @@ namespace Y4NGZCompany.Contracts.Defuse
 
         private static Transform FindSharedKeypadHost(GameObject root)
         {
-            Transform named = FindTransformNamed(root, "Defuse Keypad");
-            if (named != null)
-                return named;
+            if (root == null)
+                return null;
 
-            Transform enter = FindTransformNamed(root, "bttnEnter");
+            // #716 (WP-A4): one hierarchy walk resolves both names. The two FindTransformNamed
+            // calls this replaces each allocated and scanned a full GetComponentsInChildren
+            // <Transform> over the bomb rig, on the frame the bomb lands.
+            Transform[] transforms = root.GetComponentsInChildren<Transform>(includeInactive: true);
+            Transform enter = null;
+            for (int i = 0; i < transforms.Length; i++)
+            {
+                Transform child = transforms[i];
+                if (child == null)
+                    continue;
+                if (string.Equals(child.name, "Defuse Keypad", StringComparison.OrdinalIgnoreCase))
+                    return child;
+                if (enter == null && string.Equals(child.name, "bttnEnter", StringComparison.OrdinalIgnoreCase))
+                    enter = child;
+            }
+
             if (enter == null)
                 return null;
 
@@ -2064,11 +2222,10 @@ namespace Y4NGZCompany.Contracts.Defuse
             out AuthoredInteriorPlacementRecord authoredRecord,
             out bool elevatedScanInProgress)
         {
-            float yOffset = DefuseBalanceConfig.BombVerticalOffsetMeters;
             authoredRecord = null;
             elevatedScanInProgress = false;
 
-            if (TrySelectAuthoredBombPose(out AuthoredInteriorPlacementPose canonical, out int canonicalCount))
+            if (!_floorSearchStarted && TrySelectAuthoredBombPose(out AuthoredInteriorPlacementPose canonical, out int canonicalCount))
             {
                 position = canonical.WorldPosition;
                 rotation = canonical.WorldRotation;
@@ -2077,7 +2234,10 @@ namespace Y4NGZCompany.Contracts.Defuse
                     ? canonical.Record.objectId
                     : "bomb";
                 source = $"authored-canonical:{id}:{canonical.Record?.flowName}/{canonical.Record?.tileName} ({canonicalCount} compatible)";
-                return true;
+                if (FixtureReservationRegistry.TryReserve(DefuseElevatedBombPlacer.ReservationLabel, "defuse-authored",
+                    DefuseElevatedBombPlacer.CreateBombFootprint(), position, rotation, out _, out _))
+                    return true;
+                authoredRecord = null;
             }
 
             // #548: elevated procedural tier — rest the bomb on a stable prop top inside a
@@ -2086,11 +2246,12 @@ namespace Y4NGZCompany.Contracts.Defuse
             // The scan is resumable: while it is still in flight the floor tiers must NOT run,
             // or a large interior would floor-spawn the bomb purely because the elevated search
             // had not finished walking its rooms yet.
-            if (DefuseElevatedBombPlacer.TryResolveElevated(
+            bool elevatedScanComplete = true;
+            if (!_floorSearchStarted && DefuseElevatedBombPlacer.TryResolveElevated(
                     out Vector3 elevatedPosition,
                     out Quaternion elevatedRotation,
                     out string elevatedTile,
-                    out bool elevatedScanComplete))
+                    out elevatedScanComplete))
             {
                 position = elevatedPosition;
                 rotation = elevatedRotation;
@@ -2107,79 +2268,10 @@ namespace Y4NGZCompany.Contracts.Defuse
                 return false;
             }
 
-            // #393: the mainframe belongs to LethalCCTV now, so this anchor is soft. With
-            // that plugin absent there is no mainframe in the facility to sit beside and the
-            // apparatus fallback below takes over, which is the same path a moon without a
-            // spawned mainframe already used.
-            // #550: every floor tier below has to prove the crew can walk to the pose it picked.
-            // NavMesh under the bomb is not reachability - a sealed DunGen tile carries its own
-            // island - and this also defends the mainframe tier against a mainframe that was
-            // itself placed badly.
-            Transform mainframe = LethalCctvCompat.ActiveMainframeTransform;
-            if (mainframe != null)
-            {
-                Vector3 forward = mainframe.forward;
-                Vector3 right = mainframe.right;
-                Vector3 candidate = mainframe.position + forward * 1.15f + right * 0.7f;
-                Vector3 mainframePosition = ResolveFloor(candidate) + Vector3.up * yOffset;
-                if (InteriorAnchorService.TryGetEntrancePathDistance(mainframePosition, out _))
-                {
-                    position = mainframePosition;
-                    rotation = Quaternion.LookRotation(-forward, Vector3.up);
-                    source = "mainframe-proximity";
-                    return true;
-                }
-            }
-
-            if (TryFindApparatus(out Vector3 apparatusPosition))
-            {
-                Vector3 apparatusSpot = ResolveFloor(apparatusPosition + Vector3.right * 0.85f) + Vector3.up * yOffset;
-                if (InteriorAnchorService.TryGetEntrancePathDistance(apparatusSpot, out _))
-                {
-                    position = apparatusSpot;
-                    Vector3 face = apparatusPosition - position;
-                    face.y = 0f;
-                    rotation = face.sqrMagnitude > 0.01f ? Quaternion.LookRotation(face.normalized, Vector3.up) : Quaternion.identity;
-                    source = "apparatus-proximity";
-                    return true;
-                }
-            }
-
-            bool hasInteriorTile = InteriorAnchorService.TryGetPrimaryInteriorTile(out InteriorTileSelection selection);
-            if (hasInteriorTile)
-            {
-                Vector3 tilePosition = selection.FloorPosition + selection.Rotation * new Vector3(0.85f, 0f, 0.4f) + Vector3.up * yOffset;
-                if (NavMesh.SamplePosition(tilePosition, out NavMeshHit hit, 4f, NavMesh.AllAreas))
-                    tilePosition = hit.position + Vector3.up * yOffset;
-                if (InteriorAnchorService.TryGetEntrancePathDistance(tilePosition, out _))
-                {
-                    position = tilePosition;
-                    rotation = selection.Rotation;
-                    source = $"interior-tile:{selection.TileName}";
-                    return true;
-                }
-            }
-
-            // #550 last resort: every tier above proves its pose is walkable from the entrance,
-            // and that is the right default. But a degenerate entrance cache or an off-mesh
-            // resnap can make all of them decline at once, and a Defuse contract with no bomb in
-            // the facility is unwinnable rather than merely awkward. The interior-tile selection
-            // already validated its own FloorPosition, so fall back to it unverified: a bomb the
-            // crew might have to work to reach beats no bomb at all.
-            if (hasInteriorTile)
-            {
-                position = selection.FloorPosition + Vector3.up * yOffset;
-                rotation = selection.Rotation;
-                source = $"interior-tile-unverified:{selection.TileName}";
-                ContractsBootstrap.Log?.LogWarning(
-                    $"[MoonContracts.Defuse] No spawn pose could be proven reachable from the entrance; falling back to the unverified interior tile '{selection.TileName}'. The bomb may be behind a sealed section.");
-                return true;
-            }
-
-            position = Vector3.zero;
-            rotation = Quaternion.identity;
-            source = "none";
-            return false;
+            _floorSearchStarted = true;
+            bool resolved = DefuseFloorBombPlacer.TryResolve(out position, out rotation, out source, out bool floorComplete);
+            elevatedScanInProgress = !floorComplete;
+            return resolved;
         }
 
         private static bool TrySelectAuthoredBombPose(out AuthoredInteriorPlacementPose selected, out int compatibleCount)
@@ -2197,7 +2289,10 @@ namespace Y4NGZCompany.Contracts.Defuse
             for (int i = 0; i < poses.Count; i++)
             {
                 AuthoredInteriorPlacementPose pose = poses[i];
-                if (pose.Tile != null)
+                if (pose.Tile != null
+                    && DefusePlacementPolicy.IsSeparated(FixtureReservationRegistry.GetNearestReservationCenterDistance(pose.WorldPosition))
+                    && !FixtureReservationRegistry.TryGetConflict(DefuseElevatedBombPlacer.CreateBombFootprint(), pose.WorldPosition, pose.WorldRotation, out _)
+                    && InteriorAnchorService.TryGetEntrancePathDistance(pose.WorldPosition, out _))
                     compatible.Add(pose);
             }
 
@@ -2285,25 +2380,6 @@ namespace Y4NGZCompany.Contracts.Defuse
             return result < 0 ? result + modulus : result;
         }
 
-        private static bool TryFindApparatus(out Vector3 position)
-        {
-            position = Vector3.zero;
-            LungProp apparatus = UnityEngine.Object.FindObjectOfType<LungProp>();
-            if (apparatus == null)
-                return false;
-
-            position = apparatus.transform.position;
-            return true;
-        }
-
-        private static Vector3 ResolveFloor(Vector3 origin)
-        {
-            Vector3 resolved = InteriorAnchorService.ResolveFloorPosition(origin);
-            if (NavMesh.SamplePosition(resolved, out NavMeshHit hit, 3f, NavMesh.AllAreas))
-                return hit.position;
-            return resolved;
-        }
-
         private static Bounds ConvertWorldBoundsToLocal(Transform root, Bounds worldBounds)
         {
             Vector3 min = worldBounds.min;
@@ -2348,5 +2424,16 @@ namespace Y4NGZCompany.Contracts.Defuse
         {
             return $"{value.x:0.0},{value.y:0.0},{value.z:0.0}";
         }
+    }
+
+    /// <summary>
+    /// Latch for <c>DefuseContract.RepairBundledBombVisuals</c> (#716, WP-A4). Added to a bomb
+    /// root once its bundled visuals have been repaired; <c>Instantiate</c> copies it onto every
+    /// clone, so the spawned bomb and the placement preview inherit the verdict instead of
+    /// rerunning the renderer/material pass. Deliberately a plain <see cref="MonoBehaviour"/>:
+    /// it must not appear in the prefab's NetworkBehaviour ordering.
+    /// </summary>
+    internal sealed class DefuseVisualsRepairMarker : MonoBehaviour
+    {
     }
 }

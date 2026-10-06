@@ -19,6 +19,9 @@ namespace Y4NGZCompany.Escalations._Shared
         private static Type _crashShipType;
         private static FieldInfo _targetField;
         private static float _nextTypeLookupTime;
+        private const int MaxTypeLookupAttempts = 3;
+        private static int _typeLookupAttempts;
+        private static bool _typeLookupAbandoned;
         private static bool _impactPatchInstalled;
         private static bool _impactPatchFailed;
         private static Harmony _impactHarmony;
@@ -32,6 +35,11 @@ namespace Y4NGZCompany.Escalations._Shared
 
         internal static void ResetRunState()
         {
+            // Per round, not per session: three assembly walks at the start of a round is cheap, and
+            // a session-permanent latch would miss a CodeRebirth loaded between rounds.
+            _typeLookupAttempts = 0;
+            _typeLookupAbandoned = false;
+            _nextTypeLookupTime = 0f;
             _active = false;
             _searched = false;
             _hasKnownPosition = false;
@@ -40,10 +48,14 @@ namespace Y4NGZCompany.Escalations._Shared
 
         internal static void UpdateRuntime()
         {
-            EnsureImpactPatch();
-
+            // WP-A5: the patch probe used to run ahead of the runtime gate, so a session without
+            // CodeRebirth walked every loaded assembly every 10 seconds forever, in orbit included
+            // (measured 4.38ms). It now runs only while a round is live, and the type lookup latches
+            // off after a couple of early misses.
             if (!IsRoundRuntimeActive())
                 return;
+
+            EnsureImpactPatch();
 
             if (_active && !_searched)
                 UpdateSearchState();
@@ -114,8 +126,23 @@ namespace Y4NGZCompany.Escalations._Shared
         {
             if (_crashShipType != null)
                 return _crashShipType;
+            if (_typeLookupAbandoned)
+                return null;
             if (Time.time < _nextTypeLookupTime)
                 return null;
+
+            // CodeRebirth is loaded before we ever run, so a miss means it is absent. A couple of
+            // early retries cover a late-loading assembly; after that the probe latches off for the
+            // rest of the round instead of walking the whole AppDomain every ten seconds forever.
+            // ResetRunState re-arms it, so each round gets its own three probes.
+            if (++_typeLookupAttempts > MaxTypeLookupAttempts)
+            {
+                _typeLookupAbandoned = true;
+                ContractsBootstrap.Log?.LogDebug(
+                    "[MoonContracts.CodeRebirth] OxydeCrashingShip not present after "
+                    + MaxTypeLookupAttempts + " probes; crashed ship objective stays off for this round.");
+                return null;
+            }
 
             _nextTypeLookupTime = Time.time + TypeLookupRetrySeconds;
             Assembly[] assemblies;

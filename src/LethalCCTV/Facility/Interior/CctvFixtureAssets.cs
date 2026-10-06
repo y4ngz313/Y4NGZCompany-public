@@ -13,8 +13,8 @@ using Y4NGZCompany.Facility.Mainframe;
 namespace Y4NGZCompany.Facility.Interior
 {
     /// <summary>
-    /// Bundle access and network-prefab preparation for the two interior fixtures LethalCCTV
-    /// owns: the CCTV mainframe support and the Company Stash.
+    /// Bundle access for the interior assets LethalCCTV owns: the networked CCTV mainframe
+    /// support and Company Stash, plus the local-only standalone alarm lockdown gate.
     ///
     /// Before #393 this went through Y4NGZCompany's <c>ContractAssetLoader</c>, which opens
     /// <c>lgucontracts.bundle</c>. That bundle belongs to the contracts plugin and cannot be a
@@ -22,7 +22,8 @@ namespace Y4NGZCompany.Facility.Interior
     /// this plugin ships alone or alongside Y4NGZCompany:
     ///
     /// 1. <c>lethalcctv-fixtures.bundle</c> beside this assembly. This is where the fixtures
-    ///    now come from; it carries both prefabs plus the keypad clips. A missing file still
+    ///    now come from; it carries the two network prefabs, the lockdown-door visual, and
+    ///    the keypad clips. A missing file still
     ///    logs one line and falls through rather than failing, so an older profile keeps
     ///    working off the contracts bundle.
     /// 2. An already-loaded bundle that carries the fixture assets. When Y4NGZCompany is
@@ -94,6 +95,12 @@ namespace Y4NGZCompany.Facility.Interior
 
             if (PreparedPrefabs.Add(assetName))
                 PrepareInteriorSupportPrefab(prefab, assetName);
+        }
+
+        /// <summary>Loads a non-networked fixture asset, such as the standalone alarm gate.</summary>
+        internal static T GetBundledAsset<T>(string assetName) where T : UnityEngine.Object
+        {
+            return LoadAssetByName<T>(assetName);
         }
 
         /// <summary>
