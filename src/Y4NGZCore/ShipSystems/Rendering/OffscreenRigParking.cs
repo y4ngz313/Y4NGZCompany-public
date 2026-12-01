@@ -133,43 +133,6 @@ namespace Y4NGZCompany.ShipSystems.Rendering
         }
 
         /// <summary>
-        /// The live layout, as the rigs actually build themselves. Half-extents
-        /// are the larger of canvas and frustum: the page rig's canvas widens
-        /// to a full visible row (832) and its camera aspect widens with it,
-        /// so both are 416.
-        /// </summary>
-        internal static OffscreenRigPlacement[] CurrentPlacements()
-        {
-            return new[]
-            {
-                Place(OffscreenRigSlot.PowerFuel, 256f, 192f),
-                Place(OffscreenRigSlot.MonitorRowCard, 416f, 96f),
-                Place(OffscreenRigSlot.QuotaAnnouncement, 384f, 216f),
-                Place(OffscreenRigSlot.ProfitQuotaPanel, 256f, 192f),
-                Place(OffscreenRigSlot.DeadlinePanel, 256f, 192f),
-
-                // Two 768x432 canvases on one root, the second offset by
-                // 1024, so the furthest edge is 1408 from the root.
-                Place(OffscreenRigSlot.CctvVanillaMonitor, 1408f, 216f),
-                Place(OffscreenRigSlot.BatteryWarning, 256f, 128f),
-                Place(OffscreenRigSlot.FuelChuteThruster, 2f, 2f)
-            };
-        }
-
-        private static OffscreenRigPlacement Place(
-            OffscreenRigSlot slot,
-            float halfWidth,
-            float halfHeight)
-        {
-            return new OffscreenRigPlacement(
-                slot.ToString(),
-                SlotX(slot),
-                ParkingHeight,
-                halfWidth,
-                halfHeight);
-        }
-
-        /// <summary>
         /// Finds the first pair of rigs close enough that one's canvas can land
         /// inside the other's frustum. Two rigs are safe when they are clear of
         /// each other on at least one axis.

@@ -14,10 +14,14 @@ namespace Y4NGZUI
         private RectTransform _root;
         private RectTransform _arcTransform;
         private Image _arcImage;
+        // The host's edge layer this instance was built on; null when built on the canvas root before the host existed.
+        private RectTransform _layer;
+        private PlayerControllerB _player;
         private float _shownAt = -999f;
         private float _damageScale = 1f;
 
-        public static void ShowFromWorldPosition(PlayerControllerB player, Vector3 sourcePosition, int damageNumber)
+        // Internal keeps Y4NGZUpgrades' name-only Public|Static bridge inert (null lookup); LocalHitFeedback owns hits (#1789).
+        internal static void ShowFromWorldPosition(PlayerControllerB player, Vector3 sourcePosition, int damageNumber)
         {
             if (!GameplayUiVisibility.IsVisible
                 || !DangerHudSettings.Enabled
@@ -29,6 +33,7 @@ namespace Y4NGZUI
             if (hud == null) return;
 
             hud.PositionArrow(player, sourcePosition, damageNumber);
+            hud._player = player;
             hud._shownAt = Time.unscaledTime;
             hud.gameObject.SetActive(true);
             hud.UpdateVisual();
@@ -36,9 +41,10 @@ namespace Y4NGZUI
 
         public static void DestroyInstance()
         {
-            if (_instance == null) return;
-            Object.Destroy(_instance.gameObject);
+            DirectionalDamageHud instance = _instance;
             _instance = null;
+            if (instance != null)
+                Object.Destroy(instance.gameObject);
         }
 
         public static void SetPresentationVisible(bool visible)
@@ -54,7 +60,12 @@ namespace Y4NGZUI
 
         private static DirectionalDamageHud Ensure()
         {
-            if (_instance != null) return _instance;
+            RectTransform layer = CurrentEdgeLayer();
+            if (_instance != null && ReferenceEquals(_instance._layer, layer))
+                return _instance;
+
+            // Gone with its canvas, or built before the current host: rebuild on the current layer.
+            DestroyInstance();
             if (HUDManager.Instance == null || HUDManager.Instance.playerScreenTexture == null)
                 return null;
 
@@ -62,9 +73,10 @@ namespace Y4NGZUI
             if (canvas == null) return null;
 
             GameObject go = new GameObject("Y4NGZ_DirectionalDamageHud");
-            go.transform.SetParent(ResolveParent(canvas), worldPositionStays: false);
+            go.transform.SetParent(layer != null ? layer : canvas.transform, worldPositionStays: false);
 
             DirectionalDamageHud hud = go.AddComponent<DirectionalDamageHud>();
+            hud._layer = layer;
             hud.Build();
             _instance = hud;
             return hud;
@@ -73,13 +85,14 @@ namespace Y4NGZUI
         /// <summary>
         /// The edge-alert layer is a full-canvas stretch, so the arc's radius maths and draw
         /// order are unchanged while it picks up the host's shared GameplayUiVisibility fade.
-        /// The canvas root remains the fallback for the frames before the host exists.
+        /// Null (a destroyed layer included) before the host exists: the canvas root is the
+        /// fallback for those frames.
         /// </summary>
-        private static Transform ResolveParent(Canvas canvas)
+        private static RectTransform CurrentEdgeLayer()
         {
             GameplayHudHost host = GameplayHudHost.Instance;
             RectTransform layer = host != null ? host.EdgeAlertLayer : null;
-            return layer != null ? layer : canvas.transform;
+            return layer != null ? layer : null;
         }
 
         private void Build()
@@ -157,7 +170,11 @@ namespace Y4NGZUI
         private void UpdateVisual()
         {
             if (_arcImage == null) return;
-            if (!GameplayUiVisibility.IsVisible)
+            // #1789 (S1): a hit's arc ends with the life it warned; the vignette hides the same way.
+            if (!GameplayUiVisibility.IsVisible
+                || _player == null
+                || _player.isPlayerDead
+                || !_player.isPlayerControlled)
             {
                 SetPresentationVisible(false);
                 return;

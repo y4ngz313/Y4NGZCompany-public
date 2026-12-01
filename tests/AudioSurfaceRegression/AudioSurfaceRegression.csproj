@@ -6,4 +6,11 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The performance report's cue routing and mix are engine-free, so the suite reads the table the game plays. -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportAudioPolicy.cs" Link="PerformanceReportAudioPolicy.cs" />
+    <!-- The cue boost's copy cache, driven here with counting delegates. -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportCueBoostCache.cs" Link="PerformanceReportCueBoostCache.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+  </ItemGroup>
 </Project>

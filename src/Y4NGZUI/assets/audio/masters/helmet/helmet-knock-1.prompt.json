@@ -1,0 +1,12 @@
+{
+    "prompt":  "One dull heavy knock, a thud of something striking a hard plastic space helmet shell, heard from inside the helmet: low, muffled, short, no ring, no metal clang, dry, close-miked, no reverb, no room, no music, no background ambience, isolated sound effect",
+    "model":  "eleven_text_to_sound_v3",
+    "duration_seconds":  0.5,
+    "loop":  false,
+    "prompt_influence":  0.3,
+    "output_format":  "mp3_44100_192",
+    "generatedUtc":  "2026-11-11T15:10:14.6224030Z",
+    "peak_dbfs":  -1.000449,
+    "cue_id":  "helmet-knock",
+    "take":  1
+}

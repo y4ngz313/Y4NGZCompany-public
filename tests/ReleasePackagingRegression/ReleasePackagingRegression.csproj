@@ -6,4 +6,8 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+  </ItemGroup>
 </Project>

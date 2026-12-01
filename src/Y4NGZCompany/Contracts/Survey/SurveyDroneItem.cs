@@ -1,39 +1,55 @@
 using System;
 using System.Collections.Generic;
 using GameNetcodeStuff;
+using Unity.Netcode;
 using UnityEngine;
 
+using Y4NGZCompany.Assets;
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
+using Y4NGZCore.Diagnostics;
+using Y4NGZCore.Modules.Net;
 namespace Y4NGZCompany.Contracts.Survey
 {
     /// <summary>
-    /// Per-item guidance and deploy behaviour for a survey beacon. Two visual modes share the
-    /// same logic (#760):
-    /// <list type="bullet">
-    /// <item>Authored: the bundled beacon exposes named pivots (<c>Screen_Arrow</c>,
+    /// Guidance and deploy behaviour for a survey beacon. It is on the item prefab, so every peer
+    /// runs it on its own copy. The bundled beacon exposes named pivots (<c>Screen_Arrow</c>,
     /// <c>Screen_Ring</c>, <c>Antenna</c>, <c>Leg_1..3</c>). The arrow yaws to the target and
-    /// carries the distance colour, the ring carries the floor state, and a beacon dropped in
-    /// its target settles upright, folds out its legs, and raises its antenna.</item>
-    /// <item>Legacy: no pivots (older bundle, Radar Booster fallback). A procedural cube pointer
-    /// and point light do what they did before the beacon existed.</item>
-    /// </list>
-    /// The per-site placed flag is the only networked state. Beacons are interchangeable (#774):
-    /// a beacon at rest in any open site plants that site and claims it locally, so a second
-    /// beacon dropped in the same room stays a grabbable spare. A peer that meets a placed site
-    /// with an unclaimed beacon resting in it snaps that beacon to the deployed pose.
+    /// carries the distance colour, the ring carries the floor state, and a beacon dropped in its
+    /// target settles upright, folds out its legs, and raises its antenna. Outside the target is
+    /// the main entrance; inside it is a survey site.
+    /// Each peer detects placement on its own copy; the host's detection publishes the progression
+    /// event. Beacons are interchangeable: a beacon at rest in any open site plants that site and
+    /// claims it locally, so a second beacon dropped in the same room stays a grabbable spare. A
+    /// copy not carried since it spawned waits at rest for this peer's survey sites; a site it then
+    /// stands in was planted before this peer joined, so it snaps to the deployed pose without the
+    /// sequence or a progression event. A copy this peer met on joining lands without the drop clip
+    /// and, once this peer's sites exist, takes its inside flag from where it is, held or lying.
     /// </summary>
     internal class SurveyDroneItem : MonoBehaviour
     {
         private static AudioClip _beepClip;
         private static AudioClip _confirmClip;
-        private static AudioClip _legServoClip;
-        private static AudioClip _mastServoClip;
+        private const string LiftClipAddress = "contracts/survey/survey_deploy_lift.wav";
+        private const string ClicksClipAddress = "contracts/survey/survey_deploy_clicks.wav";
+        private static AudioClip _liftClip;
+        private static AudioClip _clicksClip;
+        private static bool _deployClipsLoaded;
+
+        // Cue timings measured from the shipped masters.
+        private const float LiftHitSeconds = 0.173f;
+        private static readonly float[] ClickOnsetSeconds = { 0.0021f, 0.1331f };
+        private const float ClickPulseHoldSeconds = 0.025f;
+        private const float ClickPulseDecaySeconds = 0.06f;
+        private const float LiftVolume = 0.32f;
+        private const float ClicksVolume = 0.25f;
+        private const float RingPulseBoost = 3.3f;
+        private const float ScreenPulseBoost = 1.4f;
 
         // The V4 beacon keeps the 126-degree leg sweep and floor datum. Four nested mast
         // stages extend 0.24 m each; older two-stage bundles keep their original strokes.
-        // Lawson 2026-09-05: the sequence reads but was too quick; each phase beeps and the
-        // motors are audible while the legs swing and the mast rises.
+        // The lift sample hits as the body lifts; clicks and two screen flashes mark the
+        // start of the mast rise.
         private const float UprightSeconds = 0.4f;
         private const float LegSeconds = 0.9f;
         private const float MastSeconds = 1.6f;
@@ -57,26 +73,32 @@ namespace Y4NGZCompany.Contracts.Survey
         // locked, and so a peer whose own detection lost the race still adopts the right beacon.
         private static readonly Dictionary<int, SurveyDroneItem> Claims = new Dictionary<int, SurveyDroneItem>();
 
-        private int _index;
+        // Every live beacon, so the round-end removal needs no scene scan.
+        private static readonly List<SurveyDroneItem> Live = new List<SurveyDroneItem>();
+
+        // Outside guidance: the main entrance reads as a site this wide.
+        private const float EntranceGuideRadius = 3f;
+        private const string EntranceGuideLabel = "Main entrance";
+
         private int _targetIndex = -1;
-        private bool _initialized;
+        // True until this copy is carried or let go, or rests while this peer's survey sites exist.
+        private bool _spawnRestPending = true;
+        // A copy this peer met on joining, which vanilla gave no inside flag: true until it takes one
+        // from where it is.
+        private bool _joinedInsidePending;
+        // A copy this peer met on joining lands without the drop clip: true until a player lets go of
+        // it, which re-arms the clip as vanilla's grab would have.
+        private bool _joinedLandingMuted;
+        // A beep left the root source's pitch bent; vanilla's drop sound plays through that source.
+        private bool _beepPitchBent;
         private bool _placed;
         private float _nextBeepTime;
         private ulong _lastHolderClientId = ulong.MaxValue;
         private GrabbableObject _grabbable;
         private AudioSource _audio;
+        private AudioSource _screenAudio;
         private Light _signalLight;
         private ScanNodeProperties _scanNode;
-
-        // Legacy procedural pointer.
-        private GameObject _pointer;
-        private Renderer _pointerRenderer;
-        private Material _signalMaterial;
-        private bool _hasBaseColor;
-        private bool _hasEmissiveColor;
-        private bool _hasColor;
-        private bool _signalColorSet;
-        private Color _signalColor;
 
         // Authored pivots.
         private bool _authored;
@@ -94,16 +116,18 @@ namespace Y4NGZCompany.Contracts.Survey
         private Quaternion[] _legRestLocal;
         private EmissiveSlot _arrowEmissive;
         private EmissiveSlot _ringEmissive;
+        private EmissiveSlot _screenEmissive;
         private EmissiveSlot _tipEmissive;
         private EmissiveSlot _deployedEmissive;
         private bool _tipLit;
-        private int _heldTuningVersion = -1;
         private readonly SurveyBeaconCarryPose _carryPose = new SurveyBeaconCarryPose();
 
         // Deploy sequence. Phase 0 idle, 1 turning upright, 2 legs out and body lifting,
         // 3 mast rising, 4 deployed.
         private int _deployPhase;
         private float _deployStart;
+        private bool _liftCuePlayed;
+        private float _clickPulseStart = -1f;
         private Quaternion _settleFromRotation;
         private Vector3 _settleFromPosition;
         private Quaternion _settleToRotation;
@@ -120,7 +144,7 @@ namespace Y4NGZCompany.Contracts.Survey
 
         /// <summary>
         /// One emissive material instance and the colour last written to it, so a static
-        /// colour costs nothing per frame (#716/B11 pattern).
+        /// colour costs nothing per frame.
         /// </summary>
         private struct EmissiveSlot
         {
@@ -132,6 +156,8 @@ namespace Y4NGZCompany.Contracts.Survey
             public bool Set;
             public Color Color;
             public float Intensity;
+            public Color RestEmissive;
+            public Color RestEmission;
 
             public static EmissiveSlot From(Renderer renderer, bool tintBase = true)
             {
@@ -148,6 +174,8 @@ namespace Y4NGZCompany.Contracts.Survey
                 slot.HasEmissive = slot.Material.HasProperty(EmissiveColorId);
                 slot.HasEmission = slot.Material.HasProperty(EmissionColorId);
                 slot.HasColor = tintBase && slot.Material.HasProperty(ColorId);
+                slot.RestEmissive = slot.HasEmissive ? slot.Material.GetColor(EmissiveColorId) : UnityEngine.Color.clear;
+                slot.RestEmission = slot.HasEmission ? slot.Material.GetColor(EmissionColorId) : UnityEngine.Color.clear;
                 return slot;
             }
 
@@ -172,6 +200,21 @@ namespace Y4NGZCompany.Contracts.Survey
                     Material.SetColor(EmissionColorId, color * intensity);
             }
 
+            public void ApplyOverRest(Color add)
+            {
+                if (Material == null)
+                    return;
+                if (Set && Color == add)
+                    return;
+
+                Set = true;
+                Color = add;
+                if (HasEmissive)
+                    Material.SetColor(EmissiveColorId, RestEmissive + add);
+                if (HasEmission)
+                    Material.SetColor(EmissionColorId, RestEmission + add);
+            }
+
             public void Release()
             {
                 if (Material != null)
@@ -180,101 +223,235 @@ namespace Y4NGZCompany.Contracts.Survey
             }
         }
 
-        internal void Initialize(int index)
-        {
-            _index = index;
-            _initialized = true;
-            _scanNodeWritten = false;
-            _grabbable = GetComponent<GrabbableObject>();
-            _scanNode = GetComponentInChildren<ScanNodeProperties>();
-            EnsureVisuals();
-            UpdateScanNode();
-
-            // A peer that meets an already-planted site with this beacon resting in it (late
-            // join, reconnect) goes straight to the deployed pose. Nobody should watch it deploy
-            // twice.
-            if (!_placed
-                && _grabbable != null
-                && !_grabbable.isHeldByEnemy && _grabbable.parentObject == null
-                && !_grabbable.isHeld
-                && MoonContractState.TryFindSurveyTargetAt(transform.position, placed: true, out int placedIndex)
-                && !IsClaimedByOther(placedIndex))
-            {
-                ClaimAndPlace(placedIndex, animate: false);
-            }
-        }
-
         internal void ReleaseForBlacksiteCarry()
         {
             if (_targetIndex >= 0 && Claims.TryGetValue(_targetIndex, out var owner) && owner == this) Claims.Remove(_targetIndex);
             _placed = false; _targetIndex = -1; _deployPhase = 0; _scanNodeWritten = false;
+            _clickPulseStart = -1f;
+            _liftCuePlayed = false;
+            _screenEmissive.ApplyOverRest(Color.clear);
             if (_authored) { ApplyLegPose(0f); ApplyMastPose(0f); }
             if (_grabbable != null) _grabbable.grabbable = true;
         }
 
+        /// <summary>
+        /// Every peer, at round end, before <see cref="RemoveAll"/>. Vanilla keeps carried items through
+        /// the night and only the carrier's own machine may destroy what its slots hold, so each peer
+        /// removes every beacon in its local player's slots through vanilla's owner path; an inventory
+        /// mod can put a second one in a pocket. Matched by the beacon item, so the slot scan needs no
+        /// component lookup. The slot empties at once, so a second pass finds nothing.
+        /// </summary>
+        internal static void DestroyLocalPlayerBeacons()
+        {
+            PlayerControllerB local = GameNetworkManager.Instance != null ? GameNetworkManager.Instance.localPlayerController : null;
+            Item beaconItem = SurveyBeaconItemRegistry.ItemProperties;
+            if (local == null || local.ItemSlots == null || beaconItem == null)
+                return;
+
+            for (int slot = 0; slot < local.ItemSlots.Length; slot++)
+            {
+                GrabbableObject carried = local.ItemSlots[slot];
+                if (carried == null || carried.itemProperties != beaconItem)
+                    continue;
+
+                try
+                {
+                    local.DestroyItemInSlotAndSync(slot);
+                    ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Survey] Removed the Survey beacon in the local player's slot {slot} at round end.");
+                }
+                catch (Exception e)
+                {
+                    if (LogGate.Once("Contracted.Survey.carriedBeaconRemoveFailed"))
+                    {
+                        ContractsBootstrap.Log?.LogWarning(
+                            $"[MoonContracts.Survey] Failed removing the Survey beacon in the local player's slot {slot} at round end: {e.GetType().Name}: {e.Message}; " +
+                            "the beacon stays after the round; check the log for the despawn error.");
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Host-only, at round end after <see cref="DestroyLocalPlayerBeacons"/>. Despawns every live
+        /// beacon no player carries, because vanilla keeps in-ship items through the night; a held or
+        /// pocketed one is left to its carrier's own machine. A beacon leaves the list once its despawn
+        /// is issued, so one whose despawn threw is tried again by the next pass.
+        /// </summary>
+        internal static void RemoveAll(string reason)
+        {
+            if (!NetworkRole.IsServerOrNoManager())
+                return;
+
+            int removed = 0;
+            for (int i = Live.Count - 1; i >= 0; i--)
+            {
+                SurveyDroneItem beacon = Live[i];
+                if (beacon == null || !beacon.gameObject.scene.IsValid())
+                {
+                    Live.RemoveAt(i);
+                    continue;
+                }
+
+                GrabbableObject prop = beacon._grabbable != null ? beacon._grabbable : beacon.GetComponent<GrabbableObject>();
+                if (prop != null && prop.isHeld)
+                    continue;
+
+                try
+                {
+                    NetworkObject networkObject = beacon.GetComponent<NetworkObject>();
+                    if (networkObject != null && networkObject.IsSpawned)
+                        networkObject.Despawn(destroy: true);
+                    else
+                        Destroy(beacon.gameObject);
+                    // The object is destroyed only at the end of the frame, so it leaves the list
+                    // here: a second pass in the same frame must not despawn it again.
+                    Live.RemoveAt(i);
+                    removed++;
+                }
+                catch (Exception e)
+                {
+                    if (LogGate.Once("Contracted.Survey.beaconRemoveFailed"))
+                    {
+                        ContractsBootstrap.Log?.LogWarning(
+                            $"[MoonContracts.Survey] Failed removing Survey beacon '{beacon.name}' via {reason}: {e.GetType().Name}: {e.Message}; " +
+                            "the beacon stays after the round; check the log for the despawn error.");
+                    }
+                }
+            }
+
+            if (removed > 0)
+                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Survey] Removed {removed} Survey beacon(s) via {reason}.");
+        }
+
+        private void Awake()
+        {
+            Live.Add(this);
+            _grabbable = GetComponent<GrabbableObject>();
+            // NGO spawns every object a joining client meets before it marks that client connected.
+            NetworkManager network = NetworkManager.Singleton;
+            if (_grabbable != null && network != null && network.IsListening && !network.IsServer && !network.IsConnectedClient)
+            {
+                _joinedInsidePending = true;
+                _joinedLandingMuted = true;
+                // Vanilla plays the drop clip on landing only while this is false.
+                _grabbable.hasHitGround = true;
+            }
+        }
+
+        /// <summary>Every peer, on its own copy, before any drop can sound.</summary>
         private void Start()
         {
-            if (!_initialized)
-                Initialize(_index);
+            _scanNode = GetComponentInChildren<ScanNodeProperties>();
+            LoadDeployClips();
+            SurveyBeaconItemRegistry.EnsureDropSound();
+            EnsureVisuals();
+            UpdateScanNode();
+
+            // The host spawns its in-ship beacons already landed. A client's copy falls from where
+            // Netcode placed it, which Start follows and vanilla's frame-delayed fall comes after, so
+            // it lands without the drop clip too. Vanilla's grab re-arms the clip on every peer.
+            StartOfRound start = StartOfRound.Instance;
+            if (_grabbable != null && !NetworkRole.IsServerOrNotListening()
+                && start != null && start.shipBounds != null && start.shipBounds.bounds.Contains(transform.position))
+            {
+                _grabbable.hasHitGround = true;
+            }
         }
 
         private void Update()
         {
-            if (!_initialized)
-                Initialize(_index);
-
             if (_grabbable != null && _grabbable.isHeld && _grabbable.playerHeldBy != null)
             {
                 _lastHolderClientId = _grabbable.playerHeldBy.actualClientId;
                 MoonContractState.NoteSurveyBeaconGrabbed();
             }
 
-            bool atRest = _grabbable != null
-                && !_grabbable.isHeldByEnemy && _grabbable.parentObject == null
-                && !_grabbable.isHeld
+            bool carried = _grabbable != null
+                && (_grabbable.isHeld || _grabbable.isHeldByEnemy || _grabbable.parentObject != null);
+            bool atRest = _grabbable != null && !carried
                 && (_grabbable.reachedFloorTarget || _grabbable.propBody == null);
-            if (!_placed && atRest)
+
+            if (_joinedInsidePending && MoonContractState.SurveyTargetsReady)
             {
-                // #774: any open site this beacon rests in becomes its site. If another peer
-                // flagged that site placed before this peer's own detection ran, this beacon
-                // still takes it unless another local beacon already holds it.
-                if (MoonContractState.TryFindSurveyTargetAt(transform.position, placed: false, out int openIndex))
+                // Once, when this peer's sites, and so its dungeon, exist. Later grabs and entrance
+                // crossings set the flag.
+                _joinedInsidePending = false;
+                Transform carrier = _grabbable.parentObject;
+                _grabbable.isInFactory = SurveyGuidanceRule.JoinedCopyInFactory(
+                    carried: carrier != null,
+                    carrierInside: carrier != null && MoonContractState.IsInsideFacilityAt(carrier.position),
+                    liesInside: carrier == null && MoonContractState.IsInsideFacilityAt(transform.position));
+            }
+
+            if (carried)
+            {
+                // Vanilla's state governs a carried beacon.
+                _spawnRestPending = false;
+            }
+            else if (_spawnRestPending)
+            {
+                // A copy not carried since it spawned may be one this peer met on joining. It waits
+                // at rest for this peer's survey sites, which also mean the dungeon exists.
+                if (atRest && MoonContractState.SurveyTargetsReady)
                 {
-                    MoonContractState.MarkSurveyDronePlaced(openIndex, _lastHolderClientId);
-                    ClaimAndPlace(openIndex, animate: true);
+                    _spawnRestPending = false;
+                    PlaceInRestingSite(joined: true);
                 }
-                else if (MoonContractState.TryFindSurveyTargetAt(transform.position, placed: true, out int placedIndex)
-                         && !IsClaimedByOther(placedIndex))
-                {
-                    ClaimAndPlace(placedIndex, animate: true);
-                }
+            }
+            else if (!_placed && atRest)
+            {
+                PlaceInRestingSite(joined: false);
             }
 
             if (_placed)
                 UpdateDeploySequence();
 
-            // #807 temporary held-pose tuning: re-apply when the config strings change.
-            if (_heldTuningVersion != SurveyHeldPoseTuning.Version && _grabbable != null)
+            // Guidance: the site this beacon holds; outside, the main entrance; inside, the
+            // nearest open site. The inside flag flips the frame the carrier passes an entrance.
+            bool inFactory = _grabbable != null && _grabbable.isInFactory;
+            bool entranceKnown = MoonContractState.TryGetSurveyExteriorEntrance(out Vector3 entrance);
+            bool openSite = MoonContractState.TryGetNearestOpenSurveyTarget(transform.position, out int nearestOpenIndex);
+            SurveyGuide guide = SurveyGuidanceRule.Choose(_placed, inFactory, entranceKnown, openSite);
+            if (guide == SurveyGuide.Entrance)
             {
-                _heldTuningVersion = SurveyHeldPoseTuning.Version;
-                SurveyHeldPoseTuning.Apply(_grabbable.itemProperties);
+                UpdateSignal(guide, entrance, EntranceGuideRadius, entrance.y);
+                UpdateScanNode(EntranceGuideLabel);
             }
-
-            // Guidance: the site this beacon holds, else the nearest open one, else nothing.
-            int guideIndex = _placed ? _targetIndex : -1;
-            if (guideIndex < 0 && !MoonContractState.TryGetNearestOpenSurveyTarget(transform.position, out guideIndex))
-                guideIndex = -1;
-
-            if (guideIndex >= 0
-                && MoonContractState.TryGetSurveyTarget(guideIndex, out Vector3 target, out float radius, out float floorY, out string label, out _))
+            else if (guide == SurveyGuide.Site
+                     && MoonContractState.TryGetSurveyTarget(_placed ? _targetIndex : nearestOpenIndex,
+                         out Vector3 target, out float radius, out float floorY, out string label, out _))
             {
-                UpdateSignal(target, radius, floorY, hasTarget: true);
+                UpdateSignal(guide, target, radius, floorY);
                 UpdateScanNode(label);
             }
             else
             {
-                UpdateSignal(transform.position, 0f, transform.position.y, hasTarget: false);
+                UpdateSignal(SurveyGuide.None, transform.position, 0f, transform.position.y);
                 UpdateScanNode(null);
+            }
+        }
+
+        /// <summary>
+        /// Any open site this beacon rests in becomes its site. If another peer flagged that site
+        /// placed before this peer's own detection ran, this beacon still takes it unless another
+        /// local beacon already holds it. A <paramref name="joined"/> beacon already stood there when
+        /// this peer joined: it snaps deployed, and the site is marked on this peer only, with no
+        /// progression event.
+        /// </summary>
+        private void PlaceInRestingSite(bool joined)
+        {
+            if (MoonContractState.TryFindSurveyTargetAt(transform.position, placed: false, out int openIndex))
+            {
+                if (joined)
+                    MoonContractState.TryMarkSurveyTargetPlaced(openIndex);
+                else
+                    MoonContractState.MarkSurveyDronePlaced(openIndex, _lastHolderClientId);
+                ClaimAndPlace(openIndex, animate: !joined);
+            }
+            else if (MoonContractState.TryFindSurveyTargetAt(transform.position, placed: true, out int placedIndex)
+                     && !IsClaimedByOther(placedIndex))
+            {
+                ClaimAndPlace(placedIndex, animate: !joined);
             }
         }
 
@@ -282,6 +459,56 @@ namespace Y4NGZCompany.Contracts.Survey
         {
             // Called by the GrabbableObject.LateUpdate postfix, after the hand socket write.
             if (_authored && isActiveAndEnabled) _carryPose.Apply(item);
+        }
+
+        /// <summary>
+        /// Every peer, from vanilla's drop, place and drop-all paths, as a player lets go of an item
+        /// and before it falls. Vanilla can apply a joiner's held sync and the holder's drop in one
+        /// network batch, so no Update need have seen the copy in hand: a let-go copy counts as
+        /// carried, a copy that landed silently on joining plays its next landing clip, and that clip
+        /// plays at its own pitch, never a beep's.
+        /// </summary>
+        internal static void NoteLetGo(GrabbableObject item)
+        {
+            if (item == null || item.isHeld || !item.TryGetComponent(out SurveyDroneItem beacon))
+                return;
+
+            beacon._spawnRestPending = false;
+            if (beacon._joinedLandingMuted)
+            {
+                // Vanilla's sync of an already-held copy re-arms no drop clip; its grab would have.
+                beacon._joinedLandingMuted = false;
+                item.hasHitGround = false;
+            }
+
+            if (beacon._beepPitchBent)
+            {
+                if (beacon._audio != null)
+                    beacon._audio.pitch = 1f;
+                beacon._beepPitchBent = false;
+            }
+        }
+
+        /// <summary>
+        /// Every peer, after vanilla's grab RPC wrote the grabber's inside flag onto the item it now
+        /// holds. A client's beacon grabbed by another player takes the flag from where that player
+        /// holds it instead.
+        /// </summary>
+        internal static void NoteGrabbedBy(PlayerControllerB grabber)
+        {
+            if (!SurveyGuidanceRule.RemoteGrabTakesWhereItIs(
+                    isServer: NetworkRole.IsServerOrNotListening(),
+                    grabberIsLocal: grabber.IsOwner,
+                    sitesReady: MoonContractState.SurveyTargetsReady))
+            {
+                return;
+            }
+
+            GrabbableObject item = grabber.currentlyHeldObjectServer;
+            if (item == null || item.parentObject == null || !item.TryGetComponent<SurveyDroneItem>(out _))
+                return;
+
+            item.isInFactory = MoonContractState.IsInsideFacilityAt(item.parentObject.position);
         }
 
         private bool IsClaimedByOther(int siteIndex)
@@ -320,37 +547,8 @@ namespace Y4NGZCompany.Contracts.Survey
                 _signalLight.intensity = 1.1f;
             }
 
-            if (_authored || _pointer != null)
-                return;
-
-            if (TryBindAuthoredPivots())
-            {
+            if (!_authored && TryBindAuthoredPivots())
                 _authored = true;
-                return;
-            }
-
-            _pointer = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            _pointer.name = "SurveyDirectionPointer";
-            _pointer.transform.SetParent(transform, worldPositionStays: true);
-            _pointer.transform.localScale = new Vector3(0.06f, 0.06f, 0.55f);
-
-            var collider = _pointer.GetComponent<Collider>();
-            if (collider != null)
-                Destroy(collider);
-
-            _pointerRenderer = _pointer.GetComponent<Renderer>();
-            Shader shader = Shader.Find("HDRP/Lit") ?? Shader.Find("Standard");
-            _signalMaterial = shader != null ? new Material(shader) : null;
-            if (_signalMaterial != null && _pointerRenderer != null)
-                _pointerRenderer.material = _signalMaterial;
-
-            if (_signalMaterial != null)
-            {
-                _hasBaseColor = _signalMaterial.HasProperty(BaseColorId);
-                _hasEmissiveColor = _signalMaterial.HasProperty(EmissiveColorId);
-                _hasColor = _signalMaterial.HasProperty(ColorId);
-            }
-            _signalColorSet = false;
         }
 
         private bool TryBindAuthoredPivots()
@@ -358,6 +556,32 @@ namespace Y4NGZCompany.Contracts.Survey
             _arrow = SurveyBeaconItemRegistry.FindChildByName(transform, SurveyBeaconItemRegistry.ScreenArrowName);
             if (_arrow == null)
                 return false;
+
+            Transform screen = SurveyBeaconItemRegistry.FindChildByName(transform, "Screen_Surface");
+            if (screen != null && _screenAudio == null)
+            {
+                var screenAudioObject = new GameObject("SurveyScreenAudio");
+                screenAudioObject.transform.SetParent(screen, false);
+                screenAudioObject.transform.localPosition = Vector3.zero;
+                _screenAudio = screenAudioObject.AddComponent<AudioSource>();
+                if (_audio != null)
+                {
+                    _screenAudio.spatialBlend = _audio.spatialBlend;
+                    _screenAudio.volume = _audio.volume;
+                    _screenAudio.minDistance = _audio.minDistance;
+                    _screenAudio.maxDistance = _audio.maxDistance;
+                    _screenAudio.rolloffMode = _audio.rolloffMode;
+                    if (_audio.rolloffMode == AudioRolloffMode.Custom)
+                        _screenAudio.SetCustomCurve(AudioSourceCurveType.CustomRolloff, _audio.GetCustomCurve(AudioSourceCurveType.CustomRolloff));
+                    _screenAudio.dopplerLevel = _audio.dopplerLevel;
+                    _screenAudio.spread = _audio.spread;
+                    _screenAudio.priority = _audio.priority;
+                    _screenAudio.outputAudioMixerGroup = _audio.outputAudioMixerGroup;
+                }
+                _screenAudio.playOnAwake = false;
+                _screenAudio.loop = false;
+                _screenAudio.pitch = 1f;
+            }
 
             _ring = SurveyBeaconItemRegistry.FindChildByName(transform, "Screen_Ring");
             _deployedScreen = SurveyBeaconItemRegistry.FindChildByName(transform, "Screen_Deployed");
@@ -408,6 +632,7 @@ namespace Y4NGZCompany.Contracts.Survey
             // Keep V4's dark phosphor substrate; a bright diffuse tint washes out scanlines.
             _arrowEmissive = EmissiveSlot.From(_arrow.GetComponent<Renderer>(), tintBase: _deployedScreen == null);
             _ringEmissive = EmissiveSlot.From(_ring != null ? _ring.GetComponent<Renderer>() : null, tintBase: _deployedScreen == null);
+            _screenEmissive = EmissiveSlot.From(screen != null ? screen.GetComponent<Renderer>() : null, tintBase: false);
             _tipEmissive = EmissiveSlot.From(_tip != null ? _tip.GetComponent<Renderer>() : null);
             _tipEmissive.Apply(Color.black, 0f);
             _deployedEmissive = EmissiveSlot.From(_deployedScreen != null ? _deployedScreen.GetComponent<Renderer>() : null, tintBase: false);
@@ -425,12 +650,11 @@ namespace Y4NGZCompany.Contracts.Survey
             return true;
         }
 
-        private void UpdateSignal(Vector3 target, float radius, float floorY, bool hasTarget)
+        private void UpdateSignal(SurveyGuide guide, Vector3 target, float radius, float floorY)
         {
             EnsureVisuals();
 
-            Vector3 origin = transform.position + Vector3.up * 0.35f;
-            Vector3 toTarget = target - origin;
+            Vector3 toTarget = target - (transform.position + Vector3.up * 0.35f);
             float flatDistance = Vector2.Distance(
                 new Vector2(transform.position.x, transform.position.z),
                 new Vector2(target.x, target.z));
@@ -451,11 +675,9 @@ namespace Y4NGZCompany.Contracts.Survey
             Color floorColor = !wrongFloor ? FloorSame : (verticalDelta > 0f ? FloorAbove : FloorBelow);
 
             if (_authored)
-                UpdateAuthoredSignal(toTarget, flatDistance, radius, localHeld, anyHeld, hasTarget, distanceColor, floorColor);
-            else
-                UpdateLegacySignal(origin, toTarget, flatDistance, radius, wrongFloor, verticalDelta, localHeld, hasTarget, distanceColor);
+                UpdateAuthoredSignal(toTarget, SurveyGuidanceRule.ShowArrow(guide, anyHeld, flatDistance, radius), distanceColor, floorColor);
 
-            if (hasTarget && localHeld && !_placed && Time.time >= _nextBeepTime)
+            if (guide != SurveyGuide.None && localHeld && !_placed && Time.time >= _nextBeepTime)
             {
                 float interval = Mathf.Lerp(1.15f, 0.16f, Mathf.Clamp01(closeness + (flatDistance <= radius ? 0.3f : 0f)));
                 _audio.pitch = wrongFloor
@@ -463,10 +685,16 @@ namespace Y4NGZCompany.Contracts.Survey
                     : Mathf.Lerp(0.85f, 1.25f, closeness);
                 _audio.PlayOneShot(GetBeepClip(), wrongFloor ? 0.28f : 0.42f);
                 _nextBeepTime = Time.time + interval;
+                _beepPitchBent = true;
+            }
+            else if (_beepPitchBent && !localHeld)
+            {
+                _audio.pitch = 1f;
+                _beepPitchBent = false;
             }
         }
 
-        private void UpdateAuthoredSignal(Vector3 toTarget, float flatDistance, float radius, bool localHeld, bool anyHeld, bool hasTarget, Color distanceColor, Color floorColor)
+        private void UpdateAuthoredSignal(Vector3 toTarget, bool showArrow, Color distanceColor, Color floorColor)
         {
             // A claimed site is still deploying until phase 4. Peers adopting an already
             // placed beacon snap directly to that phase and get the same confirmation.
@@ -479,7 +707,9 @@ namespace Y4NGZCompany.Contracts.Survey
                 // light blinks slowly and is the ongoing signal.
                 if (_arrow.gameObject.activeSelf)
                     _arrow.gameObject.SetActive(false);
-                _ringEmissive.Apply(PlacedGreen, 2.2f);
+                float pulse = ClickPulseLevel();
+                _ringEmissive.Apply(PlacedGreen, 2.2f + RingPulseBoost * pulse);
+                _screenEmissive.ApplyOverRest(PlacedGreen * (ScreenPulseBoost * pulse));
 
                 bool lit = _deployPhase >= 4
                     && Mathf.Repeat(Time.time, TipBlinkPeriodSeconds) < TipBlinkOnSeconds;
@@ -497,7 +727,6 @@ namespace Y4NGZCompany.Contracts.Survey
                 return;
             }
 
-            bool showArrow = hasTarget && (anyHeld || flatDistance <= radius * 1.35f);
             if (_arrow.gameObject.activeSelf != showArrow)
                 _arrow.gameObject.SetActive(showArrow);
 
@@ -517,11 +746,11 @@ namespace Y4NGZCompany.Contracts.Survey
                         away = Vector3.ProjectOnPlane(transform.up, Vector3.up).normalized;
                     Vector3 rightFlat = Vector3.Cross(Vector3.up, away);
                     float bearing = Mathf.Atan2(Vector3.Dot(flatTarget, rightFlat), Vector3.Dot(flatTarget, away)) * Mathf.Rad2Deg;
-                    // The arrow yaws about its local Z (the handoff's Unity axis). A target to the
-                    // reader's right needs a clockwise turn as the reader sees it, which is a
-                    // negative angle about the viewer-facing normal; flip if local Z points into
-                    // the body instead.
-                    float axisSign = Vector3.Dot(_arrow.forward, transform.forward) >= 0f ? -1f : 1f;
+                    // The arrow yaws about its local Z. A target to the reader's right needs a
+                    // clockwise turn as the reader sees it, which in Unity is a positive angle
+                    // about the reader-facing normal (item +Z); negate when the arrow's local Z
+                    // points into the body instead.
+                    float axisSign = Vector3.Dot(_arrow.forward, transform.forward) >= 0f ? 1f : -1f;
                     _arrow.localRotation = _arrowRestLocal * Quaternion.AngleAxis(axisSign * bearing, Vector3.forward);
                 }
 
@@ -546,27 +775,26 @@ namespace Y4NGZCompany.Contracts.Survey
             }
         }
 
-        private void UpdateLegacySignal(Vector3 origin, Vector3 toTarget, float flatDistance, float radius, bool wrongFloor, float verticalDelta, bool localHeld, bool hasTarget, Color distanceColor)
+        private float ClickPulseLevel()
         {
-            Color color;
-            if (_placed)
-                color = PlacedGreen;
-            else if (wrongFloor)
-                color = verticalDelta > 0f ? FloorAbove : FloorBelow;
-            else
-                color = distanceColor;
+            if (_clickPulseStart < 0f)
+                return 0f;
 
-            ApplySignalColor(color);
-
-            _pointer.SetActive(hasTarget && (localHeld || _placed || flatDistance <= radius * 1.35f));
-            if (_pointer.activeSelf)
+            float t = Time.time - _clickPulseStart;
+            float level = 0f;
+            for (int i = 0; i < ClickOnsetSeconds.Length; i++)
             {
-                _pointer.transform.position = origin;
-                if (toTarget.sqrMagnitude > 0.01f && !_placed)
-                    _pointer.transform.rotation = Quaternion.LookRotation(toTarget.normalized, Vector3.up);
-                else
-                    _pointer.transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+                float dt = t - ClickOnsetSeconds[i];
+                if (dt < 0f)
+                    continue;
+                float pulse = dt <= ClickPulseHoldSeconds
+                    ? 1f
+                    : Mathf.Clamp01(1f - (dt - ClickPulseHoldSeconds) / ClickPulseDecaySeconds);
+                level = Mathf.Max(level, pulse);
             }
+            if (t > ClickOnsetSeconds[ClickOnsetSeconds.Length - 1] + ClickPulseHoldSeconds + ClickPulseDecaySeconds)
+                _clickPulseStart = -1f;
+            return level;
         }
 
         private bool IsHeldByLocalPlayer()
@@ -579,44 +807,15 @@ namespace Y4NGZCompany.Contracts.Survey
                 && _grabbable.playerHeldBy == localPlayer;
         }
 
-        private void ApplySignalColor(Color color)
-        {
-            if (_signalColorSet && _signalColor == color)
-                return;
-
-            _signalColorSet = true;
-            _signalColor = color;
-
-            if (_signalLight != null)
-                _signalLight.color = color;
-
-            if (_signalMaterial != null)
-            {
-                if (_hasBaseColor)
-                    _signalMaterial.SetColor(BaseColorId, color);
-                if (_hasEmissiveColor)
-                    _signalMaterial.SetColor(EmissiveColorId, color * 1.8f);
-                if (_hasColor)
-                    _signalMaterial.SetColor(ColorId, color);
-            }
-            else if (_pointerRenderer != null)
-            {
-                _pointerRenderer.material.color = color;
-            }
-        }
-
         private void OnDestroy()
         {
+            Live.Remove(this);
             if (_targetIndex >= 0 && Claims.TryGetValue(_targetIndex, out SurveyDroneItem owner) && owner == this)
                 Claims.Remove(_targetIndex);
 
-            if (_signalMaterial != null)
-            {
-                Destroy(_signalMaterial);
-                _signalMaterial = null;
-            }
             _arrowEmissive.Release();
             _ringEmissive.Release();
+            _screenEmissive.Release();
             _tipEmissive.Release();
             _deployedEmissive.Release();
         }
@@ -636,20 +835,11 @@ namespace Y4NGZCompany.Contracts.Survey
                     _grabbable.propBody.isKinematic = true;
             }
 
-            if (!_authored)
-            {
-                ApplySignalColor(PlacedGreen);
-                if (_audio != null)
-                    _audio.PlayOneShot(GetBeepClip(), 0.55f);
-                _deployPhase = 4;
-                if (animate) SurveyDeploymentScan.Play(transform);
-                return;
-            }
-
             ComputeSettleTargets();
             if (animate)
             {
                 _deployPhase = 1;
+                _liftCuePlayed = false;
                 _deployStart = Time.time;
                 LogDeployPhase("upright");
             }
@@ -692,7 +882,7 @@ namespace Y4NGZCompany.Contracts.Survey
         /// <summary>
         /// Moves the root and keeps vanilla in agreement. Once an item has landed,
         /// <c>GrabbableObject.Update</c> writes <c>localPosition = targetFloorPosition</c> every
-        /// frame, so a lift written to the transform alone is undone the same frame (#791).
+        /// frame, so a lift written to the transform alone is undone the same frame.
         /// </summary>
         private void WriteRestPosition(Vector3 world)
         {
@@ -716,16 +906,15 @@ namespace Y4NGZCompany.Contracts.Survey
                 float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / UprightSeconds));
                 transform.rotation = Quaternion.Slerp(_settleFromRotation, _settleToRotation, t);
                 WriteRestPosition(_settleFromPosition);
+                if (!_liftCuePlayed && elapsed >= UprightSeconds - LiftHitSeconds)
+                {
+                    _liftCuePlayed = true;
+                    PlayLiftCue();
+                }
                 if (elapsed >= UprightSeconds)
                 {
                     _deployPhase = 2;
                     _deployStart = Time.time;
-                    if (_audio != null)
-                    {
-                        _audio.pitch = 1f;
-                        _audio.PlayOneShot(GetBeepClip(), 0.5f);
-                        _audio.PlayOneShot(GetLegServoClip(), 0.55f);
-                    }
                     LogDeployPhase("legs");
                 }
                 return;
@@ -740,12 +929,7 @@ namespace Y4NGZCompany.Contracts.Survey
                 {
                     _deployPhase = 3;
                     _deployStart = Time.time;
-                    if (_audio != null)
-                    {
-                        _audio.pitch = 1f;
-                        _audio.PlayOneShot(GetBeepClip(), 0.5f);
-                        _audio.PlayOneShot(GetMastServoClip(), 0.6f);
-                    }
+                    PlayClicksCue();
                     LogDeployPhase("mast");
                 }
                 return;
@@ -818,6 +1002,44 @@ namespace Y4NGZCompany.Contracts.Survey
             _scanNode.scrapValue = 0;
         }
 
+        private static void LoadDeployClips()
+        {
+            if (_deployClipsLoaded)
+                return;
+            _deployClipsLoaded = true;
+            _liftClip = CompressedContractAudio.Load(LiftClipAddress);
+            _clicksClip = CompressedContractAudio.Load(ClicksClipAddress);
+            if (_liftClip == null || _clicksClip == null)
+            {
+                string missing = _liftClip == null
+                    ? (_clicksClip == null ? LiftClipAddress + ", " + ClicksClipAddress : LiftClipAddress)
+                    : ClicksClipAddress;
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.Survey] Missing deploy audio in {CompressedContractAudio.BundleFileName}: {missing}.");
+            }
+        }
+
+        // Every peer runs this sequence from its own at-rest detection, so nearby players hear it; nothing is networked.
+        private void PlayLiftCue()
+        {
+            if (_audio != null && _liftClip != null)
+            {
+                _audio.pitch = 1f;
+                _audio.PlayOneShot(_liftClip, LiftVolume);
+            }
+        }
+
+        private void PlayClicksCue()
+        {
+            AudioSource source = _screenAudio != null && _screenAudio.isActiveAndEnabled ? _screenAudio : _audio;
+            if (source != null && _clicksClip != null)
+            {
+                source.pitch = 1f;
+                source.PlayOneShot(_clicksClip, ClicksVolume);
+                _clickPulseStart = Time.time;
+            }
+        }
+
         private static AudioClip GetBeepClip()
         {
             if (_beepClip != null)
@@ -839,7 +1061,7 @@ namespace Y4NGZCompany.Contracts.Survey
             return _beepClip;
         }
 
-        /// <summary>Two rising tones, the "locked" confirm played as the legs deploy.</summary>
+        /// <summary>Two rising tones, the "locked" confirm played when the link deploys (phase 4).</summary>
         private static AudioClip GetConfirmClip()
         {
             if (_confirmClip != null)
@@ -863,62 +1085,6 @@ namespace Y4NGZCompany.Contracts.Survey
             _confirmClip = AudioClip.Create("LGU Survey Beacon Confirm", samples, 1, sampleRate, stream: false);
             _confirmClip.SetData(data, 0);
             return _confirmClip;
-        }
-
-        /// <summary>Short, low motor whir while the legs swing out.</summary>
-        private static AudioClip GetLegServoClip()
-        {
-            if (_legServoClip == null)
-                _legServoClip = SynthesizeServo("LGU Survey Beacon Leg Servo", LegSeconds, 110f, 150f, 0.5f);
-            return _legServoClip;
-        }
-
-        /// <summary>Longer rising whir while the mast telescopes up, ending in a soft latch.</summary>
-        private static AudioClip GetMastServoClip()
-        {
-            if (_mastServoClip == null)
-                _mastServoClip = SynthesizeServo("LGU Survey Beacon Mast Servo", MastSeconds, 160f, 260f, 0.45f);
-            return _mastServoClip;
-        }
-
-        /// <summary>
-        /// A small electric motor: a band-limited sawtooth with a slow pitch ramp, a 30 Hz
-        /// amplitude wobble, a short attack, and a click at the end.
-        /// </summary>
-        private static AudioClip SynthesizeServo(string name, float seconds, float startHz, float endHz, float gain)
-        {
-            const int sampleRate = 22050;
-            int samples = Mathf.CeilToInt(sampleRate * seconds);
-            float[] data = new float[samples];
-            float phase = 0f;
-            for (int i = 0; i < samples; i++)
-            {
-                float t = i / (float)sampleRate;
-                float u = i / (float)samples;
-                float hz = Mathf.Lerp(startHz, endHz, Mathf.SmoothStep(0f, 1f, u));
-                phase += hz / sampleRate;
-                if (phase >= 1f)
-                    phase -= 1f;
-                // Three harmonics of a sawtooth keep it from buzzing.
-                float saw = Mathf.Sin(2f * Mathf.PI * phase)
-                            + 0.5f * Mathf.Sin(4f * Mathf.PI * phase)
-                            + 0.33f * Mathf.Sin(6f * Mathf.PI * phase);
-                float wobble = 0.85f + 0.15f * Mathf.Sin(2f * Mathf.PI * 30f * t);
-                float attack = Mathf.Clamp01(t / 0.06f);
-                float release = Mathf.Clamp01((seconds - t) / 0.12f);
-                data[i] = saw * wobble * attack * release * gain * 0.3f;
-            }
-            // End click.
-            int clickStart = Mathf.Max(0, samples - Mathf.CeilToInt(sampleRate * 0.03f));
-            for (int i = clickStart; i < samples; i++)
-            {
-                float k = (i - clickStart) / (float)(samples - clickStart);
-                data[i] += Mathf.Sin(2f * Mathf.PI * 1800f * (i / (float)sampleRate)) * (1f - k) * gain * 0.5f;
-            }
-
-            AudioClip clip = AudioClip.Create(name, samples, 1, sampleRate, stream: false);
-            clip.SetData(data, 0);
-            return clip;
         }
     }
 }

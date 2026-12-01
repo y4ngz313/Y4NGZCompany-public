@@ -56,7 +56,7 @@ namespace Y4NGZUI
     /// Target cues are centre pips designed to sit inside the held weapon's inner gap (#384). They
     /// never draw brackets around the weapon geometry: the earlier corner brackets crossed the
     /// weapon ticks at small cone radii and stacked alpha where they overlapped, which read as
-    /// edges changing colour. A weapon whose own centre element would share that spot (pistol and
+    /// edges changing color. A weapon whose own centre element would share that spot (pistol and
     /// marksman dots, the projectile pip) yields it while a cue is active.
     /// </summary>
     internal static class ReticleGeometry
@@ -70,6 +70,57 @@ namespace Y4NGZUI
         internal const float MaximumTargetHalfSize = 6f;
         /// <summary>Inner radius to pass when no weapon geometry bounds the cue.</summary>
         internal const float UnboundedInnerRadius = 1000f;
+
+        /// <summary>The hit marker's bar length and thickness at hit scale 1, units.</summary>
+        internal const float HitBarLength = 18f;
+        internal const float HitBarThickness = 3f;
+
+        /// <summary>
+        /// The hit marker's four bars at hit scale 1: <see cref="HitBarLength"/> by <see cref="HitBarThickness"/>, centred
+        /// at (+-9, +-9) and turned +-45 degrees. The marker scales about the reticle's centre.
+        /// </summary>
+        internal static readonly ReticleSegment[] HitBars =
+        {
+            new ReticleSegment(-9f, 9f, HitBarLength, HitBarThickness, 45f),
+            new ReticleSegment(9f, 9f, HitBarLength, HitBarThickness, -45f),
+            new ReticleSegment(-9f, -9f, HitBarLength, HitBarThickness, -45f),
+            new ReticleSegment(9f, -9f, HitBarLength, HitBarThickness, 45f),
+        };
+
+        /// <summary>
+        /// A weapon family's inner radius in units when no provider gives one: the marksman's 9, the rifle's 12, the
+        /// shotgun's 16, the stream's 14, every other family's 10.
+        /// </summary>
+        internal static float FixedFamilyRadius(ReticleShape shape)
+        {
+            switch (shape)
+            {
+                case ReticleShape.Marksman:
+                    return 9f;
+                case ReticleShape.Rifle:
+                    return 12f;
+                case ReticleShape.Shotgun:
+                    return 16f;
+                case ReticleShape.Stream:
+                    return 14f;
+                default:
+                    return 10f;
+            }
+        }
+
+        /// <summary>How far a full fire pulse widens a weapon's inner radius, units; a hit pulse widens it by up to 0.75 of this.</summary>
+        internal const float FirePulseGapBoost = 6f;
+
+        /// <summary>How far an open stream widens a weapon's inner radius, units.</summary>
+        internal const float StreamOpenGapBoost = 3f;
+
+        /// <summary>
+        /// The weapon's inner radius as drawn: <paramref name="rest"/> (the provider's or <see cref="FixedFamilyRadius"/>)
+        /// widened by the stronger of the fire pulse and three quarters of the hit pulse, and by an open stream. All three are
+        /// fire feedback; the rest radius has none of them.
+        /// </summary>
+        internal static float PulsedRadius(float rest, float fireStrength, float hitStrength, bool streamOpen) =>
+            rest + FirePulseGapBoost * Max(fireStrength, hitStrength * 0.75f) + (streamOpen ? StreamOpenGapBoost : 0f);
 
         private const float WeaponThickness = 2f;
         private const float FineThickness = 1.5f;
@@ -177,6 +228,25 @@ namespace Y4NGZUI
                 default:
                     return 0;
             }
+        }
+
+        /// <summary>Segments in the centre mark.</summary>
+        internal const int CentreMarkSegments = 4;
+
+        /// <summary>The centre mark's open gap from the centre to each tick's inner end, and its ticks' length, units.</summary>
+        internal const float CentreMarkGap = 2f;
+        internal const float CentreMarkTickLength = 3.5f;
+
+        /// <summary>
+        /// Writes the always-on centre mark: an open plus of four short ticks around a gap, at the weapon's stroke so a
+        /// theme's chrome thins them like a weapon bar. It is not a <see cref="ReticleShape"/>: the shape contract is the
+        /// provider's, and the mark belongs to no weapon.
+        /// </summary>
+        internal static int BuildCentreMark(ReticleSegment[] destination, int startIndex)
+        {
+            RequireCapacity(destination, startIndex, CentreMarkSegments);
+            WriteCardinalTicks(destination, startIndex, CentreMarkGap, CentreMarkTickLength, WeaponThickness, includeTop: true);
+            return CentreMarkSegments;
         }
 
         private static void WriteCardinalTicks(

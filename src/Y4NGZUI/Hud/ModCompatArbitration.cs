@@ -1,44 +1,36 @@
 using System;
 using System.Reflection;
+using BepInEx;
 using BepInEx.Bootstrap;
+using BepInEx.Configuration;
 using HarmonyLib;
+
+using Y4NGZCompany.Experience.UITheme;
+using YieldRule = Y4NGZUI.HudKnownOwnerRegistration.YieldRule;
 
 namespace Y4NGZUI
 {
     /// <summary>
     /// #704 option A: the mod-compat layer that answers the two questions the presentation code
     /// deliberately does not know how to answer itself — "does another mod already own this
-    /// element?" (<see cref="UiCoverageArbiter.CompetingOwnerProbe"/>) and "is a foreign modal
-    /// covering the screen right now?" (<see cref="GameplayUiVisibility.ExternalModalActiveProbe"/>).
+    /// surface?" (registered with <see cref="HudSurfaceOwnership"/> as known owners, #1523) and
+    /// "is a foreign modal covering the screen right now?"
+    /// (<see cref="GameplayUiVisibility.ExternalModalActiveProbe"/>).
     ///
-    /// <para>Both probes are installed unconditionally and both answer false on a profile with no
+    /// <para>Both are installed unconditionally and both answer "no" on a profile with no
     /// competing mod, so an unmodded profile behaves exactly as it did before this type existed.
     /// Detection is lazy rather than eager: BepInEx's <see cref="Chainloader.PluginInfos"/> is not
-    /// guaranteed to be populated at our own Awake, and the coverage modules first query at
-    /// HUDManager.Start, long after chainload. Each answer is latched on its first query.</para>
+    /// guaranteed to be populated at our own Awake, and ownership is first resolved at
+    /// HUDManager.Start, long after chainload. Plugin presence is latched on first query; GI's
+    /// clock options are cached entries whose change events re-resolve ownership.</para>
     /// </summary>
     internal static class ModCompatArbitration
     {
-        /// <summary>
-        /// One row per (competing mod, element) pair. Adding a mod or an element is one entry —
-        /// no other code in this type changes. LethalHUD is the pack's dominant HUD mod: it styles
-        /// chat, owns the compass presentation, and colors the clock and misc status text, so all
-        /// three covered elements yield to it under Auto.
-        /// </summary>
-        private static readonly YieldRule[] YieldTable =
-        {
-            new YieldRule(UiCoverageElement.Chat, LethalHudName, "Chat Coverage"),
-            new YieldRule(UiCoverageElement.Compass, LethalHudName, "Compass Coverage"),
-            new YieldRule(UiCoverageElement.StatusText, LethalHudName, "Status Text Coverage"),
-        };
+        /// <summary>The runtime and headless regressions use the same registered owner pairs.</summary>
+        private static readonly YieldRule[] YieldTable = HudKnownOwnerRegistration.Rules;
 
-        private const string LethalHudName = "LethalHUD";
-
-        // BepInEx names a plugin's config file by GUID, and this mod ships LethalHUD.cfg, so the
-        // GUID is the bare name rather than a reverse-DNS id.
-        private const string LethalHudGuid = "LethalHUD";
+        private const string LethalHudGuid = HudKnownOwnerRegistration.LethalHudGuid;
         private const string LethalHudAssembly = "LethalHUD";
-
         private const string TooManyEmotesToken = "TooManyEmotes";
 
         // Resolved by name only: this assembly must not reference the mod. Verified against
@@ -51,8 +43,13 @@ namespace Y4NGZUI
 
         private static bool _lethalHudResolved;
         private static bool _lethalHudPresent;
-        private static bool _lethalHudAdvised;
         private static bool[] _elementLogged;
+
+        private static bool _generalImprovementsClockResolved;
+        private static bool _generalImprovementsPresent;
+        private static bool _generalImprovementsClockAdvised;
+        private static ConfigEntry<bool> _generalImprovementsAlwaysShowClock;
+        private static ConfigEntry<bool> _generalImprovementsTwentyFourHourClock;
 
         private static bool _tooManyEmotesResolved;
         private static bool _tooManyEmotesPresent;
@@ -61,6 +58,9 @@ namespace Y4NGZUI
         private static PropertyInfo _emoteMenuOpenProperty;
         private static FieldInfo _emoteMenuOpenField;
 
+        // #1882 C4: the plugin-table size at Oxygen's last miss (-1: none yet); see IsOxygenInstanceReady.
+        private static int _oxygenMissedAtCount = -1;
+
         internal static void Initialize()
         {
             if (_initialized)
@@ -68,7 +68,20 @@ namespace Y4NGZUI
 
             _initialized = true;
             _elementLogged = new bool[YieldTable.Length];
-            UiCoverageArbiter.CompetingOwnerProbe = HasCompetingOwner;
+            HudSurfaceOwnership.ModeProvider = UiCoverageSettings.SurfaceMode;
+            // #1882 C4: the meter readers live for the process, so each binds (or warns) once however often this layer
+            // restarts. They bind on first need, never here: Oxygen's rule below asks its reader at the first resolve.
+            if (OxygenMeterReader.Shared == null)
+                OxygenMeterReader.Shared = new OxygenMeterReader(IsOxygenInstanceReady, FindLoadedType, OxygenVersion, WarnMeterReader);
+            if (InsanityMeterReader.Shared == null)
+                InsanityMeterReader.Shared = new InsanityMeterReader(IsInsanityDisplayLoaded, FindLoadedType, WarnMeterReader);
+            // Registration resolves nothing while ownership is unresolved, so this stays lazy.
+            // A repeat Initialize after Shutdown finds its rows already registered (false) and
+            // keeps them: each row's check reads the live _initialized below.
+            HudKnownOwnerRegistration.RegisterKnownOwners(IsOwnerLoaded, AnnounceOnce);
+            ClockOwnership.RegisterKnownOwners(IsGeneralImprovementsClockOwner);
+            // #1882 C2: the stock-part table asks the same presence checks; it fills itself on first read.
+            HudKnownOwnerRegistration.InstallStockPartProbe(StockPartProbe);
             GameplayUiVisibility.ExternalModalActiveProbe = IsExternalModalActive;
         }
 
@@ -78,45 +91,123 @@ namespace Y4NGZUI
                 return;
 
             _initialized = false;
+            ResetGeneralImprovementsClock();
 
-            // Only ever retract our own probe: another owner may have installed one since.
-            if (UiCoverageArbiter.CompetingOwnerProbe == (Func<UiCoverageElement, bool>)HasCompetingOwner)
-                UiCoverageArbiter.CompetingOwnerProbe = null;
+            // Only ever retract our own delegates: another owner may have installed one since.
+            if (HudSurfaceOwnership.ModeProvider == (Func<HudSurface, HudSurfaceMode>)UiCoverageSettings.SurfaceMode)
+                HudSurfaceOwnership.ModeProvider = null;
             if (GameplayUiVisibility.ExternalModalActiveProbe == (Func<bool>)IsExternalModalActive)
                 GameplayUiVisibility.ExternalModalActiveProbe = null;
+            if (HudKnownOwnerRegistration.StockPartProbe == StockPartProbe)
+                HudKnownOwnerRegistration.InstallStockPartProbe(null);
 
             _elementLogged = null;
         }
 
-        private static bool HasCompetingOwner(UiCoverageElement element)
+        /// <summary>
+        /// One known owner's presence, called by the resolver only for a surface in Auto mode. False
+        /// after Shutdown, so the registrations Core keeps stop yielding once this layer is gone.
+        /// #1882 C4: the registration then asks the rule's own condition (<see cref="YieldRule.OnlyWhen"/>) and
+        /// calls <see cref="AnnounceOnce"/> only when both hold, so a rule that does not yield logs nothing.
+        /// </summary>
+        private static bool IsOwnerLoaded(int index)
         {
-            for (int i = 0; i < YieldTable.Length; i++)
-            {
-                YieldRule rule = YieldTable[i];
-                if (rule.Element != element || !IsOwnerPresent(rule.Owner))
-                    continue;
+            if (!_initialized || index < 0 || index >= YieldTable.Length)
+                return false;
 
-                AnnounceOnce(i, rule);
-                return true;
-            }
-
-            return false;
+            return IsOwnerPresent(YieldTable[index].Owner);
         }
 
         private static bool IsOwnerPresent(string owner) =>
-            owner == LethalHudName && IsLethalHudPresent();
+            owner == LethalHudGuid ? IsLethalHudPresent() : HasPluginGuid(owner, exact: true);
 
-        /// <summary>One Info per element, on the first query that actually yields.</summary>
-        private static void AnnounceOnce(int index, YieldRule rule)
+        // One cached delegate, so Shutdown can tell its own probe from another's.
+        private static readonly Func<string, bool> StockPartProbe = IsOwnerPresent;
+
+        /// <summary>One Info per surface, on the first resolve that actually yields it.</summary>
+        private static void AnnounceOnce(int index)
         {
             bool[] logged = _elementLogged;
-            if (logged == null || index >= logged.Length || logged[index])
+            if (logged == null || index < 0 || index >= logged.Length || logged[index])
                 return;
 
             logged[index] = true;
+            YieldRule rule = YieldTable[index];
             UiPlugin.Log?.LogInfo(
-                $"UI coverage '{rule.Element}' yields to {rule.Owner} (mode Auto). Set "
-                + $"'{rule.ConfigKey} = On' in com.y4ngz.ui.cfg to override.");
+                $"UI coverage '{rule.Surface}' yields to {rule.Owner} (mode Auto)."
+                + (rule.ConfigKey == null ? string.Empty
+                    : $" Set '{rule.ConfigKey} = On' in com.y4ngz.ui.cfg to override."));
+        }
+
+        /// <summary>
+        /// #1882 C4: whether Oxygen's plugin instance exists, the gate of its meter reader's one bind. The reader asks
+        /// until it holds, which on a profile without Oxygen is every frame the Hairline vitals draw, so a miss is kept
+        /// until the plugin table grows (it grows only while chainloading).
+        /// </summary>
+        private static bool IsOxygenInstanceReady()
+        {
+            try
+            {
+                int count = Chainloader.PluginInfos.Count;
+                if (count == _oxygenMissedAtCount)
+                    return false;
+
+                PluginInfo info = FindPluginInfo(HudKnownOwnerRegistration.OxygenGuid);
+                if (info == null)
+                {
+                    _oxygenMissedAtCount = count;
+                    return false;
+                }
+                return info.Instance != null;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string OxygenVersion()
+        {
+            PluginInfo info = FindPluginInfo(HudKnownOwnerRegistration.OxygenGuid);
+            return info?.Metadata?.Version?.ToString();
+        }
+
+        private static bool IsInsanityDisplayLoaded() =>
+            HasPluginGuid(HudKnownOwnerRegistration.InsanityDisplayGuid, exact: true);
+
+        private static void WarnMeterReader(string message) => UiPlugin.Log?.LogWarning(message);
+
+        // The plugin under guid, matched as HasPluginGuid matches it (ordinal-ignore-case), or null.
+        private static PluginInfo FindPluginInfo(string guid)
+        {
+            foreach (var pair in Chainloader.PluginInfos)
+            {
+                if (pair.Key != null && string.Equals(pair.Key, guid, StringComparison.OrdinalIgnoreCase))
+                    return pair.Value;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// #1882 C4: a loaded type by its exact full name, for the meter readers' one bind each. No short-name fallback
+        /// and no log of its own, so a missing type gives only the reader's warning.
+        /// </summary>
+        private static Type FindLoadedType(string fullName)
+        {
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    Type type = assembly.GetType(fullName, false);
+                    if (type != null)
+                        return type;
+                }
+                catch
+                {
+                    // An assembly that cannot answer does not hide the type in the others.
+                }
+            }
+            return null;
         }
 
         private static bool IsLethalHudPresent()
@@ -130,17 +221,69 @@ namespace Y4NGZUI
                 || HasType("LethalHUD.Plugins")
                 || HasType("LethalHUD.Plugin");
 
-            if (_lethalHudPresent && !_lethalHudAdvised)
-            {
-                _lethalHudAdvised = true;
-                UiPlugin.Log?.LogInfo(
-                    "LethalHUD detected. Y4NGZUI keeps drawing its own health, stamina, weight and "
-                    + "battery readouts, so LethalHUD's equivalents will overlap the Y4NGZ player "
-                    + "HUD; disable them in LethalHUD.cfg if you want only one set. Advisory only - "
-                    + "nothing is changed automatically.");
-            }
-
             return _lethalHudPresent;
+        }
+
+        private static bool IsGeneralImprovementsClockOwner()
+        {
+            if (!_initialized)
+                return false;
+
+            ResolveGeneralImprovementsClock();
+            bool active = ClockOwnership.GeneralImprovementsActive(
+                _generalImprovementsPresent,
+                _generalImprovementsAlwaysShowClock?.Value == true,
+                _generalImprovementsTwentyFourHourClock?.Value == true);
+            if (active && !_generalImprovementsClockAdvised)
+            {
+                _generalImprovementsClockAdvised = true;
+                UiPlugin.Log?.LogInfo(
+                    $"UI coverage 'Clock' yields to {ClockOwnership.GeneralImprovementsGuid} "
+                    + "(clock option enabled, mode Auto). Set 'Status Text Coverage = On' in "
+                    + "com.y4ngz.ui.cfg to override.");
+            }
+            return active;
+        }
+
+        private static void ResolveGeneralImprovementsClock()
+        {
+            if (_generalImprovementsClockResolved)
+                return;
+
+            _generalImprovementsClockResolved = true;
+            if (!Chainloader.PluginInfos.TryGetValue(ClockOwnership.GeneralImprovementsGuid, out var info)
+                || info.Instance == null)
+                return;
+
+            // GeneralImprovements 1.5.5 binds both bools in UI. Read its existing entries, never
+            // bind our own copies or reflect on every ownership query.
+            ConfigFile config = info.Instance.Config;
+            config.TryGetEntry<bool>("UI", "AlwaysShowClock", out _generalImprovementsAlwaysShowClock);
+            config.TryGetEntry<bool>("UI", "TwentyFourHourClock", out _generalImprovementsTwentyFourHourClock);
+            _generalImprovementsPresent = true;
+            if (_generalImprovementsAlwaysShowClock != null)
+                _generalImprovementsAlwaysShowClock.SettingChanged += OnGeneralImprovementsClockSettingChanged;
+            if (_generalImprovementsTwentyFourHourClock != null)
+                _generalImprovementsTwentyFourHourClock.SettingChanged += OnGeneralImprovementsClockSettingChanged;
+        }
+
+        private static void OnGeneralImprovementsClockSettingChanged(object sender, EventArgs args)
+        {
+            if (_initialized)
+                HudSurfaceOwnership.Resolve();
+        }
+
+        private static void ResetGeneralImprovementsClock()
+        {
+            if (_generalImprovementsAlwaysShowClock != null)
+                _generalImprovementsAlwaysShowClock.SettingChanged -= OnGeneralImprovementsClockSettingChanged;
+            if (_generalImprovementsTwentyFourHourClock != null)
+                _generalImprovementsTwentyFourHourClock.SettingChanged -= OnGeneralImprovementsClockSettingChanged;
+            _generalImprovementsAlwaysShowClock = null;
+            _generalImprovementsTwentyFourHourClock = null;
+            _generalImprovementsClockResolved = false;
+            _generalImprovementsPresent = false;
+            _generalImprovementsClockAdvised = false;
         }
 
         /// <summary>
@@ -251,20 +394,5 @@ namespace Y4NGZUI
             }
         }
 
-        private readonly struct YieldRule
-        {
-            internal YieldRule(UiCoverageElement element, string owner, string configKey)
-            {
-                Element = element;
-                Owner = owner;
-                ConfigKey = configKey;
-            }
-
-            internal UiCoverageElement Element { get; }
-            internal string Owner { get; }
-
-            /// <summary>The key in "07 - UI Coverage" a user sets to On to override this row.</summary>
-            internal string ConfigKey { get; }
-        }
     }
 }

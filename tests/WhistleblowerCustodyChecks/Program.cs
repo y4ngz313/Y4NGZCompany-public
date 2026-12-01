@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
+using static Checks;
 
 namespace WhistleblowerCustodyChecks
 {
@@ -410,12 +411,6 @@ namespace WhistleblowerCustodyChecks
                 _failed++;
                 Console.Error.WriteLine($"FAIL {name}: {e.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
 
         private static void AssertNear(float actual, float expected, string name)

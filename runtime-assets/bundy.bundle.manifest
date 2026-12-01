@@ -1,15 +1,15 @@
 ManifestFileVersion: 0
-CRC: 3577703847
+CRC: 2387210165
 Hashes:
   AssetFileHash:
     serializedVersion: 2
-    Hash: 1ff1ecede240432153fc2868de0b5496
+    Hash: c0236afa7b1cd7df87e5b82a3a3aed9f
   TypeTreeHash:
     serializedVersion: 2
-    Hash: ca38c77fac77f2d20fe812b46a7c267d
+    Hash: 0cc3cea1f72247869c85abe7bdfccb53
   IncrementalBuildHash:
     serializedVersion: 2
-    Hash: 1ff1ecede240432153fc2868de0b5496
+    Hash: c0236afa7b1cd7df87e5b82a3a3aed9f
 HashAppended: 0
 ClassTypes:
 - Class: 1
@@ -28,8 +28,6 @@ ClassTypes:
   Script: {instanceID: 0}
 - Class: 48
   Script: {instanceID: 0}
-- Class: 49
-  Script: {instanceID: 0}
 - Class: 54
   Script: {instanceID: 0}
 - Class: 65
@@ -38,8 +36,6 @@ ClassTypes:
   Script: {instanceID: 0}
 - Class: 82
   Script: {instanceID: 0}
-- Class: 83
-  Script: {instanceID: 0}
 - Class: 90
   Script: {instanceID: 0}
 - Class: 91
@@ -47,19 +43,11 @@ ClassTypes:
 - Class: 95
   Script: {instanceID: 0}
 - Class: 114
+  Script: {fileID: 11500000, guid: 7da4bef42443d5140b77c73aec992da8, type: 3}
+- Class: 114
   Script: {fileID: 11500000, guid: e8d0727d5ae3244e3b569694d3912374, type: 3}
 - Class: 114
-  Script: {fileID: 1986756608, guid: 6e77b75d8569ce446824c6b1c162287e, type: 3}
-- Class: 114
-  Script: {fileID: 11500000, guid: 3c36d0a92cbb1f26a39169ef0eae393a, type: 3}
-- Class: 114
   Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
-- Class: 114
-  Script: {fileID: 11500000, guid: 1e1ec930b98ec8a4283ed449d61a7dde, type: 3}
-- Class: 114
-  Script: {fileID: 1986756608, guid: 82c9f2d1907a1cf49977474e3bec2ebb, type: 3}
-- Class: 114
-  Script: {fileID: 11500000, guid: d208193ff2ad38a4b991673d034d1b25, type: 3}
 - Class: 115
   Script: {instanceID: 0}
 - Class: 136
@@ -68,157 +56,8 @@ ClassTypes:
   Script: {instanceID: 0}
 - Class: 195
   Script: {instanceID: 0}
-- Class: 198
-  Script: {instanceID: 0}
-- Class: 199
-  Script: {instanceID: 0}
-- Class: 319
-  Script: {instanceID: 0}
-SerializeReferenceClassIdentifiers:
-- AssemblyName: Assembly-CSharp
-  ClassName: AISearchRoutine
-- AssemblyName: Assembly-CSharp
-  ClassName: EnemyBehaviourState
+SerializeReferenceClassIdentifiers: []
 Assets:
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/T_pose.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Attack_RightSwing.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Models/Chainsaw_mesh_LeftHand_Attach.fbx
-- Assets/Bundy/Audio/Dialogue/hatchet.wav
-- Assets/Bundy/Audio/Dialogue/throw.wav
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_WalkBackLeft.fbx
-- Assets/Chainsaw/Textures/chainsaw_BaseColor.png
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_1HM_BluntSmack_Vic.fbx
-- Assets/Bundy/Generated/RemappedClips/VictimCHN/chainsaw_Paired_Chainsaw_SawMiddle_Vic.anim
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_1HM_KnifeStab_Att.fbx
-- Assets/Bundy/Audio/Footsteps/Linoleum_Mono_02.wav
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Jump_Loop.fbx
-- Assets/Bundy/Audio/Footsteps/Linoleum_Mono_04.wav
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_Takedown_BodyLock_End_Vic.fbx
-- Assets/Bundy/SourceChainsawAttacks/Prefabs/ChainsawManLeftHandAttach.prefab
-- Assets/Bundy/Audio/BasicAttack/punch02.mp3
-- Assets/Bundy/Audio/Chainsaw/chainsaw_idle.wav
-- Assets/Bundy/Prefabs/BundyChainsawVisualChildRest.prefab
-- Assets/Bundy/Audio/Footsteps/Linoleum_Mono_01.wav
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Turn180.fbx
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_H2H_HeadSmash_Vic.fbx
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_H2H_ArmBar_Att.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Jump.fbx
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_1HM_SlashNeck_Vic.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_StaggerLarge.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_1HM_KnifeStab_Att.anim
-- Assets/Bundy/SourceRig/Bundy_ChainsawV5Clean_ZWrappedPackRig.fbx
-- Assets/Bundy/Generated/bundy_paired_actions.json
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Paired_Chainsaw_StabLift_Att.fbx
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_Takedown_BodyLock_Start_Vic.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_RunBackRight.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_RunLeft.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_Takedown_BodyLock_End_Att.anim
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Attack_LeftSwing.fbx
-- Assets/Bundy/Prefabs/BundyStandardVisualChildRest.prefab
-- Assets/Bundy/Prefabs/chainsaw_ChainsawVictimProxy.prefab
-- Assets/Bundy/Prefabs/BundyChainsawVisualChildOriginalClips.prefab
-- Assets/Chainsaw/Materials/ChainsawMat.mat
-- Assets/Chainsaw/ChainsawPrefabs/chainsaw.prefab
-- Assets/Bundy/Audio/Footsteps/Linoleum_Mono_03.wav
-- Assets/Bundy/SourceRig/Bundy_ChainsawRigLab.fbx
-- Assets/Bundy/Audio/Dialogue/bitch.wav
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Paired_Chainsaw_SawMiddle_Vic.fbx
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_H2H_ArmBar_Vic.fbx
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_H2H_HeadSmash_Att.fbx
-- Assets/Effects/Free Blood VFX/VFX/Particles/VFX_Splat_Directional_01_Floor_Bunch.prefab
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Jump_Start.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_WalkLeft.fbx
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_1HM_AxeToFace_Att.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_RunForwardLeft.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Paired_Chainsaw_NeckSlash_Att.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Paired_Chainsaw_SawMiddle_Att.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Jump_End.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_Takedown_DoubleLeg_Start_Att.anim
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_WalkBack.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_1HM_AxeToFace_Att.anim
-- Assets/Bundy/Audio/Dialogue/grunt_01_single.wav
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_1HM_KnifeStab_Vic.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/megajam_Paired_PressUpThrow_Att.anim
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_H2H_HeadSmash_Att.anim
-- Assets/Bundy/VictimAnim/STD/megajam_Paired_PressUpThrow_Vic.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_RunForward.fbx
-- Assets/Bundy/Prefabs/BundyChainsawVisualChildGeneratedClips.prefab
-- Assets/Bundy/Audio/Chainsaw/chainsaw_rev.mp3
-- Assets/Bundy/Prefabs/BundyStandardVisualChildOriginalClips.prefab
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_RunForwardRight.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_TurnLeft90.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/megajam_Paired_GroinKick_Att.anim
-- Assets/Bundy/Audio/Chainsaw/chainsaw_basic_attack.wav
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_RunBackLeft.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Attack_FullSpinSwing.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Attack_DoubleSwing.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Taunt_Stomp.fbx
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_1HM_BluntSmack_Att.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_Idle.fbx
-- Assets/Bundy/Audio/Footsteps/Linoleum_Mono_05.wav
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_WalkForwardRight.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_StaggerSmall01.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_WalkRight.fbx
-- Assets/Chainsaw/Textures/chainsaw_MetallicSmooth.tga
-- Assets/Bundy/Audio/Dialogue/grunt_01.wav
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_Takedown_BodyLock_End_Att.fbx
-- Assets/Bundy/Audio/Dialogue/grunt_02.wav
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_WalkBackRight.fbx
-- Assets/Bundy/Generated/Controllers/BundyChnSourcePackRuntime.controller
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_H2H_Punches_Vic.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_H2H_Punches_Att.anim
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_H2H_ArmBar_Att.anim
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_StaggerLarge_FromBehind.fbx
-- Assets/Chainsaw/Textures/chainsaw_MetallicSmoothBlood.tga
-- Assets/Bundy/Audio/Dialogue/box_dirt.wav
-- Assets/Chainsaw/Materials/ChainsawMatAltBlood.mat
-- Assets/Bundy/Generated/RemappedClips/VictimCHN/chainsaw_Paired_Chainsaw_NeckSlash_Vic.anim
-- Assets/Bundy/Audio/Dialogue/evillaugh.WAV
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_1HM_SlashNeck_Att.fbx
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_1HM_AxeToFace_Vic.fbx
-- Assets/Bundy/Audio/Dialogue/throw_single.wav
-- Assets/Bundy/Audio/Chainsaw/chainsaw_damage_finisher.mp3
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_RunRight.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Models/Chainsaw_mesh.fbx
-- Assets/Bundy/Prefabs/BundyChainsawRigLab.prefab
-- Assets/Chainsaw/Textures/Chainsaw_AO.png
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Paired_Chainsaw_StabLift_Vic.fbx
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_H2H_Punches_Att.fbx
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_Takedown_DoubleLeg_Start_Att.fbx
-- Assets/Bundy/Anim/CHN/chainsaw_Paired_Chainsaw_SawMiddle_Att.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_StaggerSmall02.fbx
-- Assets/Bundy/Audio/Chainsaw/chainsaw_start_loop.mp3
-- Assets/Bundy/Anim/CHN/chainsaw_Paired_Chainsaw_StabLift_Att.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_1HM_BluntSmack_Att.anim
-- Assets/Bundy/Audio/Dialogue/sleep.wav
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_Takedown_BodyLock_Start_Att.anim
-- Assets/Bundy/Generated/Bundy_decimated_forMixamo_Humanoid.fbx
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_Takedown_BodyLock_Start_Att.fbx
-- Assets/Bundy/Audio/Footsteps/interior_step_01.mp3
-- Assets/Bundy/Prefabs/BundyStandard.prefab
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_Takedown_DoubleLeg_Start_Vic.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_WalkForward.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_PullStart.fbx
-- Assets/Chainsaw/Textures/chainsaw_Normal.png
-- Assets/Chainsaw/Textures/chainsaw_BloodNormal.png
-- Assets/Bundy/SourceChainsawAttacks/Art/Models/Android_SkeletalMesh.fbx
-- Assets/Bundy/Anim/CHN/chainsaw_Paired_Chainsaw_NeckSlash_Att.fbx
-- Assets/Bundy/Prefabs/BundyStandardVisualChildGeneratedClips.prefab
-- Assets/Bundy/Audio/BasicAttack/punch01.mp3
-- Assets/Bundy/Audio/Dialogue/grunt_02_single.wav
-- Assets/Bundy/Generated/Controllers/BundyChnRigLabRuntime.controller
-- Assets/Bundy/Prefabs/BundyV5Clean.prefab
-- Assets/Bundy/VictimAnim/STD/fullmount_Paired_FullMount_H2H_Strangle_Vic.fbx
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_H2H_Strangle_Att.anim
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_WalkForwardLeft.fbx
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_TurnRight90.fbx
-- Assets/Chainsaw/Textures/chainsaw_BaseColorAltBlood.png
-- Assets/Bundy/Anim/STD/fullmount_Paired_FullMount_H2H_Strangle_Att.fbx
-- Assets/Bundy/SourceRig/Bundy_SourceChainsawRig.fbx
-- Assets/Chainsaw/ChainsawRiggedMesh/chainsaw.FBX
-- Assets/Bundy/Generated/RemappedClips/STD/fullmount_Paired_FullMount_1HM_SlashNeck_Att.anim
-- Assets/Bundy/Generated/RemappedClips/VictimCHN/chainsaw_Paired_Chainsaw_StabLift_Vic.anim
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Paired_Chainsaw_NeckSlash_Vic.fbx
-- Assets/Bundy/Prefabs/BundyChainsaw.prefab
-- Assets/Bundy/SourceChainsawAttacks/Art/Animations/Chainsaw_RunBack.fbx
+- Assets/Bundy/FullCandidate_v01/Runtime/BundyChainsaw.prefab
+- Assets/BundyCustomChainsaw/Materials/ChainsawMatAltBlood_HDRPVisible.mat
 Dependencies: []

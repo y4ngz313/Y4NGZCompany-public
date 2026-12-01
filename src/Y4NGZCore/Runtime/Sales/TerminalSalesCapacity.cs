@@ -37,7 +37,7 @@ namespace Y4NGZCompany.ShipSystems.ShipTerminal
             harmony.PatchAll(typeof(TerminalSetItemSalesCapacityPatch));
             EnsureProviderRegistered();
             _harmony = harmony;
-            CorePlugin.Log?.LogInfo("[Sales] Core sales-capacity provider and SetItemSales guard active (independent of TerminalUpgrades).");
+            CorePlugin.Log?.LogInfo("[Sales] Core sales-capacity provider and SetItemSales guard active (with or without Ship Systems' custom terminal).");
         }
 
         /// <summary>
@@ -94,8 +94,8 @@ namespace Y4NGZCompany.ShipSystems.ShipTerminal
         /// <summary>
         /// The <see cref="ISalesCapacityService"/> implementation, owned by mandatory Core.
         ///
-        /// <para>Features in other assemblies append shop items — the Shadow Raid drill, the
-        /// fuel pump — and each of them used to call <see cref="TerminalSalesCapacity"/>
+        /// <para>Features in other assemblies append shop items — the Shadow Raid drill — and
+        /// each of them used to call <see cref="TerminalSalesCapacity"/>
         /// directly, which is a compile-time dependency on the terminal's assembly. They now
         /// call <c>Y4NGZCore.Modules.Sales.SalesCapacity</c>, which reaches this, and which is
         /// available even when the custom terminal owner is not installed (#165).</para>

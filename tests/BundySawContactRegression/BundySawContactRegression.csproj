@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../_Shared/TestRun.cs" Link="_Shared/TestRun.cs" />
+    <!-- The saw contact rules (surface classes, send decisions, cut-loop envelope, chop-mark ring) are
+         pure, Unity-free and Netcode-free, so the headless fixture compiles the production source directly. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundySawContactRules.cs" Link="BundySawContactRules.cs" />
+  </ItemGroup>
+</Project>

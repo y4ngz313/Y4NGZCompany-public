@@ -1,0 +1,6 @@
+{
+  "packages": {
+    "TeamXiaolan-DawnLib": { "is_deprecated": false, "latest": { "version_number": "0.9.27" }, "versions": { "0.9.26": { "is_active": true }, "0.9.27": { "is_active": true } } }
+  },
+  "profile": { "name": "Y4NGZCompany", "mods": [ { "fullName": "ShaosilGaming-GeneralImprovements-1.5.5", "enabled": false }, { "fullName": "TeamXiaolan-DawnLib-0.9.27", "enabled": true } ] }
+}

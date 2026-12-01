@@ -1,0 +1,68 @@
+{
+  "issue": 1525,
+  "package": "Y4NGZShipSystems",
+  "bundle": "y4ngz-ship-fuel-efficiency.bundle",
+  "runtimePath": "Assets/FuelEfficiency/y4ngz-ship-fuel-efficiency.bundle",
+  "prefab": "assets/y4ngz/shipsystems/fuel-efficiency/auxtank.prefab",
+  "builder": "asset-pipeline/ShipFuelEfficiencyBuild.cs",
+  "shippedBundle": {
+    "bytes": 1618452,
+    "sha256": "3a0b4f1e2a71745916c62bc0035224adcc96b0704e75b9ab428fcdd640259c77",
+    "unityVersion": "2022.3.9f1",
+    "buildLog": "C:/Lethal Company Modding/artifacts/Y4NGZCompany/1525-s7e-fuel-efficiency/unity-build-style-fix.log",
+    "passBanner": "SHIP_FUEL_EFFICIENCY_BUILD_PASS",
+    "nativeReview": "C:/Lethal Company Modding/artifacts/Y4NGZCompany/1525-s7e-fuel-efficiency/native-style-fix-review.json",
+    "offlineProof": "C:/Lethal Company Modding/artifacts/Y4NGZCompany/1525-s7e-fuel-efficiency/offline-style-fix-proof.json",
+    "footprintProof": "C:/Lethal Company Modding/artifacts/Y4NGZCompany/1525-s7e-fuel-efficiency/footprint-proof-v3.json",
+    "builderSha256": "f98a1939af2b25057d75791f74139b9d32ac5a448675bf8bef7ea553d7987c66"
+  },
+  "authoring": {
+    "tool": "Blender 5.1.1",
+    "recipe": "C:/Lethal Company Modding/artifacts/Y4NGZCompany/1525-s7e-fuel-efficiency/author_aux_tank.py",
+    "sourceDirectory": "C:/Lethal Company Modding/artifacts/Y4NGZCompany/1525-s7e-fuel-efficiency/source",
+    "sources": [
+      { "file": "AuxTank.blend", "sha256": "a2e0a693ed8a7ffc04a507fb7ffd3e44a71dffd51d718eb07efe25daff6cc3fa" },
+      { "file": "AuxTank.fbx", "sha256": "95d242156f81fc764de520c3a68c090302a49b340c769ee9434fe0ca42a90265" },
+      { "file": "AuxTank_BaseColor.png", "sha256": "5ae2588ce2f28df968f77e42f34621413c0ada88215a345a0e3dd81bd30eee4c" },
+      { "file": "AuxTank_Mask.png", "sha256": "da66b355423fb9b4bb6f50d08b5df915f644d8305bf5637e026e869487406bae" },
+      { "file": "AuxTank_Emission.png", "sha256": "10cc8ad8081e2ac59ef5fa7ccc1f2a5406805ccccb7bc3bd000d18a3690891c2" }
+    ]
+  },
+  "geometry": {
+    "dimensionsMetres": [1.2, 1.5, 0.5],
+    "rootOrigin": "Rear bottom center; +Y up, +Z outward from hull",
+    "triangles": 10216,
+    "renderers": 2,
+    "sharedMaterials": 1,
+    "colliders": 0,
+    "scripts": 0,
+    "audioSources": 0,
+    "layer": 0,
+    "gauge": {
+      "directChild": "GaugeFill",
+      "localPosition": [-0.46, 0.42, 0.488439],
+      "localRotation": [0, 0, 0, 1],
+      "authoredScale": [1, 1, 1],
+      "meshLocalYRange": [0, 0.72],
+      "runtimeFill": "localScale.y = level / 3; bottom stays at local Y 0.42",
+      "segmentation": "9 illuminated cells behind static baffles; tiers expose 3, 6 and 9 cells"
+    }
+  },
+  "material": {
+    "name": "AuxTank_Atlas",
+    "shader": "HDRP/Lit",
+    "atlasResolution": [1024, 1024],
+    "maps": ["BaseColor", "Mask (metallic/AO/detail/smoothness)", "Emission"],
+    "emissionMapping": "Dedicated UV1 constant atlas-center samples: body black, GaugeFill green; UV0 retains authored surface wear"
+  },
+  "mount": {
+    "parent": "StartOfRound.elevatorTransform",
+    "localPosition": [2.99510, 1.0, -3.29513],
+    "localEulerDegrees": [0, -19.06749, 0],
+    "localScale": [1, 1, 1],
+    "reference": "Installed vanilla level3 HangarShip/ShipHull triangle surface, not a proxy box",
+    "hullStandoffMetres": 0.015,
+    "protectedGeometrySeparationLowerBoundMetres": 1.0055887,
+    "scope": "Vanilla geometry. Live modded layout compatibility is not established by this measurement."
+  }
+}

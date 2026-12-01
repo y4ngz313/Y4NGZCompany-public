@@ -1,0 +1,12 @@
+{
+    "prompt":  "A steel door ripping off its frame in one violent jolt: cut metal hinges and the latch bolt shearing and snapping at once, a sharp metallic crack and wrench with a short screech of bending steel, one quick event, dry, close-miked, no reverb, no room, no music, no background ambience, isolated sound effect",
+    "model":  "eleven_text_to_sound_v3",
+    "duration_seconds":  0.8,
+    "loop":  false,
+    "prompt_influence":  0.3,
+    "output_format":  "mp3_44100_192",
+    "generatedUtc":  "2026-11-12T18:15:35.8440396Z",
+    "peak_dbfs":  -1.499633,
+    "cue_id":  "door_breakaway",
+    "take":  1
+}

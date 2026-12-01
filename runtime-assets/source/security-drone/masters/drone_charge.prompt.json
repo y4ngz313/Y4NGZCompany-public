@@ -1,0 +1,12 @@
+{
+    "prompt":  "A short sci-fi energy weapon charge-up: a smooth rising electronic whine that sweeps upward in pitch and swells louder, ending abruptly right at its peak, a clear warning, soft mid-high synth timbre, not piercing, dry, close-miked, no reverb, no room, no music, no background ambience, isolated sound effect",
+    "model":  "eleven_text_to_sound_v3",
+    "duration_seconds":  0.5,
+    "loop":  false,
+    "prompt_influence":  0.3,
+    "output_format":  "mp3_44100_192",
+    "generatedUtc":  "2026-11-11T15:20:44.5296430Z",
+    "peak_dbfs":  -0.999557,
+    "cue_id":  "drone_charge",
+    "take":  1
+}

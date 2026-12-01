@@ -1,10 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <DefineConstants>$(DefineConstants);Y4NGZ_LOCAL_HUD_HOST</DefineConstants>
+    <!-- #1789 (W5-A): the visor post-process pass overrides CustomPass.Execute, which the publicizer widens to public;
+         the source guards the modifier on this symbol, as in Y4NGZCore. No other Y4NGZUI source reads it. -->
+    <DefineConstants>$(DefineConstants);Y4NGZ_LOCAL_HUD_HOST;Y4NGZCOMPANY_CUSTOMPASS_PUBLIC</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <!-- Compile the stateless host locally as well: older Core packages lack this type. -->
     <Compile Include="../Y4NGZCore/Modules/Hud/VanillaHudCanvasHost.cs" Link="Compat/VanillaHudCanvasHost.cs" />
+    <Compile Include="../Y4NGZCore/Modules/Hud/CanvasSiblingOrder.cs" Link="Compat/CanvasSiblingOrder.cs" />
     <Compile Include="../Shared/OptionalUnderPauseMenuSignal.cs" Link="Compat/OptionalUnderPauseMenuSignal.cs" />
   </ItemGroup>
 
@@ -13,15 +16,20 @@
   <PropertyGroup>
     <AssemblyName>Y4NGZUI</AssemblyName>
     <RootNamespace>Y4NGZUI</RootNamespace>
-    <Description>Centralized Y4NGZ UI: theme publisher, gameplay HUD substrate, and the first-party player HUD</Description>
-    <Version>1.0.0</Version>
+    <Description>Centralized Y4NGZ UI: theme publisher, gameplay HUD substrate, and the player HUD</Description>
+    <Version>1.0.3</Version>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <UiThemesBundleSourcePath Condition="Exists('..\..\runtime-assets\y4ngz-ui-themes.bundle')">..\..\runtime-assets\y4ngz-ui-themes.bundle</UiThemesBundleSourcePath>
+    <UiVisorBundleSourcePath Condition="Exists('..\..\runtime-assets\y4ngz-ui-visor.bundle')">..\..\runtime-assets\y4ngz-ui-visor.bundle</UiVisorBundleSourcePath>
   </PropertyGroup>
 
   <PropertyGroup>
     <!-- Two-layout hazard, same as the sibling projects: prefer whichever directory a
          profile already has, newest (mod-manager-imported) layout first. -->
-    <DeployTarget Condition="'$(DeployTarget)' == '' and Exists('$(BepInExPlugins)\Y4NGZUI')">$(BepInExPlugins)\Y4NGZUI</DeployTarget>
-    <DeployTarget Condition="'$(DeployTarget)' == ''">$(BepInExPlugins)\y4ngz-Y4NGZUI</DeployTarget>
+    <DeployTarget Condition="'$(DeployTarget)' == '' and '$(TestProfileRoot)' != '' and Exists('$(BepInExPlugins)\Y4NGZUI')">$(BepInExPlugins)\Y4NGZUI</DeployTarget>
+    <DeployTarget Condition="'$(DeployTarget)' == '' and '$(TestProfileRoot)' != ''">$(BepInExPlugins)\y4ngz-Y4NGZUI</DeployTarget>
   </PropertyGroup>
 
   <ItemGroup>
@@ -37,6 +45,10 @@
   <ItemGroup>
     <Reference Include="Unity.TextMeshPro">
       <HintPath>$(GameManagedDir)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AssetBundleModule">
+      <HintPath>$(GameManagedDir)\UnityEngine.AssetBundleModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Unity.Netcode.Runtime">
@@ -55,10 +67,40 @@
     <ProjectReference Include="..\Y4NGZCore\Y4NGZCore.csproj" Private="false" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Theme bundle deployed as .bundle (NOT .lethalbundle) so LethalLevelLoader does not
+         auto-load it and break our own AssetBundle.LoadFromFile call. Git-tracked under
+         runtime-assets; the conditions keep the build green on a branch that lacks it. -->
+    <Content Include="$(UiThemesBundleSourcePath)" Link="y4ngz-ui-themes.bundle" CopyToOutputDirectory="Always" Condition="Exists('$(UiThemesBundleSourcePath)')" />
+    <!-- #1789 W4-C: the visor textures, shaders and sounds, theme-independent, same .bundle rule. -->
+    <Content Include="$(UiVisorBundleSourcePath)" Link="y4ngz-ui-visor.bundle" CopyToOutputDirectory="Always" Condition="Exists('$(UiVisorBundleSourcePath)')" />
+    <!-- The helmet and HUD theme sounds, loose in Audio\ beside the DLL where FacilityAudioClipLoader looks first. The helmet
+         OGGs, the HUD WAVs and the death cue's OGG ship: assets\audio\masters\ (authoring masters and prompts) and the
+         .curve.json files beside the HUD WAVs match no copied item. -->
+    <Content Include="assets\audio\helmet\*.ogg" Link="Audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="assets\audio\hud\*.wav" Link="Audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="assets\audio\hud\*.ogg" Link="Audio\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The font licences are generated from the per-family OFL texts tracked beside the theme
+       font sources (runtime-assets/source/ui-themes/<family>/OFL.txt); the stager picks the
+       file up from the Release output by name. -->
+  <Target Name="WriteUiFontLicenses" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(Configuration)' == 'Release'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(CompanyRepoRoot)\release\write-ui-font-licenses.ps1&quot; -Destination &quot;$(OutputPath)Y4NGZUI-FONT-LICENSES.txt&quot;" />
+  </Target>
+
   <!-- No netcode-patch: this assembly declares no [ServerRpc]/[ClientRpc] members and no
        NetworkBehaviour subclasses. Every surface here is client-local presentation. -->
   <Target Name="DeployY4NGZUI" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
     <CallTarget Targets="DeployY4NGZAssemblyWithStamp" />
+    <ItemGroup>
+      <UiThemesOutputAssets Include="$(OutputPath)y4ngz-ui-themes.bundle" Condition="Exists('$(OutputPath)y4ngz-ui-themes.bundle')" />
+      <UiThemesOutputAssets Include="$(OutputPath)y4ngz-ui-visor.bundle" Condition="Exists('$(OutputPath)y4ngz-ui-visor.bundle')" />
+      <UiThemesOutputAssets Include="$(OutputPath)Y4NGZUI-FONT-LICENSES.txt" Condition="Exists('$(OutputPath)Y4NGZUI-FONT-LICENSES.txt')" />
+      <UiAudio Include="$(OutputPath)Audio\*.ogg;$(OutputPath)Audio\*.wav" />
+    </ItemGroup>
+    <Copy SourceFiles="@(UiThemesOutputAssets)" DestinationFolder="$(DeployTarget)" SkipUnchangedFiles="true" Condition="'@(UiThemesOutputAssets)' != ''" />
+    <Copy SourceFiles="@(UiAudio)" DestinationFolder="$(DeployTarget)\Audio" SkipUnchangedFiles="true" />
   </Target>
 
 </Project>

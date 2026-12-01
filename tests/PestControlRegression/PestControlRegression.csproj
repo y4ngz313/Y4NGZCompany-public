@@ -9,5 +9,19 @@
   <ItemGroup>
     <Compile Include="..\..\src\Y4NGZCompany\Facility\Interior\Placement\Authored\AuthoredPlacementReadinessPolicy.cs" Link="AuthoredPlacementReadinessPolicy.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\Authored\HostFacilityPlacementReadiness.cs" Link="HostFacilityPlacementReadiness.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\PestControl\PestControlPlacementMath.cs" Link="PestControlPlacementMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\PestControl\PestControlPreparedPoses.cs" Link="PestControlPreparedPoses.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\PestControl\PestControlSiteResolver.cs" Link="PestControlSiteResolver.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\PestControl\PestControlZapTimeline.cs" Link="PestControlZapTimeline.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\PestControl\PestControlZapLedger.cs" Link="PestControlZapLedger.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\PestControl\PestControlCaptureProgress.cs" Link="PestControlCaptureProgress.cs" />
+    <!-- The pest card rows are a pure builder over the real row type (the shared UnityMathf.cs supplies Mathf),
+         and the per-tier capture count is parsed by the real shared config rules (MoonContractType.cs comes with them). -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\PestControl\PestControlObjectiveLines.cs" Link="PestControlObjectiveLines.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractObjective.cs" Link="MoonContractObjective.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractType.cs" Link="MoonContractType.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractConfigRules.cs" Link="ContractConfigRules.cs" />
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\UnityMathf.cs" Link="_Shared\UnityMathf.cs" />
   </ItemGroup>
 </Project>

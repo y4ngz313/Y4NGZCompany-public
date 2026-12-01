@@ -3,23 +3,24 @@ using System;
 namespace Y4NGZCore.Modules.ShipSystems
 {
     /// <summary>
-    /// Ship upgrade state, published by whichever assembly owns the upgrade ledger under
-    /// <see cref="ModuleCapabilities.ShipUpgradeState"/> (#666: Y4NGZTerminalUpgrades).
+    /// Ship upgrade state, published by Ship Systems under
+    /// <see cref="ModuleCapabilities.ShipUpgradeState"/>.
     ///
     /// <para><b>Why string keys.</b> The upgrade id enum is a feature type and this layer is
-    /// feature-neutral; the keys are the enum member names (<c>"Turret"</c>,
-    /// <c>"BackupCapacitor"</c>, <c>"Floodlight"</c>, <c>"CCTVTerminal"</c>, …), compared
-    /// case-insensitively by the provider. They are also exactly the strings the reflected
-    /// <c>ShipSystemsApi.HasUpgrade(string)</c> surface has always taken, so nothing new is
-    /// invented here.</para>
+    /// feature-neutral; the keys are the enum member names (<c>"WiderShip"</c>,
+    /// <c>"TwoStoryShip"</c>), compared case-insensitively by the provider. They are also
+    /// exactly the strings the reflected <c>ShipSystemsApi.HasUpgrade(string)</c> surface
+    /// has always taken, so nothing new is invented here.</para>
     ///
-    /// <para><b>Absent: level 0, vanilla layout.</b> With no upgrade module installed nothing
-    /// was ever purchased, so "no levels" is the true answer, and the power plugin computing
-    /// capacity from it lands on its configured base.</para>
+    /// <para><b>Absent: level 0, vanilla layout.</b> With no Ship Systems installed nothing
+    /// was ever purchased, so "no levels" is the true answer.</para>
     /// </summary>
     public interface IShipUpgradeStateProvider
     {
-        /// <summary>The owned level of <paramref name="upgradeKey"/>; 0 when none.</summary>
+        /// <summary>
+        /// The owned level of <paramref name="upgradeKey"/>: 0 when not owned (or unknown), else
+        /// 1 up to that upgrade's catalogue MaxLevel. One-shot upgrades report 0 or 1.
+        /// </summary>
         int GetUpgradeLevel(string upgradeKey);
 
         /// <summary>
@@ -31,14 +32,14 @@ namespace Y4NGZCore.Modules.ShipSystems
 
     /// <summary>
     /// Consumer-side facade for <see cref="IShipUpgradeStateProvider"/>, plus the change
-    /// signal its owner raises so a consumer holding derived state (the power plugin's
-    /// capacity floor) can react to a purchase the moment it lands.
+    /// signal its owner raises so a consumer holding derived state can react to a purchase
+    /// the moment it lands.
     /// </summary>
     public static class ShipUpgradeState
     {
         /// <summary>
-        /// Raised by the upgrade owner after the level ledger changes (purchase, vote
-        /// resolution, replicated snapshot, save load). Handlers are isolated.
+        /// Raised by the upgrade owner after the level ledger changes (purchase,
+        /// replicated snapshot, save load). Handlers are isolated.
         /// </summary>
         public static event Action LevelsChanged;
 
@@ -210,254 +211,6 @@ namespace Y4NGZCore.Modules.ShipSystems
         {
             PowerVisualChanged = null;
             StatusDisplayDirty = null;
-        }
-    }
-
-    /// <summary>
-    /// One route-fuel quote, as plain data. Mirrors the fuel owner's internal quote struct
-    /// field for field so the terminal renders identical numbers through the seam.
-    /// </summary>
-    public sealed class ShipFuelRouteQuote
-    {
-        public ShipFuelRouteQuote(
-            bool fuelSystemAvailable,
-            bool isAffordable,
-            bool isCurrentConstellation,
-            bool hasFuelSource,
-            float fuelAvailable,
-            float fuelCapacity,
-            float reservedFuel,
-            float entryFuelCost,
-            float moonFuelCost,
-            string routeKey,
-            string constellationKey,
-            string constellationName,
-            string denialText)
-        {
-            FuelSystemAvailable = fuelSystemAvailable;
-            IsAffordable = isAffordable;
-            IsCurrentConstellation = isCurrentConstellation;
-            HasFuelSource = hasFuelSource;
-            FuelAvailable = fuelAvailable;
-            FuelCapacity = fuelCapacity;
-            ReservedFuel = reservedFuel;
-            EntryFuelCost = entryFuelCost;
-            MoonFuelCost = moonFuelCost;
-            RouteKey = routeKey ?? string.Empty;
-            ConstellationKey = constellationKey ?? string.Empty;
-            ConstellationName = constellationName ?? string.Empty;
-            DenialText = denialText ?? string.Empty;
-        }
-
-        public bool FuelSystemAvailable { get; }
-        public bool IsAffordable { get; }
-        public bool IsCurrentConstellation { get; }
-        public bool HasFuelSource { get; }
-        public float FuelAvailable { get; }
-        public float FuelCapacity { get; }
-        public float ReservedFuel { get; }
-        public float EntryFuelCost { get; }
-        public float MoonFuelCost { get; }
-        public string RouteKey { get; }
-        public string ConstellationKey { get; }
-        public string ConstellationName { get; }
-        public string DenialText { get; }
-
-        /// <summary>Entry plus moon cost, the number a route is priced at.</summary>
-        public float TotalFuelCost => EntryFuelCost + MoonFuelCost;
-    }
-
-    /// <summary>
-    /// Route-fuel pricing and reservation, published by the fuel owner under
-    /// <see cref="ModuleCapabilities.ShipFuelRouting"/> (#666: Y4NGZShipSystems). The
-    /// custom terminal's moons and fuel screens consume it through
-    /// <see cref="ShipFuelRoutingServices"/>.
-    ///
-    /// <para><b>Absent: fuel does not gate routing.</b> The quote reports the fuel system
-    /// unavailable and affordable, reservations succeed as no-ops, and fractions read
-    /// full — a terminal on a profile without the fuel plugin prices and routes exactly as
-    /// vanilla does.</para>
-    /// </summary>
-    public interface IShipFuelRoutingService
-    {
-        bool IsFuelSystemEnabled { get; }
-
-        float FuelFraction { get; }
-
-        float FuelCapacity { get; }
-
-        ShipFuelRouteQuote GetRouteQuote(
-            int routeIndex,
-            int levelId,
-            string moonName,
-            string riskTier,
-            string constellationKey,
-            string constellationName,
-            bool isCompanyMoon);
-
-        bool TryReserveRouteFuel(
-            int routeIndex,
-            int levelId,
-            string moonName,
-            string riskTier,
-            string constellationKey,
-            string constellationName,
-            bool isCompanyMoon,
-            out ShipFuelRouteQuote quote);
-
-        bool CommitReservedRoute(int routeIndex);
-
-        void CancelReservedRoute();
-
-        float GetConstellationEntryCost(string constellationName);
-
-        float GetMoonCostForConstellation(string constellationName, bool isCompanyMoon);
-
-        int SourceFillCount { get; }
-
-        int FilledPumpFuelAmount { get; }
-    }
-
-    /// <summary>
-    /// Consumer-side facade for <see cref="IShipFuelRoutingService"/>. Every member has the
-    /// documented absent answer and no provider exception reaches the terminal.
-    /// </summary>
-    public static class ShipFuelRoutingServices
-    {
-        /// <summary>True when a fuel-routing provider is registered. Diagnostics only.</summary>
-        public static bool IsAvailable =>
-            ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.ShipFuelRouting);
-
-        /// <summary>Provider value, or false when absent or throwing.</summary>
-        public static bool IsFuelSystemEnabled =>
-            Read("isFuelSystemEnabled", s => s.IsFuelSystemEnabled, false);
-
-        /// <summary>Provider value, or 1 (full) when absent or throwing.</summary>
-        public static float FuelFraction => Read("fuelFraction", s => s.FuelFraction, 1f);
-
-        /// <summary>Provider value, or 100 when absent or throwing.</summary>
-        public static float FuelCapacity => Read("fuelCapacity", s => s.FuelCapacity, 100f);
-
-        /// <summary>Provider quote, or the unavailable quote when absent or throwing.</summary>
-        public static ShipFuelRouteQuote GetRouteQuote(
-            int routeIndex,
-            int levelId,
-            string moonName,
-            string riskTier,
-            string constellationKey,
-            string constellationName,
-            bool isCompanyMoon)
-        {
-            return Read(
-                "getRouteQuote",
-                s => s.GetRouteQuote(
-                    routeIndex, levelId, moonName, riskTier,
-                    constellationKey, constellationName, isCompanyMoon),
-                null) ?? UnavailableQuote();
-        }
-
-        /// <summary>
-        /// Provider reservation; absent or throwing answers true with the unavailable quote —
-        /// fuel that is not installed must never block a route.
-        /// </summary>
-        public static bool TryReserveRouteFuel(
-            int routeIndex,
-            int levelId,
-            string moonName,
-            string riskTier,
-            string constellationKey,
-            string constellationName,
-            bool isCompanyMoon,
-            out ShipFuelRouteQuote quote)
-        {
-            if (!ModuleCapabilityRegistry.TryGet(
-                    ModuleCapabilities.ShipFuelRouting, out IShipFuelRoutingService service))
-            {
-                quote = UnavailableQuote();
-                return true;
-            }
-
-            try
-            {
-                return service.TryReserveRouteFuel(
-                    routeIndex, levelId, moonName, riskTier,
-                    constellationKey, constellationName, isCompanyMoon, out quote);
-            }
-            catch (Exception ex)
-            {
-                ModuleDiagnostics.WarnOnce(
-                    "shipsystems.fuelRouting.tryReserveRouteFuel",
-                    $"[ShipSystems] Fuel reservation failed: {ex.GetType().Name}: {ex.Message}");
-                quote = UnavailableQuote();
-                return true;
-            }
-        }
-
-        /// <summary>Provider commit, or false when absent or throwing.</summary>
-        public static bool CommitReservedRoute(int routeIndex) =>
-            Read("commitReservedRoute", s => s.CommitReservedRoute(routeIndex), false);
-
-        /// <summary>Provider cancel; a no-op when absent or throwing.</summary>
-        public static void CancelReservedRoute()
-        {
-            Read<object>("cancelReservedRoute", s => { s.CancelReservedRoute(); return null; }, null);
-        }
-
-        /// <summary>Provider value, or 0 when absent or throwing.</summary>
-        public static float GetConstellationEntryCost(string constellationName) =>
-            Read("getConstellationEntryCost", s => s.GetConstellationEntryCost(constellationName), 0f);
-
-        /// <summary>Provider value, or 0 when absent or throwing.</summary>
-        public static float GetMoonCostForConstellation(string constellationName, bool isCompanyMoon) =>
-            Read(
-                "getMoonCostForConstellation",
-                s => s.GetMoonCostForConstellation(constellationName, isCompanyMoon),
-                0f);
-
-        /// <summary>Provider value, or 0 when absent or throwing.</summary>
-        public static int SourceFillCount => Read("sourceFillCount", s => s.SourceFillCount, 0);
-
-        /// <summary>Provider value, or 0 when absent or throwing.</summary>
-        public static int FilledPumpFuelAmount =>
-            Read("filledPumpFuelAmount", s => s.FilledPumpFuelAmount, 0);
-
-        private static T Read<T>(string key, Func<IShipFuelRoutingService, T> read, T absentAnswer)
-        {
-            if (!ModuleCapabilityRegistry.TryGet(
-                    ModuleCapabilities.ShipFuelRouting, out IShipFuelRoutingService service))
-            {
-                return absentAnswer;
-            }
-
-            try
-            {
-                return read(service);
-            }
-            catch (Exception ex)
-            {
-                ModuleDiagnostics.WarnOnce(
-                    "shipsystems.fuelRouting." + key,
-                    $"[ShipSystems] Fuel routing '{key}' failed: {ex.GetType().Name}: {ex.Message}");
-                return absentAnswer;
-            }
-        }
-
-        private static ShipFuelRouteQuote UnavailableQuote()
-        {
-            return new ShipFuelRouteQuote(
-                fuelSystemAvailable: false,
-                isAffordable: true,
-                isCurrentConstellation: true,
-                hasFuelSource: false,
-                fuelAvailable: 100f,
-                fuelCapacity: 100f,
-                reservedFuel: 0f,
-                entryFuelCost: 0f,
-                moonFuelCost: 0f,
-                routeKey: string.Empty,
-                constellationKey: string.Empty,
-                constellationName: string.Empty,
-                denialText: string.Empty);
         }
     }
 }

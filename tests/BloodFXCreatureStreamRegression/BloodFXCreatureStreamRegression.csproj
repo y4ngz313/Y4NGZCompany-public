@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <!-- #1439 sustained creature streams. The real plain-BCL ledger, not a copy: keys, the
+         per-creature and total caps, far-first eviction, nearest-first decal ranking, the beat
+         maths, the decal interval and budget, the idle timeout, round clear and dead sources.
+
+         BloodFXCreatureStream.cs, BloodFXChuteRig.cs, BloodFXCreatureBlood.cs and BloodFXDirector.cs
+         are deliberately NOT linked: they name Transform, ParticleSystem and the camera. The chute
+         particles following the pose, the emission swell and decay, beat Emit counts, decal sprays
+         landing, the end fade and round-clear teardown need an in-game check; source spelling is
+         not evidence of those effects. The same goes for the particle tint's Unity half
+         (BloodFXTint.ApplyParticleTint / ClearParticleTint writing and clearing a renderer's
+         MaterialPropertyBlock, the pool and the stream driver reaching every renderer, the stream
+         decals receiving the tint, and the colour actually drawn): only the Unity-free rule is
+         linked below.
+
+         BloodFXTintRule.cs is the real BCL-only half of the tint rule (when a tint asks for
+         anything, which colour an authored blood colour becomes under a tint, and whether a pooled
+         renderer's block is written, cleared or left alone), linked rather than restated. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXCreatureStreamLedger.cs" Link="BloodFXCreatureStreamLedger.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXTintRule.cs" Link="BloodFXTintRule.cs" />
+    <!-- #1439 W9-D1 creature wounds: the real wound book (keys and caps through its own ledger,
+         rent, attach, replay, release, park and reuse, the tint block step, anchor and graph
+         death, round reset), the body mark rule and the slash book with the floor recheck, driven
+         by a fake rig. The Unity half (BloodFXCreatureWound.cs: parenting, graph play/stop, the
+         exposed colour overrides, the floor raycast, the decal projector) is not linked; the
+         editor probe asset-pipeline/BloodFXGushProbe.cs renders it, and it needs an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXCreatureWoundBook.cs" Link="BloodFXCreatureWoundBook.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXCreatureSlashBook.cs" Link="BloodFXCreatureSlashBook.cs" />
+  </ItemGroup>
+</Project>

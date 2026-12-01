@@ -13,6 +13,19 @@ namespace Y4NGZCompany.Assets
         internal const string BundleFileName = "y4ngz-contracted-audio.bundle";
         private static AssetBundle _bundle;
         private static bool _attempted;
+
+        /// <summary>Whether the bundle is loaded now; loads nothing.</summary>
+        internal static bool BundleLoaded => _bundle != null;
+
+        /// <summary>Whether a load has been tried; loads nothing.</summary>
+        internal static bool LoadAttempted => _attempted;
+
+        /// <summary>Opens the bundle when no load has been tried; loads no clip.</summary>
+        internal static void EnsureBundle()
+        {
+            _ = Bundle;
+        }
+
         private static readonly Dictionary<string, AudioClip> Clips =
             new Dictionary<string, AudioClip>(StringComparer.OrdinalIgnoreCase);
 

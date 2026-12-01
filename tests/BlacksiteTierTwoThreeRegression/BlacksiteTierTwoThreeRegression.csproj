@@ -2,6 +2,8 @@
 <!-- #1271 S2: the objective policy's stand and counter predicates read the route reach and the close cause (both Unity-free). -->
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteReachability.Verdict.cs" Link="ReachabilityVerdict.cs"/>
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectiveCloseCause.cs" Link="ObjectiveCloseCause.cs"/>
+<!-- #1305 K2: the release decision reads the cart's blocker kind (Vector3 from the shared stub). -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/Payload/PayloadCartBlocker.cs" Link="PayloadCartBlocker.cs"/>
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteContractMode.cs" Link="ContractMode.cs"/>
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRetrievalRules.cs" Link="Rules.cs"/>
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteElevatorGeometry.cs" Link="ElevatorGeometry.cs"/>
@@ -25,6 +27,10 @@
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWorldLadderColumn.cs" Link="WorldLadderColumn.cs"/>
 <!-- #874 Q11: the touchdown bake gate, the deploy slice's frame rule and the hitch tracer's ledger (all Unity-free). -->
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteTouchdownPolicy.cs" Link="TouchdownPolicy.cs"/>
+<!-- #1433 S3: the deploy slice waits on the Unity-free contract runtime frame budget. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractRuntimeFrameBudget.cs" Link="ContractRuntimeFrameBudget.cs"/>
+<!-- #1788 R5: the preparation lane (one owner per frame, measured-cost admission, per-unit budget charge) and the ship shader staging (Unity-free). -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePreparationPolicy.cs" Link="PreparationPolicy.cs"/>
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteHitchLedger.cs" Link="HitchLedger.cs"/>
 <!-- #874 Q5: the plan half of the cargo layout - the station lanes and the one footprint rule the rope-foot deployment and the rope-foot places read - and the door use range it reserves. -->
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteCargoLayout.Lanes.cs" Link="CargoLayoutLanes.cs"/>
@@ -33,4 +39,8 @@
 <!-- #951 S11H U3 (c): the rule the RoundManager.Update postfix consults before it runs the
      contract chain. A Harmony postfix cannot be pinned without an editor; the ordering can, and
      the gate is plain BCL for exactly that reason. -->
+<Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs"/>
+<Compile Include="../_Shared/UnityBounds.cs" Link="_Shared/UnityBounds.cs"/>
+<Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs"/>
+<Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs"/>
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractRunGate.cs" Link="RunGate.cs"/><!-- #990 S16 D2: BlacksiteMotionPolicy derives the witness pursuit floor from the recovery ladder own definition of moved, so the (Unity-free) ladder compiles beside it. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="RecoveryLadder.cs"/><!-- #1016 S2: the Unity-free resource vocabulary, the one FIFO lane behind the three queue types, and the mission broker that sweeps them. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLease.cs" Link="ResourceLease.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceLane.cs" Link="ResourceLane.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteResourceBroker.cs" Link="ResourceBroker.cs" /></ItemGroup></Project>

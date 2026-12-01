@@ -52,12 +52,11 @@ namespace Y4NGZCore.Modules
         /// and never again for the lifetime of the process (or until
         /// <see cref="ResetForTests"/>). Returns true when it emitted.
         ///
-        /// <para><b>Why this exists.</b> Several consumer facades are called from presentation
-        /// code that runs every frame — the objective list feeding the ship monitor row, the
-        /// noise report at a Harmony patch site, the presentation surfaces. A provider that
-        /// throws there throws on every single call, and an undeduplicated warning would emit
-        /// sixty times a second: it would bury the first, genuinely useful line, and the logging
-        /// itself would cost more than the failure. One line per distinct failure site says
+        /// <para><b>Why this exists.</b> Several consumer facades sit on hot paths — the
+        /// ship-power status the contract HUD polls, the noise report at a Harmony patch site.
+        /// A provider that throws there throws on every single call, and an undeduplicated warning
+        /// would emit sixty times a second: it would bury the first, genuinely useful line, and the
+        /// logging itself would cost more than the failure. One line per distinct failure site says
         /// everything the second line would.</para>
         ///
         /// <para>Keys are call-site identifiers, not message text — <c>"noise.report"</c>, not

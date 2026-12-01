@@ -1,14 +1,13 @@
 using System.Linq;
 using UnityEngine;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
+using static Checks;
 
 // #874 S4: one body writer. The stall vocabulary is seven owners, first match wins. #1293 R2: one
 // progress ledger (BlacksiteMotionMonitor): per member one commitment, judged (Travel by path
 // advance, Push by device events) or declared (never judged); a judged commitment with no progress
 // for 8 s is answered once per window, a refused route at once, and nothing moves a body. Every row
 // below drives the production rules; no row replays a deleted owner.
-
-void Check(bool value, string label) { if (!value) throw new Exception(label); }
 
 // A member standing on a complete path 12 m short of its goal, under the default contract, with
 // the Agent writing its body and no dwell.
@@ -178,6 +177,20 @@ string Stalls(BlacksiteMotionMonitor.Verdict[] verdicts) => At(verdicts, Blacksi
 bool OnlyStalls(BlacksiteMotionMonitor.Verdict[] verdicts)
     => verdicts.All(v => v == BlacksiteMotionMonitor.Verdict.None || v == BlacksiteMotionMonitor.Verdict.Stalled);
 static float Blocked(float _) => 20f;
+
+// #1305 J3 (c): the one stall judge on the UAT "member 4 stall" (path=Complete, remaining 2.97 m,
+// 0 m in 5 s). (i) A Travel commitment standing 2.97 m short of its post on a Complete path, with no
+// path advance and no passed corner, is answered Stalled once, at the 8 s window and not before, so
+// the planner's NoteStalled replan is reached. (ii) The corrected premise: that stand was the patrol
+// alert scan (Navigator.Dwell, AlertScanSeconds), a declared Dwell the ledger never judges however
+// long it holds; the scan's own deadline ends it. First in this section so a monitor mutant names it.
+var shortOfPost = Ledger(15.75f, _ => 2.97f, kind: _ => Kind(), body: _ => RouteEndAt(100f - 2.97f));
+Check(Stalls(shortOfPost) == "8" && OnlyStalls(shortOfPost),
+    $"#1305 J3 (c) (i): a Travel member 2.97 m short of its post on a Complete path with no advance is answered stalled once, at 8 s; answered at [{Stalls(shortOfPost)}]");
+var scanning = Ledger(15.75f, _ => 2.97f, kind: _ => Kind(dwell: true), body: _ => RouteEndAt(100f - 2.97f));
+Check(Kind(dwell: true) == BlacksiteCommitmentKind.Dwell && scanning.All(v => v == BlacksiteMotionMonitor.Verdict.None),
+    $"#1305 J3 (c) (ii): the same member in the patrol-alert scan dwell is {Kind(dwell: true)} and never judged, answered at [{Stalls(scanning)}]");
+Console.WriteLine("PASS #1305 J3 (c): 2.97 m short of a post on a Complete path, Travel is answered stalled at 8 s; the patrol-alert scan dwell over the same stand is never judged.");
 
 // R2 A1c (i) BlockedTravelAnsweredOnce: a Travel member whose route's remaining distance never
 // improves gets exactly one answer at the 8 s window - not at 7.75 s, not every tick after it - and

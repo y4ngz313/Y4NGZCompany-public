@@ -3,11 +3,11 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using BepInEx;
 using UnityEngine;
 using UnityEngine.Networking;
 
 using Y4NGZCore;
+using Y4NGZCore.Assets;
 namespace Y4NGZCompany.Facility.Shared
 {
     /// <summary>
@@ -61,12 +61,14 @@ namespace Y4NGZCompany.Facility.Shared
                 return;
             }
 
-            string path = ResolvePath(fileName, owner.GetType().Assembly);
+            Assembly requester = owner.GetType().Assembly;
+            string ownerName = requester.GetName().Name;
+            string path = ResolvePath(fileName, requester);
             if (string.IsNullOrEmpty(path))
             {
                 Failed.Add(fileName);
                 CoreDiagnostics.Log?.LogWarning(
-                    $"[LethalCCTV][Audio] Missing facility audio '{fileName}'.");
+                    $"[Y4NGZCore][Audio] Missing facility audio '{fileName}' for {ownerName}.");
                 return;
             }
 
@@ -75,7 +77,7 @@ namespace Y4NGZCompany.Facility.Shared
             {
                 Failed.Add(fileName);
                 CoreDiagnostics.Log?.LogWarning(
-                    $"[LethalCCTV][Audio] Unsupported facility audio extension '{fileName}'.");
+                    $"[Y4NGZCore][Audio] Unsupported facility audio extension '{fileName}' for {ownerName}.");
                 return;
             }
 
@@ -83,10 +85,10 @@ namespace Y4NGZCompany.Facility.Shared
             if (completed != null)
                 waiters.Add(completed);
             Pending[fileName] = waiters;
-            owner.StartCoroutine(Load(fileName, path, audioType));
+            owner.StartCoroutine(Load(fileName, path, audioType, ownerName));
         }
 
-        private static IEnumerator Load(string fileName, string path, AudioType audioType)
+        private static IEnumerator Load(string fileName, string path, AudioType audioType, string ownerName)
         {
             using (UnityWebRequest request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, audioType))
             {
@@ -96,7 +98,7 @@ namespace Y4NGZCompany.Facility.Shared
                     Failed.Add(fileName);
                     Pending.Remove(fileName);
                     CoreDiagnostics.Log?.LogWarning(
-                        $"[LethalCCTV][Audio] Failed loading '{fileName}': {request.error}");
+                        $"[Y4NGZCore][Audio] Failed loading '{fileName}' for {ownerName}: {request.error}");
                     yield break;
                 }
 
@@ -106,7 +108,7 @@ namespace Y4NGZCompany.Facility.Shared
                     Failed.Add(fileName);
                     Pending.Remove(fileName);
                     CoreDiagnostics.Log?.LogWarning(
-                        $"[LethalCCTV][Audio] Decoded null clip '{fileName}'.");
+                        $"[Y4NGZCore][Audio] Decoded null clip '{fileName}' for {ownerName}.");
                     yield break;
                 }
 
@@ -121,32 +123,45 @@ namespace Y4NGZCompany.Facility.Shared
                         catch (Exception ex)
                         {
                             CoreDiagnostics.Log?.LogWarning(
-                                $"[LethalCCTV][Audio] Clip callback failed for '{fileName}': {ex.Message}");
+                                $"[Y4NGZCore][Audio] Clip callback failed for '{fileName}' for {ownerName}: {ex.Message}");
                         }
                     }
                 }
 
                 CoreDiagnostics.Log?.LogInfo(
-                    $"[LethalCCTV][Audio] Loaded '{fileName}' as {audioType}.");
+                    $"[Y4NGZCore][Audio] Loaded '{fileName}' as {audioType} for {ownerName}.");
             }
         }
 
+        /// <summary>
+        /// Y4NGZCore is shared, so the clips it is asked for live in whichever
+        /// package shipped them, not next to this assembly. Probe the requesting
+        /// plugin's own directory first, then this assembly's, then the known
+        /// Y4NGZ package directories under BepInEx\plugins, never the plugins
+        /// root itself.
+        /// </summary>
         private static string ResolvePath(string fileName, Assembly requester)
         {
             // A caller may name a file inside a subfolder of one of the roots,
             // which arrives here with forward slashes.
             string relative = fileName.Replace('/', Path.DirectorySeparatorChar);
 
-            foreach (string root in EnumerateRoots(requester))
+            List<string> roots = PluginAssets.Roots(
+                new[] { requester, typeof(FacilityAudioClipLoader).Assembly },
+                PackageDirectoryNames,
+                probePluginRoot: false,
+                log: CoreDiagnostics.Log,
+                logTag: "[Y4NGZCore][Audio]");
+            for (int i = 0; i < roots.Count; i++)
             {
+                string root = roots[i];
                 string nested = Path.Combine(root, AudioDirectory, relative);
                 if (File.Exists(nested))
                     return nested;
 
-                // The contract audio ships to its own root and is laid out by
-                // subject. The monitor row's objective chime is the first thing
-                // outside the contracts to want a clip from it, and copying the
-                // file into Audio\ as well would leave two of it to keep in step.
+                // Contract audio ships to its own root, laid out by subject.
+                // Probing it here lets another package play one of its clips
+                // without a second copy in Audio\ to keep in step.
                 string contract = Path.Combine(root, ContractAudioDirectory, relative);
                 if (File.Exists(contract))
                     return contract;
@@ -157,68 +172,6 @@ namespace Y4NGZCompany.Facility.Shared
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Y4NGZCore is shared, so the clips it is asked for live in whichever
-        /// package shipped them, not next to this assembly. Probe the requesting
-        /// plugin's own directory first, then this assembly's, then the known
-        /// Y4NGZ package directories under BepInEx\plugins. Gale names a locally
-        /// imported package's directory after the package, so both the imported
-        /// and the hand-made layouts are candidates.
-        /// </summary>
-        private static IEnumerable<string> EnumerateRoots(Assembly requester)
-        {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var roots = new List<string>();
-
-            void Add(string candidate)
-            {
-                if (string.IsNullOrEmpty(candidate) || !seen.Add(candidate))
-                    return;
-                roots.Add(candidate);
-            }
-
-            Add(DirectoryOf(requester));
-            Add(DirectoryOf(typeof(FacilityAudioClipLoader).Assembly));
-
-            string pluginRoot = null;
-            try { pluginRoot = Paths.PluginPath; }
-            catch (Exception ex)
-            {
-                CoreDiagnostics.Log?.LogWarning(
-                    $"[Y4NGZCore][Audio] Plugin root resolve failed: {ex.Message}");
-            }
-
-            if (!string.IsNullOrEmpty(pluginRoot))
-            {
-                for (int i = 0; i < PackageDirectoryNames.Length; i++)
-                {
-                    string candidate = Path.Combine(pluginRoot, PackageDirectoryNames[i]);
-                    if (Directory.Exists(candidate))
-                        Add(candidate);
-                }
-            }
-
-            return roots;
-        }
-
-        private static string DirectoryOf(Assembly assembly)
-        {
-            if (assembly == null)
-                return null;
-
-            try
-            {
-                string location = assembly.Location;
-                return string.IsNullOrEmpty(location) ? null : Path.GetDirectoryName(location);
-            }
-            catch (Exception ex)
-            {
-                CoreDiagnostics.Log?.LogWarning(
-                    $"[Y4NGZCore][Audio] Assembly directory resolve failed: {ex.Message}");
-                return null;
-            }
         }
 
         private static AudioType ResolveAudioType(string path)

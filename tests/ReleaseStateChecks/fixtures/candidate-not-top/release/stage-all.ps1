@@ -9,9 +9,9 @@ throw "Fixture stager executed: check-release-state.ps1 must read it through the
 $PackageNamespace = "Y4NGZ313"
 
 $PackageDefinitions = [ordered]@{
-    "Y4NGZAtmosphere" = @{
-        Version     = "1.0.0"
-        Project     = "src\Y4NGZAtmosphere\Y4NGZAtmosphere.csproj"
+    "Y4NGZFixturePackage" = @{
+        Version     = "1.0.1"
+        Project     = "src\Y4NGZFixturePackage\Y4NGZFixturePackage.csproj"
         Dependencies = @("BepInEx-BepInExPack-5.4.2305")
     }
 }

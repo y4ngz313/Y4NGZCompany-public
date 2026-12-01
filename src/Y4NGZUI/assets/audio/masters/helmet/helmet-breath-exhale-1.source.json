@@ -1,0 +1,12 @@
+{
+    "master":  "helmet-breath-exhale-1.mp3 (the processed cut the shipped OGG was encoded from, libmp3lame -q:a 0 from the cut WAV; the unmodified source is not in the repository)",
+    "source_library_path":  "C:\\Lethal Company Modding\\$Asset Bundles\\Audio\\General SFX\\Horror SFX Complete MP3\\Character\\Breath_out_deep.mp3",
+    "source_sha256":  "d84f9273c213f4b5b2b52fa337a5b7ec9e12c6f1db3b9439703226329329d6eb",
+    "id3":  "album, Band, Composer and comment: www.FesliyanStudios.com; artist: Rupert_Spore; date: 2019-07-21; 1.76 s, 48 kHz stereo",
+    "licence":  "Fesliyan Studios sound effects policy: free, commercial use allowed, video games included, credit optional, editing allowed; no resale, relicensing or reposting",
+    "url":  "https://www.fesliyanstudios.com/sound-effects-policy",
+    "checked":  "2026-11-11",
+    "processing":  "first 0.88 s, mono, 44.1 kHz; high-pass about 150 Hz; low-pass about 12.8 kHz; fade-out over the last 0.15 s; gain +14 dB to a -1.0 dBFS sample peak (fitted by comparing the cut with the source, not the original command line); then Vorbis 96 kbit/s",
+    "shipped_as":  "helmet-breath-exhale-1.ogg",
+    "record":  "docs/assets/helmet-breath-audio.md"
+}

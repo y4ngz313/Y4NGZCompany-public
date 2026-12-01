@@ -1,0 +1,6 @@
+# Pins for Y4NGZ313-Y4NGZCompany, written by release/modpack/generate-pins.ps1.
+# Source: Gale profile 'Y4NGZCompany': fixture.
+# Generated: 2026-01-01T00:00:00Z
+y4ngz313-y4ngzdebugtools-1.0.0
+Y4NGZ313-Y4NGZDiagnostics-1.0.0
+Y4NGZ313-Y4NGZPerformance-1.0.0

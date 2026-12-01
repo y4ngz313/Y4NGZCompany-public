@@ -1,0 +1,84 @@
+monster	list	home_tiers	author_steps	owner	owner_default
+Eye Monster	inside	Frontier,Industrial,Wreckage	3,5,7,9,11,13	LunarConfig	
+Warden	inside	Frontier,Industrial,Wreckage,Voidline	4,6,8,10,11,13	LunarConfig	
+Harmonic	inside	Frontier,Industrial,Wreckage	4,6,8,10,12,14	LunarConfig	
+Toy Zombie	inside	Frontier,Industrial,Wreckage	7,7,7,7,7,7	LunarConfig	
+Crooked Choir	inside	Industrial,Wreckage,Voidline	15,15,15,15,15,15	LunarConfig	
+Passenger	inside	Wreckage,Voidline,Terminal	1,3,5,7,9,11	LunarConfig	
+Hushdoll	inside	Voidline,Terminal,Unhallowed	1,3,5,7,9,11	LunarConfig	
+Snipjack	inside	Voidline,Terminal,Unhallowed	2,4,6,8,10,12	LunarConfig	
+Simon Says	inside	Voidline,Terminal,Unhallowed	1,3,5,7,9,11	LunarConfig	
+Type-05	inside	Voidline,Terminal,Unhallowed	1,3,5,7,9,11	LunarConfig	
+The Boiled One	inside	Terminal,Unhallowed	1,3,5,7,9,11	LunarConfig	
+TV Locust	inside	Terminal,Unhallowed	4,6,8,10,12,14	LunarConfig	
+Moder	outside	Wreckage,Voidline,Terminal,Unhallowed	20,20,20,20,20,20	LunarConfig	
+Beetle Bull	daytime	Frontier,Industrial,Wreckage	12,25,20,25,4,3	LunarConfig	
+Shy guy	inside	Voidline,Terminal,Unhallowed	15,15,15,15,15,15	LunarConfig	
+Aloe	inside	author		LunarConfig	
+AquaStingray	daytime	author		LunarConfig	
+AquaStingray	inside	author		LunarConfig	
+Arachnohead	inside	author		LunarConfig	
+Baboon hawk	outside	author		LunarConfig	
+Blob	daytime	author		LunarConfig	
+Blob	inside	author		LunarConfig	
+Blob	outside	author		LunarConfig	
+Boom bird	daytime	author		LunarConfig	
+Bunker Spider	inside	author		LunarConfig	
+Bunker Spider	outside	author		LunarConfig	
+Butler	inside	author		LunarConfig	
+Butler	outside	author		LunarConfig	
+Cadaver Growths	inside	author		LunarConfig	
+Centipede	inside	author		LunarConfig	
+Centipede	outside	author		LunarConfig	
+Clay Surgeon	inside	author		LunarConfig	
+Clay Surgeon	outside	author		LunarConfig	
+Corpse Crawler	inside	author		LunarConfig	
+Crawler	inside	author		LunarConfig	
+Crawler	outside	author		LunarConfig	
+CryoStingray	inside	author		LunarConfig	
+Docile Locust Bees	daytime	author		LunarConfig	
+Docile Locust Bees	inside	author		LunarConfig	
+Earth Leviathan	daytime	author		LunarConfig	
+Earth Leviathan	outside	author		LunarConfig	
+Feiopar	outside	author		LunarConfig	
+Flowerman	inside	author		LunarConfig	
+ForestGiant	outside	author		LunarConfig	
+GiantKiwi	daytime	author		LunarConfig	
+Girl	inside	author		LunarConfig	
+Hoarding bug	inside	author		LunarConfig	
+Hoarding bug	outside	author		LunarConfig	
+Honey stinger	inside	author		LunarConfig	
+Honey stinger	outside	author		LunarConfig	
+Ice Leviathan	outside	author		LunarConfig	
+Infected Bunker Spider	daytime	author		LunarConfig	
+Infected Bunker Spider	inside	author		LunarConfig	
+Jester	inside	author		LunarConfig	
+Lasso	inside	author		LunarConfig	
+LavaStingray	daytime	author		LunarConfig	
+LavaStingray	inside	author		LunarConfig	
+LavaStingray	outside	author		LunarConfig	
+Leaf boy	daytime	author		LunarConfig	
+Maneater	inside	author		LunarConfig	
+Manticoil	daytime	author		LunarConfig	
+Masked	inside	author		LunarConfig	
+Masked	outside	author		LunarConfig	
+MouthDog	outside	author		LunarConfig	
+Nutcracker	daytime	author		LunarConfig	
+Nutcracker	inside	author		LunarConfig	
+Nutcracker	outside	author		LunarConfig	
+Ogopogo	daytime	author		LunarConfig	
+OilStingray	inside	author		LunarConfig	
+Prototax	daytime	author		LunarConfig	
+Puffer	inside	author		LunarConfig	
+RadMech	outside	author		LunarConfig	
+Red Locust Bees	daytime	author		LunarConfig	
+RunningLasso	inside	author		LunarConfig	
+Smile	inside	author		LunarConfig	
+Spring	inside	author		LunarConfig	
+Spring	outside	author		LunarConfig	
+Stingray	daytime	author		LunarConfig	
+Stingray	inside	author		LunarConfig	
+Stingray	outside	author		LunarConfig	
+Tulip Snake	daytime	author		LunarConfig	
+Vermin	outside	author		LunarConfig	
+Coil Crab	daytime	owner		me.biodiversity.coilcrab.cfg|Misc|CoilCrabRarity	Offense:85,Rend:8,Titan:0,Artifice:12,Atlantica:2,Gratar:8

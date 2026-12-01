@@ -7,6 +7,11 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+    <Compile Include="..\_Shared\UnityQuaternion.cs" Link="_Shared\UnityQuaternion.cs" />
+    <Compile Include="..\_Shared\UnityBounds.cs" Link="_Shared\UnityBounds.cs" />
+    <Compile Include="..\_Shared\UnityMathf.cs" Link="_Shared\UnityMathf.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\FixtureFootprint.cs" Link="FixtureFootprint.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\FixtureReservationRegistry.cs" Link="FixtureReservationRegistry.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\InteriorTileExclusionPolicy.cs" Link="InteriorTileExclusionPolicy.cs" />

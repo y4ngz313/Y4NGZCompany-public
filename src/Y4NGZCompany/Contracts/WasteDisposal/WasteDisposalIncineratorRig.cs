@@ -1,6 +1,7 @@
 using System;
 using GameNetcodeStuff;
 using UnityEngine;
+using Y4NGZCompany.Contracts._Shared;
 
 namespace Y4NGZCompany.Contracts.WasteDisposal
 {
@@ -194,6 +195,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             SetRelativeRotation(_ashDoor, _ashDoorRest, Quaternion.Euler(finished ? _motion.AshDoorCompleteEuler : Vector3.zero));
             _effects?.SetBurning(burning);
             _audio?.SetDoorOpen(doorOpen);
+            _audio?.SetAshDoorOpen(finished);
             _audio?.SetState(state);
 
             UpdateControlLights(state, doorOpen, stagedValue, requiredValue);
@@ -321,9 +323,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 RepairTrigger.holdInteraction = true;
                 RepairTrigger.timeToHold = Mathf.Max(0.5f, repairHoldSeconds);
                 RepairTrigger.timeToHoldSpeedMultiplier = 1f;
-                // #716 E7: [LMB] is vanilla's interact-key token; PlayerControllerB rewrites it
-                // to the player's bound key, so a hard-coded [E] lies on a rebound control.
-                RepairTrigger.hoverTip = "Repair incinerator : Hold [LMB]";
+                InteractPrompt.Set(RepairTrigger, "Repair incinerator", hold: true);
                 RepairTrigger.holdTip = "Repairing incinerator";
                 RepairTrigger.disabledHoverTip = "[ Incinerator operational ]";
             }

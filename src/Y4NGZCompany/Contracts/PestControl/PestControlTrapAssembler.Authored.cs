@@ -54,6 +54,9 @@ namespace Y4NGZCompany.Contracts.PestControl
             float postHeight,
             float ceilingClearance,
             bool interactive,
+            bool withLever,
+            Vector3 leverPosition,
+            float leverYaw,
             out PestControlTrapPreview preview)
         {
             preview = null;
@@ -146,28 +149,36 @@ namespace Y4NGZCompany.Contracts.PestControl
                     ropes[i] = BuildAuthoredRope(authoredRoot.transform, "Rope" + i, pulley.position, anchor.position);
                 }
 
-                bool leverValidated = TryResolveLeverPose(center, yaw, side, out Vector3 leverPosition, out Quaternion leverRotation);
-                var lever = new GameObject("Lever");
-                lever.transform.SetParent(authoredRoot.transform, true);
-                lever.transform.SetPositionAndRotation(leverPosition, leverRotation);
-                CloneArtPart(parts["PestTrap_LeverBase"], lever.transform, "LeverBase",
-                    Vector3.zero, Quaternion.identity, Vector3.one, Vector2.one);
-                Transform leverArm = new GameObject("LeverArmPivot").transform;
-                leverArm.SetParent(lever.transform, false);
-                leverArm.localPosition = new Vector3(0f, LeverAxleHeight, 0f);
-                CloneArtPart(parts["PestTrap_LeverArm"], leverArm, "LeverArm",
-                    Vector3.zero, Quaternion.identity, Vector3.one, Vector2.one);
-
+                // The lever goes at the pose it was given, never one solved here; see BuildLever.
                 InteractTrigger trigger = null;
+                Transform leverArm = null;
+                if (withLever)
+                {
+                    var lever = new GameObject("Lever");
+                    lever.transform.SetParent(authoredRoot.transform, true);
+                    lever.transform.SetPositionAndRotation(leverPosition, Quaternion.Euler(0f, leverYaw, 0f));
+                    CloneArtPart(parts["PestTrap_LeverBase"], lever.transform, "LeverBase",
+                        Vector3.zero, Quaternion.identity, Vector3.one, Vector2.one);
+                    leverArm = new GameObject("LeverArmPivot").transform;
+                    leverArm.SetParent(lever.transform, false);
+                    leverArm.localPosition = new Vector3(0f, LeverAxleHeight, 0f);
+                    CloneArtPart(parts["PestTrap_LeverArm"], leverArm, "LeverArm",
+                        Vector3.zero, Quaternion.identity, Vector3.one, Vector2.one);
+
+                    if (interactive)
+                    {
+                        trigger = BuildLeverTrigger(lever.transform);
+                        BuildLeverScanNode(lever.transform);
+                        // The lever's art parts are still empty hosts at this point, so everything this
+                        // walk finds is code-owned: the interact box and the scan sphere. Collecting it
+                        // here is what lets the post-drain sweep destroy the art kit's colliders wholesale.
+                        foreach (Collider leverCollider in lever.GetComponentsInChildren<Collider>(true))
+                            keptColliders.Add(leverCollider);
+                    }
+                }
+
                 if (interactive)
                 {
-                    trigger = BuildLeverTrigger(lever.transform);
-                    BuildLeverScanNode(lever.transform);
-                    // The lever's art parts are still empty hosts at this point, so everything this
-                    // walk finds is code-owned: the interact box and the scan sphere. Collecting it
-                    // here is what lets the post-drain sweep destroy the art kit's colliders wholesale.
-                    foreach (Collider leverCollider in lever.GetComponentsInChildren<Collider>(true))
-                        keptColliders.Add(leverCollider);
                     for (int i = 0; i < sealColliders.Count; i++)
                         keptColliders.Add(sealColliders[i]);
                 }
@@ -181,8 +192,8 @@ namespace Y4NGZCompany.Contracts.PestControl
                 preview.CageHeightMeters = panelHeight;
                 preview.RestBottomMeters = restBottom;
                 preview.PanelsPerSide = panelsPerSide;
-                preview.LeverPosition = leverPosition;
-                preview.LeverValidated = leverValidated;
+                if (withLever)
+                    preview.LeverPosition = leverPosition;
 
                 List<DeferredArtPart> queued = TakeDeferredArtParts();
                 if (queued != null && queued.Count > 0)

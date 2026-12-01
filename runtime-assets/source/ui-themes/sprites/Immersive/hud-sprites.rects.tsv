@@ -1,0 +1,17 @@
+# name	x	y	w	h	border_left	border_bottom	border_right	border_top	frame_w	frame_h
+# x y w h: texels in hud-sprites.png, origin top left, y down. Borders: texels in from the rect, as Unity
+# sprite borders (3-slice: the middle stretches). frame_w frame_h: the whole rect on the frame plane, frame px
+# (each sprite has 16 texels of margin for its dark edge; 2 texels per design px).
+white	0	0	8	8	0	0	0	0	0.0	0.0
+keycap	14	4	84	84	32	0	32	0	45.553	42.657
+mouseL	102	4	70	84	0	0	0	0	37.961	42.657
+mouseR	176	4	70	84	0	0	0	0	37.961	42.657
+mouseM	250	4	70	84	0	0	0	0	37.961	42.657
+ring	324	4	84	84	0	0	0	0	45.553	42.657
+stick	412	4	84	84	0	0	0	0	45.553	42.657
+dpad_up	14	92	84	84	0	0	0	0	45.553	42.657
+dpad_down	102	92	84	84	0	0	0	0	45.553	42.657
+dpad_left	190	92	84	84	0	0	0	0	45.553	42.657
+dpad_right	278	92	84	84	0	0	0	0	45.553	42.657
+trig	366	92	100	84	36	0	32	0	54.23	42.657
+pill	14	180	112	68	38	0	38	0	60.738	34.532

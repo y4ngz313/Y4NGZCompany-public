@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The stepped halo's style table is Y4NGZCore's (LethalCCTV, the Ship Systems turret and Contracted's objective
+         hints draw through it). Both files are Unity-free, so this suite compiles the shipped sources: it pins every
+         number in the style table and the hint channel Contracted draws on. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\ObjectiveHints\ObjectiveOutlineOwner.cs" Link="ObjectiveOutlineOwner.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\ShipSystems\Rendering\Outlines\OutlineHaloStyle.cs" Link="OutlineHaloStyle.cs" />
+  </ItemGroup>
+</Project>

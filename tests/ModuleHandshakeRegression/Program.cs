@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using Y4NGZCore.Lifecycle;
 using Y4NGZCore.Modules.Net;
+using static TestRun;
 
 namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
 {
@@ -11,9 +15,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
     /// </summary>
     internal static class Program
     {
-        private static int _failures;
-
-        private static int Main()
+        private static int Main(string[] args)
         {
             ManifestRoundTripsAndIsOrderIndependent();
             ManifestDecodeSurvivesGarbage();
@@ -23,6 +25,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             IdenticalModuleSetsProduceNoFindings();
             DifferentBuildVersionsAtTheSameRevisionAreCompatible();
             ProtocolMismatchIsFatal();
+            RevisionSevenPeerIsRefusedByShippedProtocol(args.Length > 0 ? args[0] : null);
             MissingModuleIsReportedButNotFatal();
             FatalOutranksMissingAndIsDeterministic();
             SilentPeerDecodesToNoModulesNotToAgreement();
@@ -36,14 +39,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             RejectionTextNamesTheModuleAndBothSides();
             RelatchRuleIsKeyedOnTheMessagingManager();
 
-            if (_failures > 0)
-            {
-                Console.WriteLine($"Module handshake regression tests FAILED ({_failures}).");
-                return 1;
-            }
-
-            Console.WriteLine("Module handshake regression tests passed.");
-            return 0;
+            return Exit("ModuleHandshakeRegression");
         }
 
         // ---- manifest wire form -------------------------------------------------------------
@@ -64,7 +60,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
 
             ModuleManifest decoded = ModuleManifest.Decode(a.Encode());
             AssertEqual(a.Encode(), decoded.Encode(), "manifest round-trips");
-            AssertTrue(decoded.TryGet(ModuleIds.ShipSystems, out ModuleManifestEntry ship),
+            Assert(decoded.TryGet(ModuleIds.ShipSystems, out ModuleManifestEntry ship),
                 "decoded manifest still holds ship systems");
             AssertEqual(1, ship.ProtocolRevision, "decoded revision");
             AssertEqual("0.1.0", ship.Version, "decoded version");
@@ -81,7 +77,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             // cannot read is still a peer whose OTHER modules we must compare.
             ModuleManifest mixed = ModuleManifest.Decode("shipsystems|1|0.1.0;broken;contracted|x|1");
             AssertEqual(1, mixed.Count, "one bad entry does not discard the good ones");
-            AssertTrue(mixed.TryGet(ModuleIds.ShipSystems, out _), "the readable entry survived");
+            Assert(mixed.TryGet(ModuleIds.ShipSystems, out _), "the readable entry survived");
         }
 
         private static void ManifestDecodeIgnoresUnknownTrailingFields()
@@ -90,7 +86,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             // this build, so that the protocol revision - not a parse failure - is what decides
             // whether the peers may play together.
             ModuleManifest m = ModuleManifest.Decode("shipsystems|7|9.9.9|somethingnew|andmore");
-            AssertTrue(m.TryGet(ModuleIds.ShipSystems, out ModuleManifestEntry e), "future entry read");
+            Assert(m.TryGet(ModuleIds.ShipSystems, out ModuleManifestEntry e), "future entry read");
             AssertEqual(7, e.ProtocolRevision, "future entry revision read");
             AssertEqual("9.9.9", e.Version, "future entry version read");
         }
@@ -122,7 +118,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
 
             IReadOnlyList<ModuleHandshakeFinding> findings = ModuleHandshake.Evaluate(local, remote);
             AssertEqual(0, findings.Count, "different builds at one revision are compatible");
-            AssertTrue(!ModuleHandshake.TryGetFatal(findings, out _), "and nothing is fatal");
+            Assert(!ModuleHandshake.TryGetFatal(findings, out _), "and nothing is fatal");
         }
 
         private static void ProtocolMismatchIsFatal()
@@ -133,8 +129,8 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             IReadOnlyList<ModuleHandshakeFinding> findings = ModuleHandshake.Evaluate(local, remote);
             AssertEqual(1, findings.Count, "one finding for one mismatched module");
             AssertEqual(ModuleHandshakeVerdict.ProtocolMismatch, findings[0].Verdict, "mismatch verdict");
-            AssertTrue(findings[0].IsFatal, "a protocol mismatch is fatal");
-            AssertTrue(ModuleHandshake.TryGetFatal(findings, out ModuleHandshakeFinding fatal),
+            Assert(findings[0].IsFatal, "a protocol mismatch is fatal");
+            Assert(ModuleHandshake.TryGetFatal(findings, out ModuleHandshakeFinding fatal),
                 "TryGetFatal finds it");
             AssertEqual(ModuleIds.ShipSystems, fatal.ModuleId, "fatal names the module");
             AssertEqual(1, fatal.LocalRevision, "fatal carries the local revision");
@@ -149,15 +145,15 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
                 ModuleHandshake.Evaluate(local, ModuleManifest.Empty);
             AssertEqual(1, remoteless.Count, "the peer's gap is reported");
             AssertEqual(ModuleHandshakeVerdict.RemoteMissingModule, remoteless[0].Verdict, "remote gap");
-            AssertTrue(!remoteless[0].IsFatal, "a missing module never ends the connection");
+            Assert(!remoteless[0].IsFatal, "a missing module never ends the connection");
             AssertEqual(ModuleHandshake.NoRevision, remoteless[0].RemoteRevision, "no remote revision");
-            AssertTrue(!ModuleHandshake.TryGetFatal(remoteless, out _), "nothing fatal");
+            Assert(!ModuleHandshake.TryGetFatal(remoteless, out _), "nothing fatal");
 
             IReadOnlyList<ModuleHandshakeFinding> localless =
                 ModuleHandshake.Evaluate(ModuleManifest.Empty, local);
             AssertEqual(1, localless.Count, "our own gap is reported");
             AssertEqual(ModuleHandshakeVerdict.LocalMissingModule, localless[0].Verdict, "local gap");
-            AssertTrue(!localless[0].IsFatal, "and it is not fatal either");
+            Assert(!localless[0].IsFatal, "and it is not fatal either");
         }
 
         private static void FatalOutranksMissingAndIsDeterministic()
@@ -220,7 +216,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             string payload = ModuleHandshakeEnvelope.Encode(
                 ModuleHandshakeEnvelope.CodeOk, string.Empty, string.Empty, host.Encode());
 
-            AssertTrue(
+            Assert(
                 ModuleHandshakeEnvelope.TryDecode(
                     payload, out int code, out string moduleId, out string text,
                     out ModuleManifest decoded),
@@ -233,9 +229,9 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             // The whole point: all three modules survive, not just the first fragment.
             AssertEqual(3, decoded.Count, "the full host manifest survives the envelope");
             AssertEqual(host.Encode(), decoded.Encode(), "and round-trips byte for byte");
-            AssertTrue(decoded.TryGet(ModuleIds.ShipSystems, out ModuleManifestEntry ship), "ship present");
+            Assert(decoded.TryGet(ModuleIds.ShipSystems, out ModuleManifestEntry ship), "ship present");
             AssertEqual(1, ship.ProtocolRevision, "ship revision survived");
-            AssertTrue(decoded.TryGet(ModuleIds.Cctv, out ModuleManifestEntry cctv), "cctv present");
+            Assert(decoded.TryGet(ModuleIds.Cctv, out ModuleManifestEntry cctv), "cctv present");
             AssertEqual("1.0.1", cctv.Version, "the LAST entry's version survived");
 
             // And the client's evaluation against it is the real consequence: a client with the
@@ -266,7 +262,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
 
             AssertEqual(0, naiveManifest.Count,
                 "the unbounded split decodes the host manifest as EMPTY — this is the defect");
-            AssertTrue(naiveTail != host.Encode(),
+            Assert(naiveTail != host.Encode(),
                 "the unbounded split's tail is a fragment, not the manifest");
 
             // And the consequence it produced: three false "the host is missing X" findings.
@@ -280,18 +276,18 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
 
         private static void VerdictEnvelopeSurvivesShortAndMalformedPayloads()
         {
-            AssertTrue(
+            Assert(
                 !ModuleHandshakeEnvelope.TryDecode(null, out _, out _, out _, out _),
                 "null payload is refused");
-            AssertTrue(
+            Assert(
                 !ModuleHandshakeEnvelope.TryDecode("", out _, out _, out _, out _),
                 "empty payload is refused");
-            AssertTrue(
+            Assert(
                 !ModuleHandshakeEnvelope.TryDecode("notanumber|x|y|z", out _, out _, out _, out _),
                 "an unparseable code is refused");
 
             // Forward compatibility: a build that predates a field still reads what it can.
-            AssertTrue(
+            Assert(
                 ModuleHandshakeEnvelope.TryDecode("0", out int code, out string id, out string text,
                     out ModuleManifest manifest),
                 "a code-only payload still decodes");
@@ -312,7 +308,7 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             string payload = ModuleHandshakeEnvelope.Encode(
                 ModuleHandshakeEnvelope.CodeReject, ModuleIds.ShipSystems, reason, host.Encode());
 
-            AssertTrue(
+            Assert(
                 ModuleHandshakeEnvelope.TryDecode(
                     payload, out int code, out string moduleId, out string text,
                     out ModuleManifest decoded),
@@ -344,9 +340,9 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             AssertContains(text, "v0.1.0", "rejection names the host build");
             AssertContains(text, "v0.2.0", "rejection names the client build");
 
-            AssertTrue(!text.Contains(ModuleManifest.FieldSeparator),
+            Assert(!text.Contains(ModuleManifest.FieldSeparator),
                 "rejection text carries no field separator, so it survives the verdict payload");
-            AssertTrue(text.Length <= 200,
+            Assert(text.Length <= 200,
                 $"rejection text fits a menu notification (was {text.Length})");
         }
 
@@ -359,10 +355,75 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             object first = new object();
             object second = new object();
 
-            AssertTrue(NamedMessageLatch.ShouldRelatch(first, null), "first session latches");
-            AssertTrue(!NamedMessageLatch.ShouldRelatch(first, first), "same manager does not relatch");
-            AssertTrue(NamedMessageLatch.ShouldRelatch(second, first), "second lobby relatches");
-            AssertTrue(!NamedMessageLatch.ShouldRelatch(null, first), "no live manager, nothing to do");
+            Assert(NamedMessageLatch.ShouldRelatch(first, null), "first session latches");
+            Assert(!NamedMessageLatch.ShouldRelatch(first, first), "same manager does not relatch");
+            Assert(NamedMessageLatch.ShouldRelatch(second, first), "second lobby relatches");
+            Assert(!NamedMessageLatch.ShouldRelatch(null, first), "no live manager, nothing to do");
+        }
+
+        private static void RevisionSevenPeerIsRefusedByShippedProtocol(string suppliedPath)
+        {
+            const string row = "[S7f-P1] RevisionSevenPeerIsRefusedByShippedProtocol";
+            string path = suppliedPath ?? Path.Combine(RepoRoot.Find(), "src", "Y4NGZShipSystems", "bin", "Debug", "Y4NGZShipSystems.dll");
+            if (!File.Exists(path))
+            {
+                Assert(false, row + " requires the built Debug ShipSystems DLL, or a supplied DLL path: " + path);
+                return;
+            }
+
+            int revision;
+            try
+            {
+                revision = ReadShipSystemsProtocolRevision(path);
+            }
+            catch (Exception exception)
+            {
+                Assert(false, row + " cannot read the protocol revision from " + path + ": " + exception.Message);
+                return;
+            }
+
+            int failuresBefore = Failures;
+            ModuleManifest local = Manifest((ModuleIds.ShipSystems, revision, "current"));
+            ModuleManifest remote = Manifest((ModuleIds.ShipSystems, 7, "older-revision"));
+            var findings = ModuleHandshake.Evaluate(local, remote);
+            AssertEqual(1, findings.Count, row + " the shipped protocol must refuse a revision-7 peer");
+            if (findings.Count != 1) return;
+            AssertEqual(ModuleHandshakeVerdict.ProtocolMismatch, findings[0].Verdict, row + " must report a protocol mismatch");
+            Assert(findings[0].IsFatal, row + " must not allow peers on an incompatible message set into the lobby");
+            Assert(ModuleHandshake.TryGetFatal(findings, out ModuleHandshakeFinding fatal), row + " must select the fatal refusal");
+            AssertEqual(ModuleIds.ShipSystems, fatal.ModuleId, row + " must identify ShipSystems");
+            AssertEqual(revision, fatal.LocalRevision, row + " must preserve the compiled local revision");
+            AssertEqual(7, fatal.RemoteRevision, row + " must preserve the peer's revision");
+            if (Failures == failuresBefore)
+                Console.WriteLine($"PASS {row}: compiled revision {revision} versus 7 ({path})");
+        }
+
+        private static int ReadShipSystemsProtocolRevision(string path)
+        {
+            using var stream = File.OpenRead(path);
+            using var pe = new PEReader(stream);
+            MetadataReader metadata = pe.GetMetadataReader();
+            if (metadata.GetString(metadata.GetAssemblyDefinition().Name) != "Y4NGZShipSystems")
+                throw new InvalidDataException("Expected the ShipSystems assembly.");
+            foreach (TypeDefinitionHandle typeHandle in metadata.TypeDefinitions)
+            {
+                TypeDefinition type = metadata.GetTypeDefinition(typeHandle);
+                if (metadata.GetString(type.Namespace) != "Y4NGZCompany.ShipSystems" ||
+                    metadata.GetString(type.Name) != "ShipSystemsPlugin")
+                    continue;
+                foreach (FieldDefinitionHandle fieldHandle in type.GetFields())
+                {
+                    FieldDefinition field = metadata.GetFieldDefinition(fieldHandle);
+                    if (metadata.GetString(field.Name) != "ShipSystemsProtocolRevision") continue;
+                    ConstantHandle valueHandle = field.GetDefaultValue();
+                    if (valueHandle.IsNil) throw new InvalidDataException("ShipSystemsProtocolRevision has no constant value.");
+                    Constant value = metadata.GetConstant(valueHandle);
+                    if (value.TypeCode != ConstantTypeCode.Int32)
+                        throw new InvalidDataException("ShipSystemsProtocolRevision is not an Int32 constant.");
+                    return metadata.GetBlobReader(value.Value).ReadInt32();
+                }
+            }
+            throw new InvalidDataException("ShipSystemsPlugin.ShipSystemsProtocolRevision was not found.");
         }
 
         // ---- helpers -------------------------------------------------------------------------
@@ -375,28 +436,18 @@ namespace Y4NGZCompany.Tests.ModuleHandshakeRegression
             return ModuleManifest.Create(built);
         }
 
-        private static void AssertTrue(bool condition, string what)
-        {
-            if (condition)
-                return;
-            _failures++;
-            Console.WriteLine($"FAIL: {what}");
-        }
-
         private static void AssertEqual<T>(T expected, T actual, string what)
         {
             if (EqualityComparer<T>.Default.Equals(expected, actual))
                 return;
-            _failures++;
-            Console.WriteLine($"FAIL: {what} — expected '{expected}', got '{actual}'");
+            Fail($"{what} — expected '{expected}', got '{actual}'");
         }
 
         private static void AssertContains(string haystack, string needle, string what)
         {
             if (haystack != null && haystack.IndexOf(needle, StringComparison.Ordinal) >= 0)
                 return;
-            _failures++;
-            Console.WriteLine($"FAIL: {what} — '{needle}' not in '{haystack}'");
+            Fail($"{what} — '{needle}' not in '{haystack}'");
         }
     }
 }

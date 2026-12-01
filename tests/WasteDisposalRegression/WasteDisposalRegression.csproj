@@ -7,6 +7,8 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\WasteDisposal\WasteDisposalIncineratorRules.cs" Link="WasteDisposalIncineratorRules.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\WasteDisposal\IncineratorDoorTransition.cs" Link="IncineratorDoorTransition.cs" />
   </ItemGroup>
 </Project>

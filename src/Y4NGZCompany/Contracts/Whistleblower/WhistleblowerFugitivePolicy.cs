@@ -10,8 +10,11 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         internal const float RouteRetrySeconds = 0.75f;
         internal const float StuckSeconds = 1.5f;
 
+        // #1702 S14: contact is frame 13 (left) or 11 (right) of the 24-frame, 0.800 s, 30 Hz
+        // punch clips, the sample with the punching hand furthest ahead of the hips
+        // (docs/assets/40-whistleblower-vanilla-rig.md).
         internal static float PunchContactTime(bool left, float sourceDuration, float playbackRate)
-            => sourceDuration * (left ? 0.55f : 0.4f) / playbackRate;
+            => sourceDuration * (left ? 13f / 24f : 11f / 24f) / playbackRate;
 
         internal static bool SegmentClearsPlayer(
             float ax, float ay, float az, float bx, float by, float bz,

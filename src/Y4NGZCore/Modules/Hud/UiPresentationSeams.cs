@@ -26,9 +26,11 @@ namespace Y4NGZCore.Modules.Hud
     public static class UiPresentationSeams
     {
         /// <summary>
-        /// "Does a round-end presentation own the screen right now?" Contracted installs a probe
-        /// reading its performance report; the gameplay HUD gate stands down while it answers
-        /// true. Null means nothing claims the screen.
+        /// "Does the round-end presentation want the gameplay HUD hidden right now?" True only while
+        /// the presentation is on screen and the player keeps the HUD hidden for it. Contracted
+        /// installs a probe reading its performance report and Y4NGZUI's <c>[Hide HUD] During Landing,
+        /// Takeoff And Report</c> (through <see cref="TransitAndReportHudHideSignal"/>); the gameplay HUD
+        /// gate stands down while it answers true. Null means nothing asks for the HUD hidden.
         /// </summary>
         public static Func<bool> RoundEndPresentationActiveProbe;
 

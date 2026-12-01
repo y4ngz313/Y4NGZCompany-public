@@ -1,0 +1,17 @@
+{
+ "file": "final/door_land_01.wav",
+ "source": "sfx-takes/door_land-1.wav",
+ "ffprobe": {
+  "codec_name": "pcm_s16le",
+  "sample_rate": "48000",
+  "channels": 1,
+  "bits_per_sample": 16,
+  "duration": "1.265000"
+ },
+ "true_peak_dbtp": -1.6,
+ "sample_peak_db": -1.6,
+ "mean_rms_db": -18.6,
+ "first_ms_abs_max": 0.001253766820653015,
+ "last_sample": 0.0,
+ "format_ok": true
+}

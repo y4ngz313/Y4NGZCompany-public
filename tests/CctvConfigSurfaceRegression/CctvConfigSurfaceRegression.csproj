@@ -7,6 +7,9 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Bootstrap\StashLootPools.cs" Link="StashLootPools.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\WeightedLootPool.cs" Link="WeightedLootPool.cs" />
     <Compile Include="..\..\src\LethalCCTV\Bootstrap\CctvConfigSurfaceMigration.cs" Link="CctvConfigSurfaceMigration.cs" />
   </ItemGroup>
 </Project>

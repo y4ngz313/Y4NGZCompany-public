@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
@@ -32,6 +33,8 @@ namespace Y4NGZCompany.Core.Compat
         private const string VanillaMonitorDisplayTypeName =
             "Y4NGZCompany.ShipSystems.Surveillance.CCTVVanillaMonitorDisplay, LethalCCTV";
 
+        private const string LethalCctvGuid = "com.y4ngz.company.lethalcctv";
+
         private static bool _resolved;
         private static PropertyInfo _isPulsing;
         private static MethodInfo _beginContainmentWavePulse;
@@ -55,8 +58,9 @@ namespace Y4NGZCompany.Core.Compat
                 {
                     return _isPulsing.GetValue(null) is bool pulsing && pulsing;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    SlotFailed(_isPulsing, ex, "Containment Breach no longer sees the CCTV light pulse and its lights can fight the alarm for the session");
                     _isPulsing = null;
                     return false;
                 }
@@ -78,8 +82,9 @@ namespace Y4NGZCompany.Core.Compat
             {
                 _beginContainmentWavePulse.Invoke(null, new object[] { seconds });
             }
-            catch
+            catch (Exception ex)
             {
+                SlotFailed(_beginContainmentWavePulse, ex, "the containment wave starts without the CCTV alarm strobe for the session");
                 _beginContainmentWavePulse = null;
             }
         }
@@ -104,8 +109,9 @@ namespace Y4NGZCompany.Core.Compat
                 {
                     return _cctvModeActive.GetValue(null) is bool active && active;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    SlotFailed(_cctvModeActive, ex, "the quota ceremony cannot tell that CCTV holds the monitor wall for the session");
                     _cctvModeActive = null;
                     return false;
                 }
@@ -131,12 +137,40 @@ namespace Y4NGZCompany.Core.Compat
                     var support = _activeMainframe.GetValue(null) as Component;
                     return support != null ? support.transform : null;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    SlotFailed(_activeMainframe, ex, "placement anchors that follow the CCTV mainframe fall back to their own position for the session");
                     _activeMainframe = null;
                     return null;
                 }
             }
+        }
+
+        // One line per session, never per call: a failed slot is nulled, so each catch above runs once.
+        private static void SlotFailed(MemberInfo member, Exception ex, string effect)
+        {
+            Exception cause = ex.InnerException ?? ex;
+            ShapeChanged($"a working {member.DeclaringType?.Name}.{member.Name} ({cause.GetType().Name}: {cause.Message})", effect);
+        }
+
+        private static void ShapeChanged(string member, string effect)
+        {
+            Y4NGZCore.Interop.PluginPresence.WarnShapeChanged(
+                Y4NGZCore.CorePlugin.Log,
+                "Y4NGZCore.Compat",
+                nameof(LethalCctvCompat),
+                LethalCctvGuid,
+                member,
+                effect,
+                Y4NGZCore.CorePlugin.PluginName,
+                Y4NGZCore.CorePlugin.PluginVersion);
+        }
+
+        private static T Found<T>(T member, string name, List<string> missing) where T : MemberInfo
+        {
+            if (member == null)
+                missing.Add(name);
+            return member;
         }
 
         private static void Resolve()
@@ -148,38 +182,57 @@ namespace Y4NGZCompany.Core.Compat
             const BindingFlags StaticMembers =
                 BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
+            var missing = new List<string>();
             try
             {
                 Type pulse = Type.GetType(LightPulseTypeName, throwOnError: false);
-                if (pulse != null)
-                    _isPulsing = pulse.GetProperty("IsPulsing", StaticMembers);
+                if (pulse == null)
+                    missing.Add(LightPulseTypeName);
+                else
+                    _isPulsing = Found(pulse.GetProperty("IsPulsing", StaticMembers), "CctvSecurityLightPulse.IsPulsing", missing);
 
                 Type support = Type.GetType(MainframeSupportTypeName, throwOnError: false);
-                if (support != null)
-                    _activeMainframe = support.GetProperty("Active", StaticMembers);
+                if (support == null)
+                    missing.Add(MainframeSupportTypeName);
+                else
+                    _activeMainframe = Found(support.GetProperty("Active", StaticMembers), "MainframeSupport.Active", missing);
 
                 Type director = Type.GetType(ProtocolDirectorTypeName, throwOnError: false);
-                if (director != null)
+                if (director == null)
                 {
-                    _beginContainmentWavePulse = director.GetMethod(
-                        "BeginContainmentWavePulse",
-                        StaticMembers,
-                        binder: null,
-                        types: new[] { typeof(float) },
-                        modifiers: null);
+                    missing.Add(ProtocolDirectorTypeName);
+                }
+                else
+                {
+                    _beginContainmentWavePulse = Found(
+                        director.GetMethod(
+                            "BeginContainmentWavePulse",
+                            StaticMembers,
+                            binder: null,
+                            types: new[] { typeof(float) },
+                            modifiers: null),
+                        "MainframeProtocolDirector.BeginContainmentWavePulse(float)",
+                        missing);
                 }
 
                 Type display = Type.GetType(VanillaMonitorDisplayTypeName, throwOnError: false);
-                if (display != null)
-                    _cctvModeActive = display.GetProperty("IsCctvModeActive", StaticMembers);
+                if (display == null)
+                    missing.Add(VanillaMonitorDisplayTypeName);
+                else
+                    _cctvModeActive = Found(display.GetProperty("IsCctvModeActive", StaticMembers), "CCTVVanillaMonitorDisplay.IsCctvModeActive", missing);
             }
-            catch
+            catch (Exception ex)
             {
                 _isPulsing = null;
                 _beginContainmentWavePulse = null;
                 _activeMainframe = null;
                 _cctvModeActive = null;
+                Exception cause = ex.InnerException ?? ex;
+                missing.Add($"the LethalCCTV types ({cause.GetType().Name}: {cause.Message})");
             }
+
+            if (missing.Count != 0)
+                ShapeChanged(string.Join(", ", missing), "Containment Breach and the quota ceremony stop coordinating lights, the monitor wall and placement with CCTV for the session");
         }
     }
 }

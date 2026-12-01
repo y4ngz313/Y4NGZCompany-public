@@ -110,6 +110,34 @@ namespace Y4NGZCore.Modules.Hud
         }
 
         /// <summary>
+        /// Sets <paramref name="node"/> immediately below the pause menu's top-level node under the canvas, outright: raised
+        /// or lowered from wherever it is, and not moved when it already sits there. The anchor resolves as for
+        /// <see cref="KeepBeneathPauseMenu"/>; until it does, the node goes immediately after the in-game HUD container's
+        /// node under the canvas, which precedes the pause menu in vanilla's own hierarchy.
+        /// </summary>
+        public static void PlaceBeneathPauseMenu(RectTransform node, Canvas canvas, ref Transform anchor)
+        {
+            if (node == null || canvas == null)
+                return;
+
+            if (anchor == null)
+                anchor = ResolvePauseMenuAnchor(canvas);
+
+            if (anchor != null)
+            {
+                CanvasSiblingOrder.PlaceBelow(node, anchor);
+                return;
+            }
+
+            GameObject hudContainer = HUDManager.Instance != null ? HUDManager.Instance.HUDContainer : null;
+            Transform hudAnchor = hudContainer != null
+                ? CanvasLevelAncestor(hudContainer.transform, canvas.transform)
+                : null;
+            if (hudAnchor != null)
+                CanvasSiblingOrder.PlaceAbove(node, hudAnchor);
+        }
+
+        /// <summary>
         /// (screen height / 1080) divided by the canvas's scale factor: the local scale that makes
         /// a 1080-referenced, height-scaled layout render at the size it was authored at under
         /// this canvas.

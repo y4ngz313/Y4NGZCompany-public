@@ -31,6 +31,12 @@ inside the worktree, and no row runs `-Apply` on anything but that fixture.
 - **A3** `-Root <x>\basered -Apply` deletes the export whole and retains to `<x>\_retained\basered\...`
   (files under `src\` are not retained). A differing `summary.txt` already in `_retained` stays and
   the new one lands beside it as `summary~<yyyyMMdd-HHmmss>.txt`; an identical `same.md` is kept once.
+- **R1** The report-only loose-candidate lines: a lone 3 MB PNG, a 51 MB `.mp4` and
+  `deploy\x-backup-1` (newest file 20 days old) are counted as `loose png` 1 file, `loose mp4` 1 file
+  and `deploy backup` 1 folder; a 3 MB PNG among 100 other PNGs, a 3 MB PNG inside `basered` (a deleted
+  class) and a fresh `deploy\y-backup-2` are not. Report mode and `-Apply` print the same counts, both
+  leave every counted file in place (`-Apply` still deletes `basered`), and each run ends with its
+  `Would free about` / `Freed about` line.
 - **L1** `logs\basered\head\unity.log`, `logs\mutexport\m1\unity.log` and `logs\a.tar` survive
   `-Apply` on the parent, on `logs\basered` and on `logs`; a Unity project's `Logs` cache beside them
   is deleted.

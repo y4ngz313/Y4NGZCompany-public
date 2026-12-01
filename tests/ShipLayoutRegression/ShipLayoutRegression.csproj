@@ -6,4 +6,46 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- RefitModPresence names BepInEx's Chainloader; the regression replaces it through the
+         test seam, so the chainloader itself never runs here. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipUpgradeId.cs" Link="ShipUpgradeId.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipLayoutType.cs" Link="ShipLayoutType.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\WiderShipSide.cs" Link="WiderShipSide.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\TwoStoryRoofPost.cs" Link="TwoStoryRoofPost.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\TwoStoryRoomTriggers.cs" Link="TwoStoryRoomTriggers.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipUpgradeDefinition.cs" Link="ShipUpgradeDefinition.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipLayoutModIntegration.Guids.cs" Link="ShipLayoutModIntegration.Guids.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitModPresence.cs" Link="RefitModPresence.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipUpgradePurchaseResult.cs" Link="ShipUpgradePurchaseResult.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitLedger.cs" Link="RefitLedger.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitLayoutRules.cs" Link="RefitLayoutRules.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitDepartureRules.cs" Link="RefitDepartureRules.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitSaveCodec.cs" Link="RefitSaveCodec.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitStateMessage.cs" Link="RefitStateMessage.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitPurchaseRules.cs" Link="RefitPurchaseRules.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitPurchaseRules.Grants.cs" Link="RefitPurchaseRules.Grants.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipUpgradeGrantResult.cs" Link="ShipUpgradeGrantResult.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipUpgradeRewardProvider.cs" Link="ShipUpgradeRewardProvider.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitPricing.cs" Link="RefitPricing.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitEffects.cs" Link="RefitEffects.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitEffectLifecycle.cs" Link="RefitEffectLifecycle.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitJoinSync.cs" Link="RefitJoinSync.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitRegistrations.cs" Link="RefitRegistrations.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\RefitProviderRegistration.cs" Link="RefitProviderRegistration.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\StartingUpgrades.cs" Link="StartingUpgrades.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Upgrades\Beacon\BeaconRules.cs" Link="BeaconRules.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Upgrades\Beacon\BeaconPresentation.cs" Link="BeaconPresentation.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaUnlockContracts.cs" Link="QuotaUnlockContracts.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRewards.cs" Link="QuotaRewards.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ShipSystems\ShipCommandContracts.cs" Link="ShipCommandContracts.cs" />
+  </ItemGroup>
 </Project>

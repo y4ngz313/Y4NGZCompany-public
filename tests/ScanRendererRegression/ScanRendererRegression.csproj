@@ -1,0 +1,80 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../_Shared/UnityColor.cs" Link="_Shared/UnityColor.cs" />
+    <Compile Include="../_Shared/UnityVector2.cs" Link="_Shared/UnityVector2.cs" />
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
+    <Compile Include="../_Shared/UnityRect.cs" Link="_Shared/UnityRect.cs" />
+    <Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- #1523: real engine-light Scan controller and registration plus Core ownership;
+         the Unity overlay and Harmony postfixes remain out of this headless fixture. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanLabelClass.cs" Link="ScanLabelClass.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanViewModel.cs" Link="ScanViewModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanSurfaceController.cs" Link="ScanSurfaceController.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanPingGate.cs" Link="ScanPingGate.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanStockConcealer.cs" Link="ScanStockConcealer.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanKnownOwnerRegistration.cs" Link="ScanKnownOwnerRegistration.cs" />
+    <Compile Include="../../src/Y4NGZUI/Theme/StockHudHandback.cs" Link="StockHudHandback.cs" />
+    <Compile Include="../../src/Y4NGZUI/Theme/StockScanTintGate.cs" Link="StockScanTintGate.cs" />
+    <!-- #1882 C2: the stock-part table StockScanTintGate.MayFade reads (engine-free). -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HudKnownOwnerRegistration.cs" Link="HudKnownOwnerRegistration.cs" />
+    <!-- #1882 C4: the reader the registration's Oxygen Vitals rule asks. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/IHudMeterReader.cs" Link="IHudMeterReader.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/OxygenMeterReader.cs" Link="OxygenMeterReader.cs" />
+    <!-- #1523 (S10): the Scan prefab reader's engine-free rules (cage projection, texts) and the scan wave's tint state. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanPrefabRules.cs" Link="ScanPrefabRules.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanWaveTint.cs" Link="ScanWaveTint.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/SrgbCurve.cs" Link="SrgbCurve.cs" />
+    <!-- #1523 (K1): the sweep reveal's engine-free hold, release and tally state over ScanPrefabRules' timing. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanSweep.cs" Link="ScanSweep.cs" />
+    <!-- #1523 (K2): threat tags' bestiary and hold-to-pin's hold, pins, pick and tag gate, engine-free over ScanPrefabRules' threat and pin rules. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanBestiary.cs" Link="ScanBestiary.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanPinHold.cs" Link="ScanPinHold.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanPins.cs" Link="ScanPins.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanPinTagGate.cs" Link="ScanPinTagGate.cs" />
+    <!-- The scan under the Immersive frame: the model-view seam ScanOverlay hands the frame's attachment, the engine-light
+         feed into the visor scan's model, the model and the tables it reads, the frame's size among them (VisorScanViewRows). -->
+    <Compile Include="../../src/Y4NGZUI/Hud/IScanModelView.cs" Link="IScanModelView.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorScanFeed.cs" Link="VisorScanFeed.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorPictureView.cs" Link="VisorPictureView.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorScanCount.cs" Link="VisorScanCount.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorScanModel.cs" Link="VisorScanModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorFrameRim.cs" Link="VisorFrameRim.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/Tables/VisorScanTable.cs" Link="Immersive/Tables/VisorScanTable.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/Tables/ImmersiveStyle.cs" Link="Immersive/Tables/ImmersiveStyle.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudTheme.cs" Link="HudTheme.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSurface.cs" Link="HudSurface.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSurfaceOwnership.cs" Link="HudSurfaceOwnership.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiSkin.cs" Link="UiSkin.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiThemeState.cs" Link="UiThemeState.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudThemePackage.cs" Link="HudThemePackage.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudThemePackages.cs" Link="HudThemePackages.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiPalette.cs" Link="UiPalette.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudColorPreset.cs" Link="HudColorPreset.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiColorTheme.cs" Link="UiColorTheme.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSuppressionRegistry.cs" Link="HudSuppressionRegistry.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSuppressionFader.cs" Link="HudSuppressionFader.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/ScanNodeLabelOverrides.cs" Link="ScanNodeLabelOverrides.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Hud/RefCountedSuppression.cs" Link="RefCountedSuppression.cs" />
+    <!-- #2066 (S3): the Hairline scan boxes' engine-free merge (G2-S7, G2-S9); the box, bounds and text rules are ScanPrefabRules. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanBoxMerge.cs" Link="ScanBoxMerge.cs" />
+    <!-- #2066 (S3): the Scan prefab view contract (IHudScanView) and the types HudPrefabViews names, so G2-S12 can stand a view in. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabViews.cs" Link="HudPrefabViews.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudContractCardState.cs" Link="HudContractCardState.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudMotionStep.cs" Link="HudMotionStep.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudScramble.cs" Link="HudScramble.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudBarcode.cs" Link="HudBarcode.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudDecodeLine.cs" Link="HudDecodeLine.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPickupRowItem.cs" Link="HudPickupRowItem.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/IHudPickupLane.cs" Link="IHudPickupLane.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudDeathLog.cs" Link="HudDeathLog.cs" />
+  </ItemGroup>
+</Project>

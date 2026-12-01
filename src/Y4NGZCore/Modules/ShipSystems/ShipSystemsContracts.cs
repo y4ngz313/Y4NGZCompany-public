@@ -14,9 +14,9 @@ namespace Y4NGZCore.Modules.ShipSystems
     /// emergency for the rest of the session — a failure with no log line and no symptom until
     /// a player notices the objective never appears.</para>
     ///
-    /// <para><b>Absent: no emergency.</b> Every flag reads false and the recovery text is
-    /// empty. Correct rather than merely safe: with no ship-power system installed the ship's
-    /// power cannot fail, so "no emergency" is the true answer.</para>
+    /// <para><b>Absent: no emergency.</b> Every flag reads false, the ship reads powered and the
+    /// recovery text is empty. Correct rather than merely safe: with no ship-power system
+    /// installed the ship's power cannot fail, so "no emergency" is the true answer.</para>
     /// </summary>
     public interface IShipPowerStatusProvider
     {
@@ -25,6 +25,17 @@ namespace Y4NGZCore.Modules.ShipSystems
 
         /// <summary>True while the ship battery is broken.</summary>
         bool IsBatteryBroken { get; }
+
+        /// <summary>
+        /// True while the ship has power: the owner's power is on and its battery is intact.
+        /// </summary>
+        bool IsShipPowerOnline { get; }
+
+        /// <summary>
+        /// True when an active restore emergency can be acted on in orbit: the free repair is
+        /// available, or an apparatus is aboard the ship.
+        /// </summary>
+        bool IsRestoreRecoveryActionableInOrbit { get; }
 
         /// <summary>
         /// Display text for the "recover the part" step, worded by the owner because the item
@@ -205,6 +216,41 @@ namespace Y4NGZCore.Modules.ShipSystems
         /// throwing.
         /// </summary>
         public static bool IsBatteryBroken => ReadPower("isBatteryBroken", p => p.IsBatteryBroken);
+
+        /// <summary>
+        /// <see cref="IShipPowerStatusProvider.IsShipPowerOnline"/>, or <b>true</b> when absent or
+        /// throwing: a ship with no power system, or one whose owner cannot answer, keeps its power.
+        /// </summary>
+        public static bool IsShipPowerOnline
+        {
+            get
+            {
+                if (!ModuleCapabilityRegistry.TryGet(
+                        ModuleCapabilities.ShipPowerStatus, out IShipPowerStatusProvider provider))
+                {
+                    return true;
+                }
+
+                try
+                {
+                    return provider.IsShipPowerOnline;
+                }
+                catch (Exception ex)
+                {
+                    ModuleDiagnostics.WarnOnce(
+                        "shipsystems.isShipPowerOnline",
+                        $"[ShipSystems] Power status 'isShipPowerOnline' failed: {ex.GetType().Name}: {ex.Message}");
+                    return true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// <see cref="IShipPowerStatusProvider.IsRestoreRecoveryActionableInOrbit"/>, or false
+        /// when absent or throwing.
+        /// </summary>
+        public static bool IsRestoreRecoveryActionableInOrbit =>
+            ReadPower("isRestoreRecoveryActionableInOrbit", p => p.IsRestoreRecoveryActionableInOrbit);
 
         /// <summary>
         /// <see cref="IShipPowerStatusProvider.IsAnyPlayerHoldingRestoreItem"/>, or false when

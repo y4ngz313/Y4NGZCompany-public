@@ -11,6 +11,7 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.AI;
 using Object = UnityEngine.Object;
+using static BlacksiteNativeCheckHelpers;
 
 // #1271 S3a: rifle soldiers never fired at a spider 5-8 m away in round 2 of the 2026-09-29 playtest
 // (Player.log 39486-40900), for two reasons this group pins:
@@ -106,18 +107,7 @@ public static class BlacksiteCoilWatchFireChecks
     private static EnemyAI squadTrack;
     private static bool noGround;
 
-    private static bool Skip() => false;
-    private static bool True(ref bool __result) { __result = true; return false; }
-    private static bool False(ref bool __result) { __result = false; return false; }
-    private static bool ServerTime(ref double __result) { __result = Time.timeAsDouble; return false; }
-    private static bool WriteWeapon(object __instance, object[] __args)
-    {
-        var variable = AccessTools.Field(__instance.GetType(), "_weaponState").GetValue(__instance);
-        AccessTools.Field(variable.GetType(), "m_InternalValue").SetValue(variable, __args[0]);
-        return false;
-    }
     private static bool EnemyHit(EnemyAI __instance, int __0) { __instance.enemyHP -= __0; return false; }
-    private static bool ReadyAim<T>(ref T __result) { __result = (T)Enum.Parse(typeof(T), "Ready"); return false; }
     private static bool Capture(string area, string message)
     { Lines.Add("[UAT][" + area + "] t=" + Time.time.ToString("0.00", Inv) + " " + message); return false; }
     // CombatArbitrationChecks.Order's shape: the duty the board would hand this member, or none.
@@ -144,16 +134,7 @@ public static class BlacksiteCoilWatchFireChecks
     }
     private static bool NoGround(ref bool __result) { if (!noGround) return true; __result = false; return false; }
 
-    private static void Check(bool ok, string why) { if (!ok) throw new Exception(why); }
-    private static object Get(object o, string n) => AccessTools.Field(o.GetType(), n).GetValue(o);
-    private static void Set(object o, string n, object v) => AccessTools.Field(o.GetType(), n).SetValue(o, v);
-    private static object Prop(object o, string n) => AccessTools.Property(o.GetType(), n).GetValue(o);
-    private static object Call(object o, string n, params object[] a) => AccessTools.Method(o.GetType(), n).Invoke(o, a);
-    private static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
     private static float Yaw(Transform body, Vector3 point) => Vector3.Angle(Flat(body.forward), Flat(point - body.position));
-    private static string F(float v) => v.ToString("0.00", Inv);
-    private static string V(Vector3 v) => "(" + F(v.x) + ", " + F(v.y) + ", " + F(v.z) + ")";
-    private static string Name(object o) => o is Component c && c != null ? c.name : "none";
     private static string Last(string area) =>
         Lines.LastOrDefault(l => l.StartsWith("[UAT][" + area + "]", StringComparison.Ordinal)) ?? "no [UAT][" + area + "] line";
     private static int Fired(int member) =>
@@ -161,11 +142,6 @@ public static class BlacksiteCoilWatchFireChecks
     // Unity's sign, positive clockwise from above: the turn from the body's forward onto the point.
     private static float SignedYaw(Transform body, Vector3 point) =>
         Vector3.SignedAngle(Flat(body.forward), Flat(point - body.position), Vector3.up);
-    private static async Task NextFrame()
-    {
-        int frame = Time.frameCount;
-        do { await Task.Yield(); } while (Time.frameCount == frame);
-    }
 
     public static async Task Run(Assembly assembly, Harmony parent)
     {
@@ -277,7 +253,8 @@ public static class BlacksiteCoilWatchFireChecks
             void Patch(MethodBase method, string prefix)
             {
                 if (method == null) throw new Exception("#1271 S3a: fixture boundary " + prefix + " has no production method to stand in for");
-                harmony.Patch(method, prefix: new HarmonyMethod(typeof(BlacksiteCoilWatchFireChecks), prefix));
+                harmony.Patch(method, prefix: new HarmonyMethod(AccessTools.Method(typeof(BlacksiteCoilWatchFireChecks), prefix)
+                    ?? AccessTools.Method(typeof(BlacksiteNativeCheckHelpers), prefix)));
             }
             void SkipDeclared(Type type, string name)
             { var method = AccessTools.DeclaredMethod(type, name); if (method != null) Patch(method, nameof(Skip)); }
@@ -314,7 +291,7 @@ public static class BlacksiteCoilWatchFireChecks
             Patch(AccessTools.PropertyGetter(diagnosticsType, "Enabled"), nameof(True));
             Patch(AccessTools.Method(diagnosticsType, "Log", new[] { typeof(string), typeof(string) }), nameof(Capture));
             harmony.Patch(Required(soldierType, "GetCombatAimReadiness"), prefix: new HarmonyMethod(
-                AccessTools.Method(typeof(BlacksiteCoilWatchFireChecks), nameof(ReadyAim)).MakeGenericMethod(readinessType)));
+                AccessTools.Method(typeof(BlacksiteNativeCheckHelpers), nameof(ReadyAim)).MakeGenericMethod(readinessType)));
             if (AccessTools.Method(soldierType, "TickHazardAvoidance") is MethodBase hazardHold) Patch(hazardHold, nameof(False));
             Patch(AccessTools.Method(soldierType, "ObserveHazardRowsServer"), nameof(Skip));
             Patch(AccessTools.Method(soldierType, "TryGetWorld"), nameof(World));

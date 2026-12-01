@@ -954,8 +954,10 @@ public static class BlacksiteShipCrossingChecks
         var advance = AccessTools.Method(searchType, "Advance");
         int searchFrames = 0;
         // Realtime cap: batch-mode frames spin fast while a parallel Unity load starves the deck proof's bake thread.
+        // #1513: reflection fills no optional parameter, so both budgets are passed: the 4 ms slice and the
+        // 2 ms outside-ship slice this row always ran at (the search's own defaults).
         for (float searchStart = Time.realtimeSinceStartup; !(bool)Prop(search, "Complete") && Time.realtimeSinceStartup - searchStart <= 30f; searchFrames++)
-        { Invoke(advance, search, 4d); await NextFrame(); }
+        { Invoke(advance, search, 4d, 2d); await NextFrame(); }
         string summary = (string)Prop(search, "Summary");
         if (!(bool)Prop(search, "Complete")) throw new Exception(BurrowRow + ": the search did not complete within 30 s: " + Prop(search, "Progress") + "; " + summary);
 

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- PluginPresence names BepInEx's Chainloader and takes the caller's ManualLogSource; the rows
+         replace the chainloader through the test seams, so it never runs here. PackageFloors and the
+         shared LogRecorder take a real ManualLogSource. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The Core helpers as shipped. GameStubs.cs beside this file supplies the game types they name. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Saves\SaveFiles.cs" Link="SaveFiles.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Interop\PluginPresence.cs" Link="PluginPresence.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Players\PlayerLookup.cs" Link="PlayerLookup.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\LogGate.cs" Link="LogGate.cs" />
+    <!-- The load receipt's plain text builder and the older-package table; ModuleHarmonyIds names the table's GUIDs. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\LoadReceiptText.cs" Link="LoadReceiptText.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\PackageFloors.cs" Link="PackageFloors.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleHarmonyIds.cs" Link="ModuleHarmonyIds.cs" />
+    <!-- The binding label rules and cache; BindingLabel, their input-system adapter, is plugin-only. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Bindings\BindingLabelPolicy.cs" Link="BindingLabelPolicy.cs" />
+    <!-- Pure Type-05 dormant-body spawn-list eligibility rule; Type05SpawnListGuard is plugin-only. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Compat\Type05SpawnListPolicy.cs" Link="Type05SpawnListPolicy.cs" />
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+    <Compile Include="..\_Shared\LogRecorder.cs" Link="_Shared\LogRecorder.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+  </ItemGroup>
+</Project>

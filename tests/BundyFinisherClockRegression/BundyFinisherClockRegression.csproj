@@ -1,4 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
-  <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherClock.cs" Link="BundyFinisherClock.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherClock.cs" Link="BundyFinisherClock.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherGenerationGate.cs" Link="BundyFinisherGenerationGate.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherGibKind.cs" Link="BundyFinisherGibKind.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherOneShotPlayback.cs" Link="BundyFinisherOneShotPlayback.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherDeathPosePolicy.cs" Link="BundyFinisherDeathPosePolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherPairFrame.cs" Link="BundyFinisherPairFrame.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherClearancePolicy.cs" Link="BundyFinisherClearancePolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyFinisherLaunch.cs" Link="BundyFinisherLaunch.cs" />
+  </ItemGroup>
 </Project>

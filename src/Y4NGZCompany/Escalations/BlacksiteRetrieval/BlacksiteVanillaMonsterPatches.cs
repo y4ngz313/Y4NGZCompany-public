@@ -35,7 +35,8 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
                 if (!row.LeasedMotor) continue;
                 var type = row.Type;
                 yield return AccessTools.Method(type, "DoAIInterval");
-                if (type != typeof(ButlerEnemyAI) && type != typeof(ClaySurgeonAI) && type != typeof(SpringManAI) && type != typeof(JesterAI) && type != typeof(CadaverBloomAI)) yield return AccessTools.Method(type, "Update");
+                // #1702 S9: Masked Update is its visibility, animation velocity, stop-and-stare and speed; state 0, where Acquire parks it, writes no destination.
+                if (type != typeof(ButlerEnemyAI) && type != typeof(ClaySurgeonAI) && type != typeof(SpringManAI) && type != typeof(JesterAI) && type != typeof(CadaverBloomAI) && type != typeof(MaskedPlayerEnemy)) yield return AccessTools.Method(type, "Update");
             }
         }
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator, MethodBase __originalMethod)

@@ -38,8 +38,14 @@ namespace Y4NGZCompany.Contracts._Shared
             if (_rowCues == null)
                 return;
             _rowCues.Observe(objectives, seedOnly);
-            if (_rowCues.CompletedThisObserve && _audioEligibleForLastPoll)
-                ContractHudAudio.Play(ContractHudAudioKind.ObjectiveComplete);
+            if (!_audioEligibleForLastPoll)
+                return;
+            // #1684: one step sound per poll. A row turning failed (Lost rows included) wins over a completion, in every
+            // presentation: the shared 0.15 s cooldown would drop whichever played second. Completing "Return to orbit"
+            // plays nothing; the last other row completing plays the final step. A seed never cues, so a reveal or a
+            // late join replays nothing.
+            if (ContractHudAudioPolicy.TryStepCue(_rowCues.StepCueThisObserve, out ContractHudAudioKind kind))
+                ContractHudAudio.Play(kind);
         }
 
         /// <summary>Only local HUD cues currently visible to the player can consume an audio window.</summary>
@@ -73,6 +79,8 @@ namespace Y4NGZCompany.Contracts._Shared
         /// <summary>
         /// Writes the current glow onto the frame. ApplyTheme calls this after resetting the frame
         /// tint, so a theme or text refresh in the middle of a glow does not drop a frame of it.
+        /// #1684: Minimal and Bracket hide the frame (and so its glow); Bracket's main segment takes the
+        /// same glow, and Minimal flashes a failed row's own text (ContractHudRowCueRenderer.FailureFlash).
         /// </summary>
         private void ReapplyCardGlow(bool force = false)
         {
@@ -80,6 +88,7 @@ namespace Y4NGZCompany.Contracts._Shared
                 return;
             Color toward = _cardGlowFailure ? ContractUiTheme.Danger : ContractUiTheme.White;
             _cardFrame.SetGlow(toward, _cardGlow * ContractHudRowFeedback.GlowStrength);
+            ApplyMainBracketColour();
         }
     }
 }

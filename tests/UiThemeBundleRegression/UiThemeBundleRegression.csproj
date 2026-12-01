@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #1523 (V2a): the theme bundle's manifest parser and catalog are engine-free on purpose, so
+         these rows run the real load, cache, fallback and unload rules off-engine. UiThemeBundle.cs
+         is the Unity binding and is never linked here. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudTheme.cs" Link="HudTheme.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabContract.cs" Link="HudPrefabContract.cs" />
+    <Compile Include="../../src/Y4NGZUI/Theme/UiThemeManifest.cs" Link="UiThemeManifest.cs" />
+    <Compile Include="../../src/Y4NGZUI/Theme/UiThemeAssetCatalog.cs" Link="UiThemeAssetCatalog.cs" />
+    <!-- The engine-free halves of the mesh route: the mesh part content rule the builder and the runtime gate share,
+         and the builder's per-theme font and sprite rule. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Shared/ThemeMeshContent.cs" Link="ThemeMeshContent.cs" />
+    <Compile Include="../../asset-pipeline/UiThemesBuildRules.cs" Link="UiThemesBuildRules.cs" />
+    <Compile Include="../_Shared/TestRun.cs" Link="_Shared/TestRun.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- #1523 (S8/S10): captured bundle fixtures are read from the output directory (ShippedBundleFixture.Locate also walks up to the checkout). -->
+    <None Update="Fixtures/*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

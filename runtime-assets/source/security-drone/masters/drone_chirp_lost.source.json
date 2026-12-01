@@ -1,0 +1,6 @@
+{
+  "pack": "Rohhsa NETCROSIS 1",
+  "file": "118_BEEP.wav",
+  "licence": "Pack README: \"Use these as you wish. Crediting is not necessary but certainly welcomed.\"",
+  "processing": "mono, 48 kHz, leading silence trimmed, tail cut 20 ms after the last sample above -40 dBFS, 12 ms fade-out, peak -1 dBFS"
+}

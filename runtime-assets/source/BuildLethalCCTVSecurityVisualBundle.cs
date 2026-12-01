@@ -16,6 +16,10 @@ public static class BuildLethalCCTVSecurityVisualBundle
     private const string NormalPath = WorkDir + "/source/Camera/lethalcctv-bullet-normal.png";
     private const string MaskPath = WorkDir + "/source/Camera/lethalcctv-bullet-mask.png";
     private const string BundleName = "lethalcctv-camera.meshbundle";
+    // Mean Rec. 709 luma of the sRGB-encoded albedo over opaque texels. #1367 M1 shipped a
+    // 0.061 atlas (scene-linear values written as sRGB bytes) that rendered black in HDRP.
+    private const float MinAlbedoLuminance = 0.20f;
+    private const float MaxAlbedoLuminance = 0.80f;
 
     public static void Build()
     {
@@ -84,6 +88,14 @@ public static class BuildLethalCCTVSecurityVisualBundle
         foreach (MeshFilter filter in root.GetComponentsInChildren<MeshFilter>(true))
             triangles += filter.sharedMesh.triangles.Length / 3;
         if (triangles > 2500) throw new Exception("Camera triangle budget exceeded: " + triangles);
+        if (albedo != null)
+        {
+            float luminance = MeanOpaqueLuminance(Path.Combine(source, Path.GetFileName(AlbedoPath)), out int opaque);
+            string measured = $"camera albedo mean luminance={luminance:F3} over {opaque} opaque texels (allowed {MinAlbedoLuminance:F2}-{MaxAlbedoLuminance:F2})";
+            if (luminance < MinAlbedoLuminance || luminance > MaxAlbedoLuminance)
+                throw new Exception("[LethalCCTV-SecurityVisuals] FAIL " + measured);
+            Debug.Log("[LethalCCTV-SecurityVisuals] " + measured);
+        }
         foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
         {
             renderer.sharedMaterial = material;
@@ -123,6 +135,29 @@ public static class BuildLethalCCTVSecurityVisualBundle
         importer.filterMode = FilterMode.Bilinear;
         importer.SaveAndReimport();
         return AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+    }
+
+    // Reads the source PNG, not the imported asset, so compression and import settings
+    // cannot shift the measurement. Bytes are sRGB-encoded; alpha >= 128 counts as opaque.
+    private static float MeanOpaqueLuminance(string pngPath, out int opaque)
+    {
+        var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+        try
+        {
+            if (!texture.LoadImage(File.ReadAllBytes(pngPath)))
+                throw new Exception("Camera albedo PNG could not be decoded: " + pngPath);
+            double sum = 0;
+            opaque = 0;
+            foreach (Color32 c in texture.GetPixels32())
+            {
+                if (c.a < 128) continue;
+                sum += 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+                opaque++;
+            }
+            if (opaque == 0) throw new Exception("Camera albedo has no opaque texels: " + pngPath);
+            return (float)(sum / (255.0 * opaque));
+        }
+        finally { UnityEngine.Object.DestroyImmediate(texture); }
     }
 
     private static void ValidateRig(GameObject root)

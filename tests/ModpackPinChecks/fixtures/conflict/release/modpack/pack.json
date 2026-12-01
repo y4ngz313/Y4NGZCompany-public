@@ -1,0 +1,8 @@
+{
+  "namespace": "Y4NGZ313",
+  "name": "Y4NGZCompany",
+  "version_number": "1.0.0",
+  "sourceProfile": "Y4NGZCompany",
+  "excluded": ["Y4NGZDiagnostics", "Y4NGZPerformance", "Y4NGZDebugTools"],
+  "conflicts": [["TeamXiaolan-DawnLib", "TeamXiaolan-DawnLibExperimental"]]
+}

@@ -17,5 +17,7 @@
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadFocusPolicy.cs" Link="SquadFocusPolicy.cs" />
     <Compile Include="../BlacksiteJobLifecycleRegression/ObjectivePhaseStub.cs" Link="ObjectivePhaseStub.cs" />
     <Compile Include="../BlacksiteJobLifecycleRegression/ObjectiveKindStub.cs" Link="ObjectiveKindStub.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../_Shared/RepoRoot.cs" Link="_Shared/RepoRoot.cs" />
   </ItemGroup>
 </Project>

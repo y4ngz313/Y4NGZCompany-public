@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -31,6 +33,9 @@ using Object = UnityEngine.Object;
 //    base-accepted pose) replayed through the search's own TryAccess: neither may be accepted, and
 //    a pose that reaches the drop leg must be refused on it, blocked by moon geometry within 2 m of
 //    where live touchdown's drop-to-staging walk struck Cube (28). At least one pose must reach it.
+// 5. REPEAT VISITS (#1788): disabled and first-miss jobs must reproduce the judge pose and counters;
+//    a hit re-proves the same pose for less work; a hull obstruction makes it stale and a full search
+//    must replace the stored pose. Each visit runs in 4 ms editor-update slices after all older passes.
 //
 // Every pass prints one `JUDGE <moon> pass=...` line (outcome, mode, origin, yaw, foot, slices,
 // fixture wall seconds, support rays, hull queries) for before/after tables. An entrance lifted 200 m
@@ -75,6 +80,20 @@ public static class BlacksiteLandingJudgeChecks
     private static Vector3 mainEntrance;
     private static BlacksiteEntranceApproach entrance;
     private static Vector3[] nodes;
+
+    private static int judgeSupportRays, judgeHullQueries, revisitVisit;
+    private static readonly BlacksiteLandingCacheHeader RevisitHeader =
+        new BlacksiteLandingCacheHeader("fixture", "fixture-ship-hash", BlacksiteLandingSearch.LandingPolicyVersion);
+    private static readonly List<string> revisitLogs = new List<string>();
+    private static readonly List<string> revisitLines = new List<string>(5);
+    private static BlacksiteLandingPlacementCache revisitCache;
+    private static BlacksiteLandingCacheKey revisitKey;
+    private static BlacksiteLandingPlacementJob revisitJob;
+    private static BlacksiteLandingPlan firstVisitPlan;
+    private static float firstVisitWorkSeconds;
+    private static string revisitDirectory;
+    private static GameObject revisitBlocker;
+    private static System.Diagnostics.Stopwatch revisitWatch;
 
     private static string Moon
     {
@@ -295,6 +314,7 @@ public static class BlacksiteLandingJudgeChecks
             judgeOutcome = Outcome(search);
             budgetLine = "sliceMs=" + SliceMilliseconds.ToString("0") + " slices=" + slices;
             Debug.Log("BUDGET " + Moon + " " + budgetLine + " " + judgeOutcome);
+            judgeSupportRays = search.SupportRays; judgeHullQueries = search.HullQueries;
             StartPass(Pass.NarrowSlices);
         }
         catch (Exception e) { Finish(e); }
@@ -363,10 +383,185 @@ public static class BlacksiteLandingJudgeChecks
             Object.DestroyImmediate(blocker); blocker = null; Physics.SyncTransforms();
             if (pass == Pass.BlockedColumn) { StartPass(Pass.BlockedCorridor); return; }
             if (Moon == "Landslide") ReplayLandslide();
+            StartRevisits();
+        }
+        catch (Exception e) { Finish(e); }
+    }
+
+    private static void FinishRevisits()
+    {
+        try
+        {
             WriteResult();
             Finish(null);
         }
         catch (Exception e) { Finish(e); }
+    }
+
+    private static void StartRevisits()
+    {
+        // Fixed fixture IDs, independent of string hashes and the order of the expectation sets.
+        int levelId = Moon switch
+        {
+            "Level1Experimentation" => 0, "Level2Assurance" => 1, "Level3Vow" => 2,
+            "Level5Rend" => 3, "Level8Titan" => 4, "Level10Adamance" => 5, "Landslide" => 6,
+            _ => throw new Exception(Moon + " revisit visit=0: no fixture level ID")
+        };
+        revisitDirectory = Path.Combine(Path.GetTempPath(), "y4ngz-landing-cache-" + Guid.NewGuid().ToString("N"));
+        revisitCache = new BlacksiteLandingPlacementCache(Path.Combine(revisitDirectory, "landings.json"), RevisitHeader, Debug.LogWarning);
+        revisitKey = new BlacksiteLandingCacheKey(Moon, levelId, Members, CrewShip, FootToDeck);
+        revisitLines.Clear();
+        StartRevisit(0);
+    }
+
+    private static void StartRevisit(int visit)
+    {
+        revisitVisit = visit;
+        revisitLogs.Clear();
+        if (visit == 3)
+        {
+            // Obstruct the cached cabin's centre in its own frame, including a banked ground pose or
+            // a hover's air pose, rather than merely blocking a corridor an obstructed hover may still accept.
+            var center = new Vector3(0, (BlacksiteLandingGeometry.CabinFloor + BlacksiteLandingGeometry.HullTop) * .5f,
+                BlacksiteLandingGeometry.CabinZ);
+            var size = new Vector3(2f, 2f, 2f);
+            revisitBlocker = Block("CachedLandingHullBlock", firstVisitPlan.Origin + firstVisitPlan.Rotation * center, firstVisitPlan.Rotation, size);
+            RequireRevisit(!BlacksiteLandingGeometry.ClearUsableVolume(firstVisitPlan.Origin, firstVisitPlan.Rotation, Mask, null, FootToDeck, out _),
+                "fixture obstruction did not invalidate the cached hull pose");
+        }
+        revisitWatch = System.Diagnostics.Stopwatch.StartNew();
+        revisitJob = new BlacksiteLandingPlacementJob(entrance, CrewShip, nodes, Mask, FootToDeck, Members,
+            revisitKey, revisitCache, enabled: visit != 0, log: revisitLogs.Add);
+        EditorApplication.update += StepRevisit;
+    }
+
+    private static void StepRevisit()
+    {
+        try
+        {
+            revisitJob.Advance(SliceMilliseconds);
+            if (!revisitJob.Complete) return;
+            EditorApplication.update -= StepRevisit;
+            revisitWatch.Stop();
+            RecordRevisit();
+            RequireRevisitResult();
+            if (revisitVisit < 3) { StartRevisit(revisitVisit + 1); return; }
+            FinishRevisits();
+        }
+        catch (Exception e) { Finish(e); }
+    }
+
+    private static void RecordRevisit()
+    {
+        bool found = revisitJob.Found; var plan = revisitJob.Plan;
+        string line = "REVISIT " + Moon + " visit=" + revisitVisit + " cache=" + revisitJob.CacheOutcome
+            + " mode=" + (found ? plan.Hover ? plan.CorridorClear ? "hover-clear" : "hover-obstructed" : "ground" : "none")
+            + " origin=" + (found ? plan.Origin.ToString("F2", CultureInfo.InvariantCulture) : "none")
+            + " yaw=" + (found ? plan.Rotation.eulerAngles.y.ToString("0.0", CultureInfo.InvariantCulture) : "none")
+            + " slices=" + revisitJob.TotalSlices + " work=" + revisitJob.TotalWorkSeconds.ToString("0.000", CultureInfo.InvariantCulture) + "s"
+            + " wallSeconds=" + revisitWatch.Elapsed.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture)
+            + " supportRays=" + revisitJob.Current.SupportRays + " hullQueries=" + revisitJob.Current.HullQueries
+            + " log=\"" + string.Join(" | ", revisitLogs) + "\"";
+        RecordRevisitLine(line);
+    }
+
+    private static void RecordRevisitLine(string line)
+    {
+        revisitLines.Add(line);
+        Debug.Log(line);
+        // Preserve completed visits even if a later assertion fails and no PASS is written.
+        File.AppendAllText(Path.Combine(Application.dataPath, "../" + Moon + "-judge-results.txt"), line + Environment.NewLine);
+    }
+
+    private static void RequireRevisitResult()
+    {
+        string expected = revisitVisit == 0 ? "disabled" : revisitVisit == 1 ? "miss" : revisitVisit == 2 ? "hit" : "stale";
+        var current = revisitJob.Current;
+        bool placed = revisitJob.Found;
+        var plan = revisitJob.Plan;
+        string outcome = placed ? (plan.Hover ? "hover" : "ground") : "none";
+        string line = BlacksiteLandingSearch.FormatLandingLine(outcome, current.FailureReason,
+            (float)revisitWatch.Elapsed.TotalSeconds, current.Slices, current.MaxSliceMilliseconds, current.Approaches,
+            placed ? plan.Foot : (Vector3?)null, placed ? plan.Origin : (Vector3?)null, current.LipNavGap, revisitJob.CacheOutcome);
+        Debug.Log("[UAT][Landing] " + line);
+        RequireShape(line, outcome);
+        RequireRevisit(line.EndsWith(", cache=" + expected, StringComparison.Ordinal),
+            "landing line must end with cache=" + expected + ": " + line);
+        int lipNavGapIndex = line.IndexOf(", lipNavGap=", StringComparison.Ordinal);
+        RequireRevisit(lipNavGapIndex >= 0 && line.IndexOf(", cache=", StringComparison.Ordinal) > lipNavGapIndex,
+            "landing cache field must follow lipNavGap=: " + line);
+        RequireRevisit(revisitJob.CacheOutcome == expected, "expected cache=" + expected + ", got " + revisitJob.CacheOutcome);
+        int outcomeLog = RequireRevisitLog(expected);
+        if (revisitVisit == 3)
+        {
+            RequireRevisit(System.Text.RegularExpressions.Regex.IsMatch(revisitLogs[outcomeLog], @" reason=[a-z]+(?:-[a-z]+)*: .+"),
+                "stale cache log has no named failed check: " + revisitLogs[outcomeLog]);
+            RequireRevisit(!revisitJob.Current.IsProbe, "stale probe did not hand over to a full search");
+            RequireRevisit(revisitJob.Found, "fixture limitation: no replacement landing with the cached hull obstructed: "
+                + revisitJob.Current.FailureReason + ", " + revisitJob.Current.Summary);
+            RequireRevisit(Vector3.Distance(firstVisitPlan.Origin, revisitJob.Plan.Origin) > .25f,
+                "full search reused the obstructed visit 1 origin: " + revisitJob.Plan.Origin.ToString("F3"));
+            RequireRevisit(RequireRevisitLog("written") > outcomeLog, "replacement was not written after the stale refusal");
+            RequireStoredRevisit();
+            return;
+        }
+
+        RequireRevisit(revisitJob.Found, "no sealed landing: " + revisitJob.Current.FailureReason + ", " + revisitJob.Current.Summary);
+        if (revisitVisit < 2)
+        {
+            RequireRevisit(revisitJob.Plan.Origin.Equals(site)
+                && Mathf.DeltaAngle(siteYaw.eulerAngles.y, revisitJob.Plan.Rotation.eulerAngles.y) == 0f,
+                "origin/yaw differ from the 4 ms judge: origin=" + revisitJob.Plan.Origin.ToString("F4")
+                + " yaw=" + revisitJob.Plan.Rotation.eulerAngles.y.ToString("F3") + " judgeOrigin=" + site.ToString("F4")
+                + " judgeYaw=" + siteYaw.eulerAngles.y.ToString("F3"));
+            RequireRevisit(revisitJob.Current.SupportRays == judgeSupportRays && revisitJob.Current.HullQueries == judgeHullQueries,
+                "search counters differ from the 4 ms judge: supportRays=" + revisitJob.Current.SupportRays + "/" + judgeSupportRays
+                + " hullQueries=" + revisitJob.Current.HullQueries + "/" + judgeHullQueries);
+            if (revisitVisit == 0)
+                RequireRevisit(!File.Exists(revisitCache.Path), "disabled cache created a store file");
+            else
+            {
+                RequireRevisit(RequireRevisitLog("written") > outcomeLog, "full-proof seal was not written after the miss");
+                RequireStoredRevisit();
+                firstVisitPlan = revisitJob.Plan;
+                firstVisitWorkSeconds = revisitJob.TotalWorkSeconds;
+            }
+            return;
+        }
+
+        RequireRevisit(revisitJob.Current.IsProbe, "hit did not re-prove a cached candidate");
+        RequireRevisit(Vector3.Distance(firstVisitPlan.Origin, revisitJob.Plan.Origin) <= .01f
+            && Mathf.Abs(Mathf.DeltaAngle(firstVisitPlan.Rotation.eulerAngles.y, revisitJob.Plan.Rotation.eulerAngles.y)) <= .1f,
+            "hit pose differs from visit 1 by more than 0.01 m or 0.1 degrees");
+        RequireRevisit(revisitJob.TotalWorkSeconds < firstVisitWorkSeconds,
+            "hit work must be below visit 1: hit=" + revisitJob.TotalWorkSeconds.ToString("0.000000")
+            + "s miss=" + firstVisitWorkSeconds.ToString("0.000000") + "s");
+        RecordRevisitLine("REVISIT_WORK " + Moon + " hitToMissRatio="
+            + (revisitJob.TotalWorkSeconds / firstVisitWorkSeconds).ToString("0.000", CultureInfo.InvariantCulture));
+    }
+
+    private static int RequireRevisitLog(string outcome)
+    {
+        string prefix = "[MoonContracts.Blacksite] Landing placement cache: " + outcome + " key=" + revisitKey.Text + " reason=";
+        int index = revisitLogs.FindIndex(line => line.StartsWith(prefix, StringComparison.Ordinal));
+        RequireRevisit(index >= 0, "missing " + outcome + " cache log: " + string.Join(" | ", revisitLogs));
+        return index;
+    }
+
+    private static void RequireStoredRevisit()
+    {
+        RequireRevisit(File.Exists(revisitCache.Path), "cache store file was not written");
+        // Read a fresh store, not just the job's in-memory mirror, so replacement must reach disk.
+        var stored = new BlacksiteLandingPlacementCache(revisitCache.Path, RevisitHeader, Debug.LogWarning);
+        var lookup = stored.Lookup(true, revisitKey, out var entry, out string reason);
+        RequireRevisit(lookup == BlacksiteLandingCacheLookup.Candidate, "stored seal is not a Candidate: " + lookup + " reason=" + reason);
+        RequireRevisit(entry.Plan.Origin.Equals(revisitJob.Plan.Origin),
+            "stored origin " + entry.Plan.Origin.ToString("F4") + " does not equal the sealed origin " + revisitJob.Plan.Origin.ToString("F4"));
+    }
+
+    private static void RequireRevisit(bool condition, string reason)
+    {
+        if (!condition) throw new Exception(Moon + " revisit visit=" + revisitVisit + ": " + reason);
     }
 
     // #1305: the live 2026-10-02 Landslide touchdown refused its sealed ground pose (-117.27, 1.20,
@@ -438,6 +633,7 @@ public static class BlacksiteLandingJudgeChecks
     private static void WriteResult()
     {
         File.WriteAllText(Path.Combine(Application.dataPath, "../" + Moon + "-judge-results.txt"),
+            string.Join(Environment.NewLine, revisitLines) + Environment.NewLine +
             "PASS landing judge (#1305): " + Moon + " judge=[" + judgeLine + "] landing=[" + landingLine + "] sliceBudgets=[" + budgetLine
             + "] corridor=[" + corridorLine + "] unresolvedEntrance=[" + refusalLine + "]" + (replayLine == null ? "" : " replay=[" + replayLine + "]") + Environment.NewLine);
     }
@@ -544,6 +740,24 @@ public static class BlacksiteLandingJudgeChecks
     private static void Finish(Exception error)
     {
         EditorApplication.update -= Step;
+        EditorApplication.update -= StepRevisit;
+        revisitWatch?.Stop();
+        try
+        {
+            try
+            {
+                if (revisitBlocker != null)
+                {
+                    Object.DestroyImmediate(revisitBlocker); revisitBlocker = null; Physics.SyncTransforms();
+                }
+            }
+            finally
+            {
+                if (revisitDirectory != null && Directory.Exists(revisitDirectory)) Directory.Delete(revisitDirectory, true);
+            }
+        }
+        catch (Exception cleanupError) { error = error == null ? cleanupError : new AggregateException(error, cleanupError); }
+        revisitDirectory = null; revisitCache = null; revisitJob = null;
         if (mesh.valid) mesh.Remove();
         if (bundle != null) bundle.Unload(true);
         if (blocker != null) Object.DestroyImmediate(blocker);

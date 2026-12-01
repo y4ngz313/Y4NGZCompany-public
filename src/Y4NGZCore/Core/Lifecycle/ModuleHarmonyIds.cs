@@ -3,7 +3,7 @@ using System;
 namespace Y4NGZCore.Lifecycle
 {
     /// <summary>
-    /// One Harmony owner id per future assembly.
+    /// Known plugin GUIDs and Harmony owner ids, shared across assemblies.
     ///
     /// <para><b>Why these are constants in Core and not each bootstrap's own literal
     /// (#612 task 1.4).</b> Before this type all five bootstrap Harmony aliases resolved to
@@ -16,14 +16,12 @@ namespace Y4NGZCore.Lifecycle
     /// at whatever moment that DLL's host object dies. Splitting the id is therefore a
     /// correctness requirement of the split, not a naming preference.</para>
     ///
-    /// <para><b>They live in Core</b> because the split's own wiring needs to name all three
-    /// from one place while the build is still monolithic — <c>Plugin.Awake</c> constructs
-    /// all three instances today — and because a feature must never have to reference
-    /// another feature's plugin type just to learn its Harmony id.</para>
+    /// <para><b>They live in Core</b> so a feature can name a sibling's Harmony owner
+    /// without referencing that sibling's plugin type.</para>
     ///
-    /// <para><b>Stability.</b> These strings are the BepInEx plugin GUIDs of the three
-    /// shipped plugins. Changing one after release orphans the patches of an installed
-    /// build mid-session; treat them as frozen.</para>
+    /// <para><b>Stability.</b> These strings include the BepInEx plugin GUIDs of shipped
+    /// modules. Changing one after release orphans the patches of an installed build
+    /// mid-session; treat them as frozen.</para>
     /// </summary>
     public static class ModuleHarmonyIds
     {
@@ -35,32 +33,23 @@ namespace Y4NGZCore.Lifecycle
         public const string Contracted = "com.y4ngz.company";
 
         /// <summary>
-        /// Ship Systems — fuel and ship power/battery (#666). Until the #666 split it also
-        /// owned upgrades/refits, the monitor row, the custom terminal and the store; those
-        /// now patch under <see cref="TerminalUpgrades"/>.
+        /// Ship Systems — fuel, ship power/battery, the custom terminal, store presentation
+        /// and ship refits.
         /// </summary>
         public const string ShipSystems = "com.y4ngz.company.shipsystems";
 
         /// <summary>
-        /// Y4NGZTerminalUpgrades (#666) — the custom terminal (moons/constellations, fuel,
-        /// upgrades screens and the terminal session), the store and its purchase
-        /// networking, ship layout/refits/upgrades and the requisition vote, and the
-        /// monitor row with its face-claim machinery.
-        /// </summary>
-        public const string TerminalUpgrades = "com.y4ngz.company.terminalupgrades";
-
-        /// <summary>
-        /// Y4NGZCore itself. <b>Not a Harmony owner</b> — Core applies no patches — but it is a
-        /// <see cref="ModuleTickRegistry"/> owner, and that registry keys teardown on this same
-        /// string namespace.
+        /// Core's plugin GUID is a <see cref="ModuleTickRegistry"/> owner, not itself a
+        /// Harmony patch owner (the Core sales guard uses a separate suffixed owner).
+        /// The registry keys teardown on this same string namespace.
         ///
         /// <para><b>Why Core needs one (#613 task 2.2).</b>
         /// <see cref="Y4NGZCore.Modules.Net.ModuleHandshakeService"/> pumps from the tick
         /// registry, and the thing it checks is the module set of the <em>whole install</em>. If
         /// it registered under whichever feature plugin happened to publish first, that plugin's
         /// host dying would sweep the handshake out with it (<c>RunTeardown</c> removes an
-        /// owner's entries) and every later lobby would silently stop checking. Core has no host
-        /// and therefore never tears down, which is exactly the lifetime the handshake wants.</para>
+        /// owner's entries) and every later lobby would silently stop checking. Core's registry
+        /// owner outlives every optional feature, which is the lifetime the handshake wants.</para>
         /// </summary>
         public const string Core = "com.y4ngz.core";
 
@@ -99,9 +88,8 @@ namespace Y4NGZCore.Lifecycle
         /// sail past it into <c>Harmony.UnpatchID</c> and strip our own patches. Nothing would
         /// throw; the layout would just quietly stop working.</para>
         ///
-        /// <para>Checking all three is strictly safer and exactly equivalent in the monolith,
-        /// where all three ids are ours and no third-party mod can hold one. The guard's job is
-        /// "never unpatch Y4NGZ", and this is that sentence.</para>
+        /// <para>Checking each known owner is safer than a single-plugin guard. The guard's
+        /// job is "never unpatch Y4NGZ", and this is that sentence.</para>
         /// </summary>
         public static bool IsY4NGZOwned(string harmonyId)
         {
@@ -110,7 +98,6 @@ namespace Y4NGZCore.Lifecycle
 
             return string.Equals(harmonyId, Contracted, StringComparison.Ordinal)
                 || string.Equals(harmonyId, ShipSystems, StringComparison.Ordinal)
-                || string.Equals(harmonyId, TerminalUpgrades, StringComparison.Ordinal)
                 || string.Equals(harmonyId, MonitorTakeover, StringComparison.Ordinal)
                 || string.Equals(harmonyId, Ui, StringComparison.Ordinal)
                 || string.Equals(harmonyId, BundyPlugin, StringComparison.Ordinal);

@@ -1,7 +1,7 @@
 # Batch mutation proof: a table of single-rule mutations, each built and run against the native group
 # (tests/BlacksiteLandingCombatChecks/RunNative.ps1 -Check) or regression suite (tests/run-regressions.ps1
 # -Suite) that owns its row. Generalised from the #1271 S6 runner. Procedure and gates:
-# .claude/skills/mutation-batch/SKILL.md; a single mutation follows .claude/skills/mutation-proof/SKILL.md.
+# .claude/skills/mutation-proof/SKILL.md (Batch section); a single mutation follows its Steps section.
 #
 # Per batch: refuse unless every touched file is tracked and equals HEAD; save every original under
 # -OutDir\orig; apply the optional Isolate edits (e.g. cut a native group's case down to the new check class);
@@ -23,7 +23,7 @@
 #
 # Windows PowerShell 5.1:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests/mutations/run-mutations.ps1 `
-#     -Table <out>\mutations.psd1 -OutDir <out> [-Only A1-gate,B1] [-DryRun]
+#     -Table <out>\mutations.psd1 -OutDir <out> [-Only A1-gate,B1] [-BepInExCoreDirectory <profile>\BepInEx\core] [-F2WeaponBundlePath <bundle>] [-DryRun]
 param(
     [Parameter(Mandatory = $true)][string]$Table,
     [Parameter(Mandatory = $true)][string]$OutDir,
@@ -33,7 +33,9 @@ param(
     [string]$ContractsBundlePath,
     [string]$EquipmentBundlePath,
     [string[]]$Only,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [string]$BepInExCoreDirectory,
+    [string]$F2WeaponBundlePath
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
@@ -140,6 +142,8 @@ function Invoke-Target([string]$kind, [string]$target, [string]$tag) {
         $arguments = '-NoProfile -ExecutionPolicy Bypass -File ' + (Quote $RunNative) + ' -Check ' + $target +
             ' -ProjectDirectory ' + (Quote $ProjectDirectory) + ' -CompanyAssembly ' + (Quote $CompanyDll) + ' -CoreAssembly ' + (Quote $CoreDll) +
             ' -ShipBundlePath ' + (Quote $ShipBundlePath) + ' -ContractsBundlePath ' + (Quote $ContractsBundlePath) + ' -EquipmentBundlePath ' + (Quote $EquipmentBundlePath)
+        if ($BepInExCoreDirectory) { $arguments += ' -BepInExCoreDirectory ' + (Quote $BepInExCoreDirectory) }
+        if ($F2WeaponBundlePath) { $arguments += ' -F2WeaponBundlePath ' + (Quote $F2WeaponBundlePath) }
         $exit = Invoke-Logged 'powershell.exe' $arguments $out $err $RunMinutes
         if (Test-Path -LiteralPath $unityLog) { $saved = Join-Path $LogDir "$tag.unity.log"; Copy-Item -LiteralPath $unityLog -Destination $saved -Force; $logs.Add($saved) }
         if (Test-Path -LiteralPath $resultsTxt) { $saved = Join-Path $LogDir "$tag.results.txt"; Copy-Item -LiteralPath $resultsTxt -Destination $saved -Force; $logs.Add($saved) }
@@ -178,7 +182,12 @@ function Find-Line([string[]]$files, [string[]]$expect) {
 
 # ---- preflight: tracked, equal to HEAD, every Find unique on the text it will meet ----
 $prerequisites = @($Solution)
-if ($targets | Where-Object { $_ -like 'Check:*' }) { $prerequisites += @($RunNative, $ShipBundlePath, $ContractsBundlePath, $EquipmentBundlePath) }
+if ($targets | Where-Object { $_ -like 'Check:*' }) {
+    $prerequisites += @($RunNative, $ShipBundlePath, $ContractsBundlePath, $EquipmentBundlePath)
+    if ($BepInExCoreDirectory -and -not (Test-Path -LiteralPath $BepInExCoreDirectory -PathType Container)) {
+        $problems.Add("Missing BepInEx core directory: $BepInExCoreDirectory")
+    }
+}
 if ($targets | Where-Object { $_ -like 'Suite:*' }) { $prerequisites += $RunRegressions }
 foreach ($p in $prerequisites) { if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { $problems.Add("Missing prerequisite: $p") } }
 $original = @{}; $isolated = @{}

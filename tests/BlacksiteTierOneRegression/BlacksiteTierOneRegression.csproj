@@ -44,5 +44,6 @@
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionPolicy.cs" Link="BlacksiteMotionPolicy.cs" />
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionResult.cs" Link="BlacksiteMotionResult.cs" />
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="BlacksiteRecoveryLadder.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
   </ItemGroup>
 </Project>

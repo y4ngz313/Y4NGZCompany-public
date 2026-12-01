@@ -27,6 +27,8 @@ public static class BlacksiteBackupChecks
     private static object linkMission;
     private static bool LinkMission(object[] __args, ref bool __result)
     { __args[0] = linkMission; __result = linkMission != null; return false; }
+    // #1305 J3 (b): the fixture has no room graph, so this stands every idle place in one room.
+    private static bool OneRoom(ref int __result) { __result = 0; return false; }
     // The installed player's NativeArray enumerator is incompatible with this older editor;
     // retain native indexed reads instead.
     private static bool SnapshotEnumerator<T>(NetworkList<T> __instance, ref IEnumerator<T> __result) where T : unmanaged, IEquatable<T>
@@ -778,18 +780,47 @@ public static class BlacksiteBackupChecks
             float offset = Vector3.Distance(Vector3.ProjectOnPlane(cleared - operatorRaider.transform.position, Vector3.up),
                 laneVector * Mathf.Clamp01(Vector3.Dot(Vector3.ProjectOnPlane(cleared - operatorRaider.transform.position, Vector3.up), laneVector) / laneVector.sqrMagnitude));
             Check(offset >= 1.5f && Reaches(helper, cleared), "the cleared position is off the lane and reachable, offset=" + offset);
-            // Standing on that covering position, repeated idle ticks hold instead of hopping.
+            // Standing on that covering position the helper may hold once; #1305 J3 R32 (R2): with no
+            // order between ticks it never observes the same place twice in a row.
             helper.transform.position = cleared; helper.agent.Warp(cleared);
             Vector3 held = cleared;
+            string previousChoice = null;
             for (int tick = 0; tick < 3; tick++)
             {
                 Set(helperDuty, "ObservedPosition", helper.transform.position);
                 Set(helperDuty, "IdleSince", Time.time - 5f); Set(helperDuty, "NextPlan", Time.time + 30f);
                 Set(manifest, "_candidatePathFrame", -1);
                 var repeat = PlanAndOrderFor(manifest, helper);
-                Check(Get(helperDuty, "IdleGoal").ToString() == "Observe",
-                    "a helper already holding a covering position observes instead of choosing another slot, tick=" + tick);
+                string idleChoice = Get(helperDuty, "IdleGoal").ToString();
+                Check(!(idleChoice == "Observe" && previousChoice == "Observe"),
+                    "#1305 J3 (b): a helper holding a covering position never observes the same place twice in a row without an order, tick="
+                    + tick + ", choice=" + idleChoice);
+                previousChoice = idleChoice;
                 Check((Vector3)Prop(repeat, "Destination") == held, "repeated idle ticks do not alternate goals around the actor");
+            }
+            // #1305 J3 (b): clearing the operator's lane is never a hold. Spent in this room (the
+            // fixture's one stand-in room, where he held at the covering point), the helper put back
+            // ON the lane still takes the Lane step to that same covering point.
+            var placeTile = AccessTools.Method(planner.GetType(), "IdlePlaceTile");
+            harmony.Patch(placeTile, prefix: new HarmonyMethod(typeof(BlacksiteBackupChecks), nameof(OneRoom)));
+            try
+            {
+                Set(helperDuty, "IdleHeld", true); Set(helperDuty, "IdleHeldTile", 0); Set(helperDuty, "IdleHeldAt", held);
+                helper.transform.position = new Vector3(200, FloorY, 196); helper.agent.Warp(helper.transform.position);
+                Set(helperDuty, "ObservedPosition", helper.transform.position);
+                Set(helperDuty, "IdleSince", Time.time - 5f); Set(helperDuty, "NextPlan", Time.time + 30f);
+                Set(manifest, "_candidatePathFrame", -1);
+                var relane = PlanAndOrderFor(manifest, helper);
+                Check(Get(helperDuty, "IdleGoal").ToString() == "Lane",
+                    "#1305 J3 (b): a helper on the operator's lane at a place it already held still steps off the lane, choice="
+                    + Get(helperDuty, "IdleGoal") + ", spent=" + Get(helperDuty, "IdleHeld") + ", goal=" + Prop(relane, "Destination"));
+                Check((bool)Get(helperDuty, "IdleHeld"),
+                    "#1305 J3 (b): the lane review issued no order, so the place it held stays spent");
+            }
+            finally
+            {
+                harmony.Unpatch(placeTile, HarmonyPatchType.Prefix, harmony.Id);
+                helper.transform.position = held; helper.agent.Warp(held);
             }
             // The duty budget is measured against the duty goal, never the idle reposition, so a
             // member standing on a nearer idle point is still Travelling toward its real goal.

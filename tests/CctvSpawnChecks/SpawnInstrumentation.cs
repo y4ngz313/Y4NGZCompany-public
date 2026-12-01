@@ -198,6 +198,8 @@ internal static class SpawnInstrumentation
         new[] { "CameraPlacementSafety.ValidateView", "Y4NGZCompany.Facility.Cameras.Placement.CameraPlacementSafety", "ValidateView" },
         new[] { "CameraPlacementSafety.TryEnvelope", "Y4NGZCompany.Facility.Cameras.Placement.CameraPlacementSafety", "TryEnvelope" },
         new[] { "SurfaceMount.Compute", "Y4NGZCompany.Facility.Cameras.Placement.SurfaceMount", "Compute" },
+        // #1433: the resumable support search; MISSING on builds before it.
+        new[] { "SurfaceMount.ComputeBudgeted", "Y4NGZCompany.Facility.Cameras.Placement.SurfaceMount", "ComputeBudgeted" },
         new[] { "SurfaceMount.TryEvaluateSafetyGates", "Y4NGZCompany.Facility.Cameras.Placement.SurfaceMount", "TryEvaluateSafetyGates" },
         new[] { "DungeonCameraSpawner.RunSpawnPipeline", "Y4NGZCompany.Facility.Cameras.DungeonCameraSpawner", "RunSpawnPipeline" },
         new[] { "DungeonCameraSpawner.RunSpawnPipelineSafe", "Y4NGZCompany.Facility.Cameras.DungeonCameraSpawner", "RunSpawnPipelineSafe" },
@@ -224,11 +226,10 @@ internal static class SpawnInstrumentation
         new[] { "InteriorSupportSpawner.SpawnFixture", "Y4NGZCompany.Facility.Interior.InteriorSupportSpawner", "SpawnFixture" },
         new[] { "InteriorSupportSpawner.SpawnFixture/Instantiate", "UnityEngine.Object, UnityEngine.CoreModule", "Instantiate", "Object,Vector3,Quaternion", "InteriorSupportSpawner.SpawnFixture" },
         new[] { "MainframeScreenController.EnsureInitialized", "Y4NGZCompany.ShipSystems.Surveillance.MainframeScreenController", "EnsureInitialized" },
-        new[] { "HackingOverlay.EnsureBuilt", "Y4NGZCompany.ShipSystems.Surveillance.HackingOverlay", "EnsureBuilt" },
-        new[] { "MainframeControlOverlay.EnsureBuilt", "Y4NGZCompany.ShipSystems.Surveillance.MainframeControlOverlay", "EnsureBuilt" },
         new[] { "MainframeAudio.Awake", "Y4NGZCompany.ShipSystems.Surveillance.MainframeAudio", "Awake" },
         new[] { "MainframeLightFlicker.OnEnable", "Y4NGZCompany.Facility.Mainframe.MainframeLightFlicker", "OnEnable" },
         new[] { "InteriorSupportCameraInjector.InstantiateAtPose", "Y4NGZCompany.Facility.Cameras.InteriorSupportCameraInjector", "InstantiateAtPose" },
+        new[] { "InteriorSupportCameraInjector.ChooseSupportCameraCandidateBudgeted", "Y4NGZCompany.Facility.Cameras.InteriorSupportCameraInjector", "ChooseSupportCameraCandidateBudgeted" },
         new[] { "InteriorPlacementService.TryBuildPlanBudgeted", "Y4NGZCompany.Facility.Interior.Placement.InteriorPlacementService", "TryBuildPlanBudgeted" },
     };
 

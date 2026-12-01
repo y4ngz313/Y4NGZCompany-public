@@ -42,9 +42,9 @@ namespace Y4NGZCompany.Core.Compatibility
     {
         private const string LogPrefix = "[MoonContracts.LGU]";
 
-        /// <summary>How long a failed scan is trusted before another one is allowed. The scan
-        /// is a <c>FindObjectsOfType</c>, so it must not run every frame while the object has
-        /// not spawned yet.</summary>
+        /// <summary>How long a failed scan is trusted before another one is allowed. The scan walks
+        /// the spawned network objects, so it must not run every frame while the object has not
+        /// spawned yet.</summary>
         private const float RescanIntervalSeconds = 1f;
 
         private static bool _resolved;
@@ -104,14 +104,13 @@ namespace Y4NGZCompany.Core.Compatibility
 
             try
             {
-                UnityEngine.Object[] found = UnityEngine.Object.FindObjectsOfType(type);
-                for (int i = 0; i < found.Length; i++)
+                // Every LGU contract object is a spawned NetworkBehaviour, so a spawned network
+                // object holds the live instance.
+                Component component = SpawnedNetworkSearch.FindFirst(type);
+                if (component != null)
                 {
-                    if (found[i] is Component component && component != null)
-                    {
-                        Cached[slot] = component;
-                        return component;
-                    }
+                    Cached[slot] = component;
+                    return component;
                 }
             }
             catch (Exception e)
@@ -123,7 +122,7 @@ namespace Y4NGZCompany.Core.Compatibility
         }
 
         /// <summary>#1197. The cached live object of this kind, or null. Never scans: the pity
-        /// timer reads at its own cadence and must not add a <c>FindObjectsOfType</c>; the
+        /// timer reads at its own cadence and must not add a scan; the
         /// runtime's per-frame locate tracking is what keeps this cache filled.</summary>
         internal static Component GetCachedObject(LguContractObject kind)
         {

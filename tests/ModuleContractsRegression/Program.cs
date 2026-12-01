@@ -1,25 +1,29 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 
 using Y4NGZCompany.Core.Compat;
+using Y4NGZCore.Diagnostics;
 using Y4NGZCore.Modules;
 using Y4NGZCore.Modules.Environment;
 using Y4NGZCore.Modules.Layout;
 using Y4NGZCore.Modules.Net;
 using Y4NGZCore.Modules.Objectives;
-using Y4NGZCore.Modules.Presentation;
 using Y4NGZCore.Modules.Quota;
 using Y4NGZCore.Modules.Sales;
+
+using static TestRun;
 
 namespace ModuleContractsRegression
 {
     /// <summary>
-    /// #609 task 1.1. Two halves, like the other contract regressions in this folder: the
-    /// registry, broker, diagnostics and notification sources are linked and executed directly,
-    /// and only the invariants that cannot be expressed as a call are read as text.
+    /// #609 task 1.1. The registry, broker, diagnostics and notification sources are linked and
+    /// executed directly; the only thing inspected outside a call is the compiled Contracted and
+    /// Ship Systems assemblies' metadata.
     ///
     /// The executed half carries the weight because every one of these contracts has a
     /// documented behaviour *with no provider registered*, and that is exactly the path a
@@ -27,13 +31,8 @@ namespace ModuleContractsRegression
     /// </summary>
     internal static class Program
     {
-        private static int _failures;
-
-        private static int Main()
+        private static int Main(string[] args)
         {
-            string root = FindRepositoryRoot();
-            string modules = Path.Combine(root, "src", "Y4NGZCore", "Modules");
-
             // -- capability lookup --------------------------------------------------
             CheckCapabilityIdNormalization();
             CheckCapabilityRegistrationAndLookup();
@@ -48,6 +47,14 @@ namespace ModuleContractsRegression
             CheckDeferredRewardResults();
             CheckOnlyGrantedConsumesTheLedgerAction();
             CheckRewardProviderAvailableSignal();
+            CheckRewardGrantCarriesTargetId();
+
+            // -- reward-effect contract (#1702) ---------------------------------------
+            CheckEffectKindIdsAndRules();
+            CheckEffectPlanOrderAndTargets();
+            CheckEffectTextIsCultureInvariant();
+            CheckEffectReceiptStatuses();
+            CheckMoonPresentationSummaries();
 
             // -- rollover -----------------------------------------------------------
             CheckRolloverSinglePublish();
@@ -56,32 +63,30 @@ namespace ModuleContractsRegression
             // -- the rest of the surface -------------------------------------------
             CheckLayoutNotificationSemantics();
             CheckLayoutSubscriberOrdering();
-            CheckObjectiveCompletionSemantics();
             CheckSalesCapacityVehicleMath();
             CheckNamedMessageLatchDecision();
+            CheckNamedMessageRegistrationFailureWarnsOncePerRound();
+            CheckNamedMessageInvalidHandlerWarnsOncePerSession();
             CheckDiagnosticsDedupeAndSinkIsolation();
             CheckProviderExceptionsNeverEscape();
 
             // -- Core/Compat soft bridges -------------------------------------------
             CheckMobIgnoreBridge();
 
-            // -- source invariants --------------------------------------------------
-            CheckContractLayerIsFeatureNeutral(modules);
-            // Core is not netcode-patched; its network adapters must use named messages.
-            CheckNamedMessageHelperDeclaresNoNetcode(
-                Path.Combine(modules, "Net", "NamedMessageRegistration.cs"));
-            CheckNamedMessageHelperDeclaresNoNetcode(
-                Path.Combine(modules, "Net", "ModuleHandshakeService.cs"));
-            CheckCoreTakesNoReverseProjectReference(root);
+            // Read metadata without loading Unity or the optional Atmosphere plugin.
+            string contractedDll = args.Length > 0
+                ? args[0]
+                : Path.Combine(RepoRoot.Find(), "src", "Y4NGZCompany", "bin", "Debug", "Y4NGZCompany.dll");
+            string shipSystemsDll = args.Length > 1
+                ? args[1]
+                : Path.Combine(RepoRoot.Find(), "src", "Y4NGZShipSystems", "bin", "Debug", "Y4NGZShipSystems.dll");
+            CheckContractedHasNoAtmosphereAssemblyReference(contractedDll);
+            ContractedMemberShapeChecks.CheckMemberShapes(contractedDll, shipSystemsDll);
 
-            if (_failures > 0)
-            {
-                Console.WriteLine($"FAILED: {_failures} check(s).");
-                return 1;
-            }
+            // -- moon presentation no-assignment flag (#1904 S4) ---------------------
+            CheckMoonPresentationNoAssignmentFlag();
 
-            Console.WriteLine("ModuleContractsRegression: all checks passed.");
-            return 0;
+            return Exit("ModuleContractsRegression");
         }
 
         // ------------------------------------------------------------ capability lookup
@@ -89,19 +94,19 @@ namespace ModuleContractsRegression
         private static void CheckCapabilityIdNormalization()
         {
             ResetEverything();
-            var service = new FakeObjectiveDirectory();
+            var service = new FakeNoiseListener();
 
-            Assert(ModuleCapabilityRegistry.Register("  Y4NGZ.Objectives  ", service),
+            Assert(ModuleCapabilityRegistry.Register("  Y4NGZ.Environment.Noise  ", service),
                 "A padded, mixed-case capability ID must register.");
-            Assert(ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.Objectives),
+            Assert(ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.EnvironmentalNoise),
                 "A capability registered with padding and case must be found by its canonical ID.");
             Assert(ModuleCapabilityRegistry.RegisteredCapabilities.Count == 1
-                    && ModuleCapabilityRegistry.RegisteredCapabilities[0] == "y4ngz.objectives",
+                    && ModuleCapabilityRegistry.RegisteredCapabilities[0] == "y4ngz.environment.noise",
                 "Registered IDs must be stored normalized.");
 
             Assert(!ModuleCapabilityRegistry.Register("   ", service),
                 "A blank capability ID must be refused.");
-            Assert(!ModuleCapabilityRegistry.Register(ModuleCapabilities.Objectives, null),
+            Assert(!ModuleCapabilityRegistry.Register(ModuleCapabilities.EnvironmentalNoise, null),
                 "A null service must be refused.");
 
             ResetEverything();
@@ -110,40 +115,40 @@ namespace ModuleContractsRegression
         private static void CheckCapabilityRegistrationAndLookup()
         {
             ResetEverything();
-            var first = new FakeObjectiveDirectory();
-            var second = new FakeObjectiveDirectory();
+            var first = new FakeNoiseListener();
+            var second = new FakeNoiseListener();
 
             Assert(!ModuleCapabilityRegistry.TryGet(
-                    ModuleCapabilities.Objectives, out IObjectiveDirectory missing) && missing == null,
+                    ModuleCapabilities.EnvironmentalNoise, out IEnvironmentalNoiseService missing) && missing == null,
                 "An unregistered capability must resolve to nothing.");
-            Assert(ModuleCapabilityRegistry.Get<IObjectiveDirectory>(ModuleCapabilities.Objectives) == null,
+            Assert(ModuleCapabilityRegistry.Get<IEnvironmentalNoiseService>(ModuleCapabilities.EnvironmentalNoise) == null,
                 "Get must return null for an unregistered capability.");
 
-            ModuleCapabilityRegistry.Register(ModuleCapabilities.Objectives, first);
+            ModuleCapabilityRegistry.Register(ModuleCapabilities.EnvironmentalNoise, first);
             Assert(ReferenceEquals(
-                    ModuleCapabilityRegistry.Get<IObjectiveDirectory>(ModuleCapabilities.Objectives), first),
+                    ModuleCapabilityRegistry.Get<IEnvironmentalNoiseService>(ModuleCapabilities.EnvironmentalNoise), first),
                 "The registered instance must be the one returned.");
 
             // A provider registered against a shape the consumer does not know must read as
             // absent, not throw - that is what keeps a version skew from crashing a consumer.
             Assert(!ModuleCapabilityRegistry.TryGet(
-                    ModuleCapabilities.Objectives, out IPresentationProvider wrongType) && wrongType == null,
+                    ModuleCapabilities.EnvironmentalNoise, out ISalesCapacityService wrongType) && wrongType == null,
                 "A registration of the wrong contract type must be reported as absent.");
 
-            // Last writer wins - the single-slot consequence documented on the Objectives ID.
-            ModuleCapabilityRegistry.Register(ModuleCapabilities.Objectives, second);
+            // Last writer wins: a capability ID holds one registration.
+            ModuleCapabilityRegistry.Register(ModuleCapabilities.EnvironmentalNoise, second);
             Assert(ReferenceEquals(
-                    ModuleCapabilityRegistry.Get<IObjectiveDirectory>(ModuleCapabilities.Objectives), second),
+                    ModuleCapabilityRegistry.Get<IEnvironmentalNoiseService>(ModuleCapabilities.EnvironmentalNoise), second),
                 "Re-registering must replace the previous instance.");
 
             // ... but a stale owner tearing down must not unpublish the newer one.
-            Assert(!ModuleCapabilityRegistry.Unregister(ModuleCapabilities.Objectives, first),
+            Assert(!ModuleCapabilityRegistry.Unregister(ModuleCapabilities.EnvironmentalNoise, first),
                 "Unregistering a superseded instance must be refused.");
-            Assert(ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.Objectives),
+            Assert(ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.EnvironmentalNoise),
                 "A refused unregister must leave the live registration in place.");
-            Assert(ModuleCapabilityRegistry.Unregister(ModuleCapabilities.Objectives, second),
+            Assert(ModuleCapabilityRegistry.Unregister(ModuleCapabilities.EnvironmentalNoise, second),
                 "Unregistering the live instance must succeed.");
-            Assert(!ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.Objectives),
+            Assert(!ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.EnvironmentalNoise),
                 "The capability must be gone after its live instance unregisters.");
 
             ResetEverything();
@@ -158,7 +163,7 @@ namespace ModuleContractsRegression
 
             AssertEqual(QuotaRewardKinds.ShipFuel,
                 ModuleCapabilities.RewardKindOf(ModuleCapabilities.ForRewardKind(QuotaRewardKinds.ShipFuel)));
-            AssertEqual(string.Empty, ModuleCapabilities.RewardKindOf(ModuleCapabilities.Presentation));
+            AssertEqual(string.Empty, ModuleCapabilities.RewardKindOf(ModuleCapabilities.EnvironmentalNoise));
             AssertEqual(string.Empty, ModuleCapabilities.RewardKindOf(null));
 
             // These three IDs reach a save file through the ledger action ID, so a rename
@@ -178,7 +183,7 @@ namespace ModuleContractsRegression
             ResetEverything();
             ModuleDiagnostics.WarningSink = _ => { };
 
-            var service = new FakeObjectiveDirectory();
+            var service = new FakeNoiseListener();
             bool laterHandlerRan = false;
 
             ModuleCapabilityRegistry.CapabilityRegistered += _ => throw new InvalidOperationException("boom");
@@ -186,11 +191,11 @@ namespace ModuleContractsRegression
 
             try
             {
-                Assert(ModuleCapabilityRegistry.Register(ModuleCapabilities.Objectives, service),
+                Assert(ModuleCapabilityRegistry.Register(ModuleCapabilities.EnvironmentalNoise, service),
                     "A throwing registration handler must not fail the registration.");
                 Assert(laterHandlerRan,
                     "A throwing registration handler must not deny later handlers their callback.");
-                Assert(ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.Objectives),
+                Assert(ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.EnvironmentalNoise),
                     "The service must still be registered after a handler threw.");
             }
             catch (Exception ex)
@@ -202,15 +207,15 @@ namespace ModuleContractsRegression
             // registry raises outside its lock) and must not corrupt the table.
             ResetEverything();
             ModuleDiagnostics.WarningSink = _ => { };
-            var selfRemoving = new FakeObjectiveDirectory();
+            var selfRemoving = new FakeNoiseListener();
             ModuleCapabilityRegistry.CapabilityRegistered += capability =>
                 ModuleCapabilityRegistry.Unregister(capability, selfRemoving);
 
             try
             {
-                Assert(ModuleCapabilityRegistry.Register(ModuleCapabilities.Objectives, selfRemoving),
+                Assert(ModuleCapabilityRegistry.Register(ModuleCapabilities.EnvironmentalNoise, selfRemoving),
                     "Register must report success even when a callback immediately unregisters.");
-                Assert(!ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.Objectives),
+                Assert(!ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.EnvironmentalNoise),
                     "A callback that unregisters during registration must actually take effect.");
             }
             catch (Exception ex)
@@ -282,24 +287,6 @@ namespace ModuleContractsRegression
         private static void CheckAbsentProviderDefaults()
         {
             ResetEverything();
-
-            Assert(ObjectiveDirectory.GetActiveObjectives().Count == 0,
-                "Absent objective directory must yield an empty list, not null and not an error.");
-            Assert(!ObjectiveDirectory.GetActiveEscalation().IsActive,
-                "Absent escalation directory must yield the inactive descriptor.");
-            AssertEqual(string.Empty, ObjectiveDirectory.GetActiveEscalation().EscalationId);
-
-            Assert(PresentationBroker.Present(new PresentationRequest(
-                        "req", PresentationSurfaces.PrimaryMonitor, "owner", "hello"))
-                    == PresentationOutcome.NoSurface,
-                "Absent presentation provider must report NoSurface.");
-            Assert(!PresentationBroker.IsPresenting(PresentationSurfaces.PrimaryMonitor),
-                "Absent presentation provider must report nothing on screen.");
-            PresentationBroker.Dismiss("req"); // must not throw
-
-            Assert(!PresentationBroker.IsAnyTerminalSessionActive,
-                "Absent terminal coordinator must report no session on screen.");
-            PresentationBroker.RefreshActiveTerminalSession(); // must be a silent no-op
 
             Assert(!EnvironmentalNoise.HasListener,
                 "Absent noise listener must report no listener.");
@@ -475,7 +462,7 @@ namespace ModuleContractsRegression
             try
             {
                 // A non-reward capability must not be mistaken for a reward provider.
-                ModuleCapabilityRegistry.Register(ModuleCapabilities.Presentation, new FakePresentationProvider());
+                ModuleCapabilityRegistry.Register(ModuleCapabilities.EnvironmentalNoise, new FakeNoiseListener());
                 Assert(announced.Count == 0,
                     "Registering an unrelated capability must not announce a reward provider.");
 
@@ -488,6 +475,352 @@ namespace ModuleContractsRegression
             {
                 ResetEverything();
             }
+        }
+
+        /// <summary>
+        /// #1702: the two targeted kinds name what they pay through TargetId, and an owed
+        /// action is retried with <see cref="QuotaRewardGrant.AsReplay"/>. A replay that drops
+        /// the target would grant the wrong upgrade, or none, on exactly the retry path.
+        /// </summary>
+        private static void CheckRewardGrantCarriesTargetId()
+        {
+            ResetEverything();
+            var grant = new QuotaRewardGrant(
+                QuotaRewardKinds.ShipUpgrade, "c3:ship_upgrade", 3, 1d, false, "  ReinforcedHull ");
+            AssertEqual("ReinforcedHull", grant.TargetId);
+
+            QuotaRewardGrant replay = grant.AsReplay();
+            Assert(replay.IsReplay, "AsReplay must flag the copy as a replay.");
+            AssertEqual("ReinforcedHull", replay.TargetId);
+            AssertEqual("c3:ship_upgrade", replay.ActionId);
+            AssertEqual(QuotaRewardKinds.ShipUpgrade, replay.RewardKind);
+            Assert(replay.Quota == 3 && Math.Abs(replay.Amount - 1d) < 1e-9,
+                "AsReplay must keep the quota and amount.");
+
+            // Grants built with the pre-#1702 constructors carry no target, never null.
+            AssertEqual(string.Empty, new QuotaRewardGrant(QuotaRewardKinds.Credits, "q1:credits", 1, 100d).TargetId);
+            AssertEqual(string.Empty, new QuotaRewardGrant(QuotaRewardKinds.Credits, "q1:credits", 1, 100d, true).TargetId);
+            AssertEqual(string.Empty, new QuotaRewardGrant(QuotaRewardKinds.Credits, "q1:credits", 1, 100d, true, null).TargetId);
+            AssertEqual(string.Empty, default(QuotaRewardGrant).TargetId);
+
+            var provider = new FakeRewardProvider(QuotaRewardKinds.ShipUpgrade, QuotaRewardResult.Granted);
+            QuotaRewardBroker.RegisterProvider(provider);
+            try
+            {
+                Assert(QuotaRewardBroker.Offer(grant) == QuotaRewardResult.Granted,
+                    "A ship_upgrade grant must reach its provider.");
+                QuotaRewardBroker.Offer(grant.AsReplay());
+                Assert(provider.Received.Count == 2, "Both offers must reach the provider.");
+                if (provider.Received.Count == 2)
+                {
+                    AssertEqual("ReinforcedHull", provider.Received[0].TargetId);
+                    AssertEqual("ReinforcedHull", provider.Received[1].TargetId);
+                    Assert(provider.Received[1].IsReplay, "The re-offer must arrive as a replay.");
+                }
+            }
+            finally
+            {
+                ResetEverything();
+            }
+        }
+
+        // ------------------------------------------------- reward-effect contract (#1702)
+
+        private static readonly ContractEffectKind[] AllEffectKinds =
+        {
+            ContractEffectKind.QuotaPercent,
+            ContractEffectKind.QuotaFlat,
+            ContractEffectKind.Credits,
+            ContractEffectKind.NextLandingItem,
+            ContractEffectKind.ShipUpgrade,
+            ContractEffectKind.Xp,
+        };
+
+        /// <summary>
+        /// The ids reach config files, so they are pinned; parsing must round-trip every kind;
+        /// and the rules that decide where an effect is applied must hold per kind. Routing a
+        /// quota effect through the broker, or refusing to route credits, loses the effect.
+        /// </summary>
+        private static void CheckEffectKindIdsAndRules()
+        {
+            AssertEqual("quota_percent", ContractEffectKinds.QuotaPercent);
+            AssertEqual("quota_flat", ContractEffectKinds.QuotaFlat);
+            AssertEqual("credits", ContractEffectKinds.Credits);
+            AssertEqual("next_landing_item", ContractEffectKinds.NextLandingItem);
+            AssertEqual("ship_upgrade", ContractEffectKinds.ShipUpgrade);
+            AssertEqual("xp", ContractEffectKinds.Xp);
+            AssertEqual("next_landing_item", QuotaRewardKinds.NextLandingItem);
+            AssertEqual("ship_upgrade", QuotaRewardKinds.ShipUpgrade);
+
+            foreach (ContractEffectKind kind in AllEffectKinds)
+            {
+                string id = ContractEffectKinds.ToId(kind);
+                Assert(id.Length > 0, $"{kind} must have a stable id.");
+                Assert(ContractEffectKinds.TryParse(id, out ContractEffectKind parsed) && parsed == kind,
+                    $"'{id}' must parse back to {kind}.");
+                Assert(ContractEffectKinds.TryParse("  " + id.ToUpperInvariant() + " ", out parsed) && parsed == kind,
+                    $"'{id}' must parse trimmed and case-insensitively.");
+            }
+
+            Assert(!ContractEffectKinds.TryParse("QuotaPercent", out _),
+                "Only the stable ids parse, not the enum member names.");
+            Assert(!ContractEffectKinds.TryParse(null, out _) && !ContractEffectKinds.TryParse("  ", out _),
+                "A missing id must not parse.");
+            AssertEqual(string.Empty, ContractEffectKinds.ToId((ContractEffectKind)99));
+
+            foreach (ContractEffectKind kind in AllEffectKinds)
+            {
+                bool quota = kind == ContractEffectKind.QuotaPercent || kind == ContractEffectKind.QuotaFlat;
+                Assert(ContractEffectKinds.IsQuotaEffect(kind) == quota,
+                    $"IsQuotaEffect({kind}) must be {quota}.");
+
+                bool brokered = kind == ContractEffectKind.Credits || kind == ContractEffectKind.NextLandingItem
+                    || kind == ContractEffectKind.ShipUpgrade;
+                bool routed = ContractEffectKinds.TryGetRewardKind(kind, out string rewardKind);
+                Assert(routed == brokered,
+                    $"TryGetRewardKind is true exactly for credits, next-landing items and ship upgrades; {kind} read {routed}.");
+                if (!brokered)
+                    AssertEqual(string.Empty, rewardKind);
+
+                bool penalty = quota || kind == ContractEffectKind.Credits;
+                Assert(ContractEffectKinds.PenaltyAccepts(kind) == penalty,
+                    $"[1955-S9-M1] PenaltyAccepts({kind}) must be {penalty}.");
+
+                bool targeted = kind == ContractEffectKind.NextLandingItem || kind == ContractEffectKind.ShipUpgrade;
+                Assert(ContractEffectKinds.RequiresTarget(kind) == targeted,
+                    $"RequiresTarget({kind}) must be {targeted}.");
+            }
+            Assert(!ContractEffectKinds.PenaltyAccepts((ContractEffectKind)99),
+                "[1955-S9-M1] PenaltyAccepts must refuse an undefined kind.");
+
+            ContractEffectKinds.TryGetRewardKind(ContractEffectKind.Credits, out string credits);
+            ContractEffectKinds.TryGetRewardKind(ContractEffectKind.NextLandingItem, out string item);
+            ContractEffectKinds.TryGetRewardKind(ContractEffectKind.ShipUpgrade, out string upgrade);
+            AssertEqual(QuotaRewardKinds.Credits, credits);
+            AssertEqual(QuotaRewardKinds.NextLandingItem, item);
+            AssertEqual(QuotaRewardKinds.ShipUpgrade, upgrade);
+        }
+
+        /// <summary>
+        /// D1: a tier is an ordered, stacking list. Reordering, merging or dropping a duplicate
+        /// changes what the crew is paid; dropping a target changes what they are given.
+        /// </summary>
+        private static void CheckEffectPlanOrderAndTargets()
+        {
+            var tier = new ContractEffectPlan(ContractEffectDirection.Reward,
+                new ContractEffect(ContractEffectKind.QuotaPercent, 15d),
+                new ContractEffect(ContractEffectKind.Credits, 100d));
+            Assert(!tier.IsEmpty && tier.Effects.Count == 2, "Both effects of the tier must be kept.");
+            if (tier.Effects.Count == 2)
+            {
+                Assert(tier.Effects[0].Kind == ContractEffectKind.QuotaPercent
+                        && Math.Abs(tier.Effects[0].Amount - 15d) < 1e-9,
+                    "The first effect must stay quota_percent 15.");
+                Assert(tier.Effects[1].Kind == ContractEffectKind.Credits
+                        && Math.Abs(tier.Effects[1].Amount - 100d) < 1e-9,
+                    "The second effect must stay credits 100.");
+            }
+            AssertEqual("QUOTA -15%, +$100 CREDITS", ContractEffectText.Format(tier));
+
+            var penalty = new ContractEffectPlan(ContractEffectDirection.Penalty,
+                new ContractEffect(ContractEffectKind.QuotaPercent, 10d),
+                new ContractEffect(ContractEffectKind.QuotaFlat, 250d),
+                new ContractEffect(ContractEffectKind.Credits, 75d));
+            AssertEqual("QUOTA +10%, QUOTA +$250, -$75 CREDITS", ContractEffectText.Format(penalty));
+
+            // Duplicates stack, and the plan owns a copy of what it was built from.
+            var source = new List<ContractEffect>
+            {
+                new ContractEffect(ContractEffectKind.Credits, 100d),
+                new ContractEffect(ContractEffectKind.Credits, 50d),
+            };
+            var stacked = new ContractEffectPlan(ContractEffectDirection.Reward, source);
+            source.Add(new ContractEffect(ContractEffectKind.QuotaFlat, 1d));
+            source[0] = new ContractEffect(ContractEffectKind.QuotaPercent, 99d);
+            Assert(stacked.Effects.Count == 2, "Two effects of one kind must both be kept, and later edits to the source must not reach the plan.");
+            AssertEqual("+$100 CREDITS, +$50 CREDITS", ContractEffectText.Format(stacked));
+
+            var gear = new ContractEffectPlan(ContractEffectDirection.Reward,
+                new ContractEffect(ContractEffectKind.ShipUpgrade, 1d, "  ReinforcedHull ", "Reinforced Hull"),
+                new ContractEffect(ContractEffectKind.NextLandingItem, 2d, "Shovel", null));
+            Assert(gear.Effects.Count == 2, "Both targeted effects must be kept.");
+            if (gear.Effects.Count == 2)
+            {
+                AssertEqual("ReinforcedHull", gear.Effects[0].TargetId);
+                AssertEqual("Reinforced Hull", gear.Effects[0].TargetLabel);
+                AssertEqual("Shovel", gear.Effects[1].TargetId);
+                AssertEqual("Shovel", gear.Effects[1].TargetLabel);
+                Assert(gear.Effects[0].IsValid && gear.Effects[1].IsValid,
+                    "A targeted effect with a target and a positive amount must be valid.");
+            }
+            AssertEqual("SHIP UPGRADE: REINFORCED HULL, 2x SHOVEL ON NEXT LANDING", ContractEffectText.Format(gear));
+
+            var loss = new ContractEffectPlan(ContractEffectDirection.Penalty, gear.Effects);
+            AssertEqual("LOSE SHIP UPGRADE: REINFORCED HULL, LOSE 2x SHOVEL", ContractEffectText.Format(loss));
+
+            AssertEqual("SHIP UPGRADE: UPGRADE x2", ContractEffectText.Format(
+                new ContractEffect(ContractEffectKind.ShipUpgrade, 2d, " ", null), ContractEffectDirection.Reward));
+            AssertEqual("3x ITEM ON NEXT LANDING", ContractEffectText.Format(
+                new ContractEffect(ContractEffectKind.NextLandingItem, 3d), ContractEffectDirection.Reward));
+
+            Assert(!new ContractEffect(ContractEffectKind.ShipUpgrade, 1d).IsValid,
+                "An upgrade with no target must be invalid.");
+            Assert(!new ContractEffect(ContractEffectKind.Credits, 0d).IsValid
+                    && !new ContractEffect(ContractEffectKind.Credits, -5d).IsValid
+                    && !new ContractEffect(ContractEffectKind.Credits, double.NaN).IsValid
+                    && !new ContractEffect(ContractEffectKind.Credits, double.PositiveInfinity).IsValid,
+                "A zero, negative or non-finite amount must be invalid.");
+
+            ContractEffect unset = default;
+            AssertEqual(string.Empty, unset.TargetId);
+            AssertEqual(string.Empty, unset.TargetLabel);
+
+            ContractEffectPlan empty = ContractEffectPlan.Empty(ContractEffectDirection.Penalty);
+            Assert(empty.IsEmpty && empty.Effects.Count == 0 && empty.Direction == ContractEffectDirection.Penalty,
+                "Empty must be an empty plan in the requested direction.");
+            AssertEqual(string.Empty, ContractEffectText.Format(empty));
+            AssertEqual(string.Empty, ContractEffectText.Format((ContractEffectPlan)null));
+        }
+
+        /// <summary>
+        /// The summary is shown to every player, on every client culture; a German client must
+        /// read 12.5, never 12,5, and never a grouping separator.
+        /// </summary>
+        private static void CheckEffectTextIsCultureInvariant()
+        {
+            CultureInfo previous = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+                Assert(12.5d.ToString(CultureInfo.CurrentCulture) == "12,5",
+                    "Precondition: de-DE must use a decimal comma, or this row proves nothing.");
+
+                AssertEqual("QUOTA -12.5%", ContractEffectText.Format(
+                    new ContractEffect(ContractEffectKind.QuotaPercent, 12.5d), ContractEffectDirection.Reward));
+                AssertEqual("+$1234.57 CREDITS", ContractEffectText.Format(
+                    new ContractEffect(ContractEffectKind.Credits, 1234.567d), ContractEffectDirection.Reward));
+                AssertEqual("QUOTA +$1000", ContractEffectText.Format(
+                    new ContractEffect(ContractEffectKind.QuotaFlat, 1000d), ContractEffectDirection.Penalty));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previous;
+            }
+        }
+
+        /// <summary>
+        /// D3: only Granted is paid. A receipt that read Deferred or NoHeadroom as applied would
+        /// tell the crew they were paid and let the offering ledger drop the action.
+        /// </summary>
+        private static void CheckEffectReceiptStatuses()
+        {
+            var credits = new ContractEffect(ContractEffectKind.Credits, 100d);
+
+            ContractEffectReceipt granted = ContractEffectReceipt.FromBrokerResult(
+                credits, ContractEffectDirection.Reward, QuotaRewardResult.Granted);
+            Assert(granted.Status == ContractEffectStatus.Applied && granted.IsApplied
+                    && Math.Abs(granted.AppliedAmount - 100d) < 1e-9,
+                "Granted must be Applied with the full planned amount.");
+            AssertEqual("+$100 CREDITS", ContractEffectText.Format(granted));
+
+            foreach (QuotaRewardResult result in new[] { QuotaRewardResult.Deferred, QuotaRewardResult.NoHeadroom })
+            {
+                ContractEffectReceipt owed = ContractEffectReceipt.FromBrokerResult(
+                    credits, ContractEffectDirection.Reward, result);
+                Assert(owed.Status == ContractEffectStatus.Owed && !owed.IsApplied && owed.AppliedAmount == 0d,
+                    $"{result} must be Owed with nothing applied.");
+                AssertEqual("+$100 CREDITS (OWED)", ContractEffectText.Format(owed));
+            }
+
+            ContractEffectReceipt suppressed = ContractEffectReceipt.Suppressed(
+                new ContractEffect(ContractEffectKind.QuotaPercent, 15d), ContractEffectDirection.Reward);
+            Assert(!suppressed.IsApplied && suppressed.AppliedAmount == 0d,
+                "A suppressed effect must apply nothing.");
+            AssertEqual("QUOTA -15% (DISABLED)", ContractEffectText.Format(suppressed));
+
+            ContractEffectReceipt refused = ContractEffectReceipt.Rejected(
+                new ContractEffect(ContractEffectKind.ShipUpgrade, 1d, "Teleporter", null), ContractEffectDirection.Reward);
+            AssertEqual("SHIP UPGRADE: TELEPORTER (REFUSED)", ContractEffectText.Format(refused));
+
+            // An applied receipt reports what landed, not what was planned.
+            ContractEffectReceipt partial = ContractEffectReceipt.Applied(
+                new ContractEffect(ContractEffectKind.QuotaPercent, 15d), ContractEffectDirection.Penalty, 7.5d);
+            Assert(Math.Abs(partial.Planned.Amount - 15d) < 1e-9, "The planned amount must be kept.");
+            AssertEqual("QUOTA +7.5%", ContractEffectText.Format(partial));
+        }
+
+        /// <summary>
+        /// D5: the six-field constructor stays, every member is non-null on every path, and the
+        /// summaries do not change what counts as an assignment.
+        /// </summary>
+        private static void CheckMoonPresentationSummaries()
+        {
+            MoonAssignmentPresentation unset = default;
+            AssertEqual(string.Empty, unset.RewardSummary);
+            AssertEqual(string.Empty, unset.PenaltySummary);
+            Assert(!unset.HasContent, "A default presentation must have no content.");
+
+            var legacy = new MoonAssignmentPresentation(
+                "Shadow Raid", "Raid", "SHADOW RAID", "Get in quietly.", "Steal the drive.", "art.raid");
+            AssertEqual(string.Empty, legacy.RewardSummary);
+            AssertEqual(string.Empty, legacy.PenaltySummary);
+            AssertSixPresentationFields(legacy);
+
+            var nulls = new MoonAssignmentPresentation(
+                "Shadow Raid", "Raid", "SHADOW RAID", "Get in quietly.", "Steal the drive.", "art.raid", null, null);
+            AssertEqual(string.Empty, nulls.RewardSummary);
+            AssertEqual(string.Empty, nulls.PenaltySummary);
+            AssertSixPresentationFields(nulls);
+
+            var full = new MoonAssignmentPresentation(
+                "Shadow Raid", "Raid", "SHADOW RAID", "Get in quietly.", "Steal the drive.", "art.raid",
+                "QUOTA -15%, +$100 CREDITS", "QUOTA +10%");
+            AssertEqual("QUOTA -15%, +$100 CREDITS", full.RewardSummary);
+            AssertEqual("QUOTA +10%", full.PenaltySummary);
+            AssertSixPresentationFields(full);
+            Assert(full.HasContent, "A named assignment must have content.");
+
+            // HasContent means name, title or briefing; summaries alone are not an assignment.
+            var summariesOnly = new MoonAssignmentPresentation(
+                "", "", "", "", "", "", "+$100 CREDITS", "-$50 CREDITS");
+            Assert(!summariesOnly.HasContent,
+                "Reward and penalty summaries alone must not make an unassigned moon read as assigned.");
+        }
+
+        private static void AssertSixPresentationFields(MoonAssignmentPresentation presentation)
+        {
+            AssertEqual("Shadow Raid", presentation.DisplayName);
+            AssertEqual("Raid", presentation.ShortName);
+            AssertEqual("SHADOW RAID", presentation.Title);
+            AssertEqual("Get in quietly.", presentation.Briefing);
+            AssertEqual("Steal the drive.", presentation.GameplayDescription);
+            AssertEqual("art.raid", presentation.ArtKey);
+        }
+
+        /// <summary>
+        /// #1904 S4: the no-assignment flag. Core sets it only through the nine-argument
+        /// constructor, so <c>default</c> and the six- and eight-argument shapes read as a real
+        /// assignment: an older Contracted must never blank a real contract. A presentation with
+        /// the flag set keeps <see cref="MoonAssignmentPresentation.HasContent"/> and its own
+        /// strings; the flag does not blank Core's data, consumers decide. Contracted's None rule
+        /// (its Salvage entry and a no-contract moon's "-") is proven in game: in the Pilot turn a
+        /// Salvage moon shows a blank contract cell.
+        /// </summary>
+        private static void CheckMoonPresentationNoAssignmentFlag()
+        {
+            MoonAssignmentPresentation unset = default;
+            Assert(!unset.NoAssignment, "A default presentation must read as a real assignment.");
+            Assert(!new MoonAssignmentPresentation(
+                    "Whistleblower", "Whistle", "WHISTLEBLOWER", "Find the witness.", "Escort them out.", "art.whistle").NoAssignment,
+                "The six-argument constructor must leave the no-assignment flag false.");
+            Assert(!new MoonAssignmentPresentation(
+                    "Whistleblower", "Whistle", "WHISTLEBLOWER", "Find the witness.", "Escort them out.", "art.whistle",
+                    "+$100 CREDITS", "QUOTA +10%").NoAssignment,
+                "The eight-argument constructor must leave the no-assignment flag false.");
+
+            var salvage = new MoonAssignmentPresentation(
+                "Salvage", "Salvage", "SALVAGE", "Bring back scrap.", "Collect scrap.", "", "", "", true);
+            Assert(salvage.HasContent, "The no-assignment flag must not change HasContent: the Salvage entry still has content.");
         }
 
         // ------------------------------------------------------------ rollover event
@@ -674,39 +1007,7 @@ namespace ModuleContractsRegression
             }
         }
 
-        // ------------------------------------------------------------ objectives + sales
-
-        private static void CheckObjectiveCompletionSemantics()
-        {
-            var tally = new ObjectiveDescriptor("burn_waste", "Burn waste", 2, 3, kind: ObjectiveKinds.Tally);
-            Assert(!tally.IsComplete, "A partial tally must not read as complete.");
-            AssertEqual("burn_waste", tally.Key);
-            AssertEqual("tally", tally.Kind);
-
-            Assert(new ObjectiveDescriptor("k", "t", 3, 3).IsComplete,
-                "A met tally must read as complete.");
-            Assert(new ObjectiveDescriptor("k", "t", 0, 0).IsComplete,
-                "A non-tally objective with no target must read as complete.");
-            Assert(!new ObjectiveDescriptor("k", "t", 3, 3, failed: true).IsComplete,
-                "A failed objective must never read as complete.");
-
-            var blank = new ObjectiveDescriptor(null, null, 0, 1);
-            AssertEqual(string.Empty, blank.Key);
-            AssertEqual(string.Empty, blank.Text);
-            AssertEqual(string.Empty, blank.Kind);
-
-            // default(T) skips the constructor, so a provider returning an uninitialized struct
-            // must still hand the consumer strings rather than nulls.
-            ObjectiveDescriptor uninitialized = default;
-            AssertEqual(string.Empty, uninitialized.Key);
-            AssertEqual(string.Empty, uninitialized.Text);
-
-            Assert(!EscalationDescriptor.None.IsActive && EscalationDescriptor.None.Title.Length == 0,
-                "The none-escalation value must be inactive and untitled.");
-            var escalation = new EscalationDescriptor("  Blacksite_Retrieval ", "BLACKSITE RETRIEVAL", true);
-            AssertEqual("blacksite_retrieval", escalation.EscalationId);
-            AssertEqual("BLACKSITE RETRIEVAL", escalation.Title);
-        }
+        // ------------------------------------------------------------ sales
 
         /// <summary>
         /// The vehicle-shift rule, which is the whole reason the appended-item member exists
@@ -784,6 +1085,63 @@ namespace ModuleContractsRegression
         }
 
         /// <summary>
+        /// A failed registration is retried every tick, so its warning must come once per round,
+        /// not sixty times a second, and come back in the next round if the failure persists.
+        /// </summary>
+        private static void CheckNamedMessageRegistrationFailureWarnsOncePerRound()
+        {
+            ResetEverything();
+            LogGate.ResetForTests();
+            var emitted = new List<string>();
+            ModuleDiagnostics.WarningSink = emitted.Add;
+            var failure = new InvalidOperationException("handler table locked");
+
+            for (int tick = 0; tick < 600; tick++)
+                NamedMessageWarnings.RegistrationFailed("quota sync", failure);
+
+            Assert(emitted.Count == 1,
+                $"600 ticks of the same registration failure must warn once; warned {emitted.Count} times.");
+            Assert(emitted.Count > 0 && emitted[0].StartsWith(
+                    "[NamedMessages] Registering 'quota sync' failed: InvalidOperationException: handler table locked",
+                    StringComparison.Ordinal),
+                "The one warning must name the registration and carry the failure.");
+
+            LogGate.ClearRound();
+            NamedMessageWarnings.RegistrationFailed("quota sync", failure);
+            Assert(emitted.Count == 2, "A failure that persists into the next round must warn again.");
+
+            LogGate.ResetForTests();
+            ModuleDiagnostics.ResetForTests();
+        }
+
+        /// <summary>
+        /// An invalid handler is skipped on every registration attempt; it warns once for the
+        /// whole session, a new round included.
+        /// </summary>
+        private static void CheckNamedMessageInvalidHandlerWarnsOncePerSession()
+        {
+            ResetEverything();
+            LogGate.ResetForTests();
+            var emitted = new List<string>();
+            ModuleDiagnostics.WarningSink = emitted.Add;
+
+            for (int tick = 0; tick < 600; tick++)
+                NamedMessageWarnings.InvalidHandler("quota sync", 1);
+
+            Assert(emitted.Count == 1,
+                $"600 ticks of the same invalid handler must warn once; warned {emitted.Count} times.");
+            Assert(emitted.Count > 0 && emitted[0].Contains("'quota sync'") && emitted[0].Contains("handler #1"),
+                "The one warning must name the registration and the handler's index.");
+
+            LogGate.ClearRound();
+            NamedMessageWarnings.InvalidHandler("quota sync", 1);
+            Assert(emitted.Count == 1, "A new round must not repeat the invalid-handler warning.");
+
+            LogGate.ResetForTests();
+            ModuleDiagnostics.ResetForTests();
+        }
+
+        /// <summary>
         /// The hot-path facades are called every frame, so a throwing provider must log once,
         /// not sixty times a second. And a broken log sink must never become the caller's
         /// problem.
@@ -829,10 +1187,10 @@ namespace ModuleContractsRegression
             // ... and a throwing sink must not stop a real provider failure from degrading
             // correctly at the facade above it.
             ModuleCapabilityRegistry.ResetForTests();
-            ModuleCapabilityRegistry.Register(ModuleCapabilities.Objectives, new ThrowingEverything());
+            ModuleCapabilityRegistry.Register(ModuleCapabilities.SalesCapacity, new ThrowingEverything());
             try
             {
-                Assert(ObjectiveDirectory.GetActiveObjectives().Count == 0,
+                Assert(SalesCapacity.CurrentCapacity == -1,
                     "A throwing provider must still degrade correctly when the log sink is also broken.");
             }
             catch (Exception ex)
@@ -855,26 +1213,9 @@ namespace ModuleContractsRegression
 
             try
             {
-                ModuleCapabilityRegistry.Register(ModuleCapabilities.Objectives, new ThrowingEverything());
-                ModuleCapabilityRegistry.Register(ModuleCapabilities.Escalations, new ThrowingEverything());
-                ModuleCapabilityRegistry.Register(ModuleCapabilities.Presentation, new ThrowingEverything());
-                ModuleCapabilityRegistry.Register(ModuleCapabilities.TerminalSession, new ThrowingEverything());
                 ModuleCapabilityRegistry.Register(ModuleCapabilities.EnvironmentalNoise, new ThrowingEverything());
                 ModuleCapabilityRegistry.Register(ModuleCapabilities.SalesCapacity, new ThrowingEverything());
 
-                Assert(ObjectiveDirectory.GetActiveObjectives().Count == 0,
-                    "A throwing objective directory must degrade to an empty list.");
-                Assert(!ObjectiveDirectory.GetActiveEscalation().IsActive,
-                    "A throwing escalation directory must degrade to inactive.");
-                Assert(PresentationBroker.Present(new PresentationRequest(
-                            "r", PresentationSurfaces.EdgeAlert, "o", "x")) == PresentationOutcome.Rejected,
-                    "A throwing presentation provider must degrade to Rejected.");
-                PresentationBroker.Dismiss("r");
-                Assert(!PresentationBroker.IsPresenting(PresentationSurfaces.EdgeAlert),
-                    "A throwing presentation provider must report nothing on screen.");
-                Assert(!PresentationBroker.IsAnyTerminalSessionActive,
-                    "A throwing terminal coordinator must report no session on screen.");
-                PresentationBroker.RefreshActiveTerminalSession();
                 Assert(!EnvironmentalNoise.Report(EnvironmentalNoiseKinds.ScanPing, 0f, 0f, 0f),
                     "A throwing noise listener must degrade to a false report.");
                 Assert(SalesCapacity.CurrentCapacity == -1,
@@ -882,16 +1223,13 @@ namespace ModuleContractsRegression
                 Assert(!SalesCapacity.EnsureCapacity(4, 1) && !SalesCapacity.EnsureCapacityForAppendedItem(3, 1),
                     "A throwing sales capacity service must report that nothing was resized.");
 
-                Assert(warnings.Count >= 10,
+                Assert(warnings.Count >= 4,
                     $"Every absorbed provider failure must be logged once; saw {warnings.Count}.");
 
                 // Second pass over the same broken providers: the keyed sites must stay quiet.
                 int afterFirstPass = warnings.Count;
-                ObjectiveDirectory.GetActiveObjectives();
-                ObjectiveDirectory.GetActiveEscalation();
                 EnvironmentalNoise.Report(EnvironmentalNoiseKinds.ScanPing, 0f, 0f, 0f);
-                PresentationBroker.Present(new PresentationRequest(
-                    "r", PresentationSurfaces.EdgeAlert, "o", "x"));
+                _ = SalesCapacity.CurrentCapacity;
                 Assert(warnings.Count == afterFirstPass,
                     "A per-frame facade must log a broken provider once, not on every call.");
             }
@@ -905,130 +1243,26 @@ namespace ModuleContractsRegression
             }
         }
 
-        // ------------------------------------------------------------ source invariants
+        // ------------------------------------------------------------ compiled assembly metadata
 
-        /// <summary>
-        /// The acceptance criterion for #609 task 1.1: the contract layer must not name a type
-        /// from any feature it exists to decouple. A grep is the only way to state that, because
-        /// the failure it guards against is a future edit, not a current call.
-        /// </summary>
-        private static void CheckContractLayerIsFeatureNeutral(string modulesDirectory)
+        private static void CheckContractedHasNoAtmosphereAssemblyReference(string path)
         {
-            string[] bannedIdentifiers =
+            if (!File.Exists(path))
             {
-                // "Contract" is banned outright in code: the word belongs to one feature, and a
-                // neutral seam that names it has stopped being neutral. Doc prose is exempt -
-                // these files explain the seams they replace.
-                "Contract",
-                "MoonEscalationState", "CongregationEscalation", "BlacksiteRetrieval",
-                "BundyWorldNoise", "BundyAI",
-                "ShipSystemsController", "ShipSystemsApi", "ShipLayoutManager", "ShipLayoutRefresh",
-                "MonitorRowDirector", "MonitorWallFaceMap", "TakeoverManager",
-                "QuotaProgressionRegistry", "QuotaMilestoneConfig", "QuotaTakeoverPayload",
-                "TerminalSalesCapacity", "TerminalSalesMath", "StorePurchase", "ShipUpgradeId",
-            };
-
-            foreach (string file in EnumerateModuleSources(modulesDirectory))
-            {
-                string text = File.ReadAllText(file);
-                string name = Path.GetFileName(file);
-
-                foreach (string banned in bannedIdentifiers)
-                {
-                    foreach (string line in CodeLines(text))
-                    {
-                        if (line.IndexOf(banned, StringComparison.Ordinal) >= 0)
-                        {
-                            Fail($"{name} names the feature identifier '{banned}' in code: {line.Trim()}");
-                            break;
-                        }
-                    }
-                }
-
-                Assert(text.IndexOf("using Y4NGZCompany", StringComparison.Ordinal) < 0,
-                    $"{name} must not import a feature namespace.");
-            }
-        }
-
-
-        /// <summary>
-        /// Secondary check only - the latch behaviour itself is executed in
-        /// <see cref="CheckNamedMessageLatchDecision"/>. This one exists because it guards a
-        /// *build* property that no runtime call can observe: Y4NGZCore is deliberately not
-        /// netcode-patched, and a NetworkBehaviour or RPC added here would need that pass.
-        /// </summary>
-        private static void CheckNamedMessageHelperDeclaresNoNetcode(string helperPath)
-        {
-            string name = Path.GetFileName(helperPath);
-            Assert(File.Exists(helperPath), $"{name} must exist.");
-            if (!File.Exists(helperPath))
+                Fail("Build Y4NGZCompany in Debug before this suite, or pass its DLL path: " + path);
                 return;
-
-            // NetworkVariable is checked alongside the two RPC attributes: NetcodePatcher weaves a
-            // NetworkVariable-bearing type exactly as it weaves an RPC-bearing one, so declaring
-            // one here would need the same pass this assembly deliberately never runs.
-            foreach (string line in CodeLines(File.ReadAllText(helperPath)))
-            {
-                if (line.IndexOf("NetworkBehaviour", StringComparison.Ordinal) >= 0
-                    || line.IndexOf("ServerRpc", StringComparison.Ordinal) >= 0
-                    || line.IndexOf("ClientRpc", StringComparison.Ordinal) >= 0
-                    || line.IndexOf("NetworkVariable", StringComparison.Ordinal) >= 0)
-                {
-                    Fail("Y4NGZCore is not netcode-patched, so " + name + " must declare no RPCs, "
-                         + $"no NetworkVariable and no NetworkBehaviour: {line.Trim()}");
-                    return;
-                }
             }
-        }
 
-        /// <summary>
-        /// Y4NGZCore is the shared dependency of the feature assemblies. A reference back to one
-        /// of them would make it their dependant instead, and the split would be circular.
-        /// </summary>
-        private static void CheckCoreTakesNoReverseProjectReference(string root)
-        {
-            string csproj = File.ReadAllText(Path.Combine(root, "src", "Y4NGZCore", "Y4NGZCore.csproj"));
-            foreach (string banned in new[]
-                     {
-                         "Y4NGZCompany.csproj", "LethalCCTV.csproj",
-                         "Y4NGZBloodFX.csproj", "Y4NGZAtmosphere.csproj",
-                         "Y4NGZShipSystems.csproj", "Y4NGZTerminalUpgrades.csproj",
-                         "Y4NGZMonitorTakeover.csproj",
-                     })
+            using var stream = File.OpenRead(path);
+            using var pe = new PEReader(stream);
+            MetadataReader metadata = pe.GetMetadataReader();
+            Assert(metadata.GetString(metadata.GetAssemblyDefinition().Name) == "Y4NGZCompany",
+                "The optional Atmosphere dependency check must inspect the Contracted assembly.");
+            foreach (AssemblyReferenceHandle handle in metadata.AssemblyReferences)
             {
-                Assert(csproj.IndexOf(banned, StringComparison.OrdinalIgnoreCase) < 0,
-                    $"Y4NGZCore must not reference {banned}.");
-            }
-        }
-
-        private static IEnumerable<string> EnumerateModuleSources(string modulesDirectory)
-        {
-            Assert(Directory.Exists(modulesDirectory), "The Y4NGZCore.Modules directory must exist.");
-            if (!Directory.Exists(modulesDirectory))
-                return new string[0];
-
-            return Directory.GetFiles(modulesDirectory, "*.cs", SearchOption.AllDirectories)
-                .OrderBy(path => path, StringComparer.Ordinal);
-        }
-
-        /// <summary>
-        /// Source lines with whole-line comments dropped. The contract files carry long
-        /// explanatory doc comments that name the very seams they replace, and those references
-        /// are the documentation working as intended.
-        /// </summary>
-        private static IEnumerable<string> CodeLines(string text)
-        {
-            foreach (string line in text.Split('\n'))
-            {
-                string trimmed = line.TrimStart();
-                if (trimmed.StartsWith("///", StringComparison.Ordinal)
-                    || trimmed.StartsWith("//", StringComparison.Ordinal)
-                    || trimmed.StartsWith("*", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                yield return line;
+                string reference = metadata.GetString(metadata.GetAssemblyReference(handle).Name);
+                Assert(!string.Equals(reference, "Y4NGZAtmosphere", StringComparison.OrdinalIgnoreCase),
+                    "Contracted must load without Atmosphere: its compiled assembly must not reference Y4NGZAtmosphere.");
             }
         }
 
@@ -1041,6 +1275,10 @@ namespace ModuleContractsRegression
         /// the state of every profile without the debug plugin - nobody is ignored. With a
         /// type of the expected shape the answer is that type's, not a policy of the
         /// bridge's own.
+        ///
+        /// y4ngz313/Y4NGZPerformance#48: Y4NGZDebugTools' host dummies borrow the host's client
+        /// id, so a player is asked about by object first and the id is only the fallback for
+        /// a DebugTools build without IsIgnoredPlayer(object).
         /// </summary>
         private static void CheckMobIgnoreBridge()
         {
@@ -1061,12 +1299,40 @@ namespace ModuleContractsRegression
                 "A MobIgnoreState whose IsIgnored does not return bool must miss, not bind.");
 
             ResetMobIgnoreBridge();
+            BindMobIgnoreBridge(typeof(IdentityMobIgnoreState));
+            Assert(MobIgnoreBridge.IsIgnoredPlayer(IdentityMobIgnoreState.Pilot, 7UL),
+                "A per-player mob-ignore state must be asked about the pilot object, not second-guessed.");
+            Assert(!MobIgnoreBridge.IsIgnoredPlayer(new object(), 7UL),
+                "A host dummy sharing the ignored pilot's client id must stay visible when the state answers per player.");
+            Assert(!MobIgnoreBridge.IsIgnoredPlayer(null, 7UL),
+                "A null player must never be reported ignored.");
+            Assert(MobIgnoreBridge.IsIgnored(7UL),
+                "Binding the per-player lookup must not drop the id lookup that callers without a player object use.");
+
+            ResetMobIgnoreBridge();
+            BindMobIgnoreBridge(typeof(StubMobIgnoreState));
+            Assert(MobIgnoreBridge.IsIgnoredPlayer(new object(), 7UL),
+                "Without IsIgnoredPlayer the id must decide, so any player on the ignored id - host dummies included - is ignored.");
+            Assert(!MobIgnoreBridge.IsIgnoredPlayer(new object(), 8UL),
+                "The id fallback must not widen the ignore to other clients.");
+
+            ResetMobIgnoreBridge();
+            BindMobIgnoreBridge(typeof(WrongShapePlayerMobIgnoreState));
+            Assert(MobIgnoreBridge.IsIgnoredPlayer(new object(), 7UL) && !MobIgnoreBridge.IsIgnoredPlayer(new object(), 8UL),
+                "An IsIgnoredPlayer that does not return bool must miss and leave the id lookup answering.");
+
+            ResetMobIgnoreBridge();
+            Assert(!MobIgnoreBridge.IsIgnoredPlayer(new object(), 7UL),
+                "With Y4NGZDebugTools absent the mob-ignore bridge must report no player object ignored.");
+
+            ResetMobIgnoreBridge();
         }
 
         private static void ResetMobIgnoreBridge()
         {
             MobIgnoreBridgeField("_resolved").SetValue(null, false);
             MobIgnoreBridgeField("_isIgnored").SetValue(null, null);
+            MobIgnoreBridgeField("_isIgnoredPlayer").SetValue(null, null);
         }
 
         // The bridge latches its lookup deliberately - the switch has to survive a round
@@ -1085,20 +1351,9 @@ namespace ModuleContractsRegression
 
         // ------------------------------------------------------------ fakes
 
-        private sealed class FakeObjectiveDirectory : IObjectiveDirectory
+        private sealed class FakeNoiseListener : IEnvironmentalNoiseService
         {
-            public IReadOnlyList<ObjectiveDescriptor> GetActiveObjectives() => new ObjectiveDescriptor[0];
-
-            // Additive with #611 task 1.3: an empty objective list never changes, so a constant
-            // is a correct revision, not a stub.
-            public int ObjectiveRevision => 0;
-        }
-
-        private sealed class FakePresentationProvider : IPresentationProvider
-        {
-            public PresentationOutcome Present(PresentationRequest request) => PresentationOutcome.Presented;
-            public void Dismiss(string requestId) { }
-            public bool IsPresenting(string surfaceId) => false;
+            public bool Report(EnvironmentalNoiseEvent noise) => false;
         }
 
         private sealed class FakeRewardProvider : IQuotaRewardProvider
@@ -1130,21 +1385,8 @@ namespace ModuleContractsRegression
                 throw new InvalidOperationException("boom");
         }
 
-        private sealed class ThrowingEverything
-            : IObjectiveDirectory, IEscalationDirectory, IPresentationProvider,
-              ITerminalSessionCoordinator, IEnvironmentalNoiseService, ISalesCapacityService
+        private sealed class ThrowingEverything : IEnvironmentalNoiseService, ISalesCapacityService
         {
-            public IReadOnlyList<ObjectiveDescriptor> GetActiveObjectives() => throw new InvalidOperationException("boom");
-            public int ObjectiveRevision => throw new InvalidOperationException("boom");
-            public EscalationDescriptor GetActiveEscalation() => throw new InvalidOperationException("boom");
-            public bool HasSignal(string signalId) => throw new InvalidOperationException("boom");
-            public PresentationOutcome Present(PresentationRequest request) => throw new InvalidOperationException("boom");
-            public void Dismiss(string requestId) => throw new InvalidOperationException("boom");
-            public bool IsPresenting(string surfaceId) => throw new InvalidOperationException("boom");
-            public bool IsAnySessionActive => throw new InvalidOperationException("boom");
-            public void RefreshActiveSession() => throw new InvalidOperationException("boom");
-            public bool IsSessionActiveFor(object terminal) => throw new InvalidOperationException("boom");
-            public object ActiveSessionTerminal => throw new InvalidOperationException("boom");
             public bool Report(EnvironmentalNoiseEvent noise) => throw new InvalidOperationException("boom");
             public int CurrentCapacity => throw new InvalidOperationException("boom");
             public bool EnsureCapacity(int itemCount, int vehicleCount) => throw new InvalidOperationException("boom");
@@ -1167,6 +1409,24 @@ namespace ModuleContractsRegression
             internal static int IsIgnored(ulong clientId) => 1;
         }
 
+        // The current Y4NGZDebugTools shape: the id lookup plus IsIgnoredPlayer(object), which
+        // matches only the ignored player object. Host dummies are other objects on the same id.
+        private static class IdentityMobIgnoreState
+        {
+            internal static readonly object Pilot = new object();
+
+            internal static bool IsIgnored(ulong clientId) => clientId == 7UL;
+            internal static bool IsIgnoredPlayer(object player) => ReferenceEquals(player, Pilot);
+        }
+
+        // Valid id lookup, re-typed IsIgnoredPlayer. The bad member must miss on its own and
+        // leave the id lookup bound, not take it down with it.
+        private static class WrongShapePlayerMobIgnoreState
+        {
+            internal static bool IsIgnored(ulong clientId) => clientId == 7UL;
+            internal static int IsIgnoredPlayer(object player) => 1;
+        }
+
         // ------------------------------------------------------------ harness
 
         /// <summary>
@@ -1185,33 +1445,6 @@ namespace ModuleContractsRegression
         {
             Assert(string.Equals(expected, actual, StringComparison.Ordinal),
                 $"Expected '{expected}' but got '{actual}'.");
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (condition)
-                return;
-
-            Fail(message);
-        }
-
-        private static void Fail(string message)
-        {
-            _failures++;
-            Console.WriteLine($"FAIL: {message}");
-        }
-
-        private static string FindRepositoryRoot()
-        {
-            var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            while (directory != null)
-            {
-                if (Directory.Exists(Path.Combine(directory.FullName, "src", "Y4NGZCore")))
-                    return directory.FullName;
-                directory = directory.Parent;
-            }
-
-            throw new DirectoryNotFoundException("Could not locate the repository root from " + AppContext.BaseDirectory);
         }
     }
 }

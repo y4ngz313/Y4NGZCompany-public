@@ -249,15 +249,6 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
                 out source);
         }
 
-        public static bool TryResolveFirstPose(string objectKind, out AuthoredInteriorPlacementPose pose)
-        {
-            pose = default;
-            if (!TryResolvePoses(objectKind, out List<AuthoredInteriorPlacementPose> poses) || poses.Count == 0)
-                return false;
-            pose = poses[0];
-            return true;
-        }
-
         public static bool TryResolvePoses(string objectKind, out List<AuthoredInteriorPlacementPose> poses)
         {
             Load();
@@ -702,9 +693,9 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
                 isLocal: true,
                 legacyLocalImportKey: LegacyLocalDefuseImportKey,
                 requiredKind: AuthoredInteriorPlacementKinds.DeadDropBomb);
-            // The standalone breach profile now lives in the unified local data
-            // directory (#155's startup migration moves it there); the old
-            // LGUContractHUD/ home is still checked for pre-migration installs.
+            // The standalone breach profile lives in the unified local data
+            // directory; #155's startup move into it was removed in #1702, so the
+            // old LGUContractHUD/ home is still checked for older installs.
             // Same import key: whichever copy is found first wins, once.
             changed |= ImportLegacyBreachProfile(
                 Path.Combine(Paths.ConfigPath, LocalFolderName, LegacyBreachFileName),

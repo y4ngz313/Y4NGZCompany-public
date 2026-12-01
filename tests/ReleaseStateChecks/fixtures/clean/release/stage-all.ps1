@@ -11,11 +11,11 @@ $PackageNamespace = "Y4NGZ313"
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 
 $CoreDependency = "$PackageNamespace-Y4NGZCore-1.1.0"
-$InteractionsDependency = "$PackageNamespace-Y4NGZInteractions-1.0.2"
+$InteractionsDependency = "$PackageNamespace-Y4NGZInteractions-1.0.3"
 
 $PackageDefinitions = [ordered]@{
     "Contracted" = @{
-        Version     = "1.0.0"
+        Version     = "1.0.1"
         ProjectDir  = "src\Y4NGZCompany"
         Project     = "src\Y4NGZCompany\Y4NGZCompany.csproj"
         Dependencies = @(

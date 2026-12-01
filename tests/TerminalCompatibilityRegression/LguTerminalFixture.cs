@@ -9,6 +9,7 @@ using HarmonyLib;
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Core.Compatibility;
+using static Checks;
 
 // #1219 H2. Shared by TerminalCompatibilityRegression and MoonsPlusCompatibilityRegression.
 //
@@ -504,10 +505,4 @@ internal static class LguTakeoverRows
         => ContractsBootstrap.Log.Warnings.Concat(ContractsBootstrap.Log.Infos)
             .Where(line => line.StartsWith(LogPrefix, StringComparison.Ordinal) && !line.Contains("prefix attached"))
             .ToList();
-
-    private static void Check(bool condition, string message)
-    {
-        if (!condition)
-            throw new InvalidOperationException(message);
-    }
 }

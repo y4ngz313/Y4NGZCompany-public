@@ -11,7 +11,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
 using Debug = UnityEngine.Debug;
 
-// #1219 G5. Play Mode HDRP fixture over the BUILT LethalCCTV.dll and Y4NGZCore.dll. Everything under
+// Play Mode HDRP fixture over the BUILT LethalCCTV.dll and Y4NGZCore.dll. Everything under
 // test is production code reached by reflection: QuadMonitor.Spawn allocates the feed RTs and starts
 // NightVisionBaker, QuadCameraAssignment.Assign binds the feed (Feed profile, throttle, bake
 // registration), CctvOutlineEffectBridge draws the ping, CameraRenderProfile holds the leases and
@@ -22,6 +22,13 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
 {
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
     const float BaselineTickAverageMs = 4.549f, BaselineTickWorstMs = 47.13f;
+    // The halo blends (255,10,0) over the scene at near-band alpha 0.45 in sRGB display space, so a halo
+    // pixel's red excess, r - max(g, b), is 245 x 0.45 x opacity = 110 on a neutral scene whatever its brightness;
+    // the far band (0.18) and hidden parts (0.45 x 0.40) reach 44. 80 counts the near band of visible parts from 73%
+    // pop-in opacity up and nothing else (the night-vision bake's tint is near-neutral).
+    const int HaloRedExcess = 80;
+    // OutlineHaloStyle.FadeOutSeconds: a cleared ping's halo fades this long, and the squad effects stay on until then.
+    const float HaloFadeSeconds = 0.2333f;
     static readonly List<string> CapturedLog = new List<string>();
     static int _guardCompletionFrame = -1;
     static long _guardCompletionTicks;
@@ -120,6 +127,8 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
         }
         Debug.Log("CCTV_LOG " + text);
     }
+
+    static bool PurchasedPrefix(ref bool __result) { __result = true; return false; }
 
     IEnumerator Start()
     {
@@ -228,10 +237,10 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
         Type tmpSettings = Type.GetType("TMPro.TMP_Settings, Unity.TextMeshPro", true);
         tmpSettings.GetField("s_Instance", All).SetValue(null, ScriptableObject.CreateInstance(tmpSettings));
 
-        // Purchase state is the ship's unlockable list / ShipSystems authority; seed the cached answer.
+        // Purchase state is the ship's unlockable list behind an ownership-session gate, so no cache can be seeded here.
         Type unlockable = T("Y4NGZCompany.ShipSystems.Surveillance.CCTVTerminalUnlockable");
-        Set(unlockable, null, "_cachedPurchased", true);
-        Set(unlockable, null, "_purchasedCacheValidUntil", float.MaxValue);
+        harmony.Patch(unlockable.GetMethod("IsPurchased", All, null, Type.EmptyTypes, null),
+            prefix: new HarmonyMethod(typeof(CctvSquadPingHdrpChecks).GetMethod(nameof(PurchasedPrefix), BindingFlags.NonPublic | BindingFlags.Static)));
         Require((bool)Call(unlockable, null, "IsPurchased"), "CCTV terminal reads purchased");
         return harmony;
     }
@@ -311,8 +320,12 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
     IEnumerator Scenario()
     {
         Type profile = T("Y4NGZCompany.ShipSystems.Rendering.CameraRenderProfile");
-        Type bridge = T("Y4NGZCompany.ShipSystems.Surveillance.OutlineEffect.CctvOutlineEffectBridge");
-        Type channel = T("Y4NGZCompany.ShipSystems.Surveillance.OutlineEffect.CctvOutlineChannel");
+        Type bridge = T("Y4NGZCompany.ShipSystems.Surveillance.CctvOutlineEffectBridge");
+        Type channel = T("Y4NGZCompany.ShipSystems.Surveillance.CctvOutlineChannel");
+        // The outline module is Core's; the bridge that drives it and its channel stay in LethalCCTV.
+        Type outlineEffect = _core.GetType("Y4NGZCompany.ShipSystems.Rendering.Outlines.OutlineEffect");
+        Require(outlineEffect != null && bridge.Assembly == _cctv && channel.Assembly == _cctv,
+            "OutlineEffect ships in Y4NGZCore.dll; CctvOutlineEffectBridge and CctvOutlineChannel in LethalCCTV.dll");
         Type quadMonitor = T("Y4NGZCompany.ShipSystems.Surveillance.QuadMonitor");
         Type assignment = T("Y4NGZCompany.Facility.Cameras.QuadCameraAssignment");
         Type cctvCamera = T("Y4NGZCompany.Facility.Cameras.CCTVCamera");
@@ -324,7 +337,7 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
         object hostile = Enum.ToObject(channel, 0);
 
         // Subscribed before NightVisionBaker so it runs first on the same camera: while the fixture's
-        // black overlay lease is live, the feed's raw frame is black exactly as the old blackout was.
+        // black overlay lease is live, the feed's raw frame is black, the blacked-out image FeedGuard catches.
         RenderPipelineManager.endCameraRendering += PaintBlackWhileLeased;
         RenderPipelineManager.beginCameraRendering += CountRender;
 
@@ -427,6 +440,7 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
             Check(coldLease != null && (bool)Get(leaseType, coldLease, "IsActive") && !(bool)Get(leaseType, coldLease, "IsRevoked"),
                 "healthy first-render dark-feed ping retains its lease");
             Check(!GuardLogged(null), "unmeasured exposure initializer does not suppress a dark-feed ping");
+            // The cleared halo fades for HaloFadeSeconds; the 3 s warm-up below outlasts it, so the baseline has no halo.
             _pingActive = false;
             Call(bridge, null, "ClearSquadPing", _target);
             Call(bridge, null, "ClearSquadCameras");
@@ -458,9 +472,12 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
             {
                 Save(displayTargets[0], "feed-ping.png"); Save(_gameplayTarget, "gameplay-ping.png");
                 Sample heldFeed = Measure(displayTargets[0], _feed);
-                Check(heldFeed.Red >= 30, "feed outline persists outside the source-render callback (" + heldFeed.Red + " pixels)");
-                Component feedEffect = _feed.GetComponent(T("Y4NGZCompany.ShipSystems.Surveillance.OutlineEffect.OutlineEffect"));
-                var mask = feedEffect != null ? (RenderTexture)Get(feedEffect.GetType(), feedEffect, "renderTexture") : null;
+                int heldFloor = HaloPixelFloor(displayTargets[0], _feed);
+                Check(heldFeed.Red >= heldFloor, "feed halo persists outside the source-render callback (" + heldFeed.Red + " near-band pixels, floor " + heldFloor + ")");
+                Component feedEffect = _feed.GetComponent(outlineEffect);
+                Check(feedEffect != null && (string)Get(feedEffect.GetType(), feedEffect, "LeaseName") == "cctv-outline",
+                    "the feed's Core OutlineEffect carries the cctv-outline lease name");
+                var mask = feedEffect != null ? (RenderTexture)Get(feedEffect.GetType(), feedEffect, "_mask") : null;
                 Record("FIXTURE_MASK feed=" + (mask != null ? "present" : "missing"));
                 if (mask != null)
                 {
@@ -472,18 +489,25 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
                 outlineLease = Call(profile, null, "NewestOverlay", _feed);
                 Check(Same(feedSettings, feedDuringPing), "ping writes no frame setting on the stripped feed");
                 Check(gameplayDuringPing["CustomPass"] && gameplayDuringPing["CustomPass.mask"], "gameplay camera holds a CustomPass lease during the ping");
-                Check(outlineLease != null && (bool)Get(leaseType, outlineLease, "IsActive") && !(bool)Get(leaseType, outlineLease, "IsRevoked"),
-                    "feed outline is a live, unrevoked overlay lease (" + (outlineLease != null ? (string)Get(leaseType, outlineLease, "Effect") : "none") + ")");
+                Check(outlineLease != null && (bool)Get(leaseType, outlineLease, "IsActive") && !(bool)Get(leaseType, outlineLease, "IsRevoked") &&
+                    (string)Get(leaseType, outlineLease, "Effect") == "cctv-outline",
+                    "feed outline is a live, unrevoked cctv-outline overlay lease (" + (outlineLease != null ? (string)Get(leaseType, outlineLease, "Effect") : "none") + ")");
             });
-        Evaluate("feed", feedBaseline, feedPing);
-        Evaluate("gameplay", gameplayBaseline, gameplayPing);
+        Evaluate("feed", feedBaseline, feedPing, HaloPixelFloor(displayTargets[0], _feed));
+        Evaluate("gameplay", gameplayBaseline, gameplayPing, HaloPixelFloor(_gameplayTarget, _gameplay));
         Check(!GuardLogged(null), "FeedGuard stayed quiet throughout the outline overlay");
 
-        // Expiry, as CctvSquadPing.Tick expires a root.
+        // Expiry, as CctvSquadPing.Tick expires a root. The halo's hold ended at _pingIssuedAt + 4 s; it fades for
+        // HaloFadeSeconds, and a squad effect cleared during that fade stays on until the fade ends.
         _pingActive = false;
         Call(bridge, null, "ClearSquadPing", _target);
         Call(bridge, null, "ClearSquadCameras");
+        var gameplayEffect = (Behaviour)_gameplay.GetComponent(outlineEffect);
+        bool fading = Time.unscaledTime < _pingIssuedAt + 4f + HaloFadeSeconds;
+        Check(gameplayEffect != null && gameplayEffect.enabled == fading,
+            fading ? "the gameplay squad effect stays on while the expired halo fades" : "the gameplay squad effect goes off at the clear once the fade has ended");
         yield return WaitSeconds(0.5f);
+        Check(gameplayEffect != null && !gameplayEffect.enabled, "the gameplay squad effect is off once the fade has ended");
         var feedAfter = new List<Sample>(); var gameplayAfter = new List<Sample>();
         yield return Collect(displayTargets[0], _feed, feedAfter, gameplayAfter, 0.6f);
         Check(feedAfter.Max(s => s.Red) <= 5 && gameplayAfter.Max(s => s.Red) <= 5,
@@ -514,6 +538,7 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
         }
         _timing = false;
         int frames = Time.frameCount - frameStart;
+        // The cleared halo fades for HaloFadeSeconds; the FeedGuard case below waits 1.5 s, well past it.
         _pingActive = false;
         Call(bridge, null, "ClearSquadPing", _target);
         Call(bridge, null, "ClearSquadCameras");
@@ -656,6 +681,9 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
 
         RenderPipelineManager.endCameraRendering -= PaintBlackWhileLeased;
         RenderPipelineManager.beginCameraRendering -= CountRender;
+        // While Tick and Pump still drive the feed, so the feed and the gameplay camera both render.
+        yield return ObjectiveHintHostChecks.Run(_core, _cctv, _gameplay, _gameplayTarget, _feed, displayTargets[0],
+            _target.GetComponent<Renderer>(), TargetBox, HaloPixelFloor, Read, Save, Check, Record);
         _driving = false;
         yield return CctvRenderSchedulerChecks.Run(_cctv, _feed, Check, Record);
         yield return CctvRenderSchedulerChecks.RunUnobserved(_cctv, _feed, _tick, Check, Record);
@@ -814,7 +842,7 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
                 bool near = region.Contains(new Vector2(u, v)) || mirror.Contains(new Vector2(u, v));
                 if (near)
                 {
-                    if (p.r > 90 && p.r > p.g * 1.6f && p.r > p.b * 1.6f) red++;
+                    if (p.r - Math.Max(p.g, p.b) >= HaloRedExcess) red++;
                     continue;
                 }
                 double luma = (0.2126 * p.r + 0.7152 * p.g + 0.0722 * p.b) / 255.0;
@@ -828,6 +856,14 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
 
     Rect TargetRegion(Camera camera)
     {
+        Rect box = TargetBox(camera);
+        const float margin = 0.08f;
+        return Rect.MinMaxRect(box.xMin - margin, box.yMin - margin, box.xMax + margin, box.yMax + margin);
+    }
+
+    // The target's bounds projected into the camera's viewport.
+    Rect TargetBox(Camera camera)
+    {
         Bounds bounds = _target.GetComponent<Renderer>().bounds;
         float minX = 1, minY = 1, maxX = 0, maxY = 0;
         for (int i = 0; i < 8; i++)
@@ -837,8 +873,20 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
             minX = Mathf.Min(minX, viewport.x); maxX = Mathf.Max(maxX, viewport.x);
             minY = Mathf.Min(minY, viewport.y); maxY = Mathf.Max(maxY, viewport.y);
         }
-        const float margin = 0.08f;
-        return Rect.MinMaxRect(minX - margin, minY - margin, maxX + margin, maxY + margin);
+        return Rect.MinMaxRect(minX, minY, maxX, maxY);
+    }
+
+    // The fewest near-band pixels a frame of the texture must show: a quarter of the near ring around the
+    // target's projected box (its perimeter in texture pixels times the near radius docs/CCTV_OPERATIONS.md "Outline
+    // effect" gives for this height, 2 px at 520 rows, rounded, 1 to 4), never below 30. The box over-states the
+    // silhouette and the bake warps it, hence only a quarter.
+    int HaloPixelFloor(RenderTexture texture, Camera camera)
+    {
+        Rect box = TargetBox(camera);
+        float width = (Mathf.Clamp01(box.xMax) - Mathf.Clamp01(box.xMin)) * texture.width;
+        float height = (Mathf.Clamp01(box.yMax) - Mathf.Clamp01(box.yMin)) * texture.height;
+        int near = Mathf.Clamp((int)Math.Floor(2.0 * texture.height / 520.0 + 0.5), 1, 4);
+        return Mathf.Max(30, (int)(0.25f * 2f * (width + height) * near));
     }
 
     static Color32[] Read(RenderTexture texture)
@@ -900,14 +948,14 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
             " peak=" + peak.ToString("0.0000") + " colored=" + colored + "/" + pixels.Length);
     }
 
-    void Evaluate(string name, List<Sample> baseline, List<Sample> ping)
+    void Evaluate(string name, List<Sample> baseline, List<Sample> ping, int floor)
     {
         float baseLuma = baseline.Average(s => s.Background), pingLuma = ping.Average(s => s.Background);
         float texture = baseline.Average(s => s.Texture);
         float minPingRatio = ping.Min(s => s.Background) / baseLuma;
         float maxPingRatio = ping.Max(s => s.Background) / baseLuma;
         int baseRed = baseline.Max(s => s.Red);
-        int outlined = ping.Count(s => s.Red >= 30);
+        int outlined = ping.Count(s => s.Red >= floor);
         float minBaseline = float.PositiveInfinity, maxBaseline = 0f, minTexture = float.PositiveInfinity;
         foreach (Sample sample in baseline)
         {
@@ -923,13 +971,13 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
                " baselineRange=" + minBaseline.ToString("0.0000") + ".." + maxBaseline.ToString("0.0000") +
                " baselineMinTexture=" + minTexture.ToString("0.0000"));
         Record("HDRP_OUTLINE_PIXELS " + name + " baselineMax=" + baseRed + " pingMin=" + ping.Min(s => s.Red) + " pingMax=" + ping.Max(s => s.Red) +
-               " framesWithOutline=" + outlined + "/" + ping.Count);
+               " floor=" + floor + " framesWithOutline=" + outlined + "/" + ping.Count);
         Check(baseline.All(s => s.Background > 0.04f && s.Texture > 0.01f),
             name + " every baseline source render is lit, textured and not black");
         Check(baseLuma > 0f && minPingRatio >= 0.90f && maxPingRatio <= 1.10f,
             name + " every ping source render, including the first two, stays within +/-10% background luminance");
         Check(baseRed <= 5, name + " has no outline pixels before the ping");
-        Check(outlined * 2 >= ping.Count, name + " shows outline pixels during the ping");
+        Check(outlined * 2 >= ping.Count, name + " shows the halo's near band (at least " + floor + " pixels) in at least half the ping frames");
     }
 
     void ReportTiming(string name, List<double> samples)
@@ -988,7 +1036,8 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
         {
             while (renderedSeconds < seconds)
             {
-                Require(Time.realtimeSinceStartup < deadline, "feed completed its bounded rendered-time warm-up");
+                if (Time.realtimeSinceStartup >= deadline)
+                    Require(false, "feed completed its bounded rendered-time warm-up (" + WarmFeedState(renders, renderedSeconds) + ")");
                 yield return null;
             }
         }
@@ -998,6 +1047,23 @@ public class CctvSquadPingHdrpChecks : MonoBehaviour
         }
         Record("FIXTURE_WARMUP sourceRenders=" + renders + " firstFrame=" + firstFrame +
             " completedFrame=" + Time.frameCount + " renderedSeconds=" + renderedSeconds.ToString("0.000"));
+    }
+
+    // What the feed's render path looked like when the warm-up timed out.
+    string WarmFeedState(int renders, float renderedSeconds)
+    {
+        Type focus = T("Y4NGZCompany.ShipSystems.Surveillance.MonitorFocus");
+        Type display = T("Y4NGZCompany.ShipSystems.Surveillance.CCTVVanillaMonitorDisplay");
+        Type throttleType = T("Y4NGZCompany.Facility.Cameras.CCTVCameraThrottle");
+        var throttle = (Behaviour)_feed.GetComponent(throttleType);
+        return "renders=" + renders + " renderedSeconds=" + renderedSeconds.ToString("0.000") + " frame=" + Time.frameCount +
+            " feedEnabled=" + _feed.enabled + " feedActive=" + _feed.gameObject.activeInHierarchy +
+            " target=" + (_feed.targetTexture != null ? _feed.targetTexture.name : "none") +
+            " throttle=" + (throttle == null ? "none" : throttle.enabled + " active=" + Get(throttleType, throttle, "_activeInterval") +
+                " elapsed=" + Get(throttleType, throttle, "_elapsed") + " slot=" + Get(throttleType, throttle, "_slot")) +
+            " focused=" + Get(focus, null, "IsFocused") + " facility=" + Get(focus, null, "IsFacilityFeedActive") +
+            " activeSlot=" + Get(focus, null, "ActiveSlot") + " cctvMode=" + Get(display, null, "IsCctvModeActive") +
+            " deltaTime=" + Time.deltaTime.ToString("0.0000");
     }
 
     static IEnumerator WaitSeconds(float seconds)

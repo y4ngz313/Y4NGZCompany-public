@@ -13,11 +13,16 @@ Both accept `-UnityEditor` and `-ProjectDirectory`. `Run.ps1` also accepts `-Bun
 and `-ContractsBundlePath` (defaulting to `runtime-assets/blacksite-ship.bundle` and
 `runtime-assets/lgucontracts.bundle`); the cargo layout scenarios need the contracts bundle
 because they measure the real crate. Native checks also accept
-`-GameManagedDirectory` and `-BepInExCoreDirectory`. `run-regressions.ps1` registers `Run.ps1`
-only, as the external `BlacksiteLandingCombatChecks` suite: it is skipped by a plain `all` run
+`-GameManagedDirectory` and `-BepInExCoreDirectory`. The core directory defaults to
+`$env:APPDATA/com.kesomannen.gale/lethal-company/profiles/Pilot/BepInEx/core`;
+override it for another profile. Before staging or launching Unity, the runner requires
+`BepInEx.dll`, `0Harmony.dll`, `Mono.Cecil.dll`, `MonoMod.RuntimeDetour.dll` and
+`MonoMod.Utils.dll` there, reporting the resolved directory and all missing files (#1788).
+`run-regressions.ps1` registers `Run.ps1`
+only, as the external `BlacksiteLandingCombatChecks` suite: it is skipped by `all -BeforeLanding`
 and executed by `-Suite BlacksiteLandingCombatChecks -IncludeExternal`. `RunNative.ps1` is
-never invoked by any script - it is a hand-run entry point, which is why a runtime change can
-leave its expectations stale without any suite going red (#1101). `RunNative.ps1`
+invoked explicitly or through `.claude/skills/blacksite-native-sweep/native-sweep.ps1`;
+it is not registered by `run-regressions.ps1` (#1101). `RunNative.ps1`
 loads the current Company Release DLL from `src/Y4NGZCompany/bin/Release`, so produce it
 first with `release/stage-all.ps1 -Package Contracted -NoZip` - the isolated Release
 validation path - and never with a bare `dotnet build -c Release`, which replaces the shared
@@ -31,12 +36,19 @@ against the caller's location before they reach Unity, whose working directory i
 generated project (#1101). Nothing is copied
 into a game profile. Local game binaries remain in ignored test artifacts.
 
+`-F2WeaponBundlePath` defaults to
+`$env:APPDATA/com.kesomannen.gale/lethal-company/profiles/Pilot/BepInEx/plugins/BetterArmory/y4ngz-upgrades-mx16a4.armorybundle`.
+`MovingRifle`, `CloseRifle`, `Motion` and `All` require that file and forward its resolved
+path to Unity; override the parameter for another installed bundle (#1788).
+
 For a bounded check, pass `-Check Witness`, `Raid`, `Motion`, `Combat`, `Transport`, `Parity` or
 `Backup` (the full list is `RunNative.ps1`'s `ValidateSet`);
 the default `All` runs the full ordered chain. `-CompanyAssembly` and `-CoreAssembly`
 select explicit candidate DLLs. A focused success is recorded as `PASS focused <name>` in
 the fixture project's `results.txt`; it does not claim the other groups ran.
 `Transport` exercises physical cart coupling and rendezvous occupancy.
+`Masked` covers #1702 S9 native sight, soldier hold/pose and 3 s kill, stun rescue, corpse conversion/cap, reset purge and client refusal through documented offline transport boundaries.
+Since #1788 W2-S1 it also runs `DEAD_SOLDIER_QUIET` (`MaskedVsSoldiersChecks.RunDeadSoldierQuiet`): after a real `KillEnemy` with a retained `FixtureDog` contact, it runs 600 real 60 Hz frames on the host and on a late joiner and requires one `reason=Disabled liveContact=False` decision line, the one-time host release, a settled corpse on each peer and no later combat or presentation work. Base is red on 11 invariants; the fix is green. Mutations that fail it: `DisableForDeath` without `ClearTarget`, and a corpse that never settles. Since #1788 W4-S1 it also runs `HELD_STILL` (`MaskedVsSoldiersChecks.RunHeldStill`) on the real soldier prefab and authored controllers at 60 Hz: A a rifleman held for the full 3.0 s and turned, B a baton raider on the host and a client with a mid-hold reaction, C a stun rescue; it requires the locomotion, turn and aim parameters at 0, layer 0 in StandingPatrol, no gesture or hit trigger and the body pinned facing the captor during the hold, no death state at the turn, and the writer back with no run burst after the rescue.
 `Motion` exercises lifecycle, ladder presentation, measured rifle poses and (#1219 C1) the navmesh
 island row, `RunPathEndIsland`: a goal on an unreachable island reads `Stalled` and not arrived at the
 end of its Partial path.
@@ -44,6 +56,7 @@ Use the controller-only contracts bundle produced by
 `asset-pipeline/patch-blacksite-controller.py` for a controller-only animation change.
 Its byte-preservation receipt is not a substitute for native loadback or a rendered preview.
 `-RenderDirectory <dir>` (#1271 S6) drops `-nographics` for that run and lets `BlacksitePresentationCapture.Shot`/`ShotAround` (`PresentationCapture.cs`) write built-in-pipeline review PNGs into `<dir>`; point it under the artifacts root (`C:\Lethal Company Modding\artifacts\Y4NGZCompany\...`), never inside the worktree. Without it every capture call is a no-op.
+`Prewarm` (#1788 R5, focused only, never in `All`; `PrewarmChecks.cs`) keeps a graphics device because `ShaderVariantCollection.WarmUp*` does nothing without a GPU. It loads the real ship prefab and the real hosted rifle clips (`-HostedClipBundlePath`, default the Pilot profile's `y4ngz-upgrades-mx16a4.armorybundle`, AudioClips `S_MX16A4_Fire_*`; `gunshot01`/`gunshot02` from the contracts bundle when it is absent, and the log says which) and steps real frames. A BASE DLL run only reports (`[PrewarmTiming] mode=base ...`) and writes `-PrewarmEvidence` (default `<project>/prewarm-evidence.txt`: variant/material counts and each normalised clip's samples, channels, frequency, SHA-256). A candidate run (`BlacksiteRuntimePrewarm.AdvanceShipMaterialsForSpawn` present) drives `PrepareHostedShotsStep` then `Advance(true)` per frame, spawns the real hull on frame 10 through the `DoorApplyChecks` Hull and ticks it, and asserts: one owner per frame (no frame, the spawned ship's claim frame included, holds both an audio and a prewarm unit), no frame over 8 ms, the staged variant count equal to the one computed with the base rule and to the base evidence, clip equivalence with the base evidence (or the synchronous fallback when there is none), no hull renderer rendering before `ShipMaterialsReady`, and both preparations done within 600 frames. Run the base DLL first, then the candidate, with the same `-PrewarmEvidence`; the candidate writes `<name>-candidate.txt` beside it.
 
 `NativeChecks.Run` aborts the whole native run on the first exception any check throws: the
 fixtures are one ordered chain (`NativeChecks` -> `HandoffChecks` -> ... ->
@@ -766,11 +779,25 @@ attached; none within 6 s fails as a setup error) and the ledger is played as in
 `RunNpcLeash` and the cart-only physics fixture are narrower checks. They do not replace
 this coupled-body test or establish host/client synchronization in a live raid.
 
-## Cart recovery rows (#1219 D3, #1293 R2, #1305 H1, H4, `CartRecoveryChecks.cs`, `-Check CartRecovery`)
+## Cart recovery rows (#1219 D3, #1293 R2, #1305 H1, H4, J1, J2, K1, K2, `CartRecoveryChecks.cs`, `MotorLatchChecks.cs`, `-Check CartRecovery`)
 
 `-Check CartRecovery` runs the stuck-cart and magnet rows on the Transport coupling harness, without
-the Transport rows ahead of them, and prints one `PASS CartRecovery (#1219 D3, #1293 R2 A1a, #1305 H1, H4)`
+the Transport rows ahead of them, and prints one `PASS CartRecovery (#1219 D3, #1293 R2 A1a, #1305 H1, H4, J1, J2, K1)`
 line with each row's summary.
+
+Since #1305 J2 the stuck memory is the record's, not the cart's: the manifest keeps one
+`BlacksiteObjectiveAttempts` per record (`Attempts(objectId)`: `NoteBlocked`, `Stuck`, `StuckToken`
+`none|armed|latched`). `Release` feeds it only for a Carried PlanRefused or NoProgress release with the
+cart's route proof (`ProveNpcExitServer`): a proof disarms it, and #1305 K2 (R31) a refusal whose
+blocker is the motor's (`Physical`) arms it, a second one from the same pose and leg latching it; a
+Door, WrongLeg or `None` blocker, PortalRefused and a Reserved release never write it. Cart release lines print the cause name (`cart released,
+reason=PlanRefused|NoProgress|Separated|HolderLost|...`), and the board (`SelectOperator`) offers a
+Stuck record to nobody.
+
+- `J2_RELEASE_INFO_LINE` (#1305 J2, `ReleaseInfoLineChecks.cs`, run first): a NoProgress release of a
+  Carried cart (the monitor's `AnswerStalledRecord`), with the UAT diagnostics muted, writes exactly
+  one Info line `PAYLOAD_RELEASE cart=<id> holder=<member> cause=NoProgress -> Available ...` to
+  `ContractsBootstrap.Log`. On base 9e38df83 it fails on its own assertion: base writes no such line.
 
 The cart-lift world's stand-in ship matches the real grounded hull's magnet (#1305 H1): a
 `GiantCylinderMagnet` with a `MagnetPoint` child 6.34 m over the ground and 4.28 m out on the +x
@@ -784,8 +811,9 @@ reflection; the soldiers' release stands at `CargoDeliveryPoint` (#1305 H1 D23: 
 approach). The magnet field the rows measure is `MagnetRule.InField`: the outward half-space, within
 10 m (3-D) of the MagnetPoint (R20, D20).
 
-- `D1219_STUCK_CART_ANSWER` and `R2_A1A_PLAYER_STAGING` keep their subjects (the stuck verdict's
-  answer; Staged measured every tick whoever pushes) with Staged measured in the magnet field, and
+- `D1219_STUCK_CART_ANSWER` and `R2_A1A_PLAYER_STAGING` keep their subjects (the answer to a latched
+  stuck memory, seeded by two `NoteBlocked` calls from one pose, after which `SelectOperator` offers
+  the record to nobody; Staged measured every tick whoever pushes) with Staged measured in the magnet field, and
   their dock is the new rule's: the lever on (`PullMagnetLeverServer`), the cart pulled, attached
   and seated, the record Loaded only once seated. The player-staging case 2 runs with the lever off.
 - `H1_MAGNET_SIDE_DOCKS` (R20, R21, D20): a staged cart on the ground with its MagnetPoint 9 m
@@ -817,20 +845,24 @@ approach). The magnet field the rows measure is `MagnetRule.InField`: the outwar
 - `G4_R2_HANDLE_REFUSED_LEASE_ENDS` (#1305 G4, replay of `LogOutput.log` playtest-2026-10-04-1003
   L19109-L26939): the cart stands at the log's outside pose with its handle over a plate edge, so
   every ring candidate is refused (`outside handle relocation budget`), and the 33 m route to the
-  loading point crosses a wheel-width plank, so its own `NoteBlockedReleaseServer` arms the verdict.
+  loading point crosses a wheel-width plank, so the cart's own `ProveNpcExitServer` refuses it and one
+  `NoteBlocked` on the record's `Attempts` with that proof (its blocker `Physical`, the ledge) arms the stuck memory.
   Member 2 holds the lease after the recall and the withdrawal. (a) His pickup order goes to the
   handle, never the cart's own Live row. (b) Refreshed one observe at a time, the lease ends on its
   own progress fact within `BlacksiteMotionMonitor.WindowSeconds / 0.5` observes: `no lease
-  progress in N observes` and `event=closed ... cause=NoDeliverablePose`. (c) The next Refresh
-  answers the latched verdict: Unavailable, one `cargo abandoned ... cause=NoCartRoute` line,
-  nobody dead. (d) Nothing is owed, so `BlacksiteExtractionSequence` steps CargoLift to
-  PersonnelClimb. (e) With the record set Carried by the same withdrawing holder, his order is
-  Extract to `CargoDeliveryPoint`, not Board. On the base DLL (f7271c8c) (a) fails first: the withdrawal suppresses the holder's
-  pickup order (`TryCargoLoadingOrder gave no order`; #1305 H4 renamed the method `TryCargoOrder`).
+  progress in N observes ... handle=NoDeliverablePose ... cause=ApproachRefused` with no `cartRoute=` (#1305 K2:
+  `EndStalledCartLease` runs no cart proof) and `event=closed ... cause=ApproachUnreachable`. (c) A Reserved release
+  never writes the stuck memory (PortalRefused never latches it either), so it stays armed, never latched; the
+  record is Available (`withdrawal=none`), not written off, nobody dead, and the next Refresh leaves it so. (d) The
+  cart is still owed, so `BlacksiteExtractionSequence` holds at CargoLift. (e) With the record set Carried by the
+  same withdrawing holder, his order is Extract to `CargoDeliveryPoint`, not Board. On the base DLL (f7271c8c) (a)
+  fails first: the withdrawal suppresses the holder's pickup order (`TryCargoLoadingOrder gave no order`; #1305 H4
+  renamed the method `TryCargoOrder`).
 - `H3_NO_PLAN_RELEASES` (#1305 H3, R18, R23): a device that reports no plan is no progress, and the
-  cart's goal is the destination the navigator holds for the agent (last, else issued); none is no
-  plan. Part 1 (dwell yield): the near plate carries a goal the cart can reach, seeded as the
-  production Ladder records it (last and issued destination); the holder couples through
+  cart's goal is its leg (#1305 K1, R30), which every Carried `Refresh` publishes to the record's delivery
+  point; none is no plan. Part 1 (dwell yield): the stand-in's station pose moves 17 m so the delivery point
+  (`MagnetDockApproach`) is a goal on the near plate the cart can reach, seeded as the
+  production Ladder records it (last and issued destination) and as the cart's leg (`PublishNpcLegServer`); the holder couples through
   `TryAttachNpcServer`, the record is set Carried, and the cart steps (at most 250) until it is
   Following or Searching with a positive `_driveTargetSpeed`. `PauseForDoorInteraction` then yields
   the coupling (`_npcCoupled` false, still attached) and `EndPayloadCoupling` drops the last
@@ -838,15 +870,19 @@ approach). The magnet field the rows measure is `MagnetRule.InField`: the outwar
   (observe gate cleared): still attached, Carried, no `cart released` line, not Blocked, a positive
   commanded speed on every step and the handle moved. A goal that changed or vanished drops the
   plan and stops the pair, so this reads the plan toward the issued goal; the distance to it is not
-  read, because this plan opens with a turn-round whose first leg leads away. Part 1b (withdrawn goal):
-  `InvalidateDestination(false)`, step until Blocked (at most 10), one `Refresh`: (a) released,
-  (b) `cart released, reason=blocked ... planRefusal=noGoal ... cartRoute=none` with the verdict
-  unarmed, (c) `event=closed ... cause=NoCartRoute`, (d) Available, (e) `OccupiesHands`/`IsPushing`
-  false. Part 2: the goal lies across a 3 m pit joined by one walkable-area off-mesh link; coupled,
+  read, because this plan opens with a turn-round whose first leg leads away. Part 1b (no leg): the cart and
+  holder stand inside with no entrance in the round (`ResetRoundCache`), one `Refresh` publishes the leg to the
+  outside delivery point and finds no door, step until Blocked (at most 10), one `Refresh`: (a) released,
+  (b) `cart released, reason=PlanRefused ... planRefusal=noGoal ... cartRoute=none` with the stuck
+  memory unarmed, (c) `event=closed ... cause=NoCartRoute`, (d) Available, (e) `OccupiesHands`/`IsPushing`
+  false. Part 2: the seeded goal lies across a 3 m pit joined by one walkable-area off-mesh link; coupled,
   stepped until Blocked (at most 10) and refreshed once, the cart route is refused
-  (`planRefusal=noCartRoute:`, the summary names the token) and the release arms the verdict;
-  (a)-(e) again. Part 3: the same pose refused again latches the verdict: Unavailable,
-  `withdrawal=cartImmovable`, `CanReserveNpc` false. On base dec23d91 part 1 fails first (every
+  (`planRefusal=noCartRoute:`, the summary names the token). That one `Refresh` first republishes the cart's leg to the
+  delivery point (the dock approach, back on the far plate across the same pit), so the release proves the cart's route to
+  the dock, not to the seeded pit goal; its link refusal (`cartRoute=noCartRoute:`) names no motor blocker
+  (`blocker=None:none`, #1305 K2 R31), so the stuck memory stays unarmed and the attempt is charged `outcome=Failed`;
+  (a)-(e) again. Part 3: the same pose refused again (the dock again) still arms nothing: Available, `outcome=Failed`,
+  `withdrawal=none`, and `SelectOperator` still offers the record. On base dec23d91 part 1 fails first (every
   earlier CartRecovery row passes): `part 1 (dwell yield): once the dwell ends the pair must drive
   on with its plan toward the issued goal ...; attached=True, phase=Carried, state=Idle,
   slowest=0.00, travelled=0.00 m`. There `IntendedGoal` was the holder's own position, so after the
@@ -867,6 +903,62 @@ approach). The magnet field the rows measure is `MagnetRule.InField`: the outwar
   observe 16 (`WindowSeconds / ObserveSeconds`), and one pass later nobody holds the lever order. On bases
   dec23d91 and 611ffa00 each fails on its own message: the carrier keeps `Extract` to the delivery point; both members
   get Board, nobody the lever; the cart stays Staged after 24 observes.
+- #1305 K1 (R30, one leg at a time): an inside plate (cart, coupled pusher, inside main door) and an outside plate (ship,
+  dock approach, outside main door) in one bake with no navigation between them, the doors paired and the entrance cache
+  rebuilt (`ResetRoundCache`; its next read finds every `EntranceTeleport`); the record Carried inside, the pusher the squad.
+  `K1_R30_INSIDE_LEG` (replay of the R23 refusal loop): one planner pass before the recall (the planner's own Carried branch
+  answers: `TryCargoOrder` derives nothing before it), then the recall, the planner's `Release` of the carrier's plan state
+  (his intent is unchanged, which a pass refreshes in place) and one more pass (`TryCargoOrder` answers); the first order seeded
+  on his navigator, 3 s of cart steps with a `Refresh` every 0.5 s; (1) no `noCartRoute:path`, no PlanRefused release, no
+  `NpcPlanRefusal`, (2a) the planner Carried branch's order and (2b) `TryCargoOrder`'s are each the inside door's far side, not
+  the dock, (3) `NpcLeg` is inside, crosses at the fixture door and ends at its approach, (4) the handle moved 1 m toward it,
+  (5) `ReleaseNpcPusherServer(PlanRefused)` on the still-coupled pair returns true and its `cart released` line says
+  `cartRoute=proven`: the release proves the cart's route to its own leg (the inside approach), never to the outside dock.
+  (1) comes first so a motor that proves the outside order from inside fails on it.
+- `K1_R30_CROSS_TO_DOCK`: the same world, recalled, hauled to the entrance hand-off band (at most 8 s; the pusher must end
+  inside the band, so the pair's own haul brought the cart to the door), crossed through
+  `TransferThroughEntranceServer`; the cart is outside, its leg the dock's (no crossing, within 0.5 m of `CargoDeliveryPoint`),
+  the order is the dock, 3 s more move the handle 1 m toward it; (detour) a hazard detour seeded as the motion ladder records one
+  (`RecordIssuedDestination`, `NoteIssuedGoal` of the order with `DetourLeg`, the last destination) at a reachable point 5 m beside
+  the handle-to-dock line becomes the motor's plan goal (`_npcPlanGoal`) within 1 s, not the raw dock (#1305 H C3); and no line
+  of the run is PlanRefused or `noCartRoute:path`. The (detour) step is green on the base by construction (the base motor steered
+  to `IntendedGoal`); its proof is the mutant that removes K1 C5 (the motor's `HazardDetour` goal).
+- `K2_LOCKDOWN_GATE_DOOR` (#1305 K2, R31, `MotorLatchChecks.cs`): a closed Containment lockdown gate stand-in across
+  the cart's route, the goal beyond it the cart's leg in its own world (`SeedGoal`: `PublishNpcLegServer`); two same-pose
+  releases each name the leaf a `Door` blocker and wait (unarmed, Interrupted, Available, no failure, 2 s floor); once
+  the gate opens the route proves and the same pusher hauls the cart through. The base latches on the second release.
+- `K2_WRONG_LEG` (#1305 K2, R30): the cart outside, its leg published there to the delivery point across a gap with no
+  navigation; after the haul and before each ledger answer its replicated world is flipped inside with no crossing, so
+  the leg stands in the other world. Two same-pose releases run no proof, name a `WrongLeg` blocker, log one
+  `PAYLOAD_WRONG_LEG` warning each (`cartWorld=inside legWorld=outside`) and wait unarmed. The base proves the route to
+  the leg's goal, arms, then latches.
+- `K2_RESERVED_STALL` (#1305 K2, R31): G4's world with a clean memory; two Reserved holders who never reach the
+  handle end their leases (NoProgress, or ApproachRefused on NoDeliverablePose) with no `cartRoute=`, the memory
+  unarmed and the record Available. The base's lease end proves the cart's route, arms, then latches.
+- `K2_APPROACH_STALL` (#1305 K2, R31): the K1 world, recalled, one planner pass's order on the carrier's navigator; the
+  pair hauls its inside leg (`K1Haul`, at most 20 s) until the pusher stands within the motor's arrival band
+  (`NpcPlanArriveMetres`) of the leg's goal, the inside door's approach. Nothing ticks the navigator, so no entrance task
+  starts the crossing; the steps go on with one `Refresh` per 25. Each variant, on a fresh world: released within 18
+  observes of the arrival, held through the carry job's 15th observe with no new best and let go on its 16th to 18th
+  (`[UAT][Job] ... no crossing at the approach in N observes, ..., sealed=<bool>`), the cart's line and `PAYLOAD_RELEASE`
+  naming the cause and blocker with `cartRoute=atApproach` (no proof), the record Available, stuck `none`, no
+  PlanRefused line. (A Door) the lockdown on (a Core `LockdownGates` on an inactive host as its one instance,
+  `_lockdownActive` set, read back through `SealedByLockdown`): `PortalRefused`, `blocker=Door:none`,
+  Interrupted, no failure, retry at the 2 s floor. (B None): `NoProgress`, `blocker=None:none`, Failed, one failure,
+  retry at or past the floor. The base never releases the arrived pair: each variant fails on its release.
+- `CartRecovery/CartScanNode` (#1305 J1): the cart is scannable. The production runtime prefab setup
+  `ContractAssetLoader.PreparePayloadCartPrefab` runs on a copy of the shipped `PayloadCart` (an
+  empty stand-in without `-contractsBundlePath`), parked under an inactive holder so nothing it adds
+  wakes, as on the prefab asset. The copy must carry a direct child `ScanNode` on the ScanNode layer
+  (22) with an enabled trigger `SphereCollider` r=0.42 centred at local (0,0.95,0), and a
+  `ScanNodeProperties` reading `PAYLOAD CART` / `sealed cargo`, nodeType 0, range 1-20, line of sight
+  required, creatureScanID -1, scrapValue 0 (the #1702 S18 Fixture policy row). Boundary: this editor cannot
+  `AddComponent` the installed `ScanNodeProperties`, so when production throws there, the fixture
+  subclass (seeded with sentinels, including no line of sight) goes on the node production built and
+  production runs again, writing every field; every asserted value is production's write. Prints
+  `PASS CartRecovery/CartScanNode: header='PAYLOAD CART' nodeType=0 maxRange=20 radius=0.42`. On base
+  9e38df83 it fails: `the prepared PayloadCart has no scan header 'PAYLOAD CART' (header=missing):
+  PreparePayloadCartPrefab gave the cart no ScanNode child`.
 
 ## Objective approach point and container (#874 S6.2)
 
@@ -896,10 +988,88 @@ the barrier resolution, which is the same code path with a different anchor, and
 `[UAT][Interaction] ... reason=` text of every objective-override failure, which is compile-verified
 only. `artifacts/s62-evidence/failing-reproduction.txt` holds the pre-fix run.
 
+### W2-S2 rows and the `ObjectiveApproach` group (#1788)
+
+`-Check ObjectiveApproach` runs `BlacksiteObjectiveApproachChecks.Run` and then
+`BlacksiteObjectiveLeaseChecks.Run` (`ObjectiveLeaseChecks.cs`) on the boundaries
+`HandoffChecks.Run` hands them: the registry's host gate and soldier collection, the soldier's `Awake`
+and threat-look transform, and the real `BlacksiteSoldierAI` `next`, with `StartOfRound.Instance` restored
+before the classes run, as the All path does (its boundaries' `finally` precedes its objective calls). Both paths
+build those through one helper,
+`BlacksiteHandoffChecks.EstablishSoldierBoundaries`; the All path calls the same classes in the same order
+as before, plus the lease checks straight after the approach checks. Since #1788 W3-S2 the All path runs past #1206
+(`NavigatorChecks.cs` `ride saves and takes position ownership as a crossing`) to these rows and on to
+`PASS Blacksite native checks (All)`; this group runs them alone.
+The group adds one boundary of its own: `NetworkBehaviour.IsServer` true, on a separate Harmony instance
+removed in its `finally`. The mission's `SquadDirector` is null unless the mission is a server, and on the All
+path an earlier fixture's leftover prefix supplies that; these classes never patch it themselves, so a
+focused run without it stops with a `NullReferenceException` at the first `SquadDirector` write.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\BlacksiteLandingCombatChecks\RunNative.ps1 `
+  -Check ObjectiveApproach -CompanyAssembly <checkout>\src\Y4NGZCompany\bin\Debug\Y4NGZCompany.dll `
+  -CoreAssembly <checkout>\src\Y4NGZCore\bin\Debug\Y4NGZCore.dll `
+  -ShipBundlePath <bundles>\runtime-assets\blacksite-ship.bundle `
+  -ContractsBundlePath <bundles>\runtime-assets\lgucontracts.bundle `
+  -EquipmentBundlePath <bundles>\runtime-assets\blacksite-equipment.bundle
+```
+
+Three rows follow the container block, each with its own `NavMeshData` 60 m off the main field (the
+floor, plus the shelf for the first two, as bake sources; the colliders are built after the bake), its
+own mission and manifest, and its own teardown. The item is made resolvable through the manifest's
+static `Resolve` (no NGO `SpawnManager` runs here), so the open ring's pickup line really runs:
+
+- `RaisedSupport` (Experimentation salvage 284, `A LogOutput.log:5333`: all 36 candidates `navmesh`, the
+  support 1.91 m above the walkable floor). A 1.20 x 0.45 m shelf top 1.91 m over the floor, the item
+  0.03 m over it and 0.10 m behind the front edge, the operator 4.5 m out on the open side. Asserts on
+  production: `SupportFloor` is the walkable floor (within 0.05 m), `TryPickupApproach` publishes a point
+  on that storey (within 0.1 m), within the ring's reach of the item, `CanOccupy` holds there, and
+  `PickupLineRefusal` from the settled pose (point + `up * agent.baseOffset`) is null. The failure text names
+  the mechanism: `no standing point published; support floor y=... (shelf top ..., walkable floor ...)`.
+  Measured: navmesh begins 0.71 m from the floor under the item and none on the shelf; the support floor is
+  y=0.00 and the point is published at y=0.05, 0.80 m from the item.
+- `UnreachableSupport`: the same with the top 3.60 m over the floor, beyond the 3.25 m pickup reach
+  (eye 1.2 + line 2.2 - lift 0.15). `SupportFloor` stays on the shelf top, and three
+  `TryPickupApproach` calls (throttle cleared between them, operator local) all return false, each with
+  `no local standing point on target support floor`, spending exactly 3 of the 3 local probes that the
+  manifest turns into `ApproachRefused`.
+- `BlockedPickupLine` (Dune salvage 324, `D LogOutput.log:4977-4979`: a published point whose pickup line
+  the gate refused `blocked by BathroomTileMesh layer=8` every tick). Item on open floor, a 1.6 x 2.0 x
+  0.05 m panel 0.40 m from it across the operator's arrival bearing (a 0.45 m centre leaves the
+  first-spoke candidate 5 mm clear of the 0.32 m body sweep), baked into no navmesh, so the first-spoke
+  candidate still passes navmesh and occupancy: both are asserted as the row's premise, with the panel
+  blocking that candidate's pickup line (`blocked by W2S2PickupPanel layer=0`). The point
+  `TryPickupApproach` publishes must have a null `PickupLineRefusal` from its settled pose; a ring that does
+  not measure the line publishes that candidate and fails `published point's pickup line is blocked by
+  <panel>`. Measured: published at (760.80, 0.05, 700.00), 0.80 m from the item, beside the panel.
+
+The lease rows (`ObjectiveLeaseChecks.cs`, run straight after, on the same boundaries) print the same
+`PASS objective approach (#1788 W2-S2 <Row>)` shape:
+
+- `FailedStandRotation`: two NoProgress releases of an Approach-phase lease note both published points as
+  failed stands, and the next point is at least `FailedStandMetres` (0.5 m) from both (P1-P2 0.80 m,
+  P1-P3 1.39 m, P2-P3 0.80 m); a Travel NoProgress and a Threat release do not add to the history
+  (`failedStands=2` after both).
+- `AccessRefusedAfterArrival`: a real resolved target, a settled carrier at the published point and a
+  retained blocking panel. `Refresh` holds the Reserved lease through 15 observes and releases NoProgress
+  on the 16th (`WindowSeconds / ObserveSeconds`), noting one failed stand, and the next point is 1.13 m
+  from it with a clear pickup line.
+- `ClosedBarrierHolderKept`: a real closed container, its lock stand published; the holder at the stand keeps
+  its Reserved lease through 20 observes with no failed stand noted.
+- `FailedStandFallback`: a physical U-shaped pocket whose production `TryStand`, `CanOccupy` and
+  `PickupLineRefusal` leave exactly three admissible candidates (heading 0, r = 0.80 / 1.20 / 1.60 m). Two
+  real NoProgress releases of Approach-phase leases cover all three within the 0.5 m failed-stand radius.
+  The ring still publishes a stand: the first admissible one, as the last-resort fallback, settled, occupiable
+  and line-clear, with no probe charged (0 -> 0). A later NoProgress stall closes the attempt and spends one
+  failure within the limit (2 -> 3 of 6).
+
+Each prints `PASS objective approach (#1788 W2-S2 <Row>): ...`; the group ends with
+`results.txt: PASS focused ObjectiveApproach`.
+
 ## Objective reachability refusal (#950 S11H U2)
 
-`ObjectiveReachabilityChecks.cs` runs from `HandoffChecks.cs` immediately after
-`ObjectiveApproachChecks`, whose shell geometry and lock-anchor placement it mirrors and whose
+`ObjectiveReachabilityChecks.cs` runs from `HandoffChecks.cs` after `ObjectiveApproachChecks` and
+`ObjectiveLeaseChecks` (the lease rows run between the two), whose shell geometry and lock-anchor placement it mirrors and whose
 `BreachContainerController.NetworkId` patch it waits for to be unpatched. It bakes its own 40 m floor
 and builds two sealed containers: a control standing on that floor, and the 2026-09-10 Test 3
 reproduction 45 m out in rock with its lock anchor 1.34 m up the front face, where the resolver's own
@@ -993,6 +1163,407 @@ door once and prints one `[UAT][Door]` line with `locked=True, action=unlock, re
 the same door re-locked with no `doorLockSFX` is still nominated and operated; vanilla `UnlockDoor`
 throws before any mutation, the line reads `result=error:<Type>` and the door stays locked and
 carved. With the deleted lock rejection restored, phase B prints nothing and fails.
+
+## Modded doors: the control is a walk away (#1788 W4-S3, `ModdedDoorChecks.cs`, `-Check ModdedDoors`)
+
+`-Check ModdedDoors` runs `BlacksiteModdedDoorChecks` (a focused group, not in All) and prints one
+`ModdedDoors.<Row>: PASS|FAIL|UNRESOLVED ...` line per row, after that row's `ModdedDoors.<Row> [UAT][Door]`,
+`[UAT][Interaction]` and `[Bundy]` lines, then `PASS #1788 W4-S3 ModdedDoors: 18 rows ...`; any FAIL or
+UNRESOLVED row fails the group. It loads the REAL prefabs from the installed bundles RunNative passes
+(`-GenericBunkerBundlePath`, `-WesleySewersBundlePath`, `-WesleyFracturedBundlePath`,
+`-WesleyAtlanticBundlePath`, `-SubSystemsBundlePath`, defaulting to the Test 3 profile's
+`Generic_GMD-Generic_Interiors\generic interiors bunker.lethalbundle`,
+`Magic_Wesley-WesleysInteriors\sewers.lethalbundle`, `fracturedcomplex.lethalbundle` and
+`atlanticdungeoninterior.lethalbundle`, and `DemonMae-SubSystems_Interior\dungeon_subsystem.lethalbundle`); a
+root that is not a container asset misses `LoadAsset` by name, so the bundle's assets are loaded and the root
+taken by name. A missing bundle or root is its row's UNRESOLVED line, never a pass. The Test 3 profile no longer
+ships Wesley's Interiors, so at the defaults the four Wesley rows print UNRESOLVED: pass `-WesleySewersBundlePath`,
+`-WesleyFracturedBundlePath` and `-WesleyAtlanticBundlePath` from a profile that does (the Pilot profile's
+`Magic_Wesley-WesleysInteriors`). The bundles'
+`AnimatedObjectTrigger` and `InteractTrigger` MonoScripts name the assembly `Assembly-CSharp`, which this editor
+project never builds (the game's copy is a plugin here), so they load as missing scripts. Before Unity starts,
+RunNative runs `ExtractModdedDoorControls.py` (`py -3`, else `python`; it needs UnityPy) on the same five bundles and writes
+`<project>\ModdedDoorControls.txt`: every such component under the five roots, with its serialized fields and
+persistent calls. The row puts each one back on its GameObject as the fixture bridge
+(`FixtureAnimatedTrigger`, `FixtureInteractTrigger`) with those values. A call whose target is a behaviour this
+editor cannot bind (JLL, WesleysInteriorTools) keeps its slot with no target. The row line reports
+`triggers=rebound <n> (... fields, ... calls, ... untargeted, ... unset)`. When Python or UnityPy is missing, a
+bundle is missing, or the extraction does not match the loaded prefab, every row prints UNRESOLVED. The group's
+editor deadline is twenty minutes.
+
+Each crossing row instantiates the prefab under an inactive holder, disables its foreign behaviours
+(OccludeAudio, ScanNodeProperties, the modded scripts this editor cannot bind; AnimatedObjectTrigger,
+InteractTrigger and NetworkObject stay, their vanilla lifecycles skipped), lays a fixture floor and a
+wall whose one aperture the prefab's leaf fills, and bakes them as the dungeon bake does (agent type 0
+at 0.35 / 1 / 55.9 / 0.8, min region 2). The prefab is a SpawnSyncedObject, spawned after the bake in
+the game, so only the leaf's own carving NavMeshObstacle cuts the route: the row checks the route
+COMPLETE before the instance wakes and PARTIAL once the leaf animator is still and the carve has
+landed. SubSystems' gate has one obstacle, on its root, and it does not carve: its rows check the route
+still COMPLETE through the shut leaves (the live dungeon's state), and only that obstacle's avoidance may
+stop the actor. An actor whose agent stands past the leaves' plane while they are shut fails the row as
+`fixture: the shut gate did not stop the <actor> ...`, never a pass. One actor starts on the control's side
+with the goal across: a production member (BlacksiteDoorRouteChecks' host emulation), each frame running
+MeasureActualMovement, TickMaintenance, then Brain.Continue's `TickActiveInteraction` (or
+SetDestinationThrottled on the leg start and on each RequestDecision), then ApplyAgentMoveSpeed, for up to
+30 simulated seconds at 60 fps; or, in a Stranger row, the Stranger (below) for up to 60. Vanilla
+`TriggerAnimationNonPlayer` runs untouched; with no NetworkManager the replicated
+`UpdateAnimServerRpc`/`UpdateAnimTriggerServerRpc` are counted per trigger and their Netcode body
+skipped, and `PlayAudio` (it reads `GameNetworkManager.Instance`) is skipped. The hand refuses a trigger
+that is not network-spawned (`notSpawned`), and with no NetworkManager nothing is, so
+`NetworkBehaviour.IsSpawned` answers true for `AnimatedObjectTrigger`s only (in the game the prefab is a
+spawned SpawnSyncedObject); every other behaviour, the actor included, keeps its own answer. Each crossing
+row line names the authored identity the leaf trigger replicates through, `netObject=<the nearest
+NetworkObject at or above it in the real prefab>` (`unbound:<GameObject>` when this editor did not bind it,
+read from the extraction's `network` records; `none` when the prefab has none). A crossing row passes on
+(a) the actor within 1.5 m (horizontal) of the control while the leaf was still shut, (b) the leaf
+trigger's RPC sent at least once and no forbidden trigger's ever, (c) `InteractTrigger.Interact` and the
+player's `TriggerAnimation` never called, (d) the actor 1.5 m past the door plane and every leaf
+collider off or 1 m from where it stood, both inside its budget (the actor keeps running after it crosses
+while a telescoping panel such as the sliding door's `DoorR` finishes), (e) the actor's `action=approach, result=ok`,
+`action=operate ... result=ok` and `action=confirm ... result=cleared` lines (`[UAT][Door]`, or the Stranger's
+`[Bundy] Switch gate:`).
+
+The Stranger is the production `BundyAIChainsaw` with its production `BundyDoorOpener`, never a stand-in: a
+`NetworkObject`, then `AddComponent(BundyAIChainsaw)` disabled (Unity runs neither his `Start`, which reads assets
+the fixture does not load, nor his or the opener's `Update`), his null `NavMeshPath` fields refilled down the class
+hierarchy, a warped `NavMeshAgent` set up by his own `ConfigureAgent` (his authored 0.98 m/s walk, hence his 60 s
+budget), `IsOwner` and `IsServer` set through the shipped setters, `isOutside = false`, and his private
+`EnsureDoorOpener`, after which the opener is disabled. Each frame runs the opener's `Update` (the switch task asks,
+claims and drives there), emulates his pursuit as `IssueRawAgentDestination(goal)` every 0.2 s while
+`IsWorkingSwitch` is false (the three rows that run his real AI interval, below, skip this copy), then
+`RunBaseAIIntervalIfSafe` (vanilla `DoAIInterval` hands the destination to the
+agent). His lines come from a `ManualLogSource` the group puts in `BundyPlugin.Log` and restores afterwards. What
+is fixture-side: `BundyAIBase.OnDestroy` is skipped (a headless teardown of finisher, blood and saw presentation
+nothing built); the fixture DLL drops `BundyAIBase`'s instance-constructor `NavMeshPath` allocations as it does the
+soldier's (`BlacksiteHandoffChecks.PrepareFixture`: the editor refuses them in a MonoBehaviour constructor), and the
+row runs his class constructor first so his static path scratch is real. A Stranger member reflection does not
+find fails the Stranger rows alone, `FAIL (<row>) production: <member> not found`; the soldier rows run on.
+
+Native mutation proofs (`tests/mutations/run-mutations.ps1` with `-Check ModdedDoors` rows), all on `4b8a38ef`,
+mutating `src/Y4NGZCompany/Escalations/_Shared/SwitchGates.cs` (six mutants) and three Stranger files
+(`BundyAIBase.Core.cs`, `BundyAIBase.Actions.cs` and `BundyDoorOpener.Switches.cs`, one each), with RunNative's three
+Wesley defaults pointed at the Pilot profile for the batch (the Test 3 profile no longer ships Wesley's Interiors):
+the unmodified baseline passed all 16 rows, every mutant exited 1 with its expected text, every restore left its
+file git-clean and the clean rebuild passed. Verdicts:
+`C:\Lethal Company Modding\artifacts\Y4NGZCompany\1901-S6-switches\mutation\s6-batch-fix1\verdicts.txt`.
+
+- W4S3-LocalPoke, PROOF: `Operate`'s
+  `aot.TriggerAnimationNonPlayer(playSecondaryAudios: false, overrideBool: true, setBoolFalse: false);` replaced by
+  `if (aot.isBool) aot.triggerAnimator.SetBool(aot.animationString, !aot.boolValue); else aot.triggerAnimator.SetTrigger(aot.animationString);`
+  turns eight rows red on (b) "sent no replicated RPC": `GenericBlastDoorLever`, `WesleySewerCrankGate`,
+  `WesleySlidingDoorOpenNotSlam`, `SubSystemsLeverGate`, `SubSystemsLeverGateStranger`,
+  `GenericBlastDoorLeverStranger`, `SubSystemsLeverGateStrangerPursuit` and `SubSystemsLeverGateStrangerBattery`;
+  `NotOurs` stays green. First run on the same code in `BlacksiteGateControls.cs`,
+  rerun here on `SwitchGates.cs`.
+- W4S3-VaultExclusion, PROOF: R8's `ExcludedOpenerNames = { "VaultChamberContainer" }` replaced by
+  `ExcludedOpenerNames = { "NoSuchOpener" }` turns `WesleyVaultChamberLeftAlone` and
+  `WesleyVaultChamberLeftAloneStranger` red on "the vault was operated" and "a vault leaf moved": each actor walks
+  to the lever and raises the vault. First run on the same code in `BlacksiteGateControls.cs`, rerun here on
+  `SwitchGates.cs`.
+- S6-RuleA-stand, PROOF: `if (!HasArrived(body, stand)) return false;` replaced by `HasArrived(body, stand);` turns
+  `SubSystemsLeverGateDisplaced` and `SubSystemsLeverGateStrangerDisplaced` red on (b)
+  `fired with the soldier 3.00 m off the stand point` / `fired with the Stranger 3.00 m off the stand point`,
+  (d) a leaf moved and (e) no `result=notAtStand` line.
+- S6-RuleB-everyCall, PROOF: `AnimatedObjectTrigger[] triggers = binding.Calls;` replaced by
+  `AnimatedObjectTrigger[] triggers = { binding.Calls[0] };` (only the bunker lever's own `FlickSwitch`) turns
+  `GenericBlastDoorLever` and `GenericBlastDoorLeverStranger` red on (b)
+  `the leaf trigger 'Open' on DoorManager sent no replicated RPC`, (d) and (e) (the confirm never cleared).
+- S6-R4-carvingOnly, PROOF: `bool carving = false;` replaced by `bool carving = true;` (a leaf whose obstacles do
+  not carve then keeps none and is no gate) turns all nine SubSystems rows red: `SubSystemsLeverGate`,
+  `SubSystemsLeverGateStranger`, `SubSystemsLeverGateStrangerPursuit` and `SubSystemsLeverGateStrangerBattery` on
+  (a) `never came within 1.50 m of SUB_GateDoor`, (b), (d) and (e) (Pursuit also on `(skip)`), both Displaced rows on
+  `(stand)` (the actor never took the gate), both FarSide rows, and `SubSystemsLeverGateStrangerInterrupted` on
+  `(approach) the emote never took the Stranger mid-approach` (he never takes the gate).
+- S6-FarSide, PROOF: `if (ShutObstacles.Count == 0)` replaced by `if (ShutObstacles.Count >= 0)` (a leaf whose
+  obstacles do not carve no longer refuses a stand path through them) turns `SubSystemsLeverGateFarSide` and
+  `SubSystemsLeverGateFarSideStranger` red on `took the gate from the side with no lever`: the soldier and the
+  Stranger both claim the gate from the side with no lever.
+- S6-PursuitSkip, PROOF: in `BundyAIBase.Core.cs`,
+  `(_doorOpener.IsApproachingDoorSaw || _doorOpener.IsWorkingSwitch)` replaced by `_doorOpener.IsApproachingDoorSaw`
+  turns `SubSystemsLeverGateStrangerPursuit` red, alone, on (a) `the Stranger never came within 1.50 m of
+  SUB_GateDoor while the leaf was shut (closest 6.60 m)`, (b), (d), (e), `(stand) his destination was moved off the
+  stand point 86 times while the task ran`, `(task)` (his task ended `controlNotReached`) and `(skip) the pursuit
+  resolver ran 96 times while the task ran`: the pursuit rewrites his destination to the shut leaves every interval,
+  so he never reaches the lever.
+- S6-BatteryYield, PROOF: in `BundyAIBase.Actions.cs`, `if (_doorOpener != null && _doorOpener.IsWorkingSwitch)`
+  replaced by `if (false)` turns `SubSystemsLeverGateStrangerBattery` red, alone, on the same (a) (closest 6.60 m),
+  (b), (d), (e), (stand) and (task) (`controlNotReached`), and `(route) the battery route wrote his destination in
+  96 intervals while the task ran`: the battery route rewrites his destination every interval.
+- S6-GiveUp, PROOF: in `BundyDoorOpener.Switches.cs`, `string refusal = _switchGaveUp.Contains(gate.Animator)`
+  replaced by `string refusal = false` turns `SubSystemsLeverGateStrangerDisplaced` red, alone, on `(gaveUp) 0
+  [Bundy] Switch gate: ... result=gaveUp lines in 25.00 s after notAtStand`: his route question answers
+  `result=backoff` instead.
+
+- `GenericBlastDoorLever`: `Entry Room Arrangement A`. Leaves `Blast Door Parent/DoorLeft/Cube` and
+  `DoorRight/Cube (3)` with their `Navobs` carves; the press lever `SwitchManager/BunkerSwitchParent 1/
+  Animator/Trigger` 14 m along the wall on the -x side; the leaf trigger is `DoorManager`'s `Open`,
+  `ZapOpen` and `Powerdown` are forbidden.
+- `WesleySewerCrankGate`: `SludgeObjective`, Variation1 kept (Variation2 and Variation3 set inactive:
+  Wesley's seed picks one and their gates stand on Variation1's). Leaf
+  `Variation1/SmallSewerGateContainer/SmallSewerGate/SmallGate` with its own carve; the hold crank
+  `ValveTurnTrigger` (1 s) 13 m on the gate's +z side pulls `SmallSewerGateContainer` (`pull`).
+- `WesleySlidingDoorOpenNotSlam`: `SlidingDoorAnimContainer`, authored open; the fixture sets the
+  animator's `Slam` (a player shut it), plays it to its end and clears the trigger before the counts
+  start. Leaves `TheRandomDoor/DoorL|DoorM|DoorR`; the control is `OpenTrigger` at the left post, the
+  soldier starts on -z (the side the trap's touch triggers stand on) and the wall's soldier face is the
+  leaves' plane. `Open` must send its RPC; `Slam` and `AutoOpen` must never fire. The row line lists each
+  control's persistent calls (`bindings=`).
+- `NotOurs`: the bunker arrangement with `Blast Door Parent` and `DoorManager` destroyed, so the lever's
+  one remaining call flicks its own switch animator, beside a fixture slab 2.4 m away that carves the only
+  route and that nothing opens. For 10 s: no bunker trigger sends an RPC or a non-player call,
+  `Interact` and the player's `TriggerAnimation` stay 0, no `[UAT][Door]` operate line, the soldier is
+  held at the slab (`BodyHeldOnRoute`) on the soldier's side and the route stays PARTIAL.
+- `WesleyVaultChamberLeftAlone` (R8): Wesley's Atlantic vault, `SecondaryObjective`, down as authored.
+  The root lever `PushLever/LeverPullTrigger` (hold 0.2 s) calls its own `leverpull` and `raise` on
+  `VaultChamberContainer`, the trigger above the leaves `VaultChamber` (its carve) and
+  `ObjectiveAnimationContainer/BigDoorLeft|BigDoorRight`. The soldier comes at the chamber's +x face, whose
+  carve closes the wall's only aperture; the lever stands 10.8 m off that face, and the row checks its
+  stand point is on the soldier's floor and reached on a COMPLETE path, so without R8 the hand walks there
+  and raises the vault. For 30 s: every vault trigger at rpcs=0 and nonPlayerCalls=0, `Interact` and the
+  player's `TriggerAnimation` 0, the leaves still (under 0.05 m), the soldier held short of the chamber face,
+  the route still PARTIAL, no `[UAT][Door]` operate or confirm line, and at least one
+  `[UAT][Door] ... action=approach, result=excluded` line. The line names `netObject=` like the crossing rows.
+- `SubSystemsLeverGate`: `SUB_GateDoor`. The control is the root `InteractTrigger` (hold 3 s), the leaf trigger
+  the root's bool `Open` on the root animator, the leaves `DoorR` and `DoorL` (each one's largest box, the 6 m
+  panel). The frame is the root's non-carving obstacle (pivot its centre, aperture its z extent); the lever panel
+  stands about 12.5 m back along the hallway on the -x side, the soldier starts at prefab x = -4 and the goal is at
+  x = +8. Clauses (a)-(e) and the shut-gate premise above.
+- `SubSystemsLeverGateStranger`: the same scene and clauses with the Stranger; (e) reads his `Switch gate:`
+  approach ok, operate ok and confirm cleared lines.
+- `GenericBlastDoorLeverStranger`: `GenericBlastDoorLever` with the Stranger: `DoorManager`'s `Open` must send its
+  RPC (the gate opens, not only the lever's own `FlickSwitch`), `ZapOpen` and `Powerdown` never.
+- `WesleyVaultChamberLeftAloneStranger`: `WesleyVaultChamberLeftAlone` with the Stranger, for the same 30 s and
+  the same clauses but the route hold (he has none to read); at least one
+  `[Bundy] Switch gate: ... action=approach, result=excluded` line, and no switch operate or confirm line.
+- `SubSystemsLeverGateDisplaced` and `SubSystemsLeverGateStrangerDisplaced`: the SubSystems scene with the soldier
+  or the Stranger until the body has stood within 0.6 m (horizontal, the stand rule) of the `stand=` its approach
+  line printed and 0.5 s of the hold have passed; then it is warped 3 m back along the hallway, onto the navmesh on
+  the lever's side, and held there. The row ends a second after the `result=notAtStand` line or the leaf trigger's
+  first RPC, or at the actor's budget, and passes on (b) the leaf trigger at rpcs=0 and nonPlayerCalls=0, (c), (d)
+  the leaves still (under 0.05 m), and (e) the actor's `action=operate ... result=notAtStand` line. A body that
+  never took the gate or never reached the stand point fails on `(stand)`. The Stranger row also checks that after
+  `notAtStand` he gives the gate up: he is let go for 35 s, past every actor's 30 s backoff of the gate, and exactly
+  one `action=approach, result=gaveUp` line follows, with no second `action=approach ... result=ok` line.
+- `SubSystemsLeverGateStrangerPursuit`, `SubSystemsLeverGateStrangerBattery` and
+  `SubSystemsLeverGateStrangerInterrupted`: the SubSystems scene with the Stranger, running his real AI interval
+  (`BundyAIBase.DoAIInterval`) instead of the copied pursuit. In `Pursuit` a live hunt target stands past the gate
+  and his goal is where he believes the target is. In `Battery` his battery route runs through the gate, with a
+  stand-in battery coordinator, and the route leaves his destination to the switch task. In `Interrupted` an action
+  takes his body mid-approach: the task ends `interrupted`, the claim is free, there is no backoff and his stop
+  distance is restored.
+- `SubSystemsLeverGateStrangerLeafChanged` and `SubSystemsLeverGateStrangerFinisherWindow`: the `Pursuit` world, with
+  finisher readiness pinned off (no finisher pack loads in the editor). In `LeafChanged`, the frame his hold has run
+  its length a player pulls the lever (the trigger's bool and its animator's bool, as the replicated update leaves
+  them on the host) and pulls it back a second later. In `FinisherWindow`, 0.5 s into his hold a landed hit opens the
+  forced-critical-finisher window on the target and his body is warped 3 m back along the hallway and held there
+  until the task ends. He is then watched for 45 s. Both pass on one `action=operate ... result=leafChanged` (or
+  `result=finisherWindow`, with no `notAtStand` line), no `result=gaveUp` line and the gate not in his give-up set,
+  the gate backed off for every actor right after the end, a second `action=approach ... result=ok` line no sooner
+  than the 30 s backoff after the end, the leaf trigger silent and no `exception` line from him.
+- `SubSystemsLeverGateFarSide` and `SubSystemsLeverGateFarSideStranger`: the SubSystems scene with the frame turned
+  round: the soldier or the Stranger starts on the side with no lever (prefab x = +6) with its goal on the lever's
+  side (x = -4), the route COMPLETE through the shut leaves. The lever's stand point lies through the gate's
+  non-carving obstacle, so the switch path refuses the gate. For 20 s: at least one
+  `action=approach, result=controlUnreachable` line from the actor (`[UAT][Door]` or `[Bundy] Switch gate:`) and
+  no `action=approach, result=ok` line, every trigger of the prefab at rpcs=0 and nonPlayerCalls=0, the leaves
+  still (under 0.05 m), the body never past the leaves' plane, and `Interact` and the player's `TriggerAnimation` 0.
+
+On base `5329ede2` (no control-driven gates) the three crossing rows fail with their own `(a)`/`(b)`/
+`(d)`/`(e)` clauses and `NotOurs` passes; `WesleyVaultChamberLeftAlone` came with R8 and was not run there.
+The mutation batch's baseline at `53d90eb9` passed all 13 rows of the group as it stood then.
+Host/client and late-join agreement remain LIVE gates: the RPCs need a NetworkManager this fixture does not
+have.
+
+## The Stranger's door saw (#1901, `DoorSawChecks.cs`, `-Check DoorSaw`)
+
+`-Check DoorSaw` runs `BlacksiteModdedDoorChecks.RunDoorSaw` (a focused group, not in All) on the ModdedDoors
+harness and prints one `DoorSaw.<Row>: PASS|FAIL|UNRESOLVED ...` line per row, after that row's `DoorSaw.<Row> [Bundy]`
+lines, then `PASS DoorSaw: 19 rows ...`; any FAIL or UNRESOLVED row fails the group. Every row but `RealPrefabSurvey` runs the production
+Stranger (`BundyAIChainsaw` with his `BundyDoorOpener`, his real `DoAIInterval` every `AIIntervalTime`, his opener's
+`Update` every 60 Hz frame) hunting the round's only player through a locked door that closes his only route, on a
+30 m floor with one wall and its aperture.
+
+The steel door is `BlacksitePathGateChecks.BuildLockedDoor` at the shipped leaf's size (1.51 x 3.10 x 0.20 m, its
+obstacle 1.06 x 3.40 x 2.22 m), the lock object half a leaf in from the animated `DoorMesh` so its origin is the hinge
+edge, a renderer box on the leaf, a radar icon under it as the shipped `Plane` (a MapRadar-layer strip by the sill,
+2.41 m across with 0.90 m past the hinge edge, so a leaf box that counted it would fail every hinge row) and an
+editor-built controller whose `Door1Open` turns the leaf 99.9 deg about its
+up axis in 0.417 s, with the shipped clip's curve types (Euler-angle curves on `DoorMesh` itself, a constant
+`BoxCollider.m_Enabled` curve on the lock object). The sliding door's clip slides it 1.6 m instead; the double door
+adds `doorTriggerB`. The bunker row loads the real `BunkerHeavyDoorMapModel` from `-GenericBunkerBundlePath` (its
+triggers rebound from the UnityPy extraction RunNative runs for that root) and puts a `DoorLock` on its lock object.
+What the fixture owns: the four steel-door hinge rows and the knockdown and rig capture rows put Bundy's shipped
+controller (the `BundyChainsaw` prefab's, from `-bundyBundle`) on an Animator under the Stranger as his
+`creatureAnimator` (no avatar, root motion or animation events), the other rows none; his door saw's length is his own
+clip table either way, the attack index is read off `PlayAttack`, his blade's contact off `SetSawContactServer` and
+`EndSawContact`, and what a copy hits off its `OnCollisionEnter`; his engine
+loop is held ready until the saw starts; `BundyDoorBreakaway.Send` is counted and not sent; his door-sound ClientRpc
+is delivered to his own `PlayBundyAudioLocal` with stand-in clips in the three door pools, his body counting as
+spawned inside `PlayDoorSound` alone, and a stand-in clip is recorded (time, emitter) at `AudioSource.PlayOneShot`
+instead of played; his emitters get the disabled `FixtureOccludeAudio` (the headless editor cannot add the game's);
+`RoundManager.PlayAudibleNoise` is counted and skipped; `AnimatedObjectTrigger.PlayAudio` (the vanilla open's sound) is
+counted per trigger, and `Animator.SetTrigger(string)` per animator and name; `DoorLock` and `OccludeAudio` lifecycles do
+not run; the controller also has a trigger `Kick` no transition reads. Layer 12 (the loose copy's) meets for the group
+exactly the layers the game's collision-matrix row gives it (0, 1, 2, 4, 5, 7, 8, 9, 11, 12, 20, 31), so only the
+copy's own exclusions keep it off InteractableObject (9) and PlayerRagdoll (20). A fixture prefix on
+`BundyDoorLeafCopy.Init`, the copy build's last step, throws for the one client door the peers row names; no input
+the game can give makes that build throw.
+
+- `HingeSawPushFaceHingesRight`, `HingeSawPushFaceHingesLeft`, `HingeSawPullFace`, `HingeSawRootTurned` (root yawed
+  90 deg), on Bundy's controller: (choice) `hinge saw (hinges on his <side>, <push|pull> face)`; (attack) index 4
+  once, never 3; (start) he starts within 0.05 m and 2 deg of the stand point (1.90 m off the leaf, 0.15 m in from the
+  hinge line), his approach ending within 0.15 m of it; (kick) one `Released` send 4.20 s (+1 frame) after the start;
+  (state) his Animator's current or next state on a layer is `Atk_DoorSaw_HingeJam` within two frames of the start and
+  on every frame to the kick; (blade) his blade's contact starts 0.50 s and leaves the hinges 3.67 s after the start,
+  one frame each (the first `SetSawContactServer` that makes it the opener's, the first `EndSawContact` of it with
+  `the blade left the hinges`); (unlock) one vanilla unlock; (open) the door marked open as an enemy opens it, the leaf
+  trigger's bool set, the vanilla open never played; (parts) every renderer and collider under the leaf off, the
+  triggers not interactable, the obstacle and the leaf's Animator off, every GameObject as active as before; (copy)
+  one copy, with no MapRadar-layer renderer on it; (rest) one `Rested` send within
+  8 s of the kick, the copy frozen at that pose, its centre 1 m or more past the hinge line along the kick with every
+  corner past the wall, lying (centre 0.5 m or less above the floor); (route) the doorway path complete; (sound) one
+  DoorKick and one DoorBreakaway at the kick from within 0.15 m of the contact point, one DoorLand on the copy at its
+  first hard impact, each with its `[Bundy] Door sound` line, and no audible noise; (bodies) with 2 m capsules on the
+  player (3), interactable-object (9), enemy (19) and ragdoll (20) layers, free bodies with no gravity, standing past
+  the leaf's centre along the kick 1.3 m, 1.9 m (0.65 m toward the latch edge), 2.5 m and 1.9 m (0.65 m toward the
+  hinge), the copy hits at least one collider, none on those layers, and no body moves
+  (0.001 m, 0.1 deg); (complete) the run's end line; (interval) no exception. The first row then tries the door from
+  1 m off the leaf's centre on his side, each try followed by the door open and unlocked, the leaf parts and the
+  obstacle off, its one copy and no vanilla toggle: (interact) the player's interact ray (mask 1073742656, 5 m) meets
+  no `InteractTrigger` and no door trigger is interactable; (key) the key's ray (mask 2816, 3 m, hitting triggers)
+  resolves no `DoorLock` as `KeyItem` resolves it, then vanilla `UnlockDoorSyncWithServer` runs; (lockpick) the same
+  ray, then vanilla `TryPickingLock` runs; (meter) no enabled collider of the door overlaps a 0.5 m sphere in the
+  doorway, so the enemy door meter's `OnTriggerStay` never reaches it (that lifecycle does not run here, and vanilla's
+  body returns without a NetworkManager). It then re-locks the door with vanilla `LockDoor` and watches 30 s:
+  (steady) the path stays complete, the same copy at its rest pose, the leaf parts unchanged, no new saw start, send
+  or unlock.
+- `HingeSawWideLeaf`: the first row's door 3.6 m across, so its lock lies more than the landing's 1.5 m lookup from the
+  kick point (1.65 m; a fixture that misses that fails the row before the run): the first row's clauses up to
+  (complete), less (state), (blade) and (bodies), with (sound) proving the DoorLand plays on this door's copy.
+- `HingeSawPeersAndRoundReset`: the first row's clauses up to (complete), less (state), (blade) and (bodies) (no
+  Animator, no bodies), then the same door built where the host's stands, locked there first as a late joiner's seed
+  locks it: (host) the host's copy at its `Rested` pose; (peer) `ApplyReleased` launches a copy with the leaf off and
+  the lock clear, and `ApplyRested` blends it onto the host's pose (0.001 m, 0.1 deg) and freezes it; (repeat) both
+  again change nothing; (late) a door given `Rested` only places its copy there at once, the lock clear. The client
+  doors that follow are haunted, get `Released` then `Rested`, and all but the last have their leaf's renderers off, so the client
+  finds no leaf: (fallback) at a door whose trigger is not a bool (`Kick`), locked there or not, the animator's trigger
+  fires once, the triggers go off, lock and haunt clear, with no open sound, no `UpdateAnimTriggerServerRpc` or
+  `UpdateAnimServerRpc`, no vanilla `TriggerAnimationNonPlayer` and no copy; (open) a shut bool door, locked there, opens
+  the same way with its bool and its animator's `Open` set, and one already open stays open; (usable) a door whose
+  trigger has no animator keeps its triggers usable and unlocked, with no failure line; (failure) a door whose copy build
+  throws (the fixture prefix) loses that copy one frame later, root and all (the copies' container and the copy count
+  as before), is marked failed, logs `Door breakaway on 'FailCube' (client) failed: ` once, takes the same fallback with
+  its leaf intact, and starts no other build on a later `Rested` or a replay of both; (lock) no client path calls
+  `UnlockDoorSyncWithServer`; (reset) `OnSetShipReadyToLand` clears all three copies and every
+  release (`Door leaf copies cleared: 3 (SetShipReadyToLand)`); (hooks) the four round hooks patch
+  `StartOfRound.SetShipReadyToLand`, `ShipLeave`, `EndOfGameClientRpc` and `GameNetworkManager.Disconnect`, and each
+  clears a copy alone.
+- `SwingSawDoubleDoor`, `SwingSawSlidingDoor`, `SwingSawPartMissing` (the cached obstacle gone until the choice),
+  `SwingSawNarrowDoorway` (a wall 0.6 m beside the stand point) and `SwingSawNoFlightRoom` (a wall 1.0 m past the
+  leaf): (choice) `swing saw (LeafNotHinged: SecondLeaf|LeafNotHinged: Slides|PartsMissing|NoBodyRoom|NoFlightRoom)`,
+  the reason alone or followed by `: ` and the numbers production measured;
+  (attack) index 3, never 4; (complete); (unlock) one vanilla unlock; (open) the vanilla open played once; (kept)
+  nothing sent, no copy, the leaf intact; (sound) no door sound.
+- `HingeSawBunkerHeavyDoor`: the first row's clauses up to (complete), less (state), (blade) and (bodies), on the real
+  prefab (the choice line read up to his side), and
+  (bunker) its leaf's mesh colliders, the inactive `Bars` among them, all off. When it fails it also logs four
+  `[leaf]` lines taken before the run: the leaf's animator, controller and each clip's length, legacy, empty,
+  looping, wrap and root-curve flags, with the leaf's local Euler angles then and at production's measure; then
+  each clip's start-to-end change of `DoorMesh` and its direct children, sampled (a) on an empty-GameObject rig
+  with `SampleAnimation`, (b) on a clone of `DoorMesh` with its Animator off, (c) on an empty rig with its own
+  Animator through a `PlayableGraph` (a looping clip also just before its end).
+- `HingeSawStunBeforeKick`, `HingeSawDeathBeforeKick`, `HingeSawKnockdownBeforeKick` and
+  `HingeSawRigCaptureBeforeKick`, 2 s into the saw (`BeginStaggerInternal` with the stun hold, `isEnemyDead`,
+  `BeginStaggerInternal` with the large stagger as the forced knockdown starts it, or `BeginPestControlCapture`; the
+  last two on Bundy's controller): (end) `ended after 2.00s: <cause>; the door stays locked, retry from R` with the
+  cause `interrupted by stun hold`, `death`, `interrupted by knockdown` or `interrupted by rig capture` and R 5.5 s
+  after the end; (door) locked, shut, never unlocked; (kept) nothing sent, no copy, the leaf, its obstacle (carving)
+  and its Animator intact.
+- `HingeSawStunAfterKick`, 0.1 s after the kick: (complete) the run completes with no early end; (kick), (unlock),
+  (open), (parts) and (copy) one copy: nothing undoes a release.
+- `HingeSawBatteryRoute`: a stand-in battery coordinator sending him past the door, and the player, hunted past it,
+  sheltering in the shut ship as his saw approach begins: (route) the battery route took his intervals; (approach) it
+  wrote his destination 0 times over the intervals that began in his saw approach; (choice), (attack) and (start) as
+  the first row.
+
+Host/client agreement over a real NetworkManager, the clip's look and the sounds' mix remain LIVE gates. So does a
+new messaging manager clearing every copy (`BundyDoorBreakaway.Tick`): it reads a listening `NetworkManager.Singleton`
+and its `CustomMessagingManager`, which NGO creates only when a session starts over a transport, and this harness starts
+none.
+
+### DoorSaw.RealPrefabSurvey
+
+`RealPrefabSurvey` (`DoorSawSurveyChecks.cs`) runs no Stranger and builds no route. It instantiates each door prefab below
+alone from its installed bundle, rebinds its triggers from the UnityPy extraction as the bunker row does, and puts a
+`DoorLock` on every lock object the extraction's `doorlock` records name, with the bundle's own `doorTrigger`,
+`doorTriggerB`, `twinDoor` and `canBeLocked` (an empty `doorTrigger` and the cached obstacle as `DoorLock.Awake` sets
+them). Every animator of the prefab then plays its default state past its longest clip, so the leaf is closed and idle as
+a spawned door's is (Eternal Void's `2SteelDoorMapModel 2` `Door1Close` ends off the prefab's own pose). Production
+measures each `DoorLock` (`BundyDoorLeaf.Measure`), runs the shape test (`BundyDoorSawRules.ClassifyLeaf`) and the parts
+check (`BundyDoorLeaf.PartsFound`), and `BundyDoorSawRules.Choose` names the saw; his stand point on the NavMesh and the
+room for his body and for the leaf's flight depend on the level, not the prefab, and count as met. One line per `DoorLock`:
+
+`DoorSaw.RealPrefabSurvey [door] <mod> <bundle> <prefab>[/<lock object path>]: hinge saw|swing saw (<reason>) [<measured>]`
+
+The reason is production's choice-line text (`Hinged`, `PartsMissing`, or `LeafNotHinged: <verdict>` with the numbers
+`LeafVerdictText` gives); the bracket is what production measured (door fields set or missing, clips, open poses, moving
+roots, the mover's turn, hinge tilt and slide, the leaf's pivot against its width faces, the parts), and at a hinge saw
+his kick point's distances across the floor (`kick point <a> m from the lock, <b> m from the leaf box's centre, <c> m
+from the leaf box`; the kick point is production's hinge-plan contact point, the box `BundyDoorLeaf.LeafBox`, the one
+the copy spawns from and the landing sound's lookup clamps to), followed by
+`, expected <saw>` when the saw differs. The row passes when all 17 `DoorLock`s on the 16 prefabs get the expected saw,
+and its line names the widest hinged leaf with the same three distances. A
+different saw, `DoorLock` count or a production throw fails it; otherwise a missing bundle, root or extraction makes that
+prefab's line `UNRESOLVED (<why>)` and the row UNRESOLVED. RunNative passes every survey bundle and extracts the roots of
+those present in a second UnityPy run appended to the trigger extraction, so a missing survey bundle never touches the
+bunker row. Each bundle the row loads is unloaded after its prefabs.
+
+| Mod, bundle (RunNative parameter, default profile) | Prefab | Expected |
+|---|---|---|
+| Generic Interiors, `generic interiors bunker.lethalbundle` (`-GenericBunkerBundlePath`, Test 3) | `BunkerHeavyDoorMapModel` | hinge saw |
+| Generic Interiors, `generic interiors dr and ss.lethalbundle` (`-GenericDrSsBundlePath`, Test 3) | `Loungedoor` | hinge saw |
+| Generic Interiors, `generic interiors sh and br.lethalbundle` (`-GenericShBrBundlePath`, Test 3) | `Liminaldoor`, `SHBreakroomdoor` | hinge saw |
+| Liminal House, `liminalhouse.lethalbundle` (`-LiminalHouseBundlePath`, Test 3) | `HouseDoorNorm`, `HouseDoorGlass`, `HouseDoorGlassPool` | hinge saw |
+| Liminal House, `liminalhouse.lethalbundle` | `DoubleDoorOutsideNormalHouse` | swing saw: its `doorTriggerB` is set (`SecondLeaf`) |
+| Eternal Void, `lostedificeflow.lethalbundle` (`-EternalVoidBundlePath`, Test 3) | `YellowMineDoor`, `2SteelDoorMapModel 2` | hinge saw |
+| Wesley's Interiors, `dreadlab.lethalbundle` (`-WesleyDreadLabBundlePath`, Pilot; Test 3 keeps it disabled) | `SteelDoorMapModelWide` (two `DoorLock`s, the second leaf mirrored), `JanitorDoorMapModel` | hinge saw |
+| Wesley's Interiors, `carnivalinterior.lethalbundle` (`-WesleyCarnivalBundlePath`, Pilot) | `WoodFunhouseDoorSmall` | hinge saw |
+| Wesley's Interiors, `carnivalinterior.lethalbundle` | `WoodFunhouseDoorFall` | swing saw: its open, fall and fist clips end in different poses, the fall about a horizontal axis |
+| Wesley's Interiors, `grandarmoryinterior.lethalbundle` (`-WesleyGrandArmoryBundlePath`, Pilot) | `ShippingContainerDoor` | swing saw: its lock object has only a trigger collider, and two leaves move |
+| Wesley's Interiors, `grandarmoryinterior.lethalbundle` | `NotYellowMineDoor` | hinge saw |
+
+The seven vanilla door prefabs live in the game's `sharedassets1.assets`, which this editor cannot load; each is covered
+by a modded prefab of its structure: `SteelDoorMapModel` by Generic Interiors' `Loungedoor` (the same hierarchy,
+components and clips); `FancyDoorMapModel`, `FancyDoorMapModelDarkWoodFrame` and `FancyDoorMapModelGlass` by Liminal
+House's `HouseDoorNorm` and `HouseDoorGlass` (the same leaf, lock object and `Door1Open`; the three differ from each other
+only in their renderers); `YellowMineDoor` by Eternal Void's `YellowMineDoor` (byte-identical); `GlassDoubleDoorsMapModel`
+by Liminal House's `DoubleDoorOutsideNormalHouse` (a copy); and `BathroomShowerDoor` (a slider whose `canBeLocked` is 0)
+by the synthetic `SwingSawSlidingDoor` row.
+
+## A locked door on the only route (#1788 W4-S2, `LockedRouteChecks.cs`, `-Check LockedRoute`)
+
+`-Check LockedRoute` runs two rows on real 60 Hz frames, with four production members (navigator,
+coordinator and door hand driven through `TickMaintenance`, every destination through
+`SetDestinationThrottled`) and the production room-route planner built through
+`BlacksiteSquadRoutePlanner.FromSynthetic`. The squad tick is the fixture's: it repeats
+`TickSquadRoute`'s order (`Observe`, `TryPlan`, the lead's held `LeadWaypoint`) each frame, and
+followers follow the lead. The file header lists what else is fixture-owned.
+
+- **LR1** (fails on base): entrance tile A's only exit is a vanilla-sized `SteelDoorMapModel` locked
+  door 4 m off A's centre line, so the carved A->B walk ends more than 2.5 m from the door (printed
+  before stepping). Within 10 s the hand prints `[UAT][Door] ... locked=True, action=unlock, result=ok`.
+  The door ends unlocked and open, the committed route holds B, and all four members cross the A/B
+  wall within 30 s. Prints `PASS LR1 locked only route: ...`; a failure runs at least 20 s and throws
+  `LR1: <why>; noRoute=<n>, doorLines=<n>, members=..., route=...`.
+- **LR2** (passes on base and on the fix): A has a locked door straight into objective tile C and an
+  open way round through B. All four members reach C within 40 s, the door stays locked and no
+  `[UAT][Door]` line names it. Prints `PASS LR2 off-route lock left alone: ...`.
+
+Each row clears `BlacksiteDoorInteraction`'s per-round door cache by reflection, because the
+fixture's round key never changes between rows. It also writes its `[UAT][Route]`, `[UAT][Door]`
+and `[UAT][Interaction]` lines (the last 80) to the Unity log under a `[LockedRoute]` prefix.
+Both rows always run; an LR1 failure is thrown after LR2 has run. The native `All` run also runs both
+rows, as its last group.
 
 ## A slime in the hazard read (#874 S7.4, #1305 H)
 
@@ -1378,8 +1949,8 @@ also within one Unity frame: the coordinator advances a task at most once a fram
   there `Reachable`. Base ab10ecc5 reads `Route` (the cabin floor's walk was Complete, 11059) and holds.
   Mutant: `OnRefusedLink` in `B/BlacksiteReachability.cs` returning false fails it (`BoardingFact` reads `Route`).
 
-These rows sit behind `NavigatorChecks` on the All path, which stops at `C874_COUPLED_HOLD` (#1206),
-so they run in `-Check Elevator`: the boarding and link rows, the link-end rows, the #1233 S3
+These rows sit behind `NavigatorChecks` on the All path, which since #1788 W3-S2 runs past `C874_COUPLED_HOLD`
+(#1206) to `PASS Blacksite native checks (All)`; `-Check Elevator` runs them alone: the boarding and link rows, the link-end rows, the #1233 S3
 escort-anchor row and the mineshaft oracle rows, printing `PASS focused Elevator`. They do not
 establish live multiplayer timing or visual acceptance.
 
@@ -1445,7 +2016,8 @@ the operator its leg to the car's top landing before the first pass. The round's
 a round manager, the operator is warped out onto the bottom landing and issued its exit leg ending
 where it stands, and the planner's own `Tick` runs on real frames (60 Hz capture step) for the
 fixture's own 2.5 s (`PlannerPassSeconds`), longer than any discretionary replan the planner holds a
-duty for. For the escort: the follow still stands on the operator, `TryGetTaskGoal` is within
+duty for. P1 first lets the planner finish its deferred first pass (the #1510 4 ms slice, at most one `Tick` per
+member over real frames) before asserting the follow. For the escort: the follow still stands on the operator, `TryGetTaskGoal` is within
 `BlacksiteResponsePolicy.OffStoreyMetres` of the bottom landing and off the top one, the
 assignment's `Destination` is that task goal - #1305 G3: across the car it is the car's bottom
 landing, the operator's side (`BlacksiteElevatorInteraction.TryGetCrossingLanding`, ahead of
@@ -1838,7 +2410,8 @@ cached moon. Expectations: ground on `Level3Vow`, `Level10Adamance`, `Level5Rend
    (Rend under 120,000 support rays, the #1293 P2 cabin pre-test bound); a hover plan follows an
    expired share (ground work at most 6.1 s) or a ground phase that tried every site
    (`HANDOFF <moon> groundWork= groundShareExpired= groundSitesLeft=`). It prints the
-   `[UAT][Landing] outcome=ground|hover, ...` line, whose field order is asserted.
+   `[UAT][Landing] outcome=ground|hover, ...` standalone-search shape (no cache field).
+   The repeat-visit row below also asserts that `cache=` is the final field, after `lipNavGap=`.
 3. **Slice budgets**: the search re-run at 2 ms (the outside-ship slice) and 8 ms must seal the same
    mode, origin, yaw, foot, approaches, support rays and hull queries (`BUDGET <moon> ...`).
 4. **Blocked passes**: `UnknownColumnSlab` (40 m slab half the corridor floor up the judge pose's
@@ -1849,6 +2422,8 @@ cached moon. Expectations: ground on `Level3Vow`, `Level10Adamance`, `Level5Rend
    means `Clear` proves its altitude, obstructed means `Clear` refuses and it flies `MaxAltitude` (the
    corridor is a movement obligation, never a reason a foot does not exist)
    (`CORRIDOR <moon> blockedColumn|blockedCorridor: ...`).
+   `DepartureHide` (`EditorChecks.cs`, #1702 D3): the hide share equals `LegShare`, the hull is hidden at
+   departure fraction 0.48 (8.64 s of the 18 s departure), and the host despawn never comes before the hide.
 5. **Landslide replay**: the search's ring seed 18 m east and 3 m north of the entrance at headings
    1 (yaw 265.5, the live 2026-10-02 touchdown pose) and 2 (yaw 270.5, the base fixture's
    blocked-corridor pose), placed by `TrySupport` (and its bank) and asked the search's own
@@ -1858,6 +2433,44 @@ cached moon. Expectations: ground on `Level3Vow`, `Level10Adamance`, `Level5Rend
    least one pose must reach that leg. A pose refused earlier is logged as a fixture-vs-live fact
    (`REPLAY Landslide ...`, with `namesCube28=`). Base accepted 270.5; touchdown refused 265.5 after
    flight.
+6. **Repeat visits (#1788 S2), every cached moon**: after both blockers are removed and the
+   Landslide replay (when applicable), four `BlacksiteLandingPlacementJob`s run asynchronously on
+   `EditorApplication.update` at the judge's 4 ms slice budget, with the same entrance, crew ship,
+   nodes, mask, foot-to-deck and six members. A unique temporary directory holds `landings.json`;
+   the header is `("fixture", "fixture-ship-hash", LandingPolicyVersion)` and the key uses the moon,
+   a fixed fixture-only per-moon ID, members, crew ship and foot-to-deck. Cleanup removes the
+   obstruction, synchronizes physics and deletes the directory on success or failure.
+   - **Visit 0, disabled**: `cache=disabled`, no store file, and exactly the judge's origin, yaw,
+     support rays and hull queries. Catches the off switch changing the search.
+   - **Visit 1, miss**: `cache=miss`, then a `written` cache log; the same judge pose and counters,
+     an existing store file, and a fresh store's `Lookup` returns `Candidate` with the sealed origin.
+     Catches the cache path changing a first visit or failing to persist a full-proof seal.
+   - **Visit 2, hit**: a new job on the same store reports `cache=hit` and re-proves a candidate
+     within 0.01 m / 0.1 degrees of visit 1, using strictly less `TotalWorkSeconds`. Total slices,
+     nominal work and wall seconds are reported; `REVISIT_WORK <moon> hitToMissRatio=<0.000>` reports
+     the work ratio without asserting a ratio threshold. Catches an expensive full-search hit or
+     a hit sealing a different pose.
+   - **Visit 3, stale**: a 2 x 2 x 2 m Default-layer `BoxCollider` uses the cached rotation at
+     cabin local center `(0, 3, 0.675)` (at the air pose for hover). The fixture
+     first checks that this invalidates the cached hull itself, not just its flight corridor. The
+     next job must log `stale` with a named failed check, hand over to a full search, seal more than
+     0.25 m from visit 1, then log `written`; a fresh disk lookup must return that replacement
+     origin. Catches flying a stale pose or keeping the old persisted seal. If the obstruction
+     leaves a moon with no landing, that moon fails explicitly as a **fixture limitation**, not
+     a skipped assertion or a pass.
+
+Each completed visit is logged and written to `<moon>-judge-results.txt` before the unchanged
+`PASS landing judge (#1305): ...` line; failed assertions retain the completed visit lines and
+exit 1 with the moon, visit and broken assertion. The per-visit format is:
+
+```text
+REVISIT <moon> visit=<0|1|2|3> cache=<outcome> mode=<ground|hover-clear|hover-obstructed|none> origin=(x, y, z) yaw=<0.0> slices=<n> work=<0.000>s wallSeconds=<0.00> supportRays=<n> hullQueries=<n> log="<the job's cache log lines joined by ' | '>"
+```
+
+Origin coordinates use two decimal places; `origin=none yaw=none` records an unsealed failure.
+`slices` and `work` are job totals (including a refused probe); support rays and hull queries come
+from the job's final `Current` search. The existing `JUDGE`, `BUDGET`, `CORRIDOR` and `PASS` formats
+and their assertions are unchanged.
 
 Every pass prints `JUDGE <moon> pass=<judge|narrowSlices|wideSlices|blockedColumn|blockedCorridor>
 sliceMs= outcome= mode= origin= yaw= foot= corridor= altitude= slices= wallSeconds= searchSeconds=
@@ -2012,7 +2625,10 @@ outer six) stands in, and every slot fails on the number itself. `S101_MELEE_MOV
 a swing at 1.90 m on the nose, then translates the contact laterally at the vanilla 4.6 m/s walk
 from the commit instant, drives each of the three authored swings to its own `ActiveFrom` frame and
 asserts the contact is inside the band the weapon connects over; `S101_MELEE_SPRINT_BREAKS` repeats
-it at the 6.6 m/s sprint and asserts it does NOT connect, so the fix cannot become a homing attack.
+it at the 6.6 m/s sprint from the outer gate and asserts no swing lands beyond the band plus
+`SwingAbortMargin`, the production abort rule (#1788 W3-S2), and `S101_MELEE_SPRINT_LEAVES` steps the
+sprint up until the contact leaves each band by 0.05 to 0.40 m more than that margin and asserts the
+swing breaks inside `SwingAbortWindow`, so the fix cannot become a homing attack.
 Both drive the production destination whatever it is, which is the measurement: on unchanged code
 the actor travels 0.00 m through the windup and the contact is 4.21 to 4.91 m away at impact. The
 connect model is the band `MeleeReachChecks` measures on the real bundle with the production sweep
@@ -2106,7 +2722,8 @@ area checked; return to rendezvous.` for both guards).
 The `Backup` group (`RunNative.ps1 -Check Backup`, #1271) runs `DutyChecks.RunBackup`, which bakes
 the navigator fixture's floor and soldier and runs only the response rows on the mission fixture:
 `PlayerKnowledgeChecks`, then `BackupChecks`. These rows sit behind `NavigatorChecks` on the All
-path, which stops at #1206's standing failure first, so this group is where they actually run. It
+path, which since #1788 W3-S2 runs past #1206's ride row to `PASS Blacksite native checks (All)`;
+this group runs them alone. It
 prints `PASS focused Backup` only when (h) passes. The group then runs
 `BlacksiteDutyChecks.RunGuardPostFloor` and `BlacksiteClaimChecks.RunHeldThroughWalk`.
 
@@ -2485,6 +3102,82 @@ boundary, slot 0): a sighting is `World.Saw` plus `SelectTarget`, the rows read 
 `MemberSawAt` and `HoldsTargetRow`, and memory expiry is the table's `Expire` run
 `MemorySeconds` (14 s) plus 1 s ahead.
 
+## Rifle fire at close range (#1788 W2-S1)
+
+`RunNative.ps1 -Check CloseRifle` runs `CloseRifleChecks.cs`: the production RearGuard (member 5)
+and Rifleman (member 3), each with the real prefab, animator and MX16A4 model, against a target that
+closes from 3 m to 1.8 m and then holds, at 30, 60 and 120 FPS (six rows). It needs
+`-ContractsBundlePath`, `-EquipmentBundlePath` and `-F2WeaponBundlePath` (the MX16A4 armorybundle);
+`-CloseRifleEvidencePath` optionally routes the per-frame CSVs, the summary JSON and a copy of the
+Unity log (default: the project directory).
+
+A row passes only if the soldier reaches Firing and releases a round within 2.0 s of acquisition, at
+least one round is released at <= 2.0 m root to root and resolved as an Enemy impact, and the
+100000-HP target is still alive. Base e72e5d57 is red on all six rows (0 rounds); the fix is green
+(5-6 rounds per row, all Enemy at 1.8 m). The row proves the aim gate and the authoritative round
+start at the rifle grip; it does not prove tracer or muzzle-flash presentation or any live peer.
+
+### Fire while backing away (#1788 W3-S1, `TOO_CLOSE_FIRE`)
+
+After the six rows, the same group runs three more on the production Rifleman (member 3) at 30, 60
+and 120 FPS, with the same real prefab, animator, rendered MX16A4, perception pass and
+`PresentAuthoritativeShot`/`CommitReposition` postfixes (the build is shared with the rows above).
+The fixture differs on purpose, in three ways.
+
+Placement: the enemy is placed ONCE at a fixed WORLD point 2.8 m ahead of the soldier's start (inside
+`TooClose`'s 3.5 m, at the same sight height) and re-pinned to that point every frame, never
+`soldier.position + offset`, so the soldier can really back away from it (the 2 s rows above move the
+target with him and are unchanged). The ground gives about 35 m of navmesh behind the soldier.
+
+Type and lease: the enemy is a `FixtureMasked` (the Masked class `RunNative.ps1` already generates), not
+the dog. Combat keeps a monster selected only while `BlacksiteSoldierAI.ContactEngageable` holds: the
+immediate-attacker window, a pursuit lease or capture (`BlacksiteVanillaMonsters.Hunts`), the adapter
+registry, or the monster's native reach. A dog is never leased in production and reaches 3 m, so with a
+dog the soldier drops the contact as soon as his backpedal crosses 3.0 m and never fires (the first
+version of this row, run on base 1be98756, read rounds=0 for that reason, not for a sight or lane gate).
+The live case is a Masked that leased the member, so the row leases the Masked through the production
+ledger: `BlacksiteVanillaMonsters.ApplyEvent(enemy, soldier, Event.Acquire)` (Attacks.cs:490-505), the
+call every client peer makes on the host's Acquire event, stands in for the Masked's own sight acquisition
+(`UpdateRuntime` is not ticked here). `Acquire` itself is not called: its `ReactToAcquisition` ends in
+`NotifyAttackedByEnemy`, which would make the Masked the immediate attacker, and that rule (with its
+close-contact hold) is the other branch. The lease is released through the same `ApplyEvent` when the row
+ends. The Masked's own lifecycle methods are skipped like the dog's, and its body, collider and 100000 HP
+are the dog fixture's, so the target is attackable and cannot die.
+
+No readiness, aim, lane, LOS or navigation method is stubbed and `NotifyImmediateAttacker` is never
+called: production code decides to move and to fire.
+
+Preconditions: every frame the row reads `ContactEngageable(enemy)`, `BlacksiteVanillaMonsters.Hunts(enemy)`
+and the controller's `IsImmediateAttacker(enemy)` (the CSV columns `contactEngageable`, `hunts`,
+`immediateAttacker`). If the enemy ever becomes an immediate attacker, or ever stops being engageable or
+hunting, the row is a fixture fault, not a verdict: after all three rows have finished and written their
+evidence, `Run` throws `TOO_CLOSE_FIRE fps=<n>: fixture precondition: ...` (first and alone, before any
+behaviour failure), so a fixture fault can never read as a pass or as "no round during the backpedal".
+
+Each authoritative round is sampled inside the `PresentAuthoritativeShot` postfix, not on the next
+frame: time since acquisition (`_acquisition.Target` is the enemy, as in the 2 s rows), impact kind,
+`IsRepositionActive`, `_lastMovementReason`, the agent's planar speed, the velocity z in the soldier
+root's local frame (backward is below 0), `agent.speed` (commanded), `CurrentState` and the distance. A
+row passes when at least one round resolves Enemy while `IsRepositionActive` is true, the movement
+reason is `TooClose`, local velocity z is below 0, planar speed is above 0.5 m/s and the round is
+released within 2.5 s of acquisition, and the run observed a `TooClose` `CommitReposition`. A failing
+row throws `TOO_CLOSE_FIRE fps=<n>: no Enemy round during the active TooClose backpedal within 2.5 s of
+acquisition; (...)`, followed by the commit and step-end times, `engageableLost t=` (the first frame the
+contact stopped being engageable after acquisition, or never), `immediateAttacker=` (ever true), every
+round's t/impact/active/reason/vz/speed and the decision reasons seen; the passing line is
+`PASS TOO_CLOSE_FIRE fps=<n> (acquired, commit, stepEnd, first moving round, speed, vz, distance, ...)`.
+All three rows always finish, and write their evidence, before any of them throws.
+
+Evidence beside the other CloseRifle files: `close-rifle-tooclose-<fps>.csv` (one line per frame: `t`,
+`sinceAcquisition`, `distanceToEnemy`, `fixtureDrift`, `contactEngageable`, `hunts`, `immediateAttacker`,
+`isRepositionActive`, `commitThisFrame`, `lastMovementReason`, `currentState`, `lastFireReadiness`,
+`aimSettleUntil`, `slowsForFiring`, `agentSpeed`, `planarSpeed`, `localVx`, `localVz`, `poseWeight`,
+`aiming`, `aimReadiness`, `bodyAngle`, `rifleAngle`, `magazine`, `releasedShots`, `tooCloseFiringWalk`,
+`roundImpacts`), written even when the verdict fails, and a `tooClose` array in
+`close-rifle-summary.json`. `tooCloseFiringWalk` is read by reflection from a controller field of that
+name when the build has one and is blank otherwise; it is evidence only, no verdict reads it. The live
+W2-S1 log (stationary first round, 0.00 m/s, `moveReason=TooClose`) is the expected base shape.
+
 ## Baton cadence and authored hit windows (#1219 F2)
 
 `MeleeCadenceChecks.cs` runs last in `NativeChecks.Run`, or alone with `RunNative.ps1 -Check MeleeCadence`,
@@ -2516,9 +3209,9 @@ authoritative damage application accompanies each accepted contact.
 
 Part D (#929) measures the shipped impact cue out of the bundle: mono, 48 kHz, starts within five
 milliseconds at -35 dBFS, and within 0.05 s of its measured 0.850333 s. Part F (#1262 P6) loads the two
-DLL-embedded draw and stow cues (`item_equip_ufx_4.wav` 0.857 s, `item_equip_ufx_2.wav` 0.750 s) through
+DLL-embedded draw and stow cues (`item_equip_ufx_3.wav` 0.857 s, `item_equip_ufx_2.wav` 0.750 s) through
 the production `LoadEmbeddedWav` and asserts each decodes with a positive length within 0.05 s of its
-own. It then asserts the cues themselves: one presented draw plays `item_equip_ufx_4` exactly once on
+own. It then asserts the cues themselves: one presented draw plays `item_equip_ufx_3` exactly once on
 the host, re-presenting the same sequence does not replay it, the identical presentation with
 `IsServerAuthority` toggled off and the soldier's `_batonEffects` swapped to a second, client-side
 effects component plays it exactly once there (the cue is presentation-driven off the replicated
@@ -2656,10 +3349,14 @@ and rear orthographic stick figures with the weapon frame and palm points from a
 and still logs every number it measures; S3.2 turned those measurements into assertions. It builds
 the actual `BlacksiteSoldierVanilla` actor on host and client authority (Harmony prefix on
 `IsServerAuthority`, as the lifecycle fixture does) plus a baton actor, binds the authored rig, and
-seats a weapon model under `BlacksiteWeaponRoot`: the real MX16A4 world model from the installed
-`y4ngz-upgrades-mx16a4.armorybundle` when it loads, otherwise a primitive stand-in carrying the two
-model-local palm points - every log line names which was used. Each frame runs the production path
-only, `UpdateEquipmentPresentation` -> `DriveAimPose` -> `Animator.Update` -> `EvaluatePose`, so
+seats the real MX16A4 world model from the explicit `-f2WeaponBundlePath` under
+`BlacksiteWeaponRoot`. `Motion` and `All` now forward that path (#1788). A missing argument,
+missing or unloadable file, or bundle without a usable GameObject (a renderer and no missing
+scripts) fails with `#874 S3.2:` plus the path and reason; there is no stand-in model.
+`[PROBE][RiflePose] MODEL` logs the path, chosen asset and whether the bundle was loaded here or
+reused by case-insensitive filename identity. Only a bundle loaded by the probe is unloaded.
+Each frame runs the production path only,
+`UpdateEquipmentPresentation` -> `DriveAimPose` -> `Animator.Update` -> `EvaluatePose`, so
 `SetCarrying`, the release predicate and hand ownership are production's; `BlacksiteRiflePose.Apply`
 is never called directly. Every pose is captured twice, raw after `Animator.Update` and solved after
 `EvaluatePose`, over `StandingPatrol` aimed and not, `StandingAimed` level and at 25 up and 20 down,
@@ -2687,6 +3384,10 @@ rendered support hand more than 0.30 m further than the clip's own hand in one f
 Weapon-owned state renders an open support hand (index/middle proximal curl under 20 degrees); and
 the baton loadout builds no rifle solver and holds no carry weight. Failures are collected and
 logged as `[PROBE][RiflePose] FAIL` lines and then thrown together, so one run reports all of them.
+Fewer than eight readable vertices in the handguard slab is a recorded failure, not a
+renderer-bounds substitute for the grip frame (#1788). On the All path `NativeChecks` prefetches the model and a
+copy of its mesh vertices before the first awaited frame, because Unity refuses non-readable mesh data once a
+frame has played; `Motion` runs the probe before its first await.
 Its PASS line starts `PASS rifle pose probe:` and reports the state, capture and peer counts
 followed by the contract. Boundaries: `-batchmode -nographics`, so nothing is rendered and no view is inspected; the
 `-executeMethod` run elapses no frames, so every frame is stepped by hand and `Time.time` never
@@ -3861,7 +4562,7 @@ and passes `-interiorTilesUnavailable <reason>`, and the four ripped tiles print
 reason (a previous run's extraction in the project is not used); a missing bundle leaves the
 Toystore tiles UNRESOLVED. Either way the run goes on.
 
-## Cart routes and the Payload spawn (#1262 P1, #1271 D1, #1283, #1305 C1 (D6), #1305 H2 (R22), `PayloadCartRouteChecks.cs`)
+## Cart routes and the Payload spawn (#1262 P1, #1271 D1, #1283, #1305 C1 (D6), #1305 H2 (R22), #1305 J1 (R26), `PayloadCartRouteChecks.cs`)
 
 `-Check CartRoutes` runs `BlacksiteParityChecks.Run(cartRoutesOnly: true)`: `RunCorridors`, then
 `RunLinkDetour`, then the `LargeForkTileB` pit links. The group sets `StartOfRound`'s
@@ -3871,13 +4572,19 @@ with the vanilla agent (radius 0.35, height 1, slope 55.9, climb 0.8).
 
 `RunCorridors` puts `PayloadCartRoute.Prove` to a 12 x 24 m floor: `ClearRoom` and
 `UnbakedBarrierDetour` (round an unbaked 7 m barrier) accept; `BlockedGoal`, `NarrowDoorway` (an
-unbaked doorway at 0.8 of the chassis width) and `BlockedStartNearGoal` refuse. `TinyGap` refuses a
-linked surface gap under 0.2 m as not contiguous, and `WideBentCorridor` accepts a 4 m L round a
-baked wall. It then runs the eleven spawn rows below. Each of the nine placer rows (`VowRound1`,
-`TitanRound1`, `Level1FlowRound1`, `AllRoutesRefused`, `NoFitAnywhere`, `NoFitEvenAtTheDoor`,
-`PastTheTileCap`, `MarchRound2Band`, `VowLibraryProofGate`) runs on its own and logs
-`FAIL CartRoutes/<row>: <reason>`, so one failure does not hide the next; the group throws once
-after all of them. `VowRound1` runs first.
+unbaked doorway at 0.8 of the chassis width) and `BlockedStartNearGoal` refuse. `WideBentCorridor`
+accepts a 4 m L round a baked wall. It then runs the fourteen rows below. Each of the ten placer
+rows (`VowRound1`, `TitanRound1`, `Level1FlowRound1`, `AllRoutesRefused`, `NoFitAnywhere`,
+`NoFitEvenAtTheDoor`, `PastTheTileCap`, `MarchRound2Band`, `VowLibraryProofGate`, `RendRound2`),
+`Seam` and `SlopeLeg` runs on its own and logs `FAIL CartRoutes/<row>: <reason>`, so one failure
+does not hide the next; the group throws once after all of them. `VowRound1` runs first; `Seam`,
+`SlopeLeg` and `RendRound2` run after `VowLibraryProofGate`.
+
+#1305 J1 (R26): a leg between two route corners is a `link` only where the path leaves the walkable
+NavMesh (`PayloadCartRoute.LeavesMesh`), which a Unity path does only across an off-mesh link. The
+link rows' scenes therefore prove their void with the fixture's own physics test, never the
+production detector: both corners sample onto the NavMesh, and a straight leg between them has at
+least 0.4 m with no layer 8 floor within 2 m under it (`FloorlessRun`, sampled every 0.05 m).
 
 ### The Payload spawn (#1271 D1, #1305 C1 (D6), #1305 E1 (R13), #1305 H2 (R22))
 
@@ -3908,11 +4615,11 @@ each placement and after each row, and every claim is released. The rows' wrappe
 newer than the base (`RankedScans`, the route fields) at first use, so `VowRound1` runs on the base
 placer and fails there on its first assertion (the placed pose's own proof).
 
-- `PASS CartRoutes/VowRound1: tile='SmallRoom2(Clone)' source=clearance-scan pos=(..) proved=1/<n> order=..; SmallPillarRoom route noCartRoute:link at (-9.7,-225.8,132.0) to (12.1,-225.8,132.0) hit=(..)`
+- `PASS CartRoutes/VowRound1: tile='SmallRoom2(Clone)' source=clearance-scan pos=(..) proved=1/<n> order=..; SmallPillarRoom route noCartRoute:link at (-9.7,-225.8,132.0) to (12.1,-225.8,132.0)`
   (#1305 E1 (R13)). Vow round 1 of the 2026-10-03 playtest (Level1Flow, LogOutput.log 3052-3056:
   the cart in `SmallPillarRoom(Clone)` at (-33.7,-225.8,146.9) yaw 0, `entrancePath=27.4m
   entrance=fire`; 8981: every haul refused `noCartRoute:link` at (-9.7,-225.8,132.0) to
-  (12.1,-225.8,132.0) hit (7.2,-225.8,132.0)), replayed in world coordinates with floor tops at
+  (12.1,-225.8,132.0)), replayed in world coordinates with floor tops at
   y -225.8: `StartRoom(Clone)` x -16.4..-0.4, z 58..74 with the main door (entrance 0, inside) at
   (-8.36, -225.8, 65.89) (the log's door stands on a 6.3 m rise, y -219.46, which the scene does not
   model); `SmallRoom2(Clone)` x -14.4..-2.4, z 74..86 through a 4 m doorway north of it; floor that
@@ -3921,14 +4628,15 @@ placer and fails there on its first assertion (the placed pose's own proof).
   fire hall x -56..-41.7, z 136.4..158 with the fire exit (entrance 1, inside) at
   (-51.98, -225.8, 154.73); `SmallPillarRoom(Clone)` x -41.7..-25.7, z 136..157.8 with a 4 m doorway
   south onto the strip and one west into the fire hall. One walkable-area link joins exactly
-  (-9.7, -225.8, 132.0) and (12.1, -225.8, 132.0). Premises: SmallPillarRoom is at least 25 m from
-  the nearest entrance, the fire exit (the log's pre-rank); `Prove` from the log's pose refuses
-  `noCartRoute:link` at the log's corners and hit (within 0.3 m); SmallRoom2's centre proves. The
+  (-9.7, -225.8, 132.0) and (12.1, -225.8, 132.0). Premises: both corners sample onto the NavMesh
+  with the void between them (no floor under at least 0.4 m of the leg); SmallPillarRoom is at least
+  25 m from the nearest entrance, the fire exit (the log's pre-rank); `Prove` from the log's pose
+  refuses `noCartRoute:link` at the log's corners (within 0.3 m); SmallRoom2's centre proves. The
   first assertion, which reads only base members, is that the placed pose's own `Prove` to the main
   door passes; then the tile is not SmallPillarRoom, and `RouteProved` with `RouteProofs` >= 2. Last
   premise, by `RankedScans`: SmallPillarRoom (past the link, far tier) ranks before SmallRoom2
   (near tier), so the proof, not the pre-rank, decides.
-- `PASS CartRoutes/TitanRound1: tile='StartRoom(Clone)' source=entrance-room pos=(..) yaw=.. proved=1/<n> order=..; SmallStorageTile route noCartRoute:link at (-8.5,-213.4,85.2) to (3.1,-213.4,87.2) hit=(..)`.
+- `PASS CartRoutes/TitanRound1: tile='StartRoom(Clone)' source=entrance-room pos=(..) yaw=.. proved=1/<n> order=..; SmallStorageTile route noCartRoute:link at (-8.5,-213.4,85.2) to (3.1,-213.4,87.2)`.
   Titan round 1 of the 2026-10-03 playtest (LogOutput.log 4221-4224: `PAYLOAD_SPAWN none
   scannedTiles=58 refused=88 reason='SmallStorageTile(Clone)' noCartRoute:link at
   (-8.5,-213.4,85.2) to (3.1,-213.4,87.2) ...; no cart this round`, Blacksite skipped), replayed in
@@ -3937,9 +4645,10 @@ placer and fails there on its first assertion (the placed pose's own proof).
   58..103.8; west of it, each through a 4 m doorway, `SmallStorageTile(Clone)` x -24.8..-12.4,
   z 79..91.4, `TallServerRoomTile(Clone)` z 91.4..103.8 and `CentreRoomTile(Clone)` x -28.4..-12.4,
   z 58..74. A 9.8 m void separates the corridor from StartRoom, and one walkable-area link joins
-  exactly (-8.5, -213.4, 85.2) and (3.1, -213.4, 87.2). Premises: the three rooms head the order,
-  each at least 25 m out, and `Prove` from SmallStorageTile refuses `noCartRoute:link`
-  at those two corners (within 0.3 m). #1305 E1 (R13): every ranked pose's proof refuses the link,
+  exactly (-8.5, -213.4, 85.2) and (3.1, -213.4, 87.2). Premises: both corners sample onto the
+  NavMesh with the void between them (no floor under at least 0.4 m of the leg); the three rooms
+  head the order, each at least 25 m out, and `Prove` from SmallStorageTile refuses
+  `noCartRoute:link` at those two corners (within 0.3 m). #1305 E1 (R13): every ranked pose's proof refuses the link,
   so the cart spawns in the main-entrance room StartRoom (`entrance-room`) with `RouteProved` and
   `RouteProofs` >= 4, and `Prove` from its own pose passes.
 - `PASS CartRoutes/Level1FlowRound1: tile='DoubleDoorRoom(Clone)' entrancePath=<d>m pose=(..) proved=1/<n>`.
@@ -3949,7 +4658,8 @@ placer and fails there on its first assertion (the placed pose's own proof).
   `SmallPillarRoom(Clone)` off its side (21.0 m from the main door to its fitted pose),
   `DoubleDoorRoom(Clone)` (16 m square, clear) at the corridor's end (32.4 m), and
   `SmallLRoom(Clone)` and `SmallStorageTile(Clone)` past a 0.5 m floor gap joined only by a
-  walkable-area NavMesh link. `Cube (1)` is added after the bake across the
+  walkable-area NavMesh link (premise: no floor under at least 0.4 m of the leg between the gap's
+  two NavMesh edges). `Cube (1)` is added after the bake across the
   corridor near StartRoom and leaves 0.8 m beside it, so every walking path stays complete. By the
   main door's walk to each fitted pose only SmallLRoom and SmallStorageTile, past the gap with
   longer walks, rank ahead of DoubleDoorRoom (#1305 D18), and SmallPillarRoom, short of 25 m, ranks
@@ -3989,10 +4699,10 @@ placer and fails there on its first assertion (the placed pose's own proof).
   (the 60-120 m band first, the walk nearest 90 m first); the cart spawns in DeepRoomA with
   `RouteProved`; and `SpawnBandName` of its walk, resolved inside the row, is `in`. On the base
   placer (nearest room at least 25 m first) the row fails at the order.
-- `PASS CartRoutes/VowLibraryProofGate: tile='SmallRoom2(Clone)' source=clearance-scan proved=1/<n> order=..; lastResort tile='StartRoom(Clone)' source=<entrance-room|entrance-floor> proved=<0|1>/<n> refusal=..; Library route noCartRoute:link at (-12.5,-219.6,102.2) to (-12.5,-219.6,103.9) hit=(..)`
+- `PASS CartRoutes/VowLibraryProofGate: tile='SmallRoom2(Clone)' source=clearance-scan proved=1/<n> order=..; lastResort tile='StartRoom(Clone)' source=<entrance-room|entrance-floor> proved=<0|1>/<n> refusal=..; Library route noCartRoute:link at (-12.5,-219.6,102.2) to (-12.5,-219.6,103.9)`
   (#1305 H2 (R22)). Vow (RubberRoomsFlow) of playtest-2026-10-05-1141 (LogOutput.log 3169-3182: all
   eight ranked poses refused `noCartRoute:link`, the first `Library(Clone)` at (-6.85,-219.57,94.65)
-  with its break between (-12.5,-219.6,102.2) and (-12.5,-219.6,103.9), hit (-12.5,-219.6,102.9);
+  with its break between (-12.5,-219.6,102.2) and (-12.5,-219.6,103.9);
   the placer held that pose and published `PAYLOAD_SPAWN source=clearance-scan:Library(Clone)
   entrancePath=86.6m band=in proved=0/8 route=noCartRoute:link`). The main door (-8.36, -219.46,
   65.89), Library's pose and its break are in world coordinates, floor tops at y -219.6, no walls;
@@ -4005,7 +4715,8 @@ placer and fails there on its first assertion (the placed pose's own proof).
   squares from x -38 west carrying the log's other names (`ConferenceRoom`, `MorgueTrans`, a second
   `Library`, `MainContLeft`, `RegularDoorwayHallway`, `RegularHallwayObjective`, `CornerBasement`;
   the log's six breaks collapse into the one). One walkable-area link joins exactly the log's
-  corners. Premises: the eight island tiles rank first, Library first within 5 m of the log's
+  corners. Premises: both corners sample onto the NavMesh with the void between them (no floor under
+  at least 0.4 m of the leg); the eight island tiles rank first, Library first within 5 m of the log's
   86.6 m, SmallRoom2 ninth; `Prove` from the log's Library pose refuses `noCartRoute:link` at the
   log's corners (within 0.3 m); SmallRoom2's fitted pose (its placement alone) proves. (a) The gate:
   the cart spawns in SmallRoom2 (`clearance-scan`, `RouteProved`, `RouteProofs` >= 9), never
@@ -4027,13 +4738,94 @@ placer and fails there on its first assertion (the placed pose's own proof).
   without the anchor, is probed and unreachable, and `GetEntranceReachabilityTally` counts only the
   twin (1 evaluated, 0 reachable).
 
+### NavMesh seams (#1305 J1 (R26))
+
+The 2026-10-05 evening playtest's placer ran 94 route proofs: 2 passed and 63 refused
+`noCartRoute:link` on ordinary floor, because the pre-R26 test demanded that a `NavMesh.Raycast`
+between two consecutive corners end exactly on the other one, which a polygon border fails. Both
+rows build their floor from several NavMesh surfaces, the way tiles meet (`SeamedNavMesh`): one
+vanilla-agent bake per box, each over the scene's whole geometry and clipped by its box, with one
+floor collider across each seam plane, so the floor runs on where two boxes meet. Each box's edge is
+measured on the seam's doorway centre line with that bake alone loaded: a `NavMesh.Raycast` from
+1.5 m inside the box towards 1.5 m past the plane stops where its mesh ends. The ray can also stop
+inside the one bake (the 2026-10-06 head rerun's `Seam` ray stopped at x 298.667, 1.33 m short of
+the plane, where a NavMesh tile border falls), so where that bake's mesh carries on 0.05 m past a
+stop the ray resumes there (at most eight times). A high box whose edge stands more than 0.01 m off
+its neighbour's is rebaked with that face moved by the difference (at most three times); the
+premises print every pass's two edges, inner borders crossed and box faces. Unity does not join
+separate `NavMeshData`, so a seam the walking path cannot cross gets one walkable-area
+`NavMesh.AddLink` between points 0.004 m either side of it (the PASS lines print `links=`). Premises
+per seam (`premise:` failures): the edges meet within 0.01 m; the floor is continuous across it
+(physics); both ends sample onto walkable area; the `NavMesh.Raycast` from the low end stops at the
+border short of the high end; and the seam joins for pathfinding.
+
+- `PASS CartRoutes/Seam: proved across seam at (..) corners=<n>, seam=<w>m, leg=<l>m, links=<k>, rebaked=<r>`.
+  Around (300, 0, 0), floor top y 0: one floor box x -44..8, z -4..4 (one collider) and a 0.4 m
+  wall 3 m high across it on x = 0 with a 3 m doorway (z -1.5..1.5), wider than the cart; two bakes
+  clipped at x = 0 meet in the doorway. Premises: the seam stands within 0.5 m of that plane; the
+  walking path from the cart pose (x -40) to the door goal (x 4) is complete; two consecutive corners
+  straddle the seam, both on walkable area, and the `NavMesh.Raycast` from the near one stops short
+  of the far one. `Prove` from the pose, faced away from the goal, passes. The pre-R26 route refused
+  `noCartRoute:link` there; the failure prints the production `Describe` line and the walking
+  corners.
+- `PASS CartRoutes/RendRound2: tile='..' source=.. proved=<0|1>/<n> order=..; ranked [BirthdayRoomTile(Clone)=.. LibraryTile(Clone)=..]; lastResort ManorStartRoomSmall(Clone)=..; seams=3 widths=[..] links=<k> rebaked=<r>`.
+  Rend (Manor) of the same playtest: the placer ranked `BirthdayRoomTile(Clone)` (pose
+  (14.77,-226.56,70.78), 95.2 m), `BathroomTileContainer` and `LibraryTile(Clone)` (pose
+  (8.29,-219.54,86.07), 65.4 m); every ranked pose refused `noCartRoute:link` on floor, and the
+  main-entrance room's last resort, `ManorStartRoomSmall(Clone)` at (2.52,-212.56,57.53) yaw 270,
+  refused `noCartRoute:link at (9.9,-212.6,58.8) to (10.1,-212.6,59.1)` and spawned unproved
+  (`route=unproved:lastResort`, `proved=0/53`). The scene keeps the three poses' x and z and
+  flattens every floor onto the entrance storey (floor tops at y -212.56; the log's storeys at
+  -219.54 and -226.56 and the ramps between them are not modelled), walls 3 m high:
+  `ManorStartRoomSmall(Clone)` x -3..10, z 52..64, its east wall on x = 10 with a 3 m doorway
+  (z 57.5..60.5) across the log's last-resort break; a vestibule that is no tile, x 10..22,
+  z 52..66, with the main door (entrance 0, inside) at (18, -212.56, 59); `BirthdayRoomTile(Clone)`
+  x 10..20, z 66..76 through a 3 m doorway (x 13.5..16.5) on z = 66; `LibraryTile(Clone)` x 0..14,
+  z 76..92 through a 3 m doorway (x 10.5..13.5) on z = 76 into BirthdayRoomTile. Bathroom is left
+  out and the walks are not the log's. Four bakes clipped at the walls' centre planes make each
+  doorway a seam, and a floor collider that is no tile runs 2 m either side of each wall plane
+  through its doorway, as `Seam`'s one floor does. Premises: the ranked candidates are
+  BirthdayRoomTile and LibraryTile, both `Walkable`. The row proves both log poses (faced away from
+  the door) and the last resort's (yaw 270) to the main door, then runs the placer. It fails if a
+  ranked pose, the last resort or the placer's own route refusal is `noCartRoute:link`, printing
+  each refusal; if the cart spawns on the unproved main-entrance last resort (`entrance-room` or
+  `entrance-floor` without `RouteProved`) while a ranked pose proves; and unless a ranked pose took
+  the cart (`clearance-scan` with `RouteProved`) or every ranked refusal is physical (`sweep`,
+  `ledge`, `step`, `door` or `turn`; `path` is connectivity, not physics). The PASS line prints the
+  last resort's own result. On the pre-R26 route every ranked pose and the last resort refuse
+  `noCartRoute:link`.
+
+### Slope legs (#1305 J1 (R26))
+
+A NavMesh path climbs a walkable slope without a corner, since its string pulling is horizontal, so
+the straight 3D line between two corners can run through the air over a ramp's foot or through a
+hump under its crest. A link test that samples that line, with its 1 m reach, finds no mesh there
+and refuses a walkable slope as `noCartRoute:link`; the probe must follow the mesh's height.
+
+- `PASS CartRoutes/SlopeLeg: ramp proved corners=2 lineGap=<m>m; hump proved corners=2 lineGap=<m>m`.
+  Around (400, 0, 0), one vanilla-agent bake of layer 8 boxes 4 m wide with no walls, every slope
+  1.5 m over 6 m (14.0 degrees, inside the motor's step, wheel-normal and pitch rules), slope boxes
+  2 m deep. Ramp, z -2..2: floor top y 0 over x -2..48, the ramp x 48..54, floor top y 1.5 over
+  x 54..60; cart pose (0, 0, 0), goal (55.5, 1.5, 0). Hump, z 8..12: floor top y 0 over x -2..6, up
+  to a 1.5 m crest at x 12, down to y 0 at x 18, floor top y 0 over x 18..26; cart pose (0, 0, 10),
+  goal (24, 0, 10). The ramp's lower flat is 48 m, not 6 m: between 6 m flats the straight line
+  strays at most 0.5 m from the floor, while 48 m of flat and a goal 1.5 m onto the upper floor put
+  it about 1.30 m over the ramp's foot (the hump's is about 1.5 m under its crest). Premises per
+  case: the walking path is complete with exactly 2 corners, and the straight line between them
+  stands at least 1.2 m off the floor top somewhere (`LineGap`, physics rays down every 0.05 m).
+  `Prove` from each pose, faced away from the goal, passes in both cases; the failure prints the
+  production `Describe` line, the line's gap and the corners. A `LeavesMesh` that samples the
+  corners' straight line refuses both `noCartRoute:link`; one whose probe carries the mesh height
+  proves them.
+
 ### Jump-area links (#1262 P1)
 
 The source is 2026-09-29 on Vow (Facility): 4 of 5 spawn candidates refused `noCartRoute:link`.
 With `NavMesh.AllAreas` the shortest path took a vanilla tile's Jump link even where a link-free
 detour existed. `PayloadCartRoute.Prove` now uses the caller's mask without
 `PayloadCartRoute.JumpArea` (Unity's built-in Jump, 2). That takes 19 of `LargeForkTileB`'s 25
-links out of the cart's path search. `IsSurfaceContiguous` still catches links on the walkable area.
+links out of the cart's path search. #1305 J1 (R26): a link on the walkable area is still caught by
+what it is, a leg that leaves the NavMesh.
 
 `RunLinkDetour` builds its own scene around (120, 0, 0). A start floor and a goal floor face each
 other across a 3 m pit (x -1.5..1.5, z -2..10) with nothing under it. The pit's long sides from z 2
@@ -4043,24 +4835,25 @@ detour. One authored `NavMesh.AddLink` (bidirectional, `costModifier` -1) joins 
 The row asserts `JumpArea` is 2 and is the project's `Jump`. Rows:
 
 - `PASS CartRoutes/LinkDetour`: the link on area 2. The every-area walking path is complete and
-  crosses the pit by the link, which is the scene's premise. `Prove(start, goal)` accepts. Every
-  consecutive pair of proven corners passes `IsSurfaceContiguous` on every area. No corner, and no
-  point of a leg sampled every 0.1 m, lies over the pit. The proven corner length is more than the
-  pit crossing's and at least 12 m longer. The line prints both lengths, the span and the corners
-  in scene-local coordinates.
+  crosses the pit by the link, which is the scene's premise. `Prove(start, goal)` accepts. No
+  corner, and no point of a leg sampled every 0.1 m, lies over the pit. The proven corner length is
+  more than the pit crossing's and at least 12 m longer. The line prints both lengths, the span and
+  the corners in scene-local coordinates.
 - `PASS CartRoutes/LinkOnly`: a baked `DetourWall` closes the passage and the scene is rebaked, so
   the Jump link is the only way across. Walking on every area still crosses by the link, and the
   cart's mask has no complete path. `Prove` refuses exactly `noCartRoute:path`.
 - `PASS CartRoutes/WalkableLink`: the same walled scene with the link on area 0. The cart's mask
-  has a complete path over the link. `Prove` refuses exactly `noCartRoute:link`, because the
-  surface test catches the gap.
+  has a complete path over the link. `Prove` refuses exactly `noCartRoute:link`, because the leg
+  over the pit leaves the mesh.
 
 `RunPitLinks` keeps its filter: a flat `OffMeshLink` of at least 3 m whose ends sample onto the mesh,
-whose every-area walking path is complete, and whose ends have no surface between them. A link on
-the Jump area must either refuse `noCartRoute:path` or be routed with corners that never take it:
-no consecutive pair within 1 m of the link's two ends, and every pair contiguous. The full proof
-may then refuse the footprint, but never as `link`. A link on any other area must refuse
-`noCartRoute:link`. Each row prints
+whose every-area walking path is complete, which no NavMesh surface joins directly, and which spans
+a real void: #1305 J1 (R26), by the fixture's own physics test, at least 0.4 m of the straight leg
+with no layer 8 floor within 2 m under it (`FloorlessRun`; the PASS line prints `void=`). A link on
+the Jump area must either refuse `noCartRoute:path` or be routed with corners that
+never take it: no consecutive pair within 1 m of the link's two ends. The full proof may then refuse
+the footprint, but never as `link`. A link on any other area must refuse `noCartRoute:link`. Each
+row prints
 `PASS CartRoutes/LargeForkTileB: <outcome>, link=<name>, area=<n>, span=...`, where the outcome is
 `route round the pit, corners=<n>, length=<m>m, footprint=<accepted or refusal>`,
 `route rejected reason=noCartRoute:path, footprint=...` or `rejected reason=noCartRoute:link`. At
@@ -4095,6 +4888,11 @@ reflection between lines. Rows:
   `noncritical 20-second cap` past the cap.
 - `MeleeConnectChecks` (2b): a baton blow that kills its crawler calls `ReportKillClearToSquad`
   exactly once, and a blow it survives calls it never.
+- `BatonDropChecks.cs` (`BlacksiteBatonDropChecks`, #1702 S8; also under `-Check Voice` and `All`): Harmony counts
+  `BlacksiteEquipmentAssets.DropServer` and `BlacksiteSoldierWeaponVisual.TrySpawnDeathDropServer`. A baton
+  soldier's production `KillEnemy` must reach `DropServer` exactly once and a second `KillEnemy` must add nothing; a
+  rifle soldier's death takes `TrySpawnDeathDropServer` and never `DropServer`. Red on base 316524c8 with
+  `baton soldier death reached DropServer 0 times (expected 1)`.
 
 Not covered: the clip pool contents, the manifest and ship call sites (the wrappers are driven
 directly), the player baton-kill confirm, and what the lines sound like in game.
@@ -4224,3 +5022,504 @@ sampled frame, `Update(1/60)` for N4). Rows, in order:
 
 Not covered: networked peers, the aim target replication, LateUpdate ordering in a live frame and
 the rendered look of the eye and beam.
+
+## Scan node policy (#1702 S18, `ScanNodePolicyChecks.cs`, `-Check ScanNodes`)
+
+`-Check ScanNodes` builds or reconfigures every Contracted and LethalCCTV scan node through its production
+producer, found by reflection in the candidate DLLs, and checks it against the scan policy table with
+literal numbers (Pickup 13/1, Fixture 20/1, SmallFixture 8/0, Enemy 32/1, GiantEnemy 64/1): maxRange,
+minRange, line of sight required, nodeType, creatureScanID -1, the node's layer (`ScanNode`, 22 when
+undefined) and an enabled trigger Box or Sphere collider. It needs `-CctvAssembly` with the candidate
+`LethalCCTV.dll`; without it RunNative refuses the group, and the loader resolves the candidate's fixture
+copy ahead of every profile DLL, so a deployed Gale copy never stands in. Its rows load no bundle, but
+RunNative requires the ship bundle for every group: `runtime-assets/blacksite-ship.bundle` by default
+(gitignored, so hard-link or copy it into the worktree), or `-ShipBundlePath <path>`.
+
+Creation rows call the producer on a stand-in parent under one inactive holder; reconfiguration rows
+(Bundy's authored child, the drill's `UpdateScanNode`, the Seraphim and cultist runtime configure) pre-seed
+the node. Every `ScanNodeProperties` the fixture attaches starts at sentinels (maxRange 99, minRange 99, no
+line of sight, nodeType 7, creatureScanID 5, layer 0), so a field the producer does not write fails.
+What the fixture owns: the `GameObject.AddComponent(Type)` redirect to attachable subclasses for imported
+game components (`FixtureScanNode`, `WasteFixturePhysicsProp`, `ScanFixtureShovel`, `FixtureCollision`),
+the DawnLib registration skips, and stand-in visuals in place of the slag ingot and stun baton bundles.
+The baton and ingot rows clear `DroppedBaton` and the ingot registration first, so the producer really
+builds the node; every static they write (`DroppedBaton`, the equipment `Assets`/`Missing` caches,
+`_attempted`, `_bundle`, the ingot registry and asset statics, the logs) is snapshotted before the
+group and restored after it, and only objects built during the group are destroyed. The Seraphim and
+cultist (White, Red, Black) prefab rows run the real preparers on stand-in prefabs; a preparer that
+throws fails its row. The two Stranger rows (#1863) build a prefab like the shipped bundle (a layer 19 root
+with a kinematic Rigidbody and a solid capsule, a `ScanNode` child with or without a trigger box), run
+`BundyPlugin.EnsureScanNode` with the `StrangerScanHeader`/`StrangerScanSubText` constants read by
+reflection, require the header "The Stranger", no sub line and the node's own kinematic Rigidbody, and
+replay vanilla `HUDManager.AssignNewNodes`' sphere cast on the live stand-in, which must resolve the hit to
+the node's `ScanNodeProperties` (not the root). The Security Drone row (`SecurityDroneAssets.AddDroneScanNode`,
+root Rigidbody, vanilla scan resolution) runs LethalCCTV's private `SecurityDroneAssets.AddDroneScanNode` on
+a layer 19 root that carries a kinematic Rigidbody, like the drone prefab, requires max 15 / min 1, nodeType
+Danger, the header "Security Drone", line of sight, creatureScanID -1, layer 22 and an enabled trigger box,
+and replays the same sphere cast through the shared `RequireVanillaScanResolution` helper (the Stranger
+rows' helper), so the hit must resolve to the node's own `ScanNodeProperties`. The Drone Core row
+(`SecurityDroneAssets.AddDroneCoreScanNode`, root Rigidbody, vanilla scan resolution) does the same on a layer 6
+root with a kinematic Rigidbody: max 13 / min 1, nodeType Scrap, the header "Drone Core", line of sight,
+creatureScanID -1, layer 22, an enabled trigger box and the resolved hit on the node's own `ScanNodeProperties`.
+Each row prints
+`SCANROW <row> max=<n> min=<n> los=<b> type=<n> creature=<n> layer=<n> trigger=<b> PASS|FAIL` (the hard
+drive row adds `scrap=<n>`, which must be 200); any FAIL fails the group, which ends with
+`PASS ScanNodes (#1702 S18): <n> rows ...` in the log and `PASS focused ScanNodes (<n> rows)` in
+results.txt:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/BlacksiteLandingCombatChecks/RunNative.ps1 -Check ScanNodes `
+  -CompanyAssembly src/Y4NGZCompany/bin/Debug/Y4NGZCompany.dll -CoreAssembly src/Y4NGZCore/bin/Debug/Y4NGZCore.dll `
+  -CctvAssembly src/LethalCCTV/bin/Debug/LethalCCTV.dll -ShipBundlePath runtime-assets/blacksite-ship.bundle
+```
+
+Not covered: the vanilla HUD scan itself (range, line-of-sight raycast, the pin's through-wall reveal),
+networked peers and the shipped bundle prefabs.
+
+## Mainframe screen clone (#2145 S4, `MainframeCloneChecks.cs`, `-Check MainframeClone`)
+
+`-Check MainframeClone` constructs LethalCCTV's real `MainframeTerminalPages` (by reflection, with null mainframe, audio and callbacks) on a
+fake ship terminal shaped like vanilla: a `FixtureTerminal` (a `Terminal` subclass, like the other imported game components here) whose inactive
+`terminalUIScreen` canvas holds `MainContainer/Scroll View/Viewport/InputField (TMP)/Text Area/Text`, `Scroll View/Scrollbar Vertical` and a
+`CurrentCreditsNum` branch. Every object a row creates is destroyed in the same frame, so the Terminal's `Start` never runs. It needs `-CctvAssembly`
+with the candidate `LethalCCTV.dll` (RunNative refuses the group without it); it loads no bundle, but RunNative requires the ship bundle for every
+group. Focused only, never in All. The effective alpha is the product of the enabled `CanvasGroup`s from the clone's text up to the clone's root.
+Each row prints `PASS <row>` or `FAIL <row>: <message>`; any FAIL fails the group.
+
+- `TransparentTextGroupShows`: `CanvasGroup`s of alpha 0 on the source field and `Text`, and one of alpha 0 that is not interactable on the `Viewport`. The
+  clone is a clone, its text's effective alpha is 1, every group on the text's way is interactable, the cloned field's `IsInteractable()` holds, and the
+  ship terminal's own groups are unchanged.
+- `TwoLandingsBothShow`: a landing built while the source group is opaque, its copy destroyed, the group set to alpha 0, a second landing built; both copies show.
+- `ShipSessionMarginCleared`: a source `Text` margin of (0, 40, 0, 0) leaves the clone's margin at zero.
+- `UnusableCloneFallsBackToStandIn`: a source field with no text viewport builds the stand-in (not a clone) with a screen and a text, effective alpha 1.
+- `NoForeignGroupLeavesCloneWithoutGroups`: a source with no `CanvasGroup` gives a clone with none; a source whose only group is the scrollbar's, at alpha 0.25,
+  gives a clone whose only group is the scrollbar's, still at 0.25.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/BlacksiteLandingCombatChecks/RunNative.ps1 -Check MainframeClone `
+  -CompanyAssembly src/Y4NGZCompany/bin/Debug/Y4NGZCompany.dll -CoreAssembly src/Y4NGZCore/bin/Debug/Y4NGZCore.dll `
+  -CctvAssembly src/LethalCCTV/bin/Debug/LethalCCTV.dll -ShipBundlePath runtime-assets/blacksite-ship.bundle
+```
+
+Not covered: a rendered frame of the mainframe glass, the real ClickableTerminal, networked peers and the clone's text font (the fixture's
+text has no font asset).
+
+## Turret console prefab clone (#2145 S1, `TurretConsolePrefabChecks.cs`, `-Check TurretConsole`)
+
+`-Check TurretConsole` runs the real private `TurretConsoleFurnitureRegistry.EnsurePrefabBuilt` (by reflection, so the row compiles against any
+`Y4NGZShipSystems.dll`) and instantiates the template it caches exactly as NGO's client spawn path does: `Object.Instantiate(template)`, no parent and
+no `SetActive` (`NetworkSpawnManager.InstantiateNetworkPrefab`). A copy that stays inactive never runs its `NetworkBehaviour`s' network spawn
+(`NetworkObject.InvokeBehaviourNetworkSpawn` skips a behaviour that is not `isActiveAndEnabled`) and never runs `TurretConsole.OnEnable`, which is how the
+console was missing for every non-host player. The row throws its own message for each of:
+
+- the clone's root is not `activeInHierarchy`;
+- an exception was logged while the clone enabled;
+- a `NetworkBehaviour` of the clone (`AutoParentToShip`, the `InteractTrigger`) is not `isActiveAndEnabled`, or the clone has no `InteractTrigger` or `AutoParentToShip`;
+- the template ran `OnEnable` (a non-skipping Harmony prefix counts calls per instance), or the clone did not run it exactly once;
+- the clone root's `hideFlags` are not `None`, or the template's are not `HideAndDontSave`;
+- the console's resolved `VisualRoot`, `OperatorAnchor`, `OperatorStand`, `Trigger`, `Placeable` or `Parent` is missing, outside the clone or inside the template.
+- the template is not under its inactive `<PrefabName>Holder`, or its `NetworkObject.AutoObjectParentSync` is not true after the build (the build also fails the row when it logs an
+  exception, as NGO's `NotListeningException` does when the holder reparent meets no listening `NetworkManager`, which is what the production call at plugin load meets).
+
+The fixture is an inactive `FixtureRound` as `StartOfRound.Instance` with an `elevatorTransform` (vanilla `AutoParentToShip.Awake` dereferences it) and an
+unlockables list of one entry; the registry's unlockable id is set to that entry, so `ConfigureSpawned` skips the external furniture registration. The
+`GameObject.AddComponent(Type)` redirect hands the template attachable subclasses of `AutoParentToShip`, `PlaceableShipObject` and `InteractTrigger`
+(`FixtureAutoParent`, `FixturePlaceable`, `FixtureInteractTrigger`). The sidecar bundle is not staged, so the builder takes its generated housing and
+anchors; the `InteractTrigger`, the placeable handle and `OperatorAnchor` are generated either way. Every static the row touches (the registry, the console
+list, the registered stands, the sidecar bundle map, `StartOfRound.Instance`) is put back after it. The candidate DLL is `-ShipSystemsAssembly` (default
+`src/Y4NGZShipSystems/bin/Debug/Y4NGZShipSystems.dll`), copied to the fixture and loaded by path ahead of every profile DLL. It loads no bundle, but
+RunNative requires the ship bundle for every group. Focused only, never in All. The group runs two rows and ends with `PASS turret console template clone is live (TurretConsole)`
+and `PASS turret console late-join copy wakes with its own unlockable id (TurretConsole)` in the log and `PASS focused TurretConsole (2 rows)` in results.txt:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/BlacksiteLandingCombatChecks/RunNative.ps1 -Check TurretConsole `
+  -CompanyAssembly src/Y4NGZCompany/bin/Debug/Y4NGZCompany.dll -CoreAssembly src/Y4NGZCore/bin/Debug/Y4NGZCore.dll `
+  -ShipBundlePath runtime-assets/blacksite-ship.bundle
+```
+
+Not covered by the first row: the live NGO spawn (a `NetworkManager`, the `AutoParentToShip` offsets across peers) and the authored console visual and its screen.
+
+### Late joiner's copy (`RunLateJoinStamp`)
+
+DawnLib's `Terminal.Awake` hook adds the hidden furniture entries and stamps each template's `AutoParentToShip.unlockableID` and `PlaceableShipObject.unlockableID`
+with the list count after the `Add`, one past the entry's own index. Netcode then copies the template, and vanilla `AutoParentToShip.Awake` reads that id inside
+`Instantiate`. The second row emulates the scene load with the plugin's own hooks and asserts the copy wakes with the console's own list index:
+
+- Hooks are discovered by reflection, with no method name assumed: every static `[HarmonyPostfix]` in the ShipSystems assembly whose `[HarmonyPatch]` (on the method or its
+  class) targets `StartOfRound.Awake` or `Terminal.Awake`. Each is invoked with the fixture `StartOfRound` for a `StartOfRound` parameter and `null` for anything else, and the
+  list count must be unchanged after every one (nothing appended, nothing twice). The row fails when no `StartOfRound.Awake` postfix is found.
+- Four sequences, each run in two sessions that keep the registry's statics (a new fixture list with a different console index per session, the same stale stamp
+  emulated again): the console entry last in the list, and another mod's entry after it (index + 1 is then valid but wrong), each with Terminal hooks first while
+  `StartOfRound.Instance` is null and then the `StartOfRound` hooks, and with the `StartOfRound` hooks first while the entries are not yet in the list and then the entry insert,
+  the stale stamp and the Terminal hooks.
+- The copy is `Object.Instantiate(template)`; a Harmony prefix on `AutoParentToShip.Awake` records the id of the copy named `<PrefabName>(Clone)` and skips the vanilla
+  body. Red message: `TurretConsole copy woke with unlockableID <n>, want <index>: the template still carries DawnLib's stale stamp (<count after insert>) when Netcode makes the copy (<sequence>).`
+- After the console assertion of every sequence the fuel chute and the exterior battery must be untouched: the emulated DawnLib hook inserts their items (named as their registries
+  name them) ahead of the console's and stamps their templates the same way, and after both Awake hooks the template's `AutoParentToShip` and every `PlaceableShipObject`
+  (inactive children included) must still carry that stale stamp. The early stamp covers the console only; stamping the chute early makes
+  `FuelChuteFurnitureRegistry.TryFindSpawnedReplica` match on a client and wakes the chute copy on every joiner. Red message: `TurretConsole hooks changed the <chute|battery> template id from <stale> to <n>: the early Awake stamp must cover the console only (<sequence>).`
+- Preset by the row: the registry's `_dawnUnlockableDefined` is true (DawnLib is not driven), its template and `_unlockable` item are built before any ship exists
+  (`EnsurePrefabBuilt`, `EnsureUnlockableDefined`, as at plugin load) and that item is what the emulated DawnLib inserts; `ShipFurnitureUnlockable.EnsureAllRegistered` is
+  skipped (a candidate whose copy's `OnEnable` calls it when the id is unset would build the other furniture). The chute and battery registries are set the same way except
+  that their `_prefab` is a fixture template (an `AutoParentToShip` root and an inactive `PlaceableShipObject` child on `FixtureAutoParent` and `FixturePlaceable`) rather than
+  their built prefab, so their `EnsureRegistered` would restamp it with the entry's real index; their `_unlockable` comes from their own `EnsureUnlockableDefined`. Statics, `StartOfRound.Instance`, the template, its holder,
+  the copy and the patches are restored or destroyed after the row, with the first row's ownership rules (the chute and battery registry statics are snapshotted and put back, their fixture templates destroyed).
+
+Not covered: the real chute and battery builds, the real DawnLib insert and a `NetworkManager`.
+
+## A hidden hull takes its cargo off the screens (#1702 S19, `ReactiveChecks.RunHullHiddenCargo`, `-Check HullCargo`)
+
+While a hover ship waits Offsite its hull is hidden (#1702 S8), but the CCTV `BLACKSITE CRATE` marker
+and the radar icons of the loot it carries stayed at the Offsite point, about 185 m out. `-Check HullCargo`
+runs two rows on a mission, hull and crates of its own and prints one `PASS` line per row, then
+`PASS focused HullCargo` in results.txt. The All path does not run it.
+
+- `CRATE_MARKER_FOLLOWS_HULL`: the hull's retrieval crate standing on its deck has no `BLACKSITE CRATE`
+  marker on `MoonContractObjectiveMarkerApi.GetActiveMarkers` (what LethalCCTV draws) while the hull is
+  Offsite. The same crate parked on the moon while the hull is away has its marker, the recall
+  (`Returning`) draws it again, and a second retrieval crate the hull does not carry keeps its marker
+  throughout. It fails if `MoonContractState`'s crate loop reads the owner's raw
+  `SuppressVisualRenderers`, which the hull ride never sets, instead of `VisualRenderersSuppressed`.
+- `RADAR_ICON_FOLLOWS_HULL`: `LateUpdateReplica` deactivates the vanilla radar icon of a Loaded rack item,
+  and of a closed crate's cargo, while they ride the hidden hull. It activates exactly those icons again on
+  the recall, when a record leaves Loaded and on the mission's own `OnNetworkDespawn`. A closed crate on the
+  moon hides its cargo's meshes but keeps its icon. A Staged record, an item the manifest does not hold and
+  an icon that was already inactive are never touched, and three unchanged frames hold the same state. It
+  fails without the `ApplyRadarIcon` call in `LateUpdateReplica`. LethalCCTV's loose-scrap dots
+  (`RadarOverlay.DrawLooseScrap`, `VanillaRadarFeed.UpdateItemMarkers`) skip an item whose icon is inactive,
+  so they follow the icon; this group does not load LethalCCTV.
+
+Nothing is spawned and no frame passes. The fixture writes the hull phase, the crate's cable phase and
+its retrieval flag to their NetworkVariable backing fields, and the records to the list's NativeList.
+`Resolve` answers from the fixture map. The crate's hull, which `RidesHiddenHull` finds through the
+spawned active mission, is written to the field where the crate caches it, and `RefreshHullRide` is
+called the way the crate's `Update` calls it. Each radar icon is a plain GameObject standing in for the
+one vanilla `GrabbableObject.Start` instantiates from `itemRadarIconPrefab`. The ship bundle is required,
+as for every group:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/BlacksiteLandingCombatChecks/RunNative.ps1 -Check HullCargo `
+  -CompanyAssembly src/Y4NGZCompany/bin/Debug/Y4NGZCompany.dll -CoreAssembly src/Y4NGZCore/bin/Debug/Y4NGZCore.dll `
+  -ShipBundlePath runtime-assets/blacksite-ship.bundle
+```
+
+Not covered: the vanilla radar camera and the CCTV radar drawing the icons, a `Departing` hull past its
+hide instant on a server clock, networked peers (every input is replicated, and each peer evaluates the
+same rule locally) and a late joiner, whose first replica pass runs this same rule.
+
+## An unfilled performance report (`UnfilledReportChecks`, `-Check ReportUnfilled`)
+
+`-Check ReportUnfilled` (and the All path) runs Contracted's real `MoonContractRoundEndState` on a hand-built
+pending outcome and reads every Warning and Info from the `ManualLogSource` it logs through, with the Core `LogGate`
+round keys re-armed before each row except where a row names its own order. It prints one `PASS ReportUnfilled <row>`
+line per row, then `PASS focused ReportUnfilled` in results.txt. The rows need no contract asset and no frame; like every
+group, the run still needs the ship bundle. Every static a row changes (pending outcome, report retry fields, unsent round-end
+payload and its retry clock, side-objective snapshot, staged report, `StartOfRound` singleton, Core round event subscribers,
+Contracted's log source) is restored when the group ends; no row publishes a report or opens the report window, so the
+report-UI statics stay as they were.
+
+- `ContractOutcomeLeftPendingIsClearedWhenNoReportRetryRuns`, `ClearedContractOutcomeWarnsOnceNamingTheMissingReportRequest`,
+  `RoundStartDiscardsNothingAfterTheOutcomeWasCleared`: `SettleReportLeftPending` on a contract outcome with no report retry
+  clears it, logs the one Warning naming the missing report request, and leaves round start nothing to discard.
+- `SecondSettleOfOneOutcomeLogsNoSecondWarning`: a no-contract outcome whose quota changed is settled (one Warning, cleared),
+  put back pending with no new capture and settled again: no second Warning, and it is cleared again.
+- `WarningOfOneRoundNeverSpendsTheNextRoundsGateKey`: Core's real `ShipReadyToLand` round event (with the `LogGate.ClearRound`
+  subscriber `CorePlugin` registers, removed again afterwards) re-arms the gate before Contracted's backstop settles round N's
+  outcome with one Warning; round N+1's report retry then gives up with no gate clear in between and logs its own Warning
+  naming the new contract.
+- `MoonWithoutDayClockLogsOneInfoAndNoWarningAndNoSecondInfoInTheRound`: a `StartOfRound` whose level has `planetHasTime` false
+  settles a left-pending contract outcome with one Info (`this moon shows no end-of-round report`) and no Warning, clears the
+  outcome, and the backstop running again on the same outcome (put back pending with no new capture) logs no second Info.
+- `UnchangedQuotaWithoutContractIsLeftPendingAndSilent`: `SettleReportLeftPending` leaves a no-contract outcome alone and logs nothing.
+- `UnchangedQuotaWithoutContractReachesTheQuotaRuleAndStaysSilent`: `SettleUnfilledReport` on a no-contract outcome whose quota
+  did not change logs nothing and clears the outcome.
+- `ChangedQuotaWithoutContractWarnsOnceAcrossTheRoundAndTheNextRoundStart`: `SettleUnfilledReport` on a no-contract outcome whose
+  quota changed logs the one Warning and clears the outcome; `DiscardStaleRoundEndState` at the next round start logs no
+  second Warning.
+- `RetryGivingUpOnAClosedScreenWarnsOnceAndClearsTheOutcome`: the real report retry driven by hand on a null HUD ends with
+  one Warning (`the end-of-round screen closed before the report was filled in`) naming the contract, and no pending outcome.
+- `NoContractClientOutcomeIsNotPendingAfterTheRetryGivesUpOrTheHostReportArrives` (`UnfilledNoContractChecks`): a client's
+  no-contract outcome, still awaiting the host's verdict, whose retry gives up on a null HUD leaves
+  `IsPerformanceReportPendingOrApplying` and `_hasPending` false; a yielding host's round-end report delivered afterwards
+  through `ApplyServerRoundEndReport` is stored and leaves both false. The host-report statics it sets are restored.
+- `S6n1` (`RunS6n1`, the Report Speed clip-clock regression row; needs no round state and runs first): a one-state in-memory
+  `AnimatorController` over a 2 s clip is stepped by hand for 1 s at `Animator.speed` 1, 0.8, 0.5 and 0. It prints
+  `PASS ReportUnfilled S6n1: L=2.0000 | speed=1.0: length=..., nt=..., nt*length=..., nt*clipLength=..., state.speed=...,
+  speedMultiplier=..., speedChangeNoUpdate length=... | speed=0.8: ... | speed=0.5: ... | speed=0.0: ...` (4 decimals,
+  `Infinity`/`NaN` as Unity returns them). It asserts the state name, that `normalizedTime` is `speed` times its speed-1 value
+  (so 0 at speed 0) and, at 1, 0.8 and 0.5, that `length` is the clip's length over the speed and `normalizedTime * length`
+  the 1 s of real time stepped (1e-3 each). At speed 0 only its `length` and `normalizedTime * length` are printed, not
+  asserted. `speedChangeNoUpdate` is printed only too: the length read right after the speed-1 second once `Animator.speed`
+  is set to 0.8, with no `Update` in between.
+- `S6n2` (`RunS6n2`, runs right after `S6n1` on a fresh probe built the same way): the report clock's reading
+  `ContractPerformanceReportUi.TryStockClipSeconds`, reached by reflection, is read after `Play` and `Update(0)` and after each
+  of four `Update(0.25)` steps. At speeds 1 and 0.8 each step must add `0.25 * speed` clip seconds and the second must end at
+  `speed` (1e-3 each), at 1 every reading must equal `normalizedTime * length` bit for bit, and at 0 it must return false. It
+  prints `PASS ReportUnfilled S6n2: speed=1.0: clip after 1.0 s=..., per 0.25 s=.../.../.../... | speed=0.8: ... | speed=0:
+  readable=False`.
+
+## A second lobby (`SecondLobbyChecks`, `-Check SecondLobby`)
+
+`-Check SecondLobby` (a focused group, not in All) runs Contracted's real named-message registration of four classes against a
+first and then a second `CustomMessagingManager` on one `NetworkManager`. That is what a second lobby in one game process gets:
+NGO keeps `NetworkManager.Singleton` and builds a new messaging manager on every host or join. Each row adds a `NetworkManager`
+to an inactive GameObject, so its `Awake`, `OnEnable` and `OnDestroy` never run (no prefab set-up, scene-unload hook,
+`Application.runInBackground` write, `DontDestroyOnLoad` or singleton claim). NGO's own non-public setters and constructor then
+make it listening and the singleton and give it each messaging manager; it is neither a server nor a connected client, so no
+row sends a message. After each call the row reads the names and handlers from that messaging manager's own tables. It prints
+`PASS SecondLobby <row>: ...` per row and `PASS focused SecondLobby` in results.txt. A failed row logs
+`FAIL SecondLobby <row>: ...` naming each message the manager lacks, the next row still runs, and the group then throws one
+exception carrying every failed row's text. The rows reach every Contracted member by name only. The group needs no contract
+asset and no frame; like every group, the run still needs the ship bundle. When a row ends, `NetworkManager.Singleton` is back,
+the row's `NetworkManager` is destroyed, and every static of the classes it called is restored: each static field's value, the
+entries of an array, list, set or dictionary such a field holds, and the fields of a Contracted or Core object it holds (the
+registration latches, the late-join resync, the summary and verdict tables). The row logs how many static fields it restored.
+`BlacksiteStateIgnoresAShortMessage` is the exception: it adds no `NetworkManager`, reads no messaging tables and logs no
+static-field count; it hands `MoonEscalationState`'s receive handlers host payloads directly, and its failure names the state
+values that changed.
+
+- `QuotaHandlersFollowTheMessagingManager`: `QuotaSyncNetwork.EnsureNetworkHandlers` registers `Y4NGZCompany.QuotaRoundEnd.v1`
+  and `Y4NGZCompany.QuotaValue.v1` on each manager.
+- `ProgressionHandlersFollowTheMessagingManager`: `ContractProgressionNetwork.EnsureNetworkHandlers` registers
+  `Y4NGZCompany.ContractProgression.v1` and `Y4NGZCompany.ContractProgression.Replay.v1` on each manager (statics of
+  `ContractProgressionEvents` too, whose round id the replay reset reads).
+- `AssignmentAndQuotaHandlersFollowTheMessagingManager`: `MoonContractState.TryRegisterAssignmentSnapshotHandler` registers
+  `Y4NGZCompany.ContractAssignments.v3`, `Y4NGZCompany.BlackoutZones.v1`, `Y4NGZCompany.BlackoutSurge.v1` and, through Quota,
+  the two quota names on each manager.
+- `BlacksiteHandlersFollowTheMessagingManager`: `MoonEscalationState.EnsureNetworkHandlers` registers
+  `lgu.contracts.escalation.blacksite.state`, `lgu.contracts.escalation.blacksite.crate.request` and
+  `lgu.contracts.escalation.blacksite.crate.opened` on each manager. A latch on the `NetworkManager` fails it on the second
+  manager.
+- `BlacksiteStateIgnoresAShortMessage` adds no `NetworkManager`: it calls `MoonEscalationState.OnReceiveState` and
+  `OnReceiveCrateOpened` with payloads built here from the host's client id. A state message and a crate-opened message that
+  end before the crate total leave all 11 state values the client holds as they were; a state message without the appended
+  Stranger target (an older host's) applies every value with target -1, and a whole one applies its target too.
+
+`LobbyTableChecks` adds nine rows across a lobby change, then runs the seven rows of `EffectRollChecks` (below), inside `ContractTableChecks`' fixture (`InFixture`, on its default
+config and first seed tuple). The first five are on Contracted's contract table: a row ends the lobby the way
+`GameNetworkManager.Disconnect`'s postfix ends it for the table (`MoonContractRunGate.NoteDisconnect`, then
+`MoonContractState.ResetRunState()`, then `ClearForcedContracts(-1, lobbyEnd: true)`; the postfix's other steps touch no table
+and are not run) and starts the next lobby by activating a new `FixtureRound`, so `StartOfRound.Awake` runs with every
+`StartOfRound.Awake` prefix `StartOfRoundPatches` declares (found by its Harmony attributes, none on a build without one) and
+with vanilla's `Awake`, `OnEnable`, `OnDisable` and `OnDestroy` skipped after them; an error or exception Unity logs during it
+fails the row. Rows six to eight call that postfix itself, every step of it, found by its Harmony attributes on
+`StartOfRoundPatches`; the ninth calls the `RoundManager.Update` postfix of `MoonContractRuntimePatch`. A client is a
+`NetworkManager` made listening and the singleton, never a server; the host has no singleton. When a row ends,
+`NetworkManager.Singleton`, the fixture round's level and seed and every static of the 36 classes it writes are back: the
+table's, the lobby end's, each class `ResetRunState` resets directly, and what the postfix's other steps write (the round
+stats with the two XP stores and the note contributions they clear, the round-end report state, the catch reporter's reported
+sites, the two Blacksite monster ledgers, the monster capability table's log-once latch, Core's staged quota outcome, the
+runtime pass's landed-edge state and the contract card manager's instance). A class further down only gets the reset values it
+already holds in the fixture.
+
+- `HostTableEndsWithTheLobby`: the host's `GetContractForLevel` on an empty table rolls one (logged, so the read is live), a
+  route lock and a forced contract go on it, and the lobby ends with no forced contract left. The same read after the end logs
+  what it found; after the next lobby's `Awake` the table holds no entry, no lock and no roll key, and that lobby's first read
+  rolls a fresh table without the last lobby's lock.
+- `ClientTableEndsWithTheLobby`: a host `ContractAssignments.v3` snapshot built here (the count, then each level's index,
+  contract and flags, then a 0 for no LGU trailer) fills a client's table. After the lobby's end the read as a client that
+  stopped listening logs what it found; after the next lobby's `Awake` the table is empty and, before any host snapshot or
+  `ChangeLevel` lock, a listening client reads `None` on every moon and its current contract is unresolved (a real join's
+  `ChangeLevel` locks the client's own `None` for the current moon, which resolves it).
+- `LatchedResetKeepsTheNextLobbyTable`: after the next lobby's `Awake` a host snapshot fills the table again, and
+  `ResetRunState` with the disconnect latch set leaves every entry and lock as it was.
+- `DisconnectLatchEndsWithTheLobby`: the lobby's end sets the disconnect latch and the next lobby's `Awake` releases it, so
+  `ShouldRunRuntimePass(true, Disconnecting)` is true again.
+- `RoundResetGuardEndsWithTheLobby`: a client resets a round and the lobby ends; after the next lobby's `Awake`,
+  `ResetRunState(deferEntityTeardown: true)` on the same seed and level (a weekly challenge moon) still runs, so a round
+  contract the row set goes back to `None`.
+- `FailingDisconnectStepKeepsTheLaterSteps`: on the host, a rolled table gets a forced contract and the round's contract is set
+  to `Survey`; a Harmony prefix the row adds and removes makes `MoonContractRoundEndState.AbandonPerformanceReport` throw. The
+  postfix returns, the run reset before that step has set the round's contract to `None`, the forced contract restore after
+  it leaves no force, and `ContractsBootstrap.Log` printed exactly one Warning carrying the injected exception.
+- `EveryFailingDisconnectStepKeepsTheLaterSteps`: on the host, the five targets of the postfix's wrapped steps
+  (`MoonContractState.ResetRunState`, `MoonContractRoundEndState.AbandonPerformanceReport`, `BlacksiteMonsterTargeting.Reset`,
+  `ContractHUDManager.Hide`, `MoonContractState.ClearForcedContracts`) each get a Harmony prefix the row adds and removes that
+  counts the call and skips the original; the row makes each one throw in turn. The card step runs only with a card manager,
+  so the row sets a `ContractHUDManager` that never woke (a component added to an inactive `GameObject` runs no `Awake`) as the
+  instance. For each failing step the postfix returns, every target ran once, and `ContractsBootstrap.Log` printed exactly one
+  Warning carrying the injected exception and that step's failure text.
+- `RoundStatsEndWithTheLobby`: a client's round stats hold one crewmate (client 7, two kills); after the postfix they hold none.
+- `FailingRuntimeStepKeepsTheLaterSteps`: on a listening client with the disconnect latch released, the ten steps of
+  `MoonContractRuntimePatch`'s `RoundManager.Update` postfix (`MoonContractState.UpdateActiveContractMechanics` through
+  `ObjectiveHintRuntime.UpdateRuntime`) and `MoonContractLguBridge.TickPendingApply` each get a prefix that counts the call and
+  skips the original; the first step's prefix throws instead. The postfix returns, each of the nine later steps ran once, and
+  `ContractsBootstrap.Log` printed exactly one Warning carrying the injected exception and naming
+  `Runtime contract update failed in MoonContractState.UpdateActiveContractMechanics`. A failing text names the steps that did
+  not run once.
+
+`EffectRollChecks` rows read `MoonContractState`'s rolled effect packages (`EffectRolls`, one roll per level, and
+`_landedEffectRollKey`) on the host (no singleton; `ClientNeverRolls` on a listening client) through `GetContractEffectSummaryForLevel`, with the reward and penalty
+lists bound on scratch config entries that are put back after each row:
+- `EffectRollsEndWithTheLobby`: a roll for every level with a contract; after the next lobby's `Awake` the store is empty and the landed key is -1.
+- `RouteLockKeepsTheEffectRoll`: a pass with `clearLocks: false` keeps the route-locked level's roll instance and drops an unlocked level's.
+- `DisabledContractDropsItsEffectRoll`: `DisableCurrentContractForRound` leaves the current level no roll and another level's stays.
+- `LandedRollIgnoresAConfigEdit`: after `PrimeCurrentContractForRound`, a list edit leaves the landed level's roll, plan and text, while an unlanded level rolls the edited list.
+- `NewOrbitRollsTheLandedLevelAgain`: a pass with `clearLocks: true` clears the landed key and the landed level reads a new roll from the edited list.
+- `ClientNeverRolls`: a listening client's summary reads store no roll.
+- `XpPackageRollsOnlyWhileUpgradesCanPay`: with the levels given two risk tiers (the first contract level D, every other
+  level S) and `ContractEffectRuntime._rewardXp` swapped for a bridge over a stand-in `ProgressionApi` answering no, no
+  level's roll holds the all-tier `xp` package; answering yes, the D level (its tier lists only credits) keeps its roll
+  instance and every S level rolls the `xp` package. The bridge and every level's `riskLevel` are put back after the row.
+
+`SideObjectiveNetwork.EnsureNetworkHandlers` has no row: its first registration resets the side objective's whole run state
+(`SideObjectiveRuntime`, both Wesley sources, `WesleyPropReservations`, `SideObjectiveSight`), the statics of five more classes.
+Not covered: a host or join over a real transport, a message reaching a registered handler, a client's replay request (it
+needs a connected client) and the late-join resend (it needs a server).
+
+## The contract assignment table (`ContractTableChecks`, `-Check ContractTable`)
+
+`-Check ContractTable` (a focused group, not in All) proves that Contracted's host roll gives the same contract table for a fixed
+set of inputs. For every config and seed tuple below it sets the inputs, calls the real
+`MoonContractState.RefreshAssignments(reason, force: true, clearLocks: true)` with `NetworkManager.Singleton` null (the host
+path; nothing is sent) and writes one line to `contract-table.txt` beside `results.txt`:
+`<config> q=<quotas met>/<days left>/<quota> map=<map seed> save=<save> | <key>=<contract> ... | locked=<keys or -> | noContract=<indices or ->`,
+every `Assignments` key in ascending order, after one `moon <index> id=<levelID> <name>` line per moon. `SameTable` then compares
+the file with the table checked in as `ContractTableExpected.Table` and on a mismatch names the first ten differing lines
+(`line N (<config and inputs>): <expected token> -> <actual token>`). With `Y4NGZ_CONTRACT_TABLE_DUMP=1` in the environment of
+`RunNative.ps1` (the Unity process inherits it) the group only writes the file and logs `PASS ContractTable dump written: <path>`;
+pasting that file unchanged into `ContractTableExpected.Table` is how the expected table is made. The group also logs the line
+count per level of everything `ContractsBootstrap.Log` printed over the rolls and each Warning or Error once with its count; it
+asserts none of them. Every Contracted and Core member is reached by name. When the group ends the four game singletons,
+`NetworkManager.Singleton`, the tags it added, the LethalConstellations config file and every static of `MoonContractState`,
+`ContractsBootstrap`, `QuotaSyncNetwork`, `MoonContractShipMonitor`, `ContractConfigWarnings`, Core's `SpecialMoonRule` and
+`LogGate` are back (the `SecondLobbyChecks` snapshot).
+
+The fixture: three DunGen interiors, each one tile prefab. Interior 0 is Blackout-capable through a `Light` under a child tagged
+`PoweredLight`, interior 1 is not (an untagged lamp, and its `PoweredLight` child's only light is tagged `IndirectLightSource`),
+interior 2 is capable through an `Animator` under a `PoweredLight` child. Thirteen moons (index: name, interiors as id:rarity):
+0 Lumen 0:100; 1 Offset with levelID 40 and 2:100 (no moon sits at index 40, so its pick also lands under key 40); 2 Murk 1:100;
+3 Mixed 0:50, 1:50; 4 Dormant 0:0, 1:100; 5 Zeroed 0:0, 1:0 (kept in the roll by the Special Moons entry `-Zeroed`); 6 Bare with
+no interior list; 7 Hollow with an empty one; 8 `71 Gordion`; 9 Quiet, which spawns no enemies or scrap; 10 Twin Alpha and
+11 Twin Beta 1:60, 2:40; 12 Vega 0:70, 1:30. The inputs: quota states 0/3/130, 1/2/236 and 3/0/600, map seeds 2024, 77777,
+20261114 and 4242, saves `LCSaveFile1` and `LCSaveFile2`, 24 tuples per config. Each config starts from the defaults written out
+on a fresh, never saved `ConfigFile` (No Contract Weight 2, every Selection Weight 1, every contract enabled from quota 0, every
+list and both weight strings empty):
+
+- `default`.
+- `blackout-only`: every weight 0 but Blackout Audit's, so a moon shows `BlackoutAudit` exactly where Blackout is assignable.
+  It shows on every map seed on all moons but Murk, Dormant, `71 Gordion` and Quiet.
+- `moon-weights`: `Lumen: Survey=6, None=0; Twin Beta: Payload=5, Whistleblower=0`.
+- `constellation`: a LethalConstellations file `Lyra: Vega; Orion: Lumen, Twin Beta`, the constellation weights
+  `Lyra: Survey=6; Orion: None=0, ShadowRaid=4` and Survey allowed only in Lyra.
+- `moon-lists`: Whistleblower weight 4 allowed only on Lumen, Mixed and Twin Alpha; Payload weight 4 denied on Murk and Vega.
+- `unlock`: Shadow Raid weight 4, unlocked after two quotas.
+- `blackout-disabled`: Blackout Audit disabled.
+- `locked-reroll`: roll, lock Offset (index 1), move to the next quota state and roll again keeping the lock; the line is the
+  second roll and prints the first roll's inputs.
+- `constellation-rewrite-fileA` and `-fileB`: Survey allowed only in Lyra with `Lyra: Survey=6, None=0`; each tuple rolls on a
+  file listing `Lyra: Vega` and then on one rewritten to `Lyra: Lumen, Mixed` with a later write time.
+  `RewrittenConstellationFileIsRead` fails when a roll puts Survey on a moon only the other file lists in Lyra.
+
+Check mode then rolls `blackout-only` once per Blackout row on 0/3/130, `LCSaveFile1` and map seed 20261114 (a pick from that
+seed lands on Mixed's non-capable interior 1); each names the moon, seed and pick. `BlackoutOnMixedMoonWhereGuessMissed`: Mixed
+shows `BlackoutAudit`; `NoBlackoutOnNonCapableOnlyMoon`: Murk does not; `NoBlackoutWhenCapableInteriorHasRarityZero`: Dormant
+does not; `BlackoutOnEmptyInteriorListWithCapableInteriorZero`: Hollow does.
+
+The table takes 264 rolls and 240 lines. A row about one moon's pick builds on `Configure`, `SetInputs`, `Roll` and `PickOn` inside
+`Run`'s fixture. Not covered: a client's roll (clients take the host's snapshot), the snapshot message, Lategame Upgrades contracts
+(refused while that mod is absent) and the forced-contract overlay. Run it against a candidate's Debug DLLs with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\BlacksiteLandingCombatChecks\RunNative.ps1 `
+  -ProjectDirectory <scratch project> -Check ContractTable `
+  -CompanyAssembly src\Y4NGZCompany\bin\Debug\Y4NGZCompany.dll -CoreAssembly src\Y4NGZCore\bin\Debug\Y4NGZCore.dll `
+  -ShipBundlePath runtime-assets\blacksite-ship.bundle -ContractsBundlePath runtime-assets\lgucontracts.bundle `
+  -EquipmentBundlePath runtime-assets\blacksite-equipment.bundle -TimeoutMinutes 20
+```
+
+## Tile graph hops (`BlackoutTileGraphChecks`, `-Check TileGraph`)
+
+`-Check TileGraph` (a focused group, not in All) proves that the Blackout breaker zones and the shared facility graph read the same hop
+distances off a generated dungeon for fixed tile sets. Each set is real `DunGen.Tile` components under one inactive holder: a placement
+with known world bounds (20 m cubes), `UsedDoorways` of real `Doorway` components whose `ConnectedDoorway` is a doorway on the neighbour.
+Production reads them through its own path, `RoundManager.Instance.dungeonGenerator.Generator.CurrentDungeon.AllTiles`: the group installs
+a `FixtureRoundManager` whose `RuntimeDungeon` generator holds a `Dungeon` over the tile list (no `RoundManager.Awake` runs) and puts
+`RoundManager.Instance` back after every set. DunGen has no public way to place a tile, so the fields behind `Tile.Placement`,
+`TilePlacementData.Bounds`, `Doorway.Tile`, `Doorway.ConnectedDoorway`, `Dungeon.AllTiles` and `DungeonGenerator.CurrentDungeon` are
+written by reflection; a Harmony prefix skips `Doorway.OnValidate`, which the editor runs when a Doorway is added and which needs a
+DunGenSettings asset the project does not have. The Company types (`BlackoutTileGraph`, `BlackoutBreakerZone`, `FacilityTileGraph`) are
+internal and reached by reflection: `BlackoutTileGraph.TryBuild(List<BlackoutBreakerZone>)`, `HopsFromZone`, `Method`, `TileCount`, and
+`FacilityTileGraph.TryBuild()`, `TileCount`, `FindTile`, `HopsFrom`, `HopsTo`.
+
+Every set logs one line and compares it with a literal in `BlackoutTileGraphChecks.Expected`: `PASS TileGraph/<set>: method=tile-graph
+tiles=<n> hops=[<zone>:<probe>=<hops>,..] ; facility tiles=<n> find=[<probe>=<tile>,..] hopsFrom=[<start>:<h0>|<h1>..,..]
+hopsTo=[<start>><probe>=<hops>,..]`. A mismatch is listed with the set name, expected and actual, after every set has run. A zone
+index the graph never built reports 100000 (`99:<probe>`); the facility graph reports -1 for the same cases, and starts -1 and
+`TileCount` give a table of -1. The sets: `Chain5`; `Ring6`; `BranchT` (a T); `ChainWithIsland` (a chain of four and an unreachable pair);
+`ZoneStartsOutsideEveryTile` (starts that take the nearest tile); `RepeatedPositions` (two zones at one position, a zone start another
+probe repeats, probes asked twice: the position cache); `DuplicateZoneIndex` (the later start replaces the earlier); `OneWayDoorway` (only
+one tile lists the doorway: hops follow the listing tile); `StrayDoorways` (a null entry, a doorway to nothing, to a tile outside
+AllTiles, to its own tile, and a repeat: none change a hop); `NullTileEntries`; the null cases `NoRoundManager`, `NoDungeonGenerator`,
+`NoCurrentDungeon`, `ZeroTiles` (every build is null, the facility graph too), `NullZones` and `EmptyZones` (the Blackout build is null,
+the facility graph builds); and two facility-only sets, `PlacementlessMiddleTile` (a tile without a placement leaves the graph and breaks
+the chain it sat in) and `AllPlacementless` (no graph). The group ends with `PASS TileGraph (<n> cases)`. Run it against a
+candidate's Debug DLLs with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\BlacksiteLandingCombatChecks\RunNative.ps1 `
+  -ProjectDirectory <scratch project> -Check TileGraph `
+  -CompanyAssembly src\Y4NGZCompany\bin\Debug\Y4NGZCompany.dll -CoreAssembly src\Y4NGZCore\bin\Debug\Y4NGZCore.dll `
+  -ShipBundlePath runtime-assets\blacksite-ship.bundle -TimeoutMinutes 20
+```
+
+## Container placement search (`BreachContainerPlacementChecks`, `-Check ContainerScan`)
+
+`-Check ContainerScan` is a focused group, not in All. It drives Shadow Raid's procedural container search,
+`BreachContainerPlacer.TryResolveBudgeted`, from start to finish on tile scenes built with CartRoutes' helpers: `PayloadCartRouteChecks.NewTile`,
+`Seal`, `Span`, `BakeAgent`, `MainDoor`, `BuildCapScene` and `BuildNoFitScene`. The tiles are layer 8 boxes on `DunGen.Tile` components,
+baked with the vanilla agent. The main door is a `FixtureEntrance` (entrance 0), which `InteriorAnchorService` validates.
+
+Production reads the dungeon through `RoundManager.Instance.dungeonGenerator.Generator.CurrentDungeon.AllTiles` and the physics mask through
+`StartOfRound.Instance`. For each case the group installs, under one inactive holder:
+
+- a `FixtureRoundManager` whose `RuntimeDungeon` generator holds a `Dungeon` over the case's tiles;
+- a `FixtureRound` with the vanilla `collidersAndRoomMaskAndDefault` (1107298561).
+
+It puts both singletons back after the case. `Dungeon.AllTiles` and `DungeonGenerator.CurrentDungeon` are written by reflection.
+A Harmony prefix skips `Doorway.OnValidate`.
+
+The search spends an 8 ms budget per call, and its grid build yields every 3 ms. Both read `Stopwatch.GetTimestamp`. A second Harmony
+prefix replaces that clock for the whole group, so the calls a search takes no longer follow the machine's speed:
+
+- Held still (most cases), the scan ends in the first call and each later call finalizes one container.
+- Ticking 1 ms at every read (the `Sliced` cases), the collect, the grid builds and the fits are spread over many calls and resumed, and the
+  search has to place exactly what the held clock places.
+
+A self-test checks that the clock held, and the group fails if the clock does not run again afterwards. Before and after every case the group
+calls `BreachContainerPlacer.ResetScanState`, `InteriorAnchorService.ResetRunState` and `InteriorPlacementService.ResetRunState`, and
+releases every placement with `ReleaseReservation`.
+
+Each case calls the search until it reports the scan complete. It then logs one line and compares it with a literal in
+`BreachContainerPlacementChecks.Expected`:
+
+`PASS ContainerScan/<case>: placed=<n> tile=<name> pos=<x,y,z> yaw=<deg> rot=<x,y,z,w> size=<size> score=<s> entrancePath=<m> routeClearance=<m> reserved=<bool> group=<n>[<labels>] ; ... result=<bool> counts=[<LastSearchCounts>] calls=<n>`
+
+A `Sliced` case drops `passes`, `gridSteps`, `deferredFits` and `calls` from the compared text, since they follow where the calls split.
+They are logged after it as `spread=[...]`, and the case fails unless the search took more calls than a held clock would.
+
+With nothing placed the line starts `tile=<none> placed=0`. Floats are printed round-trip. A mismatch is listed with the case, the expected
+line and the actual line after every case has run. Each case also checks its own premises: the tile, the container count and the claims.
+
+The cases:
+
+- `SingleRoom`: one medium container in StorageRoom. The room has no doorways, so the route clearance is 0.
+- `Doorways`: the same room with two used doorways. The container turns to face the east doorway and keeps a 1 m route.
+- `TwoContainers`: the first container's rectangle is burned and the room is refitted for the second.
+- `ClaimedCentre`: a claim sits at the room's centre. The first reservation is refused, and the retry stands the container beside the claim.
+- `BestNotFirst`: SmallRoom is nearer the door and scanned first, but holds only the small container. The farther LargeRoom wins with the medium one.
+- `NothingFits`: CartRoutes' NoFit scene. Nothing is placed.
+- `PastTheTileCap`: CartRoutes' PastTheTileCap scene. The 24-tile scan cap stops inside the 25 closets, before LoadingHallway, and nothing is placed.
+- `WidenToTransit`: the same scene with two closets. No room fits, so the search widens to the hallway and places the small container.
+- `SlicedBestNotFirst`, `SlicedPastTheTileCap`, `SlicedTwoContainers`: those three scenes with the ticking clock. The placements and the
+  slice-independent counts match their held-clock cases; on the base DLLs the search took 27, 329 and 18 calls, and the cap scene deferred 11 fits.
+
+The group ends with `PASS ContainerScan (<n> cases)`. Run it against a candidate's Debug DLLs with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\BlacksiteLandingCombatChecks\RunNative.ps1 `
+  -ProjectDirectory <scratch project> -Check ContainerScan `
+  -CompanyAssembly src\Y4NGZCompany\bin\Debug\Y4NGZCompany.dll -CoreAssembly src\Y4NGZCore\bin\Debug\Y4NGZCore.dll `
+  -ShipBundlePath runtime-assets\blacksite-ship.bundle -ContractsBundlePath runtime-assets\lgucontracts.bundle `
+  -EquipmentBundlePath runtime-assets\blacksite-equipment.bundle -TimeoutMinutes 20
+```

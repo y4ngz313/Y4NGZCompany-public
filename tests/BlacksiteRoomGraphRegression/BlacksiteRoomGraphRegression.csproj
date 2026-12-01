@@ -14,5 +14,6 @@
     <Compile Include="..\..\src\Y4NGZCompany\Escalations\BlacksiteRetrieval\BlacksiteRoomGraph.cs" Link="BlacksiteRoomGraph.cs" />
     <!-- #874 P-S3 / #1305 G1: the route verdict, Unity-free. -->
     <Compile Include="..\..\src\Y4NGZCompany\Escalations\BlacksiteRetrieval\BlacksiteReachability.Verdict.cs" Link="BlacksiteReachability.Verdict.cs" />
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
   </ItemGroup>
 </Project>

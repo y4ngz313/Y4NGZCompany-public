@@ -5,6 +5,7 @@ using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Core.Compat;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
+using Y4NGZCompany.Experience.Scan;
 
 namespace Y4NGZCompany.Escalations.Congregation
 {
@@ -28,7 +29,6 @@ namespace Y4NGZCompany.Escalations.Congregation
         private const int DrumstickMinValue = 15;
         private const int DrumstickMaxValue = 30;
         private const int PropsLayer = 6;
-        private const int ScanNodeLayer = 22;
         private const string VanillaKnifeAssetName = "Knife";
         // The vanilla KnifeItem pickup box, in its prefab root's 0.0454 scale, converted to metres.
         private static readonly Vector3 VanillaKnifePickupCenter = new Vector3(0f, -0.006f, 0.2285f);
@@ -128,7 +128,7 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         /// <summary>Server only: spawns one loot item at a reachable point near <paramref name="origin"/>,
         /// rolls its scrap value and adds it to the level total. Null when the kind has no registered
-        /// or usable prefab; the caller syncs the value to clients.</summary>
+        /// or usable prefab; the round owner publishes and retains the value for late joins.</summary>
         internal static GrabbableObject DropServer(CongregationPropKind kind, Vector3 origin, float yaw, bool outside)
         {
             NetworkManager network = NetworkManager.Singleton;
@@ -166,9 +166,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             spawned.GetComponent<NetworkObject>().Spawn();
 
             int value = Random.Range(item.minValue, item.maxValue + 1);
-            grabbable.SetScrapValue(value);
-            if (RoundManager.Instance != null)
-                RoundManager.Instance.totalScrapValueInLevel += value;
+            ContractScrapValueSync.PublishServer(grabbable, value, true);
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Cult] Congregant dropped {item.itemName} worth {value} at {point}.");
             return grabbable;
         }
@@ -360,19 +358,14 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         private static void AddScanNode(Transform root, BoxCollider pickup, string header)
         {
-            var scan = new GameObject("ScanNode") { layer = ScanNodeLayer };
+            var scan = new GameObject("ScanNode");
             scan.transform.SetParent(root, false);
             scan.transform.localPosition = pickup.center;
             BoxCollider scanCollider = scan.AddComponent<BoxCollider>();
             scanCollider.isTrigger = true;
             scanCollider.size = pickup.size;
             ScanNodeProperties node = scan.AddComponent<ScanNodeProperties>();
-            node.headerText = header;
-            node.subText = "Value: ???";
-            node.nodeType = 2;
-            node.minRange = 1;
-            node.maxRange = 13;
-            node.requiresLineOfSight = true;
+            ScanNodePolicy.Apply(node, ScanNodeRole.Pickup, ScanNodePolicy.Scrap, header, "Value: ???");
         }
 
         private static void RegisterPrefab(GameObject root, Item item, string itemKey)

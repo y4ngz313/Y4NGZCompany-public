@@ -42,7 +42,7 @@ public static class BlacksiteEquipmentLifecycleChecks
             {
                 Call(soldier,"SwitchEquipmentController",batonAvatar,batonController);
                 var aim=Get(soldier,"_aimPose");animator.Play("BatonReady",0,0);animator.Update(1f/60);
-                Call(aim,"Drive",false,false,Vector3.zero,1f/60,true);
+                Call(aim,"Drive",false,false,Vector3.zero,1f/60,true,false);
                 Check((int)Prop(aim,"AimLayerIndex")==-1,"Generic baton cannot retain rifle layer index");
                 Check(!(bool)Prop(aim,"IkPassObserved"),"Generic baton has no active Humanoid IK pass");
                 Call(soldier,"SwitchEquipmentController",rifleAvatar,rifleController);
@@ -70,7 +70,7 @@ public static class BlacksiteEquipmentLifecycleChecks
                         if(frame%fps==0)Call(soldier,"PresentRifleHit",false,now);
                         if(frame%Mathf.RoundToInt(fps*1.5f)==0)Call(soldier,"TriggerAnimationNetworked","Signal");
                         animator.SetBool("Crouched",now%6.5f<4.5f);
-                        Call(aim,"Drive",true,true,soldier.transform.position+Vector3.forward*20+Vector3.up*2,dt,false);
+                        Call(aim,"Drive",true,true,soldier.transform.position+Vector3.forward*20+Vector3.up*2,dt,false,false);
                         animator.Update(dt);
                         string state = animator.GetCurrentAnimatorStateInfo(0).shortNameHash + "/" + string.Join(",", animator.GetCurrentAnimatorClipInfo(0).Select(x => x.clip.name)) + "/" + Prop(aim,"FireReadiness");
                         if (fps == 30 && state != lastState) { Debug.Log("READINESS_STATE t=" + now + " " + state); lastState = state; }

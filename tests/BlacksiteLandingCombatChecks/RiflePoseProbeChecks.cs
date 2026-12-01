@@ -4,20 +4,20 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Playables;
 
 // #874 S3.1: a READ-ONLY probe of the rifle support-hand pose on the real assets. It builds the
-// production actor from the actual BlacksiteSoldierVanilla prefab, binds the authored rig, stands a
-// weapon model under BlacksiteWeaponRoot (the real MX16A4 world model from the installed armory
-// bundle when it loads, otherwise a primitive stand-in - every line says which), and drives the
+// production actor from the actual BlacksiteSoldierVanilla prefab, binds the authored rig, attaches
+// the real MX16A4 world model from -f2WeaponBundlePath under BlacksiteWeaponRoot, and drives the
 // production path only: UpdateEquipmentPresentation -> DriveAimPose -> Animator.Update -> the aim
 // helper's EvaluatePose. BlacksiteRiflePose.Apply is never called directly, so SetCarrying, the
 // release predicate and hand ownership are the production ones. Every pose is captured twice: RAW
-// after Animator.Update and before the solver, SOLVED after EvaluatePose. Measurements are logged,
-// never asserted; only the preconditions and the "the solver ran / did not run" contract assert.
+// after Animator.Update and before the solver, SOLVED after EvaluatePose. Measurements are logged
+// and checked against the #874 S3.2 grip, anatomy and hand-ownership contracts below.
 //
 // Anatomical angle derivation, documented because the numbers are only meaningful with it. Once,
 // on a freshly rebound actor (Animator.Rebind puts the skeleton back on the authored bind pose),
@@ -38,7 +38,7 @@ using UnityEngine.Playables;
 // Boundaries: -batchmode -nographics, so nothing is rendered and no view is inspected; the
 // -executeMethod run elapses no frames, so every frame is stepped by hand and Time.time never
 // advances (the carry-release window is therefore moved by writing _carryReleaseUntil, and each
-// such line says so); the Y4NGZUpgrades bridge is absent, so the hosted model is stood in;
+// such line says so); the Y4NGZUpgrades bridge is absent, so the real model is attached by the fixture;
 // authority is flipped with a Harmony prefix on IsServerAuthority and mission cargo carriage with
 // one on HasOccupiedCargoHands, exactly as the lifecycle fixture flips authority.
 public static class BlacksiteRiflePoseProbeChecks
@@ -221,7 +221,9 @@ public static class BlacksiteRiflePoseProbeChecks
         Json.Append("[");
         try
         {
-            GameObject template = LoadWeaponTemplate();
+            PrefetchWeaponModel();
+            _weaponFailure?.Throw();
+            GameObject template = _weaponTemplate;
             foreach (bool authority in new[] { true, false })
                 RunRifle(prefab, template, authority);
             RunBaton(assembly, prefab);
@@ -256,31 +258,77 @@ public static class BlacksiteRiflePoseProbeChecks
             harmony.UnpatchSelf();
             foreach (var go in Objects) if (go != null) UnityEngine.Object.DestroyImmediate(go);
             Objects.Clear();
+            if (_ownedWeaponBundle != null) _ownedWeaponBundle.Unload(false);
+            _ownedWeaponBundle = null; _weaponTemplate = null; _weaponFailure = null; MeshData.Clear();
         }
     }
 
     // ---------------------------------------------------------------- the weapon model
-    private static GameObject LoadWeaponTemplate()
+    // #874 S3.2: the MX16A4 mesh is not readable (isReadable=false), and Unity hands out its vertex data
+    // only until the first frame has played. So the template is loaded, and every mesh's vertices and
+    // normals copied, before that frame: by Run itself on the focused Motion path, which calls it before
+    // its first await, and by this prefetch at the head of the All path, whose probe runs many awaited
+    // frames later. Plain Unity types only: All hands the probe the isolated assembly HandoffChecks
+    // writes later. A load failure is kept and thrown by Run, where the probe's row stands. The bundle
+    // it loaded (never one reused by filename) stays loaded under the template until Run's finally.
+    private static GameObject _weaponTemplate;
+    private static AssetBundle _ownedWeaponBundle;
+    private static ExceptionDispatchInfo _weaponFailure;
+    private static readonly Dictionary<Mesh, Vector3[][]> MeshData = new Dictionary<Mesh, Vector3[][]>();
+
+    public static void PrefetchWeaponModel()
     {
-        string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string[] candidates =
+        if (_weaponTemplate != null || _weaponFailure != null) return;
+        try
         {
-            Path.Combine(roaming, "com.kesomannen.gale/lethal-company/profiles/Current/BepInEx/plugins/Y4NGZUpgrades/y4ngz-upgrades-mx16a4.armorybundle"),
-            Path.Combine(roaming, "com.kesomannen.gale/lethal-company/profiles/Current/BepInEx/plugins/BetterArmory/y4ngz-upgrades-mx16a4.armorybundle")
-        };
-        foreach (string path in candidates)
+            _weaponTemplate = LoadWeaponTemplate(out _ownedWeaponBundle);
+            foreach (var renderer in _weaponTemplate.GetComponentsInChildren<Renderer>(true))
+            {
+                Mesh mesh = SharedMesh(renderer);
+                if (mesh == null || MeshData.ContainsKey(mesh)) continue;
+                Vector3[] vertices, normals;
+                try { vertices = mesh.vertices; normals = mesh.normals; }
+                catch (Exception e) { Debug.Log(Tag + "MESHDATA mesh '" + mesh.name + "' vertices unreadable: " + e.Message); continue; }
+                Debug.Log(Tag + "MESHDATA mesh '" + mesh.name + "' isReadable=" + mesh.isReadable + " vertices=" + vertices.Length
+                    + " normals=" + normals.Length + " copied at frame " + Time.frameCount);
+                if (vertices.Length > 0) MeshData[mesh] = new[] { vertices, normals };
+            }
+        }
+        catch (Exception e) { _weaponFailure = ExceptionDispatchInfo.Capture(e); }
+    }
+
+    private static Mesh SharedMesh(Renderer renderer)
+    {
+        var filter = renderer.GetComponent<MeshFilter>();
+        var skinned = renderer as SkinnedMeshRenderer;
+        return filter != null ? filter.sharedMesh : skinned != null ? skinned.sharedMesh : null;
+    }
+
+    private static GameObject LoadWeaponTemplate(out AssetBundle ownedBundle)
+    {
+        ownedBundle = null;
+        string path = BlacksiteMovingRifleChecks.Argument("-f2WeaponBundlePath");
+        Check(!string.IsNullOrWhiteSpace(path),
+            "#874 S3.2: -f2WeaponBundlePath '<not supplied>' must name the real MX16A4 bundle.");
+        try { path = Path.GetFullPath(path); }
+        catch (Exception e) { throw new Exception("#874 S3.2: -f2WeaponBundlePath '" + path + "' is invalid: " + e.Message, e); }
+        Check(File.Exists(path), "#874 S3.2: -f2WeaponBundlePath '" + path + "' does not exist.");
+        try
         {
-            if (!File.Exists(path)) { Debug.Log(Tag + "MODEL candidate absent: " + path); continue; }
-            AssetBundle bundle = null;
-            try { bundle = AssetBundle.LoadFromFile(path); }
-            catch (Exception e) { Debug.Log(Tag + "MODEL bundle load threw: " + e.Message); }
-            if (bundle == null) { Debug.Log(Tag + "MODEL bundle did not load: " + path); continue; }
+            // Unity exposes the loaded bundle name, not its source path. Reuse that filename
+            // identity when an earlier native check has already loaded the requested bundle.
+            string bundleName = Path.GetFileName(path);
+            AssetBundle bundle = AssetBundle.GetAllLoadedAssetBundles().FirstOrDefault(b =>
+                string.Equals(b.name, bundleName, StringComparison.OrdinalIgnoreCase));
+            if (bundle == null) bundle = ownedBundle = AssetBundle.LoadFromFile(path);
+            Check(bundle != null, "Unity could not load the bundle.");
             string[] names = bundle.GetAllAssetNames();
-            Debug.Log(Tag + "MODEL bundle=" + Path.GetFileName(path) + " assets=" + names.Length + " [" + string.Join(" | ", names.Take(60).ToArray()) + "]");
+            Debug.Log(Tag + "MODEL bundle='" + path + "' source=" + (ownedBundle != null ? "loaded here" : "reused")
+                + " assets=" + names.Length + " [" + string.Join(" | ", names.Take(60).ToArray()) + "]");
             // The bundle is built with custom addresses rather than asset paths, so every entry is
             // offered to LoadAsset<GameObject> instead of filtering on a .prefab suffix.
             var ordered = names.OrderByDescending(n => n.IndexOf("world", StringComparison.OrdinalIgnoreCase) >= 0)
-                .ThenByDescending(n => n.IndexOf("mx16", StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+                .ThenByDescending(n => n.IndexOf("mx16", StringComparison.OrdinalIgnoreCase) >= 0);
             GameObject asset = null; string chosen = null;
             foreach (string name in ordered)
             {
@@ -289,47 +337,26 @@ public static class BlacksiteRiflePoseProbeChecks
                 catch (Exception e) { Debug.Log(Tag + "MODEL asset '" + name + "' load threw: " + e.Message); }
                 Debug.Log(Tag + "MODEL asset '" + name + "' isGameObject=" + (candidate != null));
                 if (candidate == null) continue;
+                int missing = candidate.GetComponentsInChildren<Transform>(true).Sum(t => t.GetComponents<Component>().Count(c => c == null));
+                var renderers = candidate.GetComponentsInChildren<Renderer>(true);
+                Debug.Log(Tag + "MODEL prefab=" + name + " renderers=" + renderers.Length + " missingScripts=" + missing);
+                if (missing > 0 || renderers.Length == 0) continue;
                 asset = candidate; chosen = name; break;
             }
-            if (asset == null) { Debug.Log(Tag + "MODEL bundle carries no GameObject"); continue; }
-            int missing = asset.GetComponentsInChildren<Transform>(true).Sum(t => t.GetComponents<Component>().Count(c => c == null));
-            var renderers = asset.GetComponentsInChildren<Renderer>(true);
-            Debug.Log(Tag + "MODEL prefab=" + chosen + " renderers=" + renderers.Length + " missingScripts=" + missing);
-            if (missing > 0 || renderers.Length == 0)
-            { Debug.Log(Tag + "MODEL rejected (missing scripts or no renderer); falling back to the primitive stand-in"); continue; }
-            modelSource = "real MX16A4 world model " + chosen;
+            Check(asset != null, "The bundle has no usable GameObject with a renderer and no missing scripts.");
+            modelSource = "real MX16A4 world model " + chosen + " from " + path;
             return asset;
         }
-        modelSource = "primitive stand-in weapon (SupportPalm/DominantPalm are model-local, so the solver geometry is identical and only the mesh differs)";
-        Debug.Log(Tag + "MODEL using the primitive stand-in");
-        return null;
+        catch (Exception e)
+        {
+            throw new Exception("#874 S3.2: -f2WeaponBundlePath '" + path
+                + "' could not supply a usable MX16A4 model: " + e.Message, e);
+        }
     }
 
-    private static Transform StandInWeapon(Transform weaponRoot, GameObject template)
+    private static Transform AttachWeapon(Transform weaponRoot, GameObject template)
     {
-        GameObject model;
-        if (template != null) model = UnityEngine.Object.Instantiate(template, weaponRoot, false);
-        else
-        {
-            model = new GameObject("FixtureProbeWeapon");
-            model.transform.SetParent(weaponRoot, false);
-            // A body along +Z with a handguard block on SupportPalm and a grip block on DominantPalm,
-            // so the stand-in carries the two measured model-local points as real geometry.
-            foreach (var part in new[]
-            {
-                new object[]{"Body", Vector3.forward * .18f, new Vector3(.05f,.07f,.62f)},
-                new object[]{"Handguard", _supportPalm, new Vector3(.06f,.06f,.22f)},
-                new object[]{"Grip", _dominantPalm, new Vector3(.05f,.13f,.06f)}
-            })
-            {
-                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                cube.name = "FixtureProbeWeapon" + (string)part[0];
-                UnityEngine.Object.DestroyImmediate(cube.GetComponent<Collider>());
-                cube.transform.SetParent(model.transform, false);
-                cube.transform.localPosition = (Vector3)part[1];
-                cube.transform.localScale = (Vector3)part[2];
-            }
-        }
+        GameObject model = UnityEngine.Object.Instantiate(template, weaponRoot, false);
         model.name = "FixtureHostedWeapon";
         model.transform.localPosition = (Vector3)AccessTools.Field(_tuningType, "HostedWeaponLocalPosition").GetValue(null);
         model.transform.localRotation = Quaternion.Euler((Vector3)AccessTools.Field(_tuningType, "HostedWeaponLocalEuler").GetValue(null));
@@ -347,21 +374,25 @@ public static class BlacksiteRiflePoseProbeChecks
     // normal is its negation (into the weapon), the thumb axis is the muzzle direction +Z projected
     // off the normal, and the finger long axis is cross(palmNormal, thumb) - the left-hand triad,
     // since for a left hand pointing its fingers f with palm normal p the thumb is cross(f, p).
-    // If the mesh cannot be read the section falls back to the renderer bounds slice, stated in the
-    // logged source field.
-    private static void MeasureGripFrame(Actor actor, Bounds modelBounds, bool haveBounds)
+    // At least eight readable slab vertices are required; bounds cannot substitute for the mesh. The
+    // vertices are the copy PrefetchWeaponModel took of this same shared mesh before the first frame;
+    // a mesh it could not copy is read live, which yields nothing once a frame has played.
+    private static void MeasureGripFrame(Actor actor)
     {
+        GripKnown = false; GripSource = "unmeasured";
         var slab = new Bounds(); bool first = true; int sampled = 0, total = 0;
         Vector3 meshNormal = Vector3.zero; int meshNormalCount = 0;
         foreach (var renderer in actor.Model.GetComponentsInChildren<Renderer>(true))
         {
-            var filter = renderer.GetComponent<MeshFilter>();
-            var skinned = renderer as SkinnedMeshRenderer;
-            Mesh mesh = filter != null ? filter.sharedMesh : skinned != null ? skinned.sharedMesh : null;
+            Mesh mesh = SharedMesh(renderer);
             if (mesh == null) continue;
             Vector3[] vertices = null, normals = null;
-            try { vertices = mesh.vertices; normals = mesh.normals; }
-            catch (Exception e) { Debug.Log(Tag + "GRIPFRAME mesh '" + mesh.name + "' vertices unreadable: " + e.Message); continue; }
+            if (MeshData.TryGetValue(mesh, out var copied)) { vertices = copied[0]; normals = copied[1]; }
+            else
+            {
+                try { vertices = mesh.vertices; normals = mesh.normals; }
+                catch (Exception e) { Debug.Log(Tag + "GRIPFRAME mesh '" + mesh.name + "' vertices unreadable: " + e.Message); continue; }
+            }
             if (vertices == null || vertices.Length == 0) { Debug.Log(Tag + "GRIPFRAME mesh '" + mesh.name + "' has no readable vertices"); continue; }
             total += vertices.Length;
             for (int i = 0; i < vertices.Length; i++)
@@ -377,10 +408,15 @@ public static class BlacksiteRiflePoseProbeChecks
                 meshNormal += n.normalized; meshNormalCount++;
             }
         }
-        Vector3 centre;
-        if (!first && sampled >= 8) { centre = slab.center; GripSource = "mesh slab, " + sampled + " of " + total + " vertices within " + F(GripSlabHalfDepth) + " m of z=" + F4(_supportPalm.z); }
-        else if (haveBounds) { centre = modelBounds.center; GripSource = "renderer bounds centre (mesh slab unavailable: " + sampled + " vertices)"; }
-        else { centre = Vector3.zero; GripSource = "model origin (no mesh and no bounds)"; }
+        if (first || sampled < 8)
+        {
+            GripSource = "unavailable: " + sampled + " readable slab vertices";
+            Expect(false, "(c) peer=" + actor.Peer + " real model handguard slab requires at least 8 readable vertices; found "
+                + sampled + " of " + total + " within " + F(GripSlabHalfDepth) + " m of z=" + F4(_supportPalm.z));
+            return;
+        }
+        Vector3 centre = slab.center;
+        GripSource = "mesh slab, " + sampled + " of " + total + " vertices within " + F(GripSlabHalfDepth) + " m of z=" + F4(_supportPalm.z);
         Vector3 radial = new Vector3(_supportPalm.x - centre.x, _supportPalm.y - centre.y, 0f);
         if (radial.sqrMagnitude < 1e-8f) radial = Vector3.left;
         radial = radial.normalized;
@@ -390,7 +426,7 @@ public static class BlacksiteRiflePoseProbeChecks
         GripKnown = true;
         Vector3 averaged = meshNormalCount > 0 ? (meshNormal / meshNormalCount) : Vector3.zero;
         Debug.Log(Tag + "GRIPFRAME peer=" + actor.Peer + " source=" + GripSource
-            + " slabCentre=" + V(first ? centre : slab.center) + " slabSize=" + V(first ? Vector3.zero : slab.size)
+            + " slabCentre=" + V(slab.center) + " slabSize=" + V(slab.size)
             + " supportPalm=" + V(_supportPalm) + " radialOutward=" + V(radial)
             + " gripPalmNormal=" + V(GripNormal) + " gripThumbAxis=" + V(GripThumb) + " gripFingerAxis=" + V(GripFingers)
             + " normalVsModelX=" + F(Vector3.Angle(GripNormal, Vector3.right))
@@ -1060,7 +1096,7 @@ public static class BlacksiteRiflePoseProbeChecks
         _attach.Invoke(actor.Soldier, null);
         object visual = Get(actor.Soldier, "_weaponVisual");
         Check(visual != null, "the production weapon visual exists after TryAttachHostedWeapon");
-        actor.Model = StandInWeapon(actor.WeaponRoot, template);
+        actor.Model = AttachWeapon(actor.WeaponRoot, template);
         Set(visual, "_model", actor.Model.gameObject);
         Set(visual, "_attachAttempted", true);
         Debug.Log(Tag + "MODELFRAME peer=" + actor.Peer + " source=" + modelSource
@@ -1092,7 +1128,7 @@ public static class BlacksiteRiflePoseProbeChecks
         if (!firstBound)
             Debug.Log(Tag + "MODELMESH peer=" + actor.Peer + " combinedLocalCentre=" + V(meshBounds.center)
                 + " combinedLocalSize=" + V(meshBounds.size) + " min=" + V(meshBounds.min) + " max=" + V(meshBounds.max));
-        MeasureGripFrame(actor, meshBounds, !firstBound);
+        MeasureGripFrame(actor);
         _lastSupportSampled = false; _skipNextStep = false; Worst = new WorstCase();
 
         DescribeController(actor);

@@ -232,6 +232,7 @@ public static class BlacksitePatrolChecks
             Time.captureDeltaTime = Frame;
             await NextFrame(); await NextFrame();
             Check(Mathf.Abs(Time.deltaTime - Frame) < .0001f, "real 60Hz play-mode clock");
+            if (postCount == 3 && deadMask == 0 && !sustained) HoldLook(guards[0]);
             string scenario = "posts=" + postCount + " deadMask=" + deadMask + " sustained=" + sustained;
             await Walk(guards, planner, manifest, 120f, false, sustained);
             foreach (var guard in guards)
@@ -258,7 +259,8 @@ public static class BlacksitePatrolChecks
             {
                 await Walk(guards, planner, manifest, 40f, true);
                 await Interruptions(guards[0], assembly);
-                // All currently stops before this regression at an inherited crossing failure.
+                // All reaches this regression since #1788 W3-S2, past #1206's ride/crossing row, and runs green.
+                // The Patrol group isolates it from the rest of All for a quicker check.
                 patrolWorld = null;
                 BlacksiteBehaviourChecks.Run(assembly, harmony, guards[0].Soldier);
                 await BlacksiteBehaviourChecks.RunEvents(assembly, harmony, guards[0].Soldier);
@@ -273,6 +275,63 @@ public static class BlacksitePatrolChecks
             AccessTools.Property(typeof(StartOfRound), "Instance").SetValue(null, savedRound);
             AccessTools.Property(typeof(RoundManager), "Instance").SetValue(null, savedManager);
             harmony.UnpatchSelf(); Owned.Clear(); director = null; patrolWorld = null;
+        }
+    }
+
+    // #1305 J3 (R32): a hold faces the room. A production guard 0.8 m short of a wall arms the duty
+    // board's facing sweep; the look it holds must clear the eye ray (1.6 m eye, the round's mask) 2 m.
+    // Mutation: a sweep that faces its asked target (base) holds the wall-side look and fails (i)/(ii).
+    private static void HoldLook(Guard guard)
+    {
+        void Fail(string why) => throw new Exception("#1305 J3 native: " + why);
+        var soldier = guard.Soldier;
+        var begin = AccessTools.Method(soldier.GetType(), "BeginFacingSweep");
+        int mask = StartOfRound.Instance.collidersAndRoomMaskAndDefault;
+        Vector3 body = soldier.transform.position, eye = body + Vector3.up * 1.6f;
+        float Clear(Vector3 point)
+        {
+            Vector3 flat = point - body; flat.y = 0f;
+            if (flat.sqrMagnitude < .0001f) return 0f;
+            return Physics.Raycast(eye, flat.normalized, out RaycastHit hit, 10f, mask, QueryTriggerInteraction.Ignore) ? hit.distance : 10f;
+        }
+        var wall = new GameObject("HoldLookWall"); wall.layer = 11;
+        wall.transform.position = body + Vector3.forward * .9f + Vector3.up * 1.5f;
+        wall.AddComponent<BoxCollider>().size = new Vector3(3f, 3f, .2f);
+        Physics.SyncTransforms();
+        try
+        {
+            Vector3 intoWall = body + Vector3.forward * 3.8f, intoRoom = body + Vector3.left * 6f;
+            if (begin == null || Mathf.Abs(Clear(intoWall) - .8f) > .05f || Clear(intoRoom) <= 2f)
+                Fail("precondition: BeginFacingSweep exists, the eye ray into the wall stops at 0.8 m (was " + F(Clear(intoWall))
+                    + ") and the one into the room runs past 2 m (was " + F(Clear(intoRoom)) + ")");
+
+            // (i) The only target lies 3 m beyond the wall's face: the look turns to the room side.
+            Call(soldier, "EndFacingSweep");
+            begin.Invoke(soldier, new object[] { new[] { intoWall }, new byte[] { 0 } });
+            bool has = (bool)Get(soldier, "_hasFacingTarget");
+            Vector3 look = (Vector3)Get(soldier, "_facingTarget");
+            if (!has || Clear(look) <= 2f)
+                Fail("(i) a guard 0.8 m from a wall, swept onto a target beyond it, holds a look whose eye ray clears 2 m; has="
+                    + has + " look=" + look.ToString("F2") + " clearance=" + F(Clear(look)));
+            Debug.Log("PASS #1305 J3 native (i) wall-side sweep target refused: look=" + look.ToString("F2") + " clearance=" + F(Clear(look)));
+
+            // (ii) Two targets with the member's start index on the wall one: the sweep takes the open one.
+            Call(soldier, "EndFacingSweep");
+            int start = (int)Prop(soldier, "MemberIndex") % 2;
+            var targets = new Vector3[2]; targets[start] = intoWall; targets[1 - start] = intoRoom;
+            begin.Invoke(soldier, new object[] { targets, new byte[] { 0, 0 } });
+            has = (bool)Get(soldier, "_hasFacingTarget");
+            look = (Vector3)Get(soldier, "_facingTarget");
+            if (!has || Vector3.Distance(look, intoRoom) > .01f)
+                Fail("(ii) a sweep whose start index is the wall target holds the open-room target instead; has="
+                    + has + " look=" + look.ToString("F2") + " room=" + intoRoom.ToString("F2") + " clearance=" + F(Clear(look)));
+            Debug.Log("PASS #1305 J3 native (ii) start index on the wall target, sweep holds the room target: start=" + start
+                + " look=" + look.ToString("F2"));
+        }
+        finally
+        {
+            Call(soldier, "EndFacingSweep");
+            Object.DestroyImmediate(wall);
         }
     }
 

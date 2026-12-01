@@ -11,19 +11,24 @@ namespace Y4NGZCompany.Contracts._Shared
         internal const float WipeSeconds = .30f;
         internal const float HoldSeconds = .65f;
         internal const float FlightSeconds = 1.2f;
+        // #1523 H4: the wipe's two-rendered-frame stock border flash, left out while an attached theme
+        // animates its own arrival chrome (its Intro cue lasts longer than 0 s).
+        internal static int StockFlashFrames(float themeIntroSeconds)
+            => themeIntroSeconds > 0f ? 0 : 2;
         // Visibility follows the real docked state, not elapsed animation time. Callers
         // supply their own section availability; measurement never depends on this gate.
         internal static bool ContentVisible(bool isSettled, bool available = true)
             => isSettled && available;
 
         internal static float DockedHeight(float bodyHeight, float minimum, float topPadding,
-            float titleHeight, float titleGap, float bottomPadding, float powerFaultHeight, float sideHeight)
+            float titleHeight, float titleGap, float bottomPadding, float sectionsHeight)
             => ArrivalDestinationHeight(Math.Max(minimum,
-                topPadding + titleHeight + titleGap + bodyHeight + bottomPadding), powerFaultHeight, sideHeight);
+                topPadding + titleHeight + titleGap + bodyHeight + bottomPadding), sectionsHeight);
 
         // Keep the measured first objective while sections appear or clear during arrival.
-        internal static float ArrivalDestinationHeight(float measuredBaseHeight, float powerFaultHeight, float sideHeight)
-            => measuredBaseHeight + powerFaultHeight + sideHeight;
+        // #1614: sectionsHeight is the whole in-card section stack (ContractHudSideSectionLayout).
+        internal static float ArrivalDestinationHeight(float measuredBaseHeight, float sectionsHeight)
+            => measuredBaseHeight + sectionsHeight;
 
         internal static ContractHudArrivalGeometry Flight(in ContractHudArrivalGeometry start,
             in ContractHudArrivalGeometry end, float elapsed)

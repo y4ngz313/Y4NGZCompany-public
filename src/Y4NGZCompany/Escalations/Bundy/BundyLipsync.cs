@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -44,7 +43,6 @@ namespace Y4NGZCompany.Escalations.Bundy
         private const string JawBoneName = "CC_Base_JawRoot";
         private Transform _jawBone;
         private Quaternion _jawBoneBaseLocalRotation = Quaternion.identity;
-        private bool _jawBoneResolveLogged;
 
         [Header("Auto blink")]
         public bool autoBlink = true;
@@ -55,10 +53,6 @@ namespace Y4NGZCompany.Escalations.Bundy
         [Min(0.1f)]
         [Tooltip("Delay before the first deterministic blink after this instance awakens.")]
         public float firstBlinkDelaySeconds = 1.25f;
-        [Tooltip("Write a one-shot runtime proof when the first blink reaches its applied peak weights.")]
-        public bool logFirstBlinkDiagnostics = true;
-        [Tooltip("Write a one-shot runtime proof of the speech envelope (peak RMS/jaw) after the first vocal finishes on the voice source.")]
-        public bool logFirstSpeechDiagnostics = true;
 
         private const int SampleCount = 256;
         private const float RebindIntervalSeconds = 1f;
@@ -122,14 +116,6 @@ namespace Y4NGZCompany.Escalations.Bundy
         private bool _blinkActive;
         private bool _resolved;
         private bool _missingBindingWarningLogged;
-        private bool _firstBlinkStartedLogged;
-        private bool _firstBlinkPeakLogged;
-        private bool _speechProbeActive;
-        private bool _speechProbeLogged;
-        private bool _speechProbeClipDriven;
-        private float _speechProbeStartedAt;
-        private float _speechProbePeakRms;
-        private float _speechProbePeakJaw;
 
         private const float EnvelopeBinSeconds = 0.05f;
         // Normalized-envelope level below which a bin counts as a between-words pause.
@@ -235,15 +221,6 @@ namespace Y4NGZCompany.Escalations.Bundy
             _blinkActive = true;
             _blinkClosing = true;
             _blinkPhaseEnd = Time.time + Mathf.Max(0.01f, blinkCloseSeconds);
-            if (logFirstBlinkDiagnostics && !_firstBlinkStartedLogged)
-            {
-                _firstBlinkStartedLogged = true;
-                LogFaceWarning(
-                    "[BundyFace] First blink started on '" + name + "': resolved=" + _resolved +
-                    ", targets=(L:" + GetBoundTargetCount("Eye_Blink_L") +
-                    ",R:" + GetBoundTargetCount("Eye_Blink_R") +
-                    ",Lid:" + GetBoundTargetCount("Lid_Close") + ").");
-            }
         }
 
         private void ResolveJawBone()
@@ -269,15 +246,6 @@ namespace Y4NGZCompany.Escalations.Bundy
             {
                 _jawBone = found;
                 _jawBoneBaseLocalRotation = found.localRotation;
-                if (!_jawBoneResolveLogged)
-                {
-                    _jawBoneResolveLogged = true;
-                    LogFaceWarning(
-                        "[BundyFace] Jaw bone resolved on '" + name + "': '" + JawBoneName +
-                        "', baseLocalEuler=" + found.localEulerAngles.ToString("F2") +
-                        ", driveJawBone=" + driveJawBone +
-                        ", maxJawBoneDegrees=" + maxJawBoneDegrees.ToString("F2") + ".");
-                }
             }
         }
 
@@ -469,67 +437,6 @@ namespace Y4NGZCompany.Escalations.Bundy
 
             float speed = target > _jaw ? attackSpeed : releaseSpeed;
             _jaw = Mathf.MoveTowards(_jaw, target, speed * Time.deltaTime);
-
-            UpdateSpeechProbe(clipDriven || playing, rms, clipDriven);
-        }
-
-        // Blink has a full in-game proof chain; speech has none. This one-shot
-        // probe captures the first vocal played through the resolved voice
-        // source and reports the peak audio envelope vs the peak jaw weight it
-        // produced. peakRms≈0 while a vocal audibly played indicts the
-        // GetOutputData/one-shot path; healthy rms with peakJaw≈0 indicts the
-        // gain/mapping; healthy both means jaw sync works and any remaining
-        // complaint is visual (amplitude/timing tuning).
-        private void UpdateSpeechProbe(bool playing, float rms, bool clipDriven)
-        {
-            if (!logFirstSpeechDiagnostics || _speechProbeLogged)
-                return;
-
-            if (playing)
-            {
-                if (!_speechProbeActive)
-                {
-                    _speechProbeActive = true;
-                    _speechProbeStartedAt = Time.time;
-                    _speechProbePeakRms = 0f;
-                    _speechProbePeakJaw = 0f;
-                    _speechProbeClipDriven = false;
-                }
-                if (clipDriven)
-                    _speechProbeClipDriven = true;
-                if (rms > _speechProbePeakRms)
-                    _speechProbePeakRms = rms;
-                if (_jaw > _speechProbePeakJaw)
-                    _speechProbePeakJaw = _jaw;
-                return;
-            }
-
-            if (!_speechProbeActive)
-                return;
-
-            float duration = Time.time - _speechProbeStartedAt;
-            if (duration < 0.25f)
-            {
-                // Too short to judge (a stray tick); wait for a real vocal.
-                _speechProbeActive = false;
-                return;
-            }
-
-            _speechProbeLogged = true;
-            _speechProbeActive = false;
-            LogFaceWarning(
-                "[BundyFace] First speech envelope on '" + name + "': " +
-                "duration=" + duration.ToString("F2") + "s, " +
-                "clipDriven=" + _speechProbeClipDriven + ", " +
-                "peakRms=" + _speechProbePeakRms.ToString("F4") + ", " +
-                "peakJaw=" + _speechProbePeakJaw.ToString("F3") + " (maxJaw=" + maxJaw.ToString("F2") + ", exponent=" + envelopeExponent.ToString("F2") + "), " +
-                "source='" + (voiceSource != null ? voiceSource.name : "<missing>") + "', " +
-                "jawTargets=" + GetBoundTargetCount("Jaw_Open") + ", " +
-                "jawBone=" + (_jawBone != null ? "resolved" : "MISSING") + ", " +
-                "peakJawBoneDeg=" + (_speechProbePeakJaw * maxJawBoneDegrees).ToString("F2") + ".");
-            // How far does Jaw_Open=100 actually move this head? Decides whether a subtle
-            // mouth is a weight problem (fix mapping) or a weak blendshape (fix channels).
-            LogDeformationProof("Jaw_Open");
         }
 
         private void UpdateBlink()
@@ -625,136 +532,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             }
 
             ApplyJawBone(appliedJaw);
-
-            if (logFirstBlinkDiagnostics && !_firstBlinkPeakLogged && _blink >= 0.999f)
-            {
-                _firstBlinkPeakLogged = true;
-                LogFaceWarning(
-                    "[BundyFace] First blink applied at peak on '" + name + "': " +
-                    DescribeTargetWeights("Eye_Blink_L") + "; " +
-                    DescribeTargetWeights("Eye_Blink_R") + "; " +
-                    DescribeTargetWeights("Lid_Close") + ".");
-                LogDeformationProof("Eye_Blink_L");
-                StartCoroutine(LogEndOfFrameBlinkWeights());
-            }
         }
-
-        // The 2026-07-16 R28 in-game run proved that a 100.0 weight read-back is
-        // not visual evidence: the weights were applied, read back, and no blink
-        // was visible. Editor probes show the prefab AND built bundle meshes both
-        // deform ~2cm when the weight is set, so the remaining fault is runtime
-        // only. This one-shot probe bakes the live skinned head at the first
-        // blink peak with the blink on and off, in the same frame with identical
-        // bones, and reports actual vertex displacement plus renderer state.
-        // A ~0.02 displacement here with no visible blink indicts the GPU
-        // skinning/render path; a 0.0 displacement indicts the mesh/weight state.
-        private void LogDeformationProof(string channel)
-        {
-            try
-            {
-                if (!_targets.TryGetValue(channel, out List<ShapeTarget> values) || values.Count == 0)
-                {
-                    LogFaceWarning("[BundyFace] Deformation proof skipped: no " + channel + " targets.");
-                    return;
-                }
-
-                ShapeTarget head = null;
-                foreach (ShapeTarget candidate in values)
-                {
-                    if (candidate.Renderer == null || candidate.Renderer.sharedMesh == null)
-                        continue;
-                    if (head == null ||
-                        candidate.Renderer.sharedMesh.vertexCount > head.Renderer.sharedMesh.vertexCount)
-                        head = candidate;
-                }
-                if (head == null)
-                {
-                    LogFaceWarning("[BundyFace] Deformation proof skipped: no live " + channel + " renderer.");
-                    return;
-                }
-
-                SkinnedMeshRenderer renderer = head.Renderer;
-                Mesh shared = renderer.sharedMesh;
-                float savedWeight = renderer.GetBlendShapeWeight(head.Index);
-                var driven = new Mesh();
-                var neutral = new Mesh();
-                float maxDelta = -1f;
-                try
-                {
-                    renderer.SetBlendShapeWeight(head.Index, 100f);
-                    renderer.BakeMesh(driven);
-                    renderer.SetBlendShapeWeight(head.Index, 0f);
-                    renderer.BakeMesh(neutral);
-
-                    Vector3[] a = driven.vertices;
-                    Vector3[] b = neutral.vertices;
-                    int count = Mathf.Min(a.Length, b.Length);
-                    maxDelta = 0f;
-                    for (int i = 0; i < count; i++)
-                    {
-                        float magnitude = (a[i] - b[i]).magnitude;
-                        if (magnitude > maxDelta)
-                            maxDelta = magnitude;
-                    }
-                }
-                finally
-                {
-                    renderer.SetBlendShapeWeight(head.Index, savedWeight);
-                    Destroy(driven);
-                    Destroy(neutral);
-                }
-
-                LogFaceWarning(
-                    "[BundyFace] " + channel + " deformation proof on '" + renderer.name + "': " +
-                    "bakedDeltaAt100=" + maxDelta.ToString("F5") + " (scale-baked units, blink baseline ~0.02), " +
-                    "mesh='" + shared.name + "', verts=" + shared.vertexCount +
-                    ", blendShapes=" + shared.blendShapeCount +
-                    ", readable=" + shared.isReadable +
-                    ", enabled=" + renderer.enabled +
-                    ", activeInHierarchy=" + renderer.gameObject.activeInHierarchy +
-                    ", isVisible=" + renderer.isVisible +
-                    ", updateWhenOffscreen=" + renderer.updateWhenOffscreen +
-                    ", forceMatrixRecalculation=" + renderer.forceMatrixRecalculationPerRender +
-                    ", lossyScale=" + renderer.transform.lossyScale.ToString("F4") +
-                    ", worldBounds=" + renderer.bounds.ToString("F2") + ".");
-            }
-            catch (Exception e)
-            {
-                // BakeMesh needs CPU-readable mesh data in a player build; a
-                // failure here is itself diagnostic (bundle mesh not readable).
-                LogFaceWarning("[BundyFace] " + channel + " deformation proof failed: " + e.GetType().Name + ": " + e.Message);
-            }
-        }
-
-        // Read the blink weights again after every script's LateUpdate has run,
-        // immediately before the frame renders. The in-LateUpdate read-back
-        // above only proves this component's own write; if another component
-        // zeroes the channels later in the same frame, only this log shows it.
-        private IEnumerator LogEndOfFrameBlinkWeights()
-        {
-            yield return new WaitForEndOfFrame();
-            LogFaceWarning(
-                "[BundyFace] End-of-frame blink weights on '" + name + "' (as rendered): " +
-                DescribeTargetWeights("Eye_Blink_L") + "; " +
-                DescribeTargetWeights("Eye_Blink_R") + ".");
-        }
-
-        private string DescribeTargetWeights(string channel)
-        {
-            if (!_targets.TryGetValue(channel, out List<ShapeTarget> values) || values.Count == 0)
-                return channel + "=<missing>";
-
-            var parts = new string[values.Count];
-            for (int i = 0; i < values.Count; i++)
-            {
-                ShapeTarget target = values[i];
-                parts[i] = target.Renderer != null
-                    ? target.Renderer.name + ":" + target.Renderer.GetBlendShapeWeight(target.Index).ToString("F1")
-                    : "<destroyed>";
-            }
-            return channel + "=[" + string.Join(",", parts) + "]";
-        }
-
 
         private bool HasTargets(string channel)
         {
@@ -804,10 +582,7 @@ namespace Y4NGZCompany.Escalations.Bundy
             _nextBlinkAt = now + UnityEngine.Random.Range(min, max);
         }
 
-        // #716 F3: the face controller wrote straight to UnityEngine.Debug, so its lines landed
-        // under Unity's source instead of Bundy's BepInEx logger. Severity is unchanged (these are
-        // setup/proof failures, not per-frame chatter) and the "[BundyLipsync]"/"[BundyFace]"
-        // prefixes inside the messages are left alone for the repo-wide prefix pass.
+        // Face warnings go through Bundy's BepInEx logger (Unity's log before it exists); they are setup failures, not per-frame chatter.
         private static void LogFaceWarning(string message)
         {
             if (BundyPlugin.Log != null)

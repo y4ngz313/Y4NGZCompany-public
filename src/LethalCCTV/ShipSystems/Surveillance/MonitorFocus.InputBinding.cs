@@ -9,10 +9,10 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
     internal static partial class MonitorFocus
     {
         /// <summary>
-        /// #600. True when <see cref="LethalCCTVInputActions"/> could not be constructed, which
+        /// True when <see cref="LethalCCTVInputActions"/> could not be constructed, which
         /// in practice means an InputUtils older than the one we compile against won the version
         /// resolution (0.6.3 has no <c>BindingPathEnums.KeyboardControl</c>, so the type fails to
-        /// load). Everything else in the focus overlay still initialises; only the keyboard
+        /// load). Everything else in MonitorFocus still initialises; only the keyboard
         /// bindings are gone.
         /// </summary>
         internal static bool InputBindingsUnavailable { get; private set; }
@@ -30,6 +30,13 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         /// </summary>
         private static bool TryBindInputActions()
         {
+            RadarTargetSync.Initialize();
+            CCTVStationEvents.ChairEntered -= OnRadarSyncChairEntered;
+            CCTVStationEvents.ChairExited -= OnRadarSyncChairExited;
+            CCTVStationEvents.ChairEntered += OnRadarSyncChairEntered;
+            CCTVStationEvents.ChairExited += OnRadarSyncChairExited;
+            InputSystem.onActionChange -= OnFocusBindingsChanged;
+            InputSystem.onActionChange += OnFocusBindingsChanged;
             try
             {
                 BindInputActionsCore();
@@ -46,8 +53,8 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
                 SurveillanceBootstrap.Log?.LogError(
                     $"[LethalCCTV] CCTV monitor keyboard controls are disabled: {versionNote}. " +
-                    $"{DependencyVersionAudit.UpdateAdvice} The monitor itself still works, but exiting with E/Escape, " +
-                    $"pane cycling, paging, hack entry, marker pings, the walkie key and the controls overlay will not respond. " +
+                    $"{DependencyVersionAudit.UpdateAdvice} The monitor itself still works, but exiting focus, " +
+                    $"pane cycling, paging, the radar view, zoom, device commands, marker pings and the walkie key will not respond. " +
                     $"Underlying error: {ex}");
                 return false;
             }
@@ -60,6 +67,11 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         /// </summary>
         private static void UnbindInputActions()
         {
+            CCTVStationEvents.ChairEntered -= OnRadarSyncChairEntered;
+            CCTVStationEvents.ChairExited -= OnRadarSyncChairExited;
+            InputSystem.onActionChange -= OnFocusBindingsChanged;
+            OnRadarSyncChairExited(null);
+            RadarTargetSync.Shutdown();
             if (_inputActions == null)
                 return;
 
@@ -85,22 +97,65 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _inputActions.CycleActiveNext.performed -= OnCycleActiveNextPerformed;
             _inputActions.PagePrev.performed -= OnPagePrevPerformed;
             _inputActions.PageNext.performed -= OnPageNextPerformed;
-            _inputActions.HackSubmitEnter.performed -= OnHackSubmitPerformed;
-            _inputActions.HackSubmitNumpadEnter.performed -= OnHackSubmitPerformed;
+            _inputActions.PageUpKey.performed -= OnPageUpKeyPerformed;
+            _inputActions.PageDownKey.performed -= OnPageDownKeyPerformed;
             _inputActions.PingMarker.performed -= OnPingMarkerPerformed;
             _inputActions.WalkiePushToTalk.performed -= OnWalkiePushToTalkPerformed;
             _inputActions.WalkiePushToTalk.canceled -= OnWalkiePushToTalkCanceled;
-            _inputActions.ToggleControlsOverlayKey.performed -= OnToggleControlsOverlayPerformed;
+        }
+
+        /// <summary>The focus-mode actions read outside the binding lifecycle, named without the InputUtils type.</summary>
+        internal enum FocusAction
+        {
+            ExitFocus,
+            ExitFocusAlternate,
+            NavigateLeft,
+            NavigateRight,
+            NavigateUp,
+            NavigateDown,
+            PageUp,
+            PageDown,
+            Ping,
+            WalkiePushToTalk,
+            RadarHold,
+            ZoomIn,
+            ZoomOut,
         }
 
         /// <summary>
-        /// The one InputUtils-typed read outside the binding lifecycle, isolated for the same
-        /// JIT reason. Callers must check <see cref="InputBindingsUnavailable"/> first.
+        /// One focus-mode action as a plain <see cref="InputAction"/>; null before Initialize, after Shutdown, or
+        /// when the installed InputUtils cannot load the bindings. Every read of a CCTV action outside the binding
+        /// lifecycle comes through here.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static InputAction TryGetWalkiePushToTalkAction()
+        internal static InputAction GetFocusAction(FocusAction action)
         {
-            return _inputActions?.WalkiePushToTalk;
+            return InputBindingsUnavailable ? null : GetFocusActionCore(action);
+        }
+
+        // The one InputUtils-typed read outside the binding lifecycle, isolated for the same JIT reason.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static InputAction GetFocusActionCore(FocusAction action)
+        {
+            LethalCCTVInputActions actions = _inputActions;
+            if (actions == null)
+                return null;
+            switch (action)
+            {
+                case FocusAction.ExitFocus: return actions.ExitFocusKeyE;
+                case FocusAction.ExitFocusAlternate: return actions.ExitFocusKeyEscape;
+                case FocusAction.NavigateLeft: return actions.CycleActivePrev;
+                case FocusAction.NavigateRight: return actions.CycleActiveNext;
+                case FocusAction.NavigateUp: return actions.PagePrev;
+                case FocusAction.NavigateDown: return actions.PageNext;
+                case FocusAction.PageUp: return actions.PageUpKey;
+                case FocusAction.PageDown: return actions.PageDownKey;
+                case FocusAction.Ping: return actions.PingMarker;
+                case FocusAction.WalkiePushToTalk: return actions.WalkiePushToTalk;
+                case FocusAction.RadarHold: return actions.RadarHold;
+                case FocusAction.ZoomIn: return actions.ZoomIn;
+                case FocusAction.ZoomOut: return actions.ZoomOut;
+                default: return null;
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -109,18 +164,16 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             _inputActions = new LethalCCTVInputActions();
             _inputActions.ExitFocusKeyE.performed += OnExitFocusPerformed;
             _inputActions.ExitFocusKeyEscape.performed += OnExitFocusPerformed;
-            // Arrow rebind (T6b): ←/→ cycle the active pane, ↑/↓ page.
-            // Breaking change vs Phase 1.5a paging bindings — release note.
+            // ←/→ cycle the active pane, ↑/↓ page.
             _inputActions.CycleActivePrev.performed += OnCycleActivePrevPerformed;
             _inputActions.CycleActiveNext.performed += OnCycleActiveNextPerformed;
             _inputActions.PagePrev.performed += OnPagePrevPerformed;
             _inputActions.PageNext.performed += OnPageNextPerformed;
-            _inputActions.HackSubmitEnter.performed += OnHackSubmitPerformed;
-            _inputActions.HackSubmitNumpadEnter.performed += OnHackSubmitPerformed;
+            _inputActions.PageUpKey.performed += OnPageUpKeyPerformed;
+            _inputActions.PageDownKey.performed += OnPageDownKeyPerformed;
             _inputActions.PingMarker.performed += OnPingMarkerPerformed;
             _inputActions.WalkiePushToTalk.performed += OnWalkiePushToTalkPerformed;
             _inputActions.WalkiePushToTalk.canceled += OnWalkiePushToTalkCanceled;
-            _inputActions.ToggleControlsOverlayKey.performed += OnToggleControlsOverlayPerformed;
         }
     }
 }

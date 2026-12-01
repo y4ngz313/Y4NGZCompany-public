@@ -1,11 +1,10 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-#if Y4NGZ_LOCAL_JAMB_CLIPPER
-namespace Y4NGZ.Compatibility
-#else
+using Y4NGZCore;
+using Y4NGZCore.Diagnostics;
+
 namespace Y4NGZCompany.Facility.Shared
-#endif
 {
     /// <summary>
     /// Clips one sliding door leaf against the plane of its door-frame jamb so the leaf is only
@@ -120,6 +119,13 @@ namespace Y4NGZCompany.Facility.Shared
             {
                 failure ??= "no mesh filters under the leaf";
                 return null;
+            }
+
+            if (failure != null && LogGate.Once("Y4NGZCore.Lockdown.jambClipMeshSkipped"))
+            {
+                CorePlugin.Log?.LogWarning(
+                    $"[Y4NGZCore.Lockdown] A sliding gate half is only partly jamb-clipped ({failure}); the unclipped mesh can show outside the door frame " +
+                    "while it slides; check the gate prefab mesh import settings.");
             }
 
             failure = null;

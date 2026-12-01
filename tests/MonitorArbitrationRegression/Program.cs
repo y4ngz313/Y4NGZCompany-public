@@ -12,6 +12,8 @@ using Y4NGZCore.Modules;
 using Y4NGZCore.Modules.Hud;
 using Y4NGZCore.Modules.Layout;
 using Y4NGZCore.Modules.Monitor;
+using Y4NGZCore.Lifecycle;
+using static TestRun;
 
 namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
 {
@@ -34,7 +36,6 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
         internal string Screen;
 
         internal bool Available = true;
-        internal MonitorSurfaceBacking Backing = MonitorSurfaceBacking.Vanilla;
 
         internal int Captures;
         internal int Restores;
@@ -44,7 +45,7 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
         public bool IsAvailable => Available;
 
         public MonitorSurfaceInfo Info =>
-            new MonitorSurfaceInfo(_surfaceId, Backing, detail: "fake");
+            new MonitorSurfaceInfo(_surfaceId, MonitorSurfaceBacking.Vanilla, detail: "fake");
 
         public object CaptureSnapshot()
         {
@@ -72,8 +73,6 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
     {
         private const string Surface = MonitorSurfaces.MonitorRow;
 
-        private static int _failures;
-
         private static int Main()
         {
             TestPriorityTableIsTheDeclaredOrder();
@@ -95,6 +94,7 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
             TestLayoutFanOutRunsInTheDeclaredOrder();
             TestRestoreWhileUnavailableDropsTheStaleSnapshot();
             TestSessionResetDropsLeasesAndKeepsRegistrations();
+            TestDisconnectedRoundEventReleasesHeldLeases();
             TestReentrantBindingCannotCorruptAReconcile();
             TestFailedCaptureLeavesTheSurfaceUnsnapshotted();
             TestAThrowingBindingNeverFreezesASurface();
@@ -113,10 +113,7 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
             TestSuppressionReleaseIsHolderScoped();
             TestForceRestoreUnwindsEveryHolder();
 
-            Console.WriteLine(_failures == 0
-                ? "MonitorArbitrationRegression: all checks passed."
-                : $"MonitorArbitrationRegression: {_failures} check(s) FAILED.");
-            return _failures == 0 ? 0 : 1;
+            return Exit("MonitorArbitrationRegression");
         }
 
         // ── Priority table ────────────────────────────────────────────────────
@@ -466,14 +463,12 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
                 _ => order.Add("arbitration"), ShipLayoutOrders.MonitorArbitration);
             ShipLayoutNotifications.Subscribe(
                 _ => order.Add("owners"), ShipLayoutOrders.MonitorOwners);
-            ShipLayoutNotifications.Subscribe(
-                _ => order.Add("wall"), ShipLayoutOrders.MonitorWallRebind);
 
             ShipLayoutNotifications.PublishFullRefresh("LGU reference refresh");
 
             Check(
-                "the fan-out is wall, owners, arbitration, bounds regardless of subscribe order",
-                string.Join(",", order) == "wall,owners,arbitration,bounds");
+                "the fan-out is owners, arbitration, bounds regardless of subscribe order",
+                string.Join(",", order) == "owners,arbitration,bounds");
         }
 
         // ── #335 ──────────────────────────────────────────────────────────────
@@ -856,7 +851,6 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
         private static void TestOwnershipDiagnosticsNameTheOwnerAndTheRefusals()
         {
             FakeSurface surface = Fresh("ambient feed");
-            surface.Backing = MonitorSurfaceBacking.GeneralImprovements;
             MonitorArbiter.RegisterSurface(Surface, surface);
 
             Take("takeover", MonitorPriority.QuotaTakeover, "takeover frame");
@@ -873,10 +867,6 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
             Check("the refusal names the asker", refusal.OwnerId == "banner");
             Check("the refusal names the incumbent", refusal.IncumbentOwnerId == "takeover");
             Check("the refusal records the outcome", refusal.Outcome == MonitorLeaseOutcome.Deferred);
-
-            Check("hardware metadata is readable", MonitorArbiter.TryGetSurfaceInfo(Surface, out MonitorSurfaceInfo info));
-            Check("GI-backed surfaces report volatile renderers",
-                info.Backing == MonitorSurfaceBacking.GeneralImprovements && info.RenderersAreVolatile);
 
             Check("capability queries answer by strength, not by feature",
                 MonitorArbiter.IsAnyHeldAtOrAbove(MonitorPriority.QuotaTakeover)
@@ -1079,7 +1069,7 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
             MonitorLease takeover = Take("takeover", MonitorPriority.QuotaTakeover, "takeover frame");
             MonitorLease banner = Take("banner", MonitorPriority.Banner, "fuel overlay");
             Check("a refusal was remembered before the reset",
-                MonitorArbiter.RecentRefusals().Length > 0);
+                MonitorArbiter.TryGetLastRefusal(out _));
 
             int released = MonitorArbiter.ReleaseAllLeases("disconnect");
 
@@ -1091,7 +1081,7 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
             Check("the surface was handed back to its captured state",
                 surface.Screen == "ambient feed" && surface.Restores == 1);
             Check("refusals from the dead session are forgotten",
-                MonitorArbiter.RecentRefusals().Length == 0);
+                !MonitorArbiter.TryGetLastRefusal(out _));
 
             // The registration survives - this is the half that must NOT be reset.
             Check("the surface is still registered", MonitorArbiter.IsSurfaceRegistered(Surface));
@@ -1112,6 +1102,30 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
             Check("a session reset does not unregister claim probes",
                 MonitorClaimProbes.ProbeCount == 1 && MonitorClaimProbes.IsClaimed("LGUShipPower"));
             MonitorClaimProbes.ResetForTests();
+        }
+
+        /// <summary>
+        /// Core owns the disconnect sweep: once the arbiter has subscribed to the round events, a
+        /// Disconnected event releases every held lease and hands the surface back, whether or
+        /// not any feature plugin is installed.
+        /// </summary>
+        private static void TestDisconnectedRoundEventReleasesHeldLeases()
+        {
+            FakeSurface surface = Fresh("ambient feed");
+            RoundEvents.ResetForTests();
+            MonitorArbiter.SubscribeToRoundEvents();
+
+            MonitorLease takeover = Take("takeover", MonitorPriority.QuotaTakeover, "takeover frame");
+            Check("precondition: the takeover holds the surface", takeover.IsHeld && takeover.IsWinner);
+
+            RoundEvents.Raise(RoundEvent.Disconnected);
+
+            Check("a Disconnected round event releases the held lease", !takeover.IsHeld && !takeover.IsWinner);
+            Check("nobody owns the surface after the disconnect", !MonitorArbiter.TryGetOwner(Surface, out _));
+            Check("the surface is handed back to its captured state",
+                surface.Screen == "ambient feed" && surface.Restores == 1);
+
+            RoundEvents.ResetForTests();
         }
 
         /// <summary>
@@ -1418,13 +1432,6 @@ namespace Y4NGZCompany.Tests.MonitorArbitrationRegression
             MonitorArbiter.Acquire(
                 new MonitorLeaseRequest(owner, Surface, priority, content, reason: content));
 
-        private static void Check(string what, bool condition)
-        {
-            if (condition)
-                return;
-
-            _failures++;
-            Console.WriteLine("FAIL: " + what);
-        }
+        private static void Check(string what, bool condition) => Assert(condition, what);
     }
 }

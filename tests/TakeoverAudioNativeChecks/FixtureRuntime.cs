@@ -219,8 +219,9 @@ public sealed class FixtureListenerTap : MonoBehaviour
 }
 
 /// <summary>
-/// The round singleton the takeover reads <c>inShipPhase</c> and speaker positions from. Its
-/// vanilla lifecycle is skipped by the fixture; nothing else about it is faked.
+/// The round singleton the takeover reads <c>inShipPhase</c>, speaker positions, the game's alarm
+/// (<c>alarmSFX</c>) and the ship (<c>shipAnimator</c>) from. Its vanilla lifecycle is skipped by the
+/// fixture; nothing else about it is faked.
 /// </summary>
 public class FixtureRound : StartOfRound
 {

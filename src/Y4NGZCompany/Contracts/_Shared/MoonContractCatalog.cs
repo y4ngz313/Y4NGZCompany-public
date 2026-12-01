@@ -14,7 +14,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Salvage",
                         "SALVAGE",
                         "Residual assets remain on-site. Recover all salvage and log it aboard the ship.",
-                        "Recover all scrap on site and carry it aboard the ship. Payment is assessed on delivered value.",
+                        "Find scrap and get it to the ship.",
                         "Recover valuable scrap")
                 },
                 {
@@ -23,9 +23,9 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Whistleblower",
                         "Whistle",
                         "WHISTLEBLOWER",
-                        "An employee has breached disclosure policy. Locate the witness and close the leak before he exits the facility.",
-                        "The witness runs for a facility exit. Find and neutralize him before he escapes, or the contract voids.",
-                        "Find and neutralize witness",
+                        "An employee has breached disclosure policy. Locate the witness inside the facility and close the leak before departure.",
+                        "Find the witness inside the facility and neutralize him. Fails if the Blacksite team leaves with him, or if he is alive when you leave.",
+                        "Find and neutralize the witness",
                         "  \\  |  /\n -- [X] --\n  /  |  \\")
                 },
                 {
@@ -35,7 +35,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Blackout",
                         "BLACKOUT AUDIT",
                         "This facility's power grid is out of compliance. Locate every breaker box and restore output to specification.",
-                        "The facility spawns unpowered. Each breaker box you reset restores power to its own wing; reset every one for full output.",
+                        "The power is out. Find every breaker box and flip all of its levers until the lights come back on.",
                         "Restore facility power",
                         "  [POWER]\n     |\n   --o\n     |")
                 },
@@ -46,7 +46,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Raid",
                         "SHADOW RAID",
                         "A competitor's sealed cache obstructs Company interests. Deploy the raid drill and recover the hard drive inside.",
-                        "Carry the raid drill to the sealed container, attach it, survive the loud drill, then take the hard drive.",
+                        "Take the drill from the drop ship and set it down in front of the sealed container. When it finishes, grab the hard drive.",
                         "Recover the sealed hard drive",
                         "  [####]\n  | VA |\n ==    ==")
                 },
@@ -57,7 +57,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Containment",
                         "CONTAINMENT BREACH",
                         "This site is scheduled for a hostile-response stress test. Remain inside the facility for the duration of the assessment.",
-                        "Stay inside the facility and survive every scripted enemy wave. Leaving before the last wave voids it.",
+                        "Survive waves of enemies until the timer runs out.",
                         "Survive hostile response waves",
                         "   /\\/\\\n  (o  o)\n  /|##|\\\n   /  \\")
                 },
@@ -68,20 +68,9 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Survey",
                         "SURVEY",
                         "Interior zones require assessment. Deploy survey beacons at the designated positions. Retrieval is not required.",
-                        "Carry survey beacons to the marked interior positions and deploy each one. No retrieval is required.",
+                        "Collect the delivered survey beacons and drop one at each unmarked survey site. Beacons will beep as you get closer to the survey site.",
                         "Deploy survey beacons",
                         "  .------.\n  |SCAN>>|\n  |  03  |\n  '------'")
-                },
-                {
-                    MoonContractType.Defuse,
-                    new MoonContractDefinition(
-                        "Defuse",
-                        "Defusal",
-                        "DEFUSE",
-                        "An armed device threatens Company property. Locate the case; Field Support holds the wire sequence and disarm code.",
-                        "An armed case is counting down. Find it, read the wire sequence and code off the terminal, then disarm.",
-                        "Disarm the armed briefcase",
-                        "  .--------.\n  | ARMED  |\n  | 1 2 3 |\n  '--------'")
                 },
                 {
                     MoonContractType.Payload,
@@ -90,7 +79,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Payload",
                         "PAYLOAD HAUL",
                         "A containment cart awaits transfer. Route it through the main entrance and secure it to the ship's hull.",
-                        "Push the containment cart out the main entrance and secure it at the ship. Pushing it slows you down.",
+                        "Push the cart out the main entrance to the ship. Turn on the ship magnet and roll the cart into its pull. Fails if the cart is lost.",
                         "Deliver sealed containment cargo",
                         "  .------.\n  |[####]|\n  | (o)  |\n  '-oo--oo'")
                 },
@@ -101,7 +90,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Disposal",
                         "WASTE DISPOSAL",
                         "Assigned assets are scheduled for thermal decommissioning. Feed the incinerator and certify the burn.",
-                        "Find the incinerator, feed it scrap up to the target value, and run the burn. Repair any malfunctions.",
+                        "Find the incinerator, load scrap worth the value on its screen, close the door and start the burn. If it breaks down, repair it and restart.",
                         "Incinerate assigned scrap",
                         "   /^^\\\n  |FIRE|\n  |____|\n  /|  |\\")
                 },
@@ -111,8 +100,8 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Pest Control",
                         "Pest",
                         "PEST CONTROL",
-                        "A live specimen has been flagged for acquisition. Rig the Company trap, lure it onto the platform, and contain it.",
-                        "Place the cage trap, lure a specimen onto the platform, drop the cage, and leave the moon with it.",
+                        "One or more live specimens have been flagged for acquisition. Rig the Company trap, lure each one onto the platform, and contain it.",
+                        "Find the cage trap inside the facility. Lure a live monster onto its platform and pull the lever to drop the cage. Riskier moons need more captures.",
                         "Trap and contain a specimen",
                         "   ______\n  /|    |\\\n /_|____|_\\\n   | () |")
                 },
@@ -125,7 +114,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Data",
                         "DATA RETRIEVAL",
                         "A survey terminal was abandoned deep in the facility. Recover its records before the site is written off.",
-                        "Find the laptop, read its IP, run 'bruteforce <ip>' on the ship terminal, then log in and pull survey.db. A floppy disk is left behind.",
+                        "Find the laptop and note its IP. Run 'bruteforce <ip>' on the ship terminal, then log in on the laptop and download survey.db.",
                         "Recover the survey database",
                         "  .------.\n  |>_    |\n  '------'\n  [======]")
                 },
@@ -136,7 +125,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Exterminate",
                         "EXTERMINATION",
                         "An infestation has taken the facility. Clear the swarm and destroy the nest it is defending.",
-                        "A hoarding bug nest sits under guard. Kill every bug around it, then destroy the nest itself. The eggs are salvage once the site is clear.",
+                        "Find the hoarding bug nest and destroy it. That finishes the job even if some bugs are still alive.",
                         "Destroy the hoarding bug nest",
                         "   .-''-.\n  ( o  o )\n   '-..-'\n  /_||||_\\")
                 },
@@ -147,7 +136,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Extract",
                         "EXTRACTION",
                         "A contracted scavenger is down inside and still insured. Stabilize him and bring him back aboard.",
-                        "Find the downed scavenger, treat him with a medkit dropped on the moon, then carry him to the ship. He is the payout, so deliver him intact.",
+                        "Find the downed scavenger, heal him with the medkit left on the moon, then carry him into the ship.",
                         "Rescue the downed scavenger",
                         "   .--.\n  ( ++ )\n  /|__|\\\n  _|  |_")
                 },
@@ -158,9 +147,9 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Exorcism",
                         "EXORCISM",
                         "Unlicensed ritual activity is interfering with operations. Complete the rite and remove the occupant.",
-                        // #804: three items, not five, and the order is not enforced - LGU's
-                        // altar only checks that the item is on the demon's list.
-                        "Find the pentagram, run 'demon <name>' on the terminal for the item list, then place the three ritual items. A wrong placement calls something worse.",
+                        // #804: the item count comes from the demon's list, so the text names none, and the
+                        // order is not enforced - LGU's altar only checks that the item is on the demon's list.
+                        "Find the pentagram and run 'demon <name>' on the terminal for its item list. Place those items on it. A wrong item fails the ritual and calls ghost girls.",
                         "Complete the banishing ritual",
                         "   /\\_/\\\n  <  *  >\n   \\/ \\/\n  ---------")
                 },
@@ -171,7 +160,7 @@ namespace Y4NGZCompany.Contracts._Shared
                         "Defusal",
                         "DEFUSAL",
                         "An armed device is sitting on Company property. Read the wiring off the terminal and shut it down.",
-                        "Find the device, run 'lookup <serial>' on the terminal for the wire order, then cut red, blue and green in that order. A wrong cut detonates it.",
+                        "Find the device and read its serial. Run 'lookup <serial>' on the terminal and cut the wires in the order it gives. A wrong cut or timeout sets it off.",
                         "Disarm the armed device",
                         "  .--------.\n  | * ARM  |\n  | //// |\n  '--------'")
                 }

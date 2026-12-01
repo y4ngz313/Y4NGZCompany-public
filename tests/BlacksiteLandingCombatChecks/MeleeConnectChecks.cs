@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using GameNetcodeStuff;
@@ -8,6 +7,7 @@ using HarmonyLib;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.AI;
+using static BlacksiteNativeCheckHelpers;
 
 // #988 B1/B2. The melee CONNECT rules, against the real baton swings on the shipped equipment
 // bundle, and every one of them is a reproduction of a measured failure in the 2026-09-12
@@ -43,12 +43,7 @@ public static class BlacksiteMeleeConnectChecks
     private static readonly List<GameObject> owned = new List<GameObject>();
     private static readonly List<string> failures = new List<string>();
 
-    private static bool Skip() => false;
-    private static bool True(ref bool __result) { __result = true; return false; }
     private static bool Clock(ref double __result) { __result = clock; return false; }
-    private static bool WriteVariable<T>(NetworkVariableBase __instance, T value)
-    { AccessTools.Field(__instance.GetType(), "m_InternalValue").SetValue(__instance, value); return false; }
-    private static bool OneShot() => false;
 
     // The two boundaries, counted. Nothing about the decision that reaches them is stubbed.
     private static int enemyHits, playerDamage, impactCues, stunRpcs, killReports;
@@ -63,19 +58,7 @@ public static class BlacksiteMeleeConnectChecks
     private static bool playerEligible = true;
     private static bool Eligible(ref bool __result) { __result = playerEligible; return false; }
 
-    private static object Get(object o, string n) => AccessTools.Field(o.GetType(), n).GetValue(o);
-    private static void Set(object o, string n, object v) => AccessTools.Field(o.GetType(), n).SetValue(o, v);
-    private static object Prop(object o, string n) => AccessTools.Property(o.GetType(), n).GetValue(o);
-    private static object Call(object o, string n, params object[] a) => AccessTools.Method(o.GetType(), n).Invoke(o, a);
     private static void Check(bool ok, string why) { if (!ok) failures.Add(why); }
-    private static string F(float v) => v.ToString("0.00", CultureInfo.InvariantCulture);
-
-    private static void Singleton(Type type, object value)
-    {
-        var setter = AccessTools.PropertySetter(type, "Instance");
-        if (setter != null) { setter.Invoke(null, new[] { value }); return; }
-        AccessTools.Field(type, "Instance").SetValue(null, value);
-    }
 
     public static void Run(Harmony parent)
     {
@@ -126,31 +109,31 @@ public static class BlacksiteMeleeConnectChecks
         try
         {
             foreach (string lifecycle in new[] { "Awake", "OnEnable", "OnDisable", "Update", "LateUpdate" })
-            { var m = AccessTools.Method(typeof(PlayerControllerB), lifecycle); if (m != null) harmony.Patch(m, prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Skip))); }
-            harmony.Patch(AccessTools.Method(typeof(NetworkBehaviour), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(typeof(EnemyAI), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(soldierType, "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(typeof(EnemyAI), "SyncPositionToClients"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(typeof(NetworkVariableBase), "SetDirty"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(typeof(NetworkVariableBase), "CanClientWrite"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(True)));
-            harmony.Patch(AccessTools.Method(soldierType, "IsServerAuthority"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(True)));
+            { var m = AccessTools.Method(typeof(PlayerControllerB), lifecycle); if (m != null) harmony.Patch(m, prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip))); }
+            harmony.Patch(AccessTools.Method(typeof(NetworkBehaviour), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(EnemyAI), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(soldierType, "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(EnemyAI), "SyncPositionToClients"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(NetworkVariableBase), "SetDirty"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(NetworkVariableBase), "CanClientWrite"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(True)));
+            harmony.Patch(AccessTools.Method(soldierType, "IsServerAuthority"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(True)));
             harmony.Patch(AccessTools.Method(soldierType, "IsPlayerCombatEligible"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Eligible)));
             harmony.Patch(AccessTools.Method(soldierType, "GetServerTime"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Clock)));
-            harmony.Patch(AccessTools.Method(soldierType, "RequestSquadVoice"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(soldierType, "RequestSquadVoice"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
             harmony.Patch(AccessTools.Method(soldierType, "ApplyAuthoritativePlayerDamage"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(PlayerDamage)));
             harmony.Patch(AccessTools.Method(soldierType, "BatonImpactClientRpc"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(ImpactRpc)));
             harmony.Patch(AccessTools.Method(soldierType, "BatonStunClientRpc"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(StunRpc)));
             harmony.Patch(AccessTools.Method(typeof(EnemyAI), "HitEnemyOnLocalClient"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(EnemyHit)));
             harmony.Patch(AccessTools.Method(soldierType, "ReportKillClearToSquad"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(KillReport)));
             harmony.Patch(AccessTools.PropertySetter(typeof(NetworkVariable<>).MakeGenericType(snapshotType), "Value"),
-                prefix: new HarmonyMethod(AccessTools.Method(typeof(BlacksiteMeleeConnectChecks), nameof(WriteVariable)).MakeGenericMethod(snapshotType)));
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(BlacksiteNativeCheckHelpers), nameof(WriteVariable)).MakeGenericMethod(snapshotType)));
             harmony.Patch(AccessTools.PropertySetter(typeof(NetworkVariable<>).MakeGenericType(spawnStateType), "Value"),
-                prefix: new HarmonyMethod(AccessTools.Method(typeof(BlacksiteMeleeConnectChecks), nameof(WriteVariable)).MakeGenericMethod(spawnStateType)));
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(BlacksiteNativeCheckHelpers), nameof(WriteVariable)).MakeGenericMethod(spawnStateType)));
             harmony.Patch(AccessTools.Method(typeof(AudioSource), "PlayOneShot", new[] { typeof(AudioClip) }),
-                prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(OneShot)));
+                prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(OneShot)));
             foreach (var startup in new[] { AccessTools.Method(typeof(RoundManager), "Awake"), AccessTools.Method(typeof(StartOfRound), "Awake"),
                 AccessTools.Method(typeof(RoundManager), "OnEnable"), AccessTools.Method(typeof(StartOfRound), "OnEnable") })
-                if (startup != null) harmony.Patch(startup, prefix: new HarmonyMethod(typeof(BlacksiteMeleeConnectChecks), nameof(Skip)));
+                if (startup != null) harmony.Patch(startup, prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
             if (RoundManager.Instance == null)
             { var host = new GameObject("ConnectRoundManager"); owned.Add(host); Singleton(typeof(RoundManager), host.AddComponent<FixtureRoundManager>()); }
             if (StartOfRound.Instance == null)
@@ -448,7 +431,7 @@ public static class BlacksiteMeleeConnectChecks
             {
                 // #1019 S5: the samples are derived from the close-quarters WINDOW, not from the
                 // gate's inner wall alone. The exemption's own band is
-                // [BatonConnectInner(1) - SwingAbortMargin, BatonAttackMinRange) = [0.63, 1.27),
+                // [ConnectInner(Humanoid, 1) - SwingAbortMargin, BatonAttackMinRange) = [0.63, 1.27),
                 // and the old -.1/-.4/-.7 offsets were chosen against a 1.62 m wall: against the
                 // 1.27 m one the deepest of them lands at 0.57 m, BELOW the measured band, where
                 // the close-in correctly backs out instead. Three points strictly inside the

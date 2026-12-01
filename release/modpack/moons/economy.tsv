@@ -1,0 +1,105 @@
+file	section	key	value	ships
+LethalConstellations_Generated.cfg	Constellation Frontier	Frontier constellationPrice	0	yes
+LethalConstellations_Generated.cfg	Constellation Industrial	Industrial constellationPrice	0	yes
+LethalConstellations_Generated.cfg	Constellation Wreckage	Wreckage constellationPrice	0	yes
+LethalConstellations_Generated.cfg	Constellation Voidline	Voidline constellationPrice	0	yes
+LethalConstellations_Generated.cfg	Constellation Terminal	Terminal constellationPrice	0	yes
+LethalConstellations_Generated.cfg	Constellation Unhallowed	Unhallowed constellationPrice	0	yes
+LethalConstellations_Generated.cfg	Moons	Experimentation Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Heap Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Faith Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Rockwell Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Assurance Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Vow Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Vindict Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Calist Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Scald Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Atlantica Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Crowd Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Syndication Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Offense Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Adamance Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Gratar Price	0	yes
+LethalConstellations_Generated.cfg	Moons	March Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Halcyon Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Polarus Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Thalasso Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Filitrios Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Dune Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Spine Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Dejection Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Alcatras Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Rend Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Core Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Selector Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Embrion Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Dine Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Carnate Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Etern Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Trite Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Release Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Titan Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Artifice Price	0	yes
+LethalConstellations_Generated.cfg	Moons	Wyskhansin Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Experimentation - lethal_company:experimentation	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Heap - magicwesleysmod:heap	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Faith - magicwesleysmod:faith	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Rockwell - rockwell:rockwell	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Assurance - lethal_company:assurance	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Vow - lethal_company:vow	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Vindict - magicwesleysmod:vindict	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Calist - magicwesleysmod:calist	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Scald - scald:scald	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Atlantica - magicwesleysmod:atlantica	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Crowd - magicwesleysmod:crowd	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Syndication - syndication:syndication	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Offense - lethal_company:offense	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Adamance - lethal_company:adamance	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Gratar - magicwesleysmod:gratar	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	March - lethal_company:march	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Halcyon - beaniebesmod:halcyon	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Polarus - magicwesleysmod:polarus	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Thalasso - magicwesleysmod:thalasso	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Filitrios - magicwesleysmod:filitrios	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Dune - magicwesleysmod:dune	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Spine - magicwesleysmod:spine	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Dejection - _dejection:dejection	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Alcatras - magicwesleysmod:alcatras	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Rend - lethal_company:rend	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Core - magicwesleysmod:core	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Selector - magicwesleysmod:selector	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Embrion - lethal_company:embrion	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Dine - lethal_company:dine	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Carnate - magicwesleysmod:carnate	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Etern - magicwesleysmod:etern	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Trite - magicwesleysmod:trite	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Release - magicwesleysmod:release	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Titan - lethal_company:titan	Route Price	0	yes
+LunarConfig/LunarConfigMoons.cfg	Artifice - lethal_company:artifice	Route Price	0	yes
+com.y4ngz.company.cfg	Quota	Enabled	true	yes
+com.y4ngz.company.cfg	Quota	Starting Quota	300	yes
+com.y4ngz.company.cfg	Quota	Quota Increase Percent	25	yes
+com.y4ngz.company.cfg	Quota	First Quota Player Scaling	true	yes
+com.y4ngz.company.cfg	Quota	First Quota Multiplier Per Player	0.25	yes
+com.y4ngz.company.cfg	Quota	First Quota Player Threshold	1	yes
+com.y4ngz.company.cfg	Quota	First Quota Player Cap	8	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 1	GrantGroupCredits	100	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 1	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 2	GrantGroupCredits	150	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 2	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 3	GrantGroupCredits	200	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 3	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 4	GrantGroupCredits	250	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 4	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 5	GrantGroupCredits	300	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 5	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 6	GrantGroupCredits	350	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 6	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 7	GrantGroupCredits	400	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 7	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 8	GrantGroupCredits	450	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 8	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 9	GrantGroupCredits	500	yes
+com.y4ngz.company.monitortakeover.cfg	Quota 9	GrantTokensPerPlayer	3	yes
+com.y4ngz.company.monitortakeover.cfg	Quotas 10 And Later	GrantGroupCredits	500	yes
+com.y4ngz.company.monitortakeover.cfg	Quotas 10 And Later	GrantTokensPerPlayer	3	yes

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+    <!-- #1789 (W4-C): the offline capture of the shipped visor bundle, regenerated on every promote by
+         extract-shipped-fixture.py; read from the output directory (Program.Locate also walks up to the checkout). -->
+    <None Update="Fixtures/*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

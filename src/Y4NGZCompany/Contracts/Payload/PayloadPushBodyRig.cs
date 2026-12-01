@@ -279,9 +279,9 @@ namespace Y4NGZCompany.Contracts.Payload
 
         /// <summary>
         /// Resolve the two-arm IK chains + spine lean bones for ANY player's third-person body.
-        /// <paramref name="verboseLog"/> gates the one-shot hierarchy/bone dumps: the local attach keeps
-        /// them, the observer-side remote presentation (#441) only logs the summary line so a lobby of
-        /// observers does not each dump 512 transforms per grab.
+        /// <paramref name="verboseLog"/> gates the one-shot hierarchy/bone dumps: the local cart attach
+        /// passes <c>BlacksiteDiagnostics.Enabled</c> (#1405), the observer-side remote presentation (#441)
+        /// only logs the summary line so a lobby of observers does not each dump 512 transforms per grab.
         /// </summary>
         internal static PayloadPushBodyRig Resolve(PlayerControllerB player, float leanDegrees, bool verboseLog = true)
         {

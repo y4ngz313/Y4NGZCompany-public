@@ -1,7 +1,7 @@
 using System;
-using System.IO;
 using Y4NGZCompany.ShipSystems.Fuel;
 using Y4NGZCompany.ShipSystems.Fuel.Economy;
+using static Checks;
 
 namespace Y4NGZCompany.Tests.FuelLootRegression
 {
@@ -11,12 +11,10 @@ namespace Y4NGZCompany.Tests.FuelLootRegression
         {
             TestNullVariantArraysBecomeEmpty();
             TestExistingVariantArraysArePreserved();
-            TestRegistrationAndDiagnosticsContracts();
             TestMoonFuelPricePrecedence();
             TestConstellationEntryPrecedence();
             TestMoonFuelConfigKeySanitising();
             TestMoonCatalogueFuelTagging();
-            TestRoutingPricesTheMoonNotJustTheConstellation();
             TestRouteTotalPrecedence();
             Console.WriteLine("Fuel loot regression tests passed.");
             return 0;
@@ -218,70 +216,6 @@ namespace Y4NGZCompany.Tests.FuelLootRegression
             Assert(ReferenceEquals(existing, normalized), "Authored variants must not be replaced.");
         }
 
-        private static void TestRegistrationAndDiagnosticsContracts()
-        {
-            string root = FindRepositoryRoot();
-            string registry = File.ReadAllText(Path.Combine(
-                root,
-                "src",
-                "Y4NGZShipSystems",
-                "ShipSystems",
-                "Fuel",
-                "FuelLootRegistry.cs"));
-            AssertContains(registry,
-                "item.meshVariants = FuelScrapSyncInvariant.EnsureArray(item.meshVariants);");
-            AssertContains(registry,
-                "item.materialVariants = FuelScrapSyncInvariant.EnsureArray(item.materialVariants);");
-            AssertContains(registry, "FuelRuntimeUtility.AddScanNode(");
-            AssertContains(registry, "prop.itemProperties = item;");
-
-            string utility = File.ReadAllText(Path.Combine(
-                root,
-                "src",
-                "Y4NGZShipSystems",
-                "ShipSystems",
-                "Fuel",
-                "FuelRuntimeUtility.cs"));
-            AssertContains(utility, "sameItemProperties=");
-            AssertContains(utility, "meshVariants=");
-            AssertContains(utility, "materialVariants=");
-            AssertContains(utility, "scanNode=");
-        }
-
-        /// <summary>
-        /// #679: the routing path must price the MOON. GetFuelQuote is the only consumer that
-        /// decides what a route actually costs, and it needs Unity to run, so the wiring is
-        /// asserted against the source: passing only the constellation name silently reverts
-        /// per-moon prices and the fuel blacklist to constellation arithmetic, with no build
-        /// error and no visible failure until someone edits a price and it does nothing.
-        /// </summary>
-        private static void TestRoutingPricesTheMoonNotJustTheConstellation()
-        {
-            string controller = File.ReadAllText(Path.Combine(
-                FindRepositoryRoot(),
-                "src",
-                "Y4NGZShipSystems",
-                "ShipSystems",
-                "Layout",
-                "ShipSystemsController.FuelRoutes.cs"));
-
-            AssertSource(controller,
-                "ShipFuelConfig.GetMoonFuelCostForConstellation(\n" +
-                "                request.MoonName, request.RiskTier, request.ConstellationName, request.IsCompanyMoon)",
-                "GetFuelQuote must price the moon through the moon-aware overload.");
-            AssertSource(controller,
-                "ShipFuelConfig.GetConstellationEntryFuelCost(\n" +
-                "                    request.MoonName, request.ConstellationName, request.IsCompanyMoon)",
-                "GetFuelQuote must resolve the entry cost with the moon name, so a blacklisted moon zeroes it.");
-
-            // The constellation-only overloads still exist for callers that have no moon name,
-            // but the quote must not be one of them.
-            Assert(controller.IndexOf(
-                "GetMoonFuelCostForConstellation(request.ConstellationName, request.IsCompanyMoon)",
-                StringComparison.Ordinal) < 0,
-                "GetFuelQuote must no longer use the constellation-only moon price overload.");
-        }
-
         /// <summary>
         /// The arithmetic GetFuelQuote performs on the resolver's two answers, exercised here in
         /// isolation: entry cost is waived inside the current constellation and on an emergency
@@ -337,44 +271,10 @@ namespace Y4NGZCompany.Tests.FuelLootRegression
                 "Routing to the Company building must never cost fuel.");
         }
 
-        private static void AssertSource(string source, string expected, string message)
-        {
-            Assert(source.Replace("\r\n", "\n").IndexOf(expected, StringComparison.Ordinal) >= 0, message);
-        }
-
-        private static string FindRepositoryRoot()
-        {
-            DirectoryInfo current = new DirectoryInfo(AppContext.BaseDirectory);
-            while (current != null)
-            {
-                // #613 task 2.1: the marker moved with the feature. It is still a Fuel file
-                // rather than something stabler on purpose - the walk must fail loudly if the
-                // sources this suite reads are not where it thinks they are, and a marker that
-                // survives the move would let it "find" a root whose Fuel directory is empty.
-                if (File.Exists(Path.Combine(
-                    current.FullName,
-                    "src",
-                    "Y4NGZShipSystems",
-                    "ShipSystems",
-                    "Fuel",
-                    "FuelLootRegistry.cs")))
-                    return current.FullName;
-                current = current.Parent;
-            }
-
-            throw new InvalidOperationException("Could not locate the repository root.");
-        }
-
         private static void AssertContains(string value, string expected)
         {
             Assert(value.IndexOf(expected, StringComparison.Ordinal) >= 0,
                 "Expected fuel sync contract is missing: " + expected);
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
     }
 }

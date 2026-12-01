@@ -4,6 +4,7 @@ using Dawn;
 using LethalLevelLoader;
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
+using static Checks;
 
 namespace Y4NGZCompany.Tests.TerminalCompatibilityRegression
 {
@@ -27,6 +28,9 @@ namespace Y4NGZCompany.Tests.TerminalCompatibilityRegression
         internal static void Run()
         {
             TestFormatterLine();
+            TestContractsListInLevelOrderWithoutEffectLines();
+            TestNoContractMoonOmittedAndEmptyListMessage();
+            TestNoContractMoonIsOmittedAndSalvageListed();
             TestRegistrationAndRender();
             TestLiveAssignmentRefresh();
             TestSecondTerminalRebindsOneKeyword();
@@ -77,6 +81,63 @@ namespace Y4NGZCompany.Tests.TerminalCompatibilityRegression
                 "Contract:", "an assignment row when no contracts exist");
         }
 
+        private static void TestContractsListInLevelOrderWithoutEffectLines()
+        {
+            const string row = "[1702-S2b-F-01] contracts are listed in level order with no reward or penalty line";
+            Terminal terminal = Scene();
+            StartOfRound.Instance.levels = new[] { _echoB, _experimentation, _echoA };
+            MoonContractState.Titles[_echoB] = "Survey";
+            MoonContractState.Titles[_echoA] = "Defuse";
+            MoonContractsTerminalCommand.Register(terminal);
+            TerminalNode page = Owned(terminal).specialKeywordResult;
+            MoonContractsTerminalCommand.Refresh(terminal, page);
+
+            Assert(page.displayText == "\nCONTRACTS\n\n"
+                + "Contract: Survey \u2014 90 Echo\n"
+                + "Contract: Pest Control \u2014 Experimentation\n"
+                + "Contract: Defuse \u2014 12 Echo\n\n", row + "\n" + page.displayText);
+            AssertNotContains(page.displayText, "REWARD", row + " a reward line");
+            AssertNotContains(page.displayText, "PENALTY", row + " a penalty line");
+        }
+
+        private static void TestNoContractMoonOmittedAndEmptyListMessage()
+        {
+            const string row = "[1702-S2b-F-02] a no-contract moon stays omitted and an all-no-contract list keeps the empty-list message";
+            Terminal terminal = Scene();
+            StartOfRound.Instance.levels = new[] { _experimentation, _company, _assurance };
+            MoonContractsTerminalCommand.Register(terminal);
+            TerminalNode page = Owned(terminal).specialKeywordResult;
+            MoonContractsTerminalCommand.Refresh(terminal, page);
+
+            Assert(page.displayText == "\nCONTRACTS\n\n"
+                + "Contract: Pest Control \u2014 Experimentation\n"
+                + "Contract: Salvage \u2014 Assurance\n\n", row + "\n" + page.displayText);
+
+            StartOfRound.Instance.levels = new[] { _company };
+            MoonContractsTerminalCommand.Refresh(terminal, page);
+            Assert(page.displayText == "\nCONTRACTS\n\nNo moon contracts are listed right now.\n\n",
+                row + ": a list of only no-contract moons did not retain the empty-list message\n" + page.displayText);
+        }
+
+        private static void TestNoContractMoonIsOmittedAndSalvageListed()
+        {
+            const string row = "[1760-W14B-R6 NoContractMoonIsOmittedAndSalvageListed]";
+            Terminal terminal = Scene();
+            // Gordion carries the no-contract verdict with no assignment; Starlance carries the verdict
+            // too but the host assigned it a contract, which always shows.
+            MoonContractState.NoContractLevels.Add(_dawnNative);
+            StartOfRound.Instance.levels = new[] { _company, _assurance, _dawnNative };
+            MoonContractsTerminalCommand.Register(terminal);
+            TerminalNode page = Owned(terminal).specialKeywordResult;
+            MoonContractsTerminalCommand.Refresh(terminal, page);
+
+            Assert(page.displayText == "\nCONTRACTS\n\n"
+                + "Contract: Salvage \u2014 Assurance\n"
+                + "Contract: Payload Haul \u2014 Starlance\n\n", row + "\n" + page.displayText);
+            AssertNotContains(page.displayText, "Gordion", row + " the no-contract moon");
+            AssertNotContains(page.displayText, "Contract: -", row + " a '-' contract line");
+        }
+
         private static void TestRegistrationAndRender()
         {
             Terminal terminal = Scene();
@@ -100,7 +161,7 @@ namespace Y4NGZCompany.Tests.TerminalCompatibilityRegression
             Assert(text.IndexOf("Experimentation", StringComparison.Ordinal) < text.IndexOf("Assurance", StringComparison.Ordinal)
                 && text.IndexOf("Assurance", StringComparison.Ordinal) < text.IndexOf("Starlance", StringComparison.Ordinal),
                 "Rows are not in StartOfRound.levels order.");
-            AssertNotContains(text, "Gordion", "Company level with the literal None contract");
+            AssertNotContains(text, "Gordion", "Company level without a contract (no-contract verdict)");
             AssertNotContains(text, "Liquidation", "level without a route node");
             AssertNotContains(text, "Artifice", "DawnLib hidden vanilla moon");
             AssertNotContains(text, "Secret", "LLL hidden route (DawnLib predicate)");
@@ -331,7 +392,8 @@ namespace Y4NGZCompany.Tests.TerminalCompatibilityRegression
 
             MoonContractState.Titles.Clear();
             MoonContractState.Titles[_experimentation] = "Pest Control";
-            MoonContractState.Titles[_company] = "None";
+            MoonContractState.NoContractLevels.Clear();
+            MoonContractState.NoContractLevels.Add(_company);
             MoonContractState.Titles[_dawnNative] = "Payload Haul";
             LevelManager.Levels.Clear();
             LevelManager.Levels[_lllHidden] = new ExtendedLevel { IsRouteHidden = true };
@@ -374,11 +436,5 @@ namespace Y4NGZCompany.Tests.TerminalCompatibilityRegression
 
         private static void AssertNotContains(string source, string forbidden, string subject)
             => Assert(source.IndexOf(forbidden, StringComparison.Ordinal) < 0, subject + " leaked: " + forbidden + "\n" + source);
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
-        }
     }
 }

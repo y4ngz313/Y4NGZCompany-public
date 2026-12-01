@@ -1,11 +1,10 @@
 using System.Collections.Generic;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
+using static Checks;
 
-int checks = 0;
 // #1019 S5: BlacksiteBodyCollision is Unity-bound, so its solid soldier capsule radius is
 // restated here as the literal BlacksiteCombatPolicy.cs:286-289 cites it at.
 const float BlacksiteBodyCollision_Radius = .38f;
-void Check(bool condition, string description) { checks++; if (!condition) throw new Exception(description); }
 
 // #1219 F2: a visible contact in the band moves the rifleman only when his strafe cadence is due,
 // and that step never outranks a remedy with its own cause, nor happens against an unseen contact.
@@ -170,22 +169,22 @@ Check(BlacksiteCombatPolicy.BatonSettlesInsideGate(BlacksiteCombatPolicy.BatonSt
 // the bands against the actual weapon at multiple frame rates and swing-start phases.
 for (int swing = 0; swing < 3; swing++)
 {
-    Check(BlacksiteCombatPolicy.BatonConnectInner(swing) < BlacksiteCombatPolicy.BatonAttackMinRange
-          && BlacksiteCombatPolicy.BatonConnectOuter(swing) > BlacksiteCombatPolicy.BatonAttackRange,
+    Check(BlacksiteEngagementGeometry.ConnectInner(BlacksiteBodyProfile.Humanoid, swing) < BlacksiteCombatPolicy.BatonAttackMinRange
+          && BlacksiteEngagementGeometry.ConnectOuter(BlacksiteBodyProfile.Humanoid, swing) > BlacksiteCombatPolicy.BatonAttackRange,
         "Each measured connect band contains the whole reach gate.");
 }
 // The commit test is the SAME annulus and the SAME cone, applied to the predicted range.
-Check(BlacksiteCombatPolicy.BatonWillConnect(1.90f, 0f, 0f), "A predicted 1.90 m on the nose commits.");
-Check(!BlacksiteCombatPolicy.BatonWillConnect(BlacksiteCombatPolicy.BatonAttackMinRange - .01f, 0f, 0f),
+Check(BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, 1.90f, 0f, 0f), "A predicted 1.90 m on the nose commits.");
+Check(!BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, BlacksiteCombatPolicy.BatonAttackMinRange - .01f, 0f, 0f),
     "A predicted range inside the minimum reach does not commit.");
-Check(!BlacksiteCombatPolicy.BatonWillConnect(BlacksiteCombatPolicy.BatonAttackRange + .01f, 0f, 0f),
+Check(!BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, BlacksiteCombatPolicy.BatonAttackRange + .01f, 0f, 0f),
     "A predicted range outside the gate does not commit.");
-Check(BlacksiteCombatPolicy.BatonWillConnect(BlacksiteCombatPolicy.BatonAttackMinRange, 0f, 0f)
-      && BlacksiteCombatPolicy.BatonWillConnect(BlacksiteCombatPolicy.BatonAttackRange, 0f, 0f),
+Check(BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, BlacksiteCombatPolicy.BatonAttackMinRange, 0f, 0f)
+      && BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, BlacksiteCombatPolicy.BatonAttackRange, 0f, 0f),
     "Both walls of the gate are inclusive, exactly as BatonInReach has them.");
-Check(!BlacksiteCombatPolicy.BatonWillConnect(1.90f, 0f, BlacksiteCombatPolicy.BatonFacingDegrees),
+Check(!BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, 1.90f, 0f, BlacksiteCombatPolicy.BatonFacingDegrees),
     "The facing cone is unchanged and still gates the commit.");
-Check(!BlacksiteCombatPolicy.BatonWillConnect(1.90f, BlacksiteCombatPolicy.BatonAttackVerticalRange, 0f),
+Check(!BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, 1.90f, BlacksiteCombatPolicy.BatonAttackVerticalRange, 0f),
     "The vertical limit is unchanged and still gates the commit.");
 // The abort: three 30 fps frames of lead, the existing reach margin, and a window the per-frame
 // committed-swing check always sees, whatever the frame phase.
@@ -203,17 +202,17 @@ for (int swing = 0; swing < 3; swing++)
     Check(!BlacksiteCombatPolicy.SwingAbortWindow(swing, closes),
         "The abort window closes when the hit window does; after that the swing owes its recovery frame.");
     // Inside the band, and one margin outside it, the swing plays; beyond that it is called off.
-    Check(!BlacksiteCombatPolicy.ShouldAbortSwing(swing, opens, 1.90f), "A swing that will land in the band is not aborted.");
-    Check(!BlacksiteCombatPolicy.ShouldAbortSwing(swing, opens,
-            BlacksiteCombatPolicy.BatonConnectOuter(swing) + BlacksiteCombatPolicy.SwingAbortMargin),
+    Check(!BlacksiteCombatPolicy.ShouldAbortSwingFor(BlacksiteBodyProfile.Humanoid, swing, opens, 1.90f), "A swing that will land in the band is not aborted.");
+    Check(!BlacksiteCombatPolicy.ShouldAbortSwingFor(BlacksiteBodyProfile.Humanoid, swing, opens,
+            BlacksiteEngagementGeometry.ConnectOuter(BlacksiteBodyProfile.Humanoid, swing) + BlacksiteCombatPolicy.SwingAbortMargin),
         "A swing exactly one margin outside the band is not aborted.");
-    Check(BlacksiteCombatPolicy.ShouldAbortSwing(swing, opens,
-            BlacksiteCombatPolicy.BatonConnectOuter(swing) + BlacksiteCombatPolicy.SwingAbortMargin + .01f),
+    Check(BlacksiteCombatPolicy.ShouldAbortSwingFor(BlacksiteBodyProfile.Humanoid, swing, opens,
+            BlacksiteEngagementGeometry.ConnectOuter(BlacksiteBodyProfile.Humanoid, swing) + BlacksiteCombatPolicy.SwingAbortMargin + .01f),
         "A swing that will land past the band plus its margin is aborted.");
-    Check(BlacksiteCombatPolicy.ShouldAbortSwing(swing, opens,
-            BlacksiteCombatPolicy.BatonConnectInner(swing) - BlacksiteCombatPolicy.SwingAbortMargin - .01f),
+    Check(BlacksiteCombatPolicy.ShouldAbortSwingFor(BlacksiteBodyProfile.Humanoid, swing, opens,
+            BlacksiteEngagementGeometry.ConnectInner(BlacksiteBodyProfile.Humanoid, swing) - BlacksiteCombatPolicy.SwingAbortMargin - .01f),
         "A swing that will land inside the band is aborted too.");
-    Check(!BlacksiteCombatPolicy.ShouldAbortSwing(swing, 0f, 12.63f),
+    Check(!BlacksiteCombatPolicy.ShouldAbortSwingFor(BlacksiteBodyProfile.Humanoid, swing, 0f, 12.63f),
         "A swing is never aborted before its abort window opens.");
 }
 // S10.4: every melee cover slot settles inside the reach gate, and the rifle radii are unchanged.
@@ -499,8 +498,8 @@ Check(BlacksiteCombatPolicy.BatonAttackMinRange >= BlacksiteCombatPolicy.BatonBo
 Check(BlacksiteCombatPolicy.BatonAttackMinRange
       >= BlacksiteEngagementGeometry.MeasuredConnectInner + BlacksiteCombatPolicy.BatonReachMargin,
     "#1019 S5: and it still sits outside the measured shared inner wall plus its margin, so the weapon reaches everything the gate admits.");
-Check(BlacksiteCombatPolicy.BatonWillConnect(BlacksiteCombatPolicy.BatonAttackMinRange, 0f, 0f)
-      && !BlacksiteCombatPolicy.BatonWillConnect(BlacksiteCombatPolicy.BatonAttackMinRange - .01f, 0f, 0f),
+Check(BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, BlacksiteCombatPolicy.BatonAttackMinRange, 0f, 0f)
+      && !BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid, BlacksiteCombatPolicy.BatonAttackMinRange - .01f, 0f, 0f),
     "#1019 S5: the commit test opens exactly at the new inner wall and refuses a centimetre inside it.");
 // The inward arm of BatonSettlesInsideGate, which is the half the shipped invariant never had.
 Check(BlacksiteCombatPolicy.BatonStandOff - BlacksiteEngagementGeometry.ArrivalTolerance
@@ -1363,7 +1362,7 @@ Console.WriteLine($"  #1019 S5 block 24: {tableRows} threat-table rows swept, {p
     Check(noneX == .3f && noneZ == radius, "#1219 E4: with no capability the blend is written as authored.");
 }
 
-Console.WriteLine($"PASS: {checks} Blacksite combat, continuity, aim, entrance, shot-sequencing, threat-arbitration, lethality and predictive-melee checks.");
+Console.WriteLine($"PASS: {Checks.Passed} Blacksite combat, continuity, aim, entrance, shot-sequencing, threat-arbitration, lethality and predictive-melee checks.");
 
 // #1219 E4: a StandingPatrol tree as named children at blend points. A sample on a child's point
 // plays that point alone; elsewhere the weights fall off with the squared distance.

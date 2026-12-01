@@ -28,4 +28,8 @@
     <Compile Include="..\..\src\Y4NGZCore\Modules\Net\ModuleHandshakeEnvelope.cs" Link="ModuleHandshakeEnvelope.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Net\NamedMessageLatch.cs" Link="NamedMessageLatch.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+  </ItemGroup>
 </Project>

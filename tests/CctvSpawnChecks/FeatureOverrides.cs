@@ -49,8 +49,9 @@ internal static class FeatureOverrides
         return mainframe != null && physical != null && !(bool)physical.GetValue(mainframe);
     }
 
+    // noPhysicalMainframe: the mainframe is disabled, or no pose had a player route; the hidden owner carries the round.
     internal static void AssertOwner(Assembly cctv, string output, bool supportRequested,
-        bool mainframeDisabled, bool companyStashesDisabled, Action<string> record)
+        bool noPhysicalMainframe, bool companyStashesDisabled, Action<string> record)
     {
         if (!supportRequested)
         {
@@ -59,8 +60,8 @@ internal static class FeatureOverrides
         }
         Type mainframeType = cctv.GetType("Y4NGZCompany.Facility.Mainframe.MainframeSupport", true);
         PropertyInfo physical = mainframeType.GetProperty("IsPhysicalMainframe", InstanceProperties);
-        if (mainframeDisabled && physical == null)
-            throw new InvalidOperationException("Disabled mainframe DLL has no IsPhysicalMainframe identity");
+        if (noPhysicalMainframe && physical == null)
+            throw new InvalidOperationException("A DLL run without a physical mainframe has no IsPhysicalMainframe identity");
         Type spawner = cctv.GetType("Y4NGZCompany.Facility.Interior.InteriorSupportSpawner", true);
         var instances = spawner.GetField("RuntimeInstances", StaticFields)?.GetValue(null) as IEnumerable;
         Require(instances != null, "support runtime instances unavailable");
@@ -77,35 +78,28 @@ internal static class FeatureOverrides
             if (physical == null || (bool)physical.GetValue(mainframe)) physicalCount++;
         }
         Require(owners == 1, "expected one MainframeSupport network owner, found " + owners);
-        Require(physicalCount == (mainframeDisabled ? 0 : 1), "physical MainframeSupport count=" + physicalCount);
+        Require(physicalCount == (noPhysicalMainframe ? 0 : 1), "physical MainframeSupport count=" + physicalCount);
         Require(ReferenceEquals(mainframeType.GetProperty("Active", StaticFields)?.GetValue(null), owner),
             "MainframeSupport.Active does not name the spawned owner");
         NetworkObject network = owner.GetComponent<NetworkObject>();
         Require(network != null && network.IsSpawned, "mainframe alarm owner is not spawned in fixture host boundary");
 
         string[] mainframeRows = File.ReadAllLines(Path.Combine(output, "mainframe-placement.txt"));
-        int expectedPlaced = mainframeDisabled ? 0 : 1;
+        int expectedPlaced = noPhysicalMainframe ? 0 : 1;
         Require(Array.Exists(mainframeRows, row => row.StartsWith("MAINFRAME_COUNTS ") &&
             row.Contains(" spawned=" + expectedPlaced + " ")),
             "physical mainframe placement count differs from " + expectedPlaced);
         if (companyStashesDisabled)
             Require(Array.Exists(File.ReadAllLines(Path.Combine(output, "stash-metrics.txt")),
                 row => row == "STASH_COUNT count=0"), "disabled company stashes still spawned");
-        if (mainframeDisabled)
+        if (noPhysicalMainframe)
         {
             Require(owner.GetComponentsInChildren<Renderer>(true).Length == 0, "hidden owner has a renderer");
             Require(owner.GetComponentsInChildren<Collider>(true).Length == 0, "hidden owner has a collider");
-            Require(!(bool)mainframeType.GetProperty("IsCctvTargetAvailable", InstanceProperties).GetValue(owner),
-                "hidden owner is available as a CCTV hack target");
-            Type commandApi = cctv.GetType("Y4NGZCompany.Facility.Security.CctvCommandTargetApi", true);
-            var targets = commandApi.GetMethod("GetActiveTargets", StaticFields).Invoke(null, null) as IEnumerable;
-            Require(targets != null, "CCTV command targets unavailable");
-            foreach (object target in targets)
-                Require(!ReferenceEquals(target.GetType().GetProperty("Target", InstanceProperties).GetValue(target), owner),
-                    "hidden owner appears in active CCTV targets");
-            object hack = mainframeType.GetMethod("ExecuteCctvCommand", InstanceProperties).Invoke(owner, new object[] { "hack" });
-            Require(!(bool)hack.GetType().GetProperty("Success", InstanceProperties).GetValue(hack),
-                "hidden owner accepted a hack command");
+            Require(mainframeType.GetProperty("IsCctvTargetAvailable", InstanceProperties) == null,
+                "mainframe still exposes a CCTV command-target surface (IsCctvTargetAvailable)");
+            Require(mainframeType.GetMethod("ExecuteCctvCommand", InstanceProperties) == null,
+                "mainframe still accepts CCTV commands (ExecuteCctvCommand)");
             string[] placements = File.ReadAllLines(Path.Combine(output, "placements.txt"));
             Require(!Array.Exists(placements, row => row.StartsWith("SUPPORT name=" + owner.gameObject.name + " ")),
                 "hidden owner counted as a placed support");

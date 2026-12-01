@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\FreeStandingFitMath.cs" Link="FreeStandingFitMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\FreeStandingTileRules.cs" Link="FreeStandingTileRules.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\InteriorPlacementRole.cs" Link="InteriorPlacementRole.cs" />
+  </ItemGroup>
+</Project>

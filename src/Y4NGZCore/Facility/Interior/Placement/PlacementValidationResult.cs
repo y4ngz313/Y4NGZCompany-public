@@ -33,6 +33,8 @@ namespace Y4NGZCompany.Facility.Interior.Placement
         AuthoredBodyClearance = 1 << 19,
         StructuralWallPatch = 1 << 20,
         DoorwayApproachPath = 1 << 21,
+        FreeStandingClearance = 1 << 22,
+        PlayerRoute = 1 << 23,
     }
 
     // Outcome of one validator pass. Pass/fail is read from the flags, never
@@ -60,6 +62,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             PlacementCheck.StructuralWallPatch,
             PlacementCheck.FrontClearance,
             PlacementCheck.BodyClearance,
+            PlacementCheck.FreeStandingClearance,
             PlacementCheck.CctvLineOfSight,
             PlacementCheck.FloorSupport,
             PlacementCheck.Reachability,
@@ -67,6 +70,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             PlacementCheck.AuthoredFloorSnap,
             PlacementCheck.AuthoredRoomBounds,
             PlacementCheck.AuthoredBodyClearance,
+            PlacementCheck.PlayerRoute,
         };
 
         // Preformatted so reject attribution never builds a string. The token
@@ -89,6 +93,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             "structural-wall-patch-fail",
             "front-clearance-fail",
             "body-clearance-fail",
+            "free-standing-clearance-fail",
             "cctv-los-fail",
             "floor-support-fail",
             "reachability-fail",
@@ -96,6 +101,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             "authored-floor-snap-fail",
             "authored-room-bounds-fail",
             "authored-body-clearance-fail",
+            "no-player-route",
         };
 
         private static readonly string[] OkNames =
@@ -115,6 +121,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             "structural-wall-patch-ok",
             "front-clearance-ok",
             "body-clearance-ok",
+            "free-standing-clearance-ok",
             "cctv-los-ok",
             "floor-support-ok",
             "reachability-ok",
@@ -122,6 +129,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             "authored-floor-snap-ok",
             "authored-room-bounds-ok",
             "authored-body-clearance-ok",
+            "player-route-ok",
         };
 
         private static readonly string[] SkippedNames =
@@ -141,6 +149,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             "structural-wall-patch-skipped",
             "front-clearance-skipped",
             "body-clearance-skipped",
+            "free-standing-clearance-skipped",
             "cctv-los-skipped",
             "floor-support-skipped",
             "reachability-skipped",
@@ -148,6 +157,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             "authored-floor-snap-skipped",
             "authored-room-bounds-skipped",
             "authored-body-clearance-skipped",
+            "player-route-skipped",
         };
 
         internal readonly PlacementCheck Evaluated;

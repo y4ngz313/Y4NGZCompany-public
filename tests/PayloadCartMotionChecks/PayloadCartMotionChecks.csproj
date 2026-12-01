@@ -7,9 +7,9 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\Payload\PayloadCartMotionMath.cs" Link="PayloadCartMotionMath.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\Payload\PayloadKillZoneWatchdogState.cs" Link="PayloadKillZoneWatchdogState.cs" />
-    <Compile Include="..\..\src\Y4NGZCompany\Contracts\Payload\PayloadCartStuckVerdict.cs" Link="PayloadCartStuckVerdict.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\Payload\PayloadPushLook.cs" Link="PayloadPushLook.cs" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,7 @@
 using UnityEngine;
+using Y4NGZCompany.Contracts.Payload;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
-void Check(bool value, string label) { if (!value) throw new Exception(label); }
+using static Checks;
 // #874 S4: BlacksiteRaidJob keeps an attempt's identity and its closest-approach watermark. The
 // arms that closed an attempt on elapsed time without closure were stall detectors, and the motion
 // monitor owns that verdict now; nothing here pins them.
@@ -21,24 +22,26 @@ Check(Math.Abs(flicker.BestRemaining - 50f) < .001f, "a phase change alone does 
 var epsilon = new BlacksiteRaidJob(); epsilon.BeginAttempt(12, 0);
 epsilon.Tick(0, BlacksiteJobPhase.Travel, 100);
 for (int t = 1; t <= 21; t++) epsilon.Tick(t, BlacksiteJobPhase.Travel, 100 - (t % 2) * .4f);
-Check(epsilon.DistanceProgressCount == 0 && Math.Abs(epsilon.BestRemaining - 100f) < .001f,
+Check(epsilon.LastProgressAt == 0f && Math.Abs(epsilon.BestRemaining - 100f) < .001f,
     "0.4 m of jitter is not progress and does not move the watermark");
 epsilon.Tick(22, BlacksiteJobPhase.Travel, 99.4f);
-Check(epsilon.DistanceProgressCount == 1 && epsilon.LastProgressAt == 22 && Math.Abs(epsilon.BestRemaining - 99.4f) < .001f,
-    "0.6 m of closure is progress: counted, stamped and the new watermark");
+Check(epsilon.LastProgressAt == 22 && Math.Abs(epsilon.BestRemaining - 99.4f) < .001f,
+    "0.6 m of closure is progress: stamped and the new watermark");
 // #1262 P1: the route oracle reports an unrouted goal as NaN, which is no sample. A NaN first sample
 // leaves the watermark unobserved; seeding from it left a NaN watermark no later sample is below.
 var unrouted = new BlacksiteRaidJob(); unrouted.BeginAttempt(13, 0);
 unrouted.Tick(0, BlacksiteJobPhase.Travel, float.NaN);
-Check(float.IsPositiveInfinity(unrouted.BestRemaining) && unrouted.DistanceProgressCount == 0,
-    "an unrouted (NaN) first sample leaves the watermark unobserved");
+Check(float.IsPositiveInfinity(unrouted.BestRemaining) && unrouted.ObservesWithoutProgress == 1,
+    "an unrouted (NaN) first sample leaves the watermark unobserved and earns no progress credit");
 unrouted.Tick(1, BlacksiteJobPhase.Travel, 80f);
-Check(Math.Abs(unrouted.BestRemaining - 80f) < .001f && unrouted.DistanceProgressCount == 0,
+Check(Math.Abs(unrouted.BestRemaining - 80f) < .001f && unrouted.LastProgressAt == 0f && unrouted.ObservesWithoutProgress == 2,
     "the first routed sample seeds the watermark and is not progress");
 unrouted.Tick(2, BlacksiteJobPhase.Travel, float.NaN);
+Check(Math.Abs(unrouted.BestRemaining - 80f) < .001f && unrouted.LastProgressAt == 0f && unrouted.ObservesWithoutProgress == 3,
+    "an unrouted sample after the seed changes nothing and earns no progress credit");
 unrouted.Tick(3, BlacksiteJobPhase.Travel, 79f);
-Check(Math.Abs(unrouted.BestRemaining - 79f) < .001f && unrouted.DistanceProgressCount == 1 && unrouted.LastProgressAt == 3,
-    "a later routed sample 1 m lower is progress; an unrouted sample between them changes nothing");
+Check(Math.Abs(unrouted.BestRemaining - 79f) < .001f && unrouted.LastProgressAt == 3 && unrouted.ObservesWithoutProgress == 0,
+    "a later routed sample 1 m lower is progress");
 // Stepping off with the drive: the carry goal swaps outright at the world boundary, from the
 // inside entrance to the ship's cargo loading position, so the baseline is declared, not inferred.
 var carryStep = new BlacksiteRaidJob(); carryStep.BeginAttempt(31, 0);
@@ -312,13 +315,12 @@ foreach (var kind in Enum.GetValues<BlacksiteJobKind>())
     Check(duty.Kind == kind && duty.Owner == 7, "kind and owner retained: " + kind);
     duty.Tick(0, BlacksiteJobPhase.Travel, 20);
     for (int t = 1; t < 22; t++) duty.Tick(t, BlacksiteJobPhase.Travel, 20 + (t % 2) * .2f);
-    Check(duty.DistanceProgressCount == 0, "jitter is not progress: " + kind);
+    Check(duty.LastProgressAt == 0f, "jitter is not progress: " + kind);
     // The production board keeps one job object per member/objective. A reassignment through a
     // closed attempt on THAT object starts a fresh attempt, not the closed one's.
     duty.Finish(false);
     duty.BeginAttempt(8, 200, kind);
-    Check(duty.Owner == 8 && duty.LastProgressAt == 200 && duty.Generation == 2 && duty.StaleAttemptsClosed == 0
-            && duty.DistanceProgressCount == 0,
+    Check(duty.Owner == 8 && duty.LastProgressAt == 200 && duty.Generation == 2 && duty.StaleAttemptsClosed == 0,
         "the reused job object starts a fresh attempt after a closed one: " + kind);
 }
 Console.WriteLine("PASS: all nine duty kinds keep their identity, jitter is not progress, and a reused job object starts fresh.");
@@ -373,13 +375,18 @@ Check(!attempt.AttemptOpen && attempt.Result == BlacksiteJobResult.Invalidated, 
 Check(objectiveFailures.Failures == 1 && objectiveFailures.RetryAt(22) == 23f, "the first objective failure defers the record for one second");
 attempt.BeginAttempt(42, 23);
 attempt.Tick(23, BlacksiteJobPhase.Travel, 6);
-for (int t = 24; t <= 29; t++) attempt.Tick(t, BlacksiteJobPhase.Approach, 6 - (t - 23));
+bool everyMetreCredited = true;
+for (int t = 24; t <= 29; t++)
+{
+    attempt.Tick(t, BlacksiteJobPhase.Approach, 6 - (t - 23));
+    everyMetreCredited &= attempt.LastProgressAt == t;
+}
 attempt.Tick(30, BlacksiteJobPhase.Interact, 0);
-Check(attempt.DistanceProgressCount == 6, "owner B's approach is credited inside its own attempt");
+Check(everyMetreCredited && attempt.LastProgressAt == 29, "owner B's approach is credited inside its own attempt");
 Check(attempt.Generation == 2 && attempt.Owner == 42 && attempt.StaleAttemptsClosed == 0, "attempt generation tracks the rotation without a defensive close");
 Release();
 attempt.BeginAttempt(41, 60);
-Check(attempt.LastProgressAt == 60 && attempt.Generation == 3 && attempt.DistanceProgressCount == 0,
+Check(attempt.LastProgressAt == 60 && attempt.Generation == 3 && float.IsPositiveInfinity(attempt.BestRemaining),
     "returning to owner A after its cooldown is a fresh attempt too");
 Check(objectiveFailures.Failures == 2 && objectiveFailures.RetryAt(60) == 63f, "a second failure escalates the objective backoff");
 attempt.Finish(true);
@@ -844,17 +851,27 @@ Check(responder.Generation == 2 && responder.LastProgressAt == 22 && responder.A
 
 // #874 S1.5: an idle discretionary member chooses purposeful work, and holding a still-useful
 // covering position is a legitimate answer - that is what stops corner-to-corner hopping.
-Check(BlacksiteIdlePolicy.Choose(true, true, false, false, false, false) == BlacksiteIdleGoal.Patrol, "an idle ship guard walks its rendezvous patrol");
-Check(BlacksiteIdlePolicy.Choose(true, false, false, false, true, true) == BlacksiteIdleGoal.Observe, "a guard whose post is already covered holds it");
-Check(BlacksiteIdlePolicy.Choose(false, false, false, true, true, true) == BlacksiteIdleGoal.Lane, "a helper standing on the operator's lane clears it");
-Check(BlacksiteIdlePolicy.Choose(false, false, false, false, true, true) == BlacksiteIdleGoal.Coverage, "a helper off the lane takes a covering position");
-Check(BlacksiteIdlePolicy.Choose(false, false, false, false, false, true) == BlacksiteIdleGoal.Frontier, "with no usable covering slot the helper checks a frontier");
-Check(BlacksiteIdlePolicy.Choose(false, false, true, false, true, true) == BlacksiteIdleGoal.Observe,
+Check(BlacksiteIdlePolicy.Choose(true, true, false, false, false, false, false) == BlacksiteIdleGoal.Patrol, "an idle ship guard walks its rendezvous patrol");
+Check(BlacksiteIdlePolicy.Choose(true, false, false, false, true, true, false) == BlacksiteIdleGoal.Observe, "a guard whose post is already covered holds it");
+Check(BlacksiteIdlePolicy.Choose(false, false, false, true, true, true, false) == BlacksiteIdleGoal.Lane, "a helper standing on the operator's lane clears it");
+Check(BlacksiteIdlePolicy.Choose(false, false, false, false, true, true, false) == BlacksiteIdleGoal.Coverage, "a helper off the lane takes a covering position");
+Check(BlacksiteIdlePolicy.Choose(false, false, false, false, false, true, false) == BlacksiteIdleGoal.Frontier, "with no usable covering slot the helper checks a frontier");
+Check(BlacksiteIdlePolicy.Choose(false, false, true, false, true, true, false) == BlacksiteIdleGoal.Observe,
     "a helper already holding a useful covering position observes instead of hopping to another slot");
-Check(BlacksiteIdlePolicy.Choose(false, false, false, true, false, false) == BlacksiteIdleGoal.Blocked,
+Check(BlacksiteIdlePolicy.Choose(false, false, false, true, false, false, false) == BlacksiteIdleGoal.Blocked,
     "a helper stuck on the lane with no alternative reports blockage");
-Check(BlacksiteIdlePolicy.Choose(false, false, false, false, false, false) == BlacksiteIdleGoal.Observe,
+Check(BlacksiteIdlePolicy.Choose(false, false, false, false, false, false, false) == BlacksiteIdleGoal.Observe,
     "with nothing to gain the member observes rather than moving for its own sake");
+// #1305 J3 R32 (R2): a place this member already held idle since his last order is spent - the
+// review never answers a second hold there, and Blocked is the exit that gets him a new order.
+Check(BlacksiteIdlePolicy.Choose(false, false, true, false, false, true, true) == BlacksiteIdleGoal.Frontier,
+    "#1305 J3 (b): a helper holding useful cover at a place it already held since its last order takes the frontier instead of holding again");
+Check(BlacksiteIdlePolicy.Choose(false, false, false, false, false, false, true) == BlacksiteIdleGoal.Blocked,
+    "#1305 J3 (b): a member with nothing else to do at a place it already held reports Blocked rather than holding again");
+Check(BlacksiteIdlePolicy.Choose(false, false, true, false, true, true, true) == BlacksiteIdleGoal.Coverage,
+    "#1305 J3 (b): a member at a spent place takes a covering position elsewhere");
+Check(BlacksiteIdlePolicy.Choose(true, false, false, false, true, true, true) == BlacksiteIdleGoal.Observe,
+    "#1305 J3 (b): a ship guard holds its duty whether or not the place is spent");
 
 Console.WriteLine("PASS: reported-floor support selection, monotonic backup phases with per-phase attempts, and the purposeful idle choice.");
 
@@ -1084,42 +1101,74 @@ Check(cartCycles.Exhausted
         && BlacksiteObjectivePolicy.DropWithdrawal(true, cartCycles.Exhausted, BlacksiteCartStuckAnswer.None)
             == BlacksiteObjectiveWithdrawal.MissionAttemptsExhausted,
     "#1219 D4: six acquire-then-blocked cycles spend the budget; acquisition never refills it");
-// #1233 S1 (rule 3): POLICY row for the window round1-adamance-payload.log:4462-4489 (2026-09-27,
-// Adamance). There the cart was released `unsupported` on the tick its pusher crossed alone
-// (4462-4464), no verdict latched, and the drop closed ProgressBudget, charged failures=1/6 and
-// retried in 2 s (4489) - six times, until missionAttemptsExhausted. This row pins only the policy
-// half: the first portal refusal is terminal, a verdict drop charges no failure and schedules no
-// backoff, and the record ends Unavailable (inside, written off) or Staged (outside within lift).
-// It never runs the transfer or Drop; the replay against that window is the native
-// `-Check Entrance` row (CoupledPortalChecks.cs), which exercises both.
-var portalVerdict = new Y4NGZCompany.Contracts.Payload.PayloadCartStuckVerdict();
-Check(portalVerdict.NotePortalRefusal() && portalVerdict.Latched && !portalVerdict.NotePortalRefusal(),
-    "#1233 S1: the first portal refusal latches the cart's verdict, and only once");
-var portalHistory = new BlacksiteObjectiveAttempts();
-portalHistory.Close(BlacksiteAttemptOutcome.Failed);
-int portalFailuresBefore = portalHistory.Failures;
-float portalRetryBefore = portalHistory.RetryAt(173f);
-foreach (bool outside in new[] { false, true })
+// #1219 D3 / #1305 J2 / K2: the stuck memory and the release decision's terminal answers. #1233 S1's "a refused portal
+// latches at once" (window round1-adamance-payload.log:4462-4489) is gone with #1305 K2 (R31): a refused portal is
+// waited out like a door - ReleaseDoorChecks.cs DoorWaits and PolicyTable pin it.
 {
-    var answer = BlacksiteObjectivePolicy.CartStuckAnswer(portalVerdict.Latched, outside, shipCanLift: outside);
-    var closedAs = BlacksiteObjectiveAttempts.DropOutcome(BlacksiteAttemptOutcome.Failed, answer != BlacksiteCartStuckAnswer.None);
-    portalHistory.Close(closedAs);
-    var withdrawal = BlacksiteObjectivePolicy.DropWithdrawal(true, portalHistory.Exhausted, answer);
-    Check(closedAs == BlacksiteAttemptOutcome.Interrupted && portalHistory.Failures == portalFailuresBefore
-            && portalHistory.RetryAt(173f) == portalRetryBefore,
-        $"#1233 S1: a portal-verdict drop (outside={outside}) charges no failure and no backoff, failures={portalHistory.Failures}");
-    Check(outside
-            ? answer == BlacksiteCartStuckAnswer.ShipLift && withdrawal == BlacksiteObjectiveWithdrawal.None
-            : answer == BlacksiteCartStuckAnswer.WriteOff && withdrawal == BlacksiteObjectiveWithdrawal.CartImmovable
-                && BlacksiteObjectivePolicy.AvailabilityAfter(withdrawal) == BlacksiteObjectiveAvailability.Unavailable,
-        $"#1233 S1: the verdict is terminal on the first refusal (outside={outside}): answer={answer}, withdrawal={withdrawal}");
+    const float HalfChassis = .7f;
+    BlacksiteReleaseDecision Carried(BlacksiteReleaseCause releaseCause, BlacksiteObjectiveAttempts history, bool? proof,
+        PayloadCartBlockerKind blocker, float x, float y, float z, bool outsideWorld = false, bool canLift = false, bool open = true)
+        => BlacksiteObjectivePolicy.DecideRelease(releaseCause, history, 173f, reserved: false, attemptOpen: open, missionObjective: true,
+            proof, blocker, x, y, z, HalfChassis, outsideWorld, canLift);
+    // #1219 D3 / #1305 J2: the stuck memory, moved from the cart to the record's attempt history. Only a PlanRefused or
+    // NoProgress release that carries the cart's route proof feeds it (#1305 K2: a motor refusal, blocker Physical);
+    // half a chassis is "the same pose".
+    var lifted = new BlacksiteObjectiveAttempts();
+    Carried(BlacksiteReleaseCause.PlanRefused, lifted, false, PayloadCartBlockerKind.Physical, 0f, 0f, 0f, outsideWorld: true, canLift: true);
+    var lift = Carried(BlacksiteReleaseCause.PlanRefused, lifted, false, PayloadCartBlockerKind.Physical, 0f, 0f, 0f, outsideWorld: true, canLift: true);
+    Check(lift.Stuck == BlacksiteCartStuckAnswer.ShipLift && lift.Withdrawal == BlacksiteObjectiveWithdrawal.None && float.IsNaN(lift.RetryAt),
+        "#1219 D3: a cart latched outside within the ship's lift is left to the lift, not written off");
+    var unproved = new BlacksiteObjectiveAttempts();
+    foreach (var cause in new[] { BlacksiteReleaseCause.PlanRefused, BlacksiteReleaseCause.Separated, BlacksiteReleaseCause.HolderLost })
+    {
+        Carried(cause, unproved, cause == BlacksiteReleaseCause.PlanRefused ? null : false, PayloadCartBlockerKind.Physical, 0f, 0f, 0f);
+        Carried(cause, unproved, cause == BlacksiteReleaseCause.PlanRefused ? null : false, PayloadCartBlockerKind.Physical, 0f, 0f, 0f);
+    }
+    Check(unproved.StuckToken == "none", "#1305 J2: a release with no route proof, or of any other cause, never feeds the stuck memory");
+    var edge = new BlacksiteObjectiveAttempts();
+    edge.NoteBlocked(0f, 0f, 0f, HalfChassis, false); edge.NoteBlocked(HalfChassis, 0f, 0f, HalfChassis, false);
+    Check(edge.Stuck, "#1219 D3: exactly half a chassis apart is the same pose");
+    var moved = new BlacksiteObjectiveAttempts();
+    moved.NoteBlocked(0f, 0f, 0f, HalfChassis, false); moved.NoteBlocked(HalfChassis + .01f, 0f, 0f, HalfChassis, false);
+    Check(!moved.Stuck && moved.StuckToken == "armed", "#1219 D3: just past half a chassis is a new pose, re-armed rather than latched");
+    moved.NoteBlocked(0f, 0f, 0f, HalfChassis, false);
+    Check(!moved.Stuck, "#1219 D3: the first pose was replaced, so going back there is a new pose again");
+    moved.NoteBlocked(0f, 0f, .5f, HalfChassis, false);
+    Check(moved.Stuck, "#1219 D3: and the second release at the re-armed pose latches");
+    var floors = new BlacksiteObjectiveAttempts();
+    floors.NoteBlocked(10f, 0f, 20f, HalfChassis, false); floors.NoteBlocked(10f, 3f, 20f, HalfChassis, false);
+    Check(!floors.Stuck && floors.StuckToken == "armed", "#1219 D3: the same XZ three metres higher (elevator, portal) is a different floor");
+    floors.NoteBlocked(10f, 3f, 20f, HalfChassis, false);
+    Check(floors.Stuck, "#1219 D3: and the second release on the higher floor latches");
+    var proven = new BlacksiteObjectiveAttempts();
+    proven.NoteBlocked(0f, 0f, 0f, HalfChassis, false); proven.Disarm();
+    Check(!proven.Stuck && proven.StuckToken == "none", "#1219 D3: a proven route disarms the memory");
+    proven.NoteBlocked(0f, 0f, 0f, HalfChassis, false);
+    Check(!proven.Stuck && proven.StuckToken == "armed", "#1219 D3: so the next motor refusal at the same pose re-arms rather than latches; A4's budget bounds it");
+    // #1305 J2: an attempt that was not open is never charged (the per-cause table is ReleaseDoorChecks.cs).
+    var notOpen = new BlacksiteObjectiveAttempts();
+    var late = Carried(BlacksiteReleaseCause.Separated, notOpen, null, PayloadCartBlockerKind.None, 0f, 0f, 0f, open: false);
+    Check(late.Outcome == BlacksiteAttemptOutcome.Interrupted && notOpen.Failures == 0 && late.CloseCause == BlacksiteObjectiveCloseCause.ProgressBudget,
+        "#1305 J2: a release of an attempt that was not open is never charged");
+    // #1305 C4 / G1 / #1078 on a Reserved release: a holder outside the objective's world is no Failed close; his own
+    // Unsupported route is, and names it Unreachable; a deferred probe close waits the longer of the floor and its backoff.
+    var away = new BlacksiteObjectiveAttempts();
+    var awayClose = BlacksiteObjectivePolicy.DecideRelease(BlacksiteReleaseCause.NoProgress, away, 50f, reserved: true, attemptOpen: true,
+        missionObjective: true, routeProven: null, PayloadCartBlockerKind.None, 0f, 0f, 0f, HalfChassis, false, false, holderInWorld: false, holderReach: BlacksiteRouteReach.Unsupported);
+    Check(awayClose.Outcome == BlacksiteAttemptOutcome.Interrupted && away.Failures == 0 && awayClose.CloseCause == BlacksiteObjectiveCloseCause.ProgressBudget,
+        "#1305 C4: a holder in the other world closes Interrupted and his route is not asked");
+    var cut = new BlacksiteObjectiveAttempts();
+    var cutClose = BlacksiteObjectivePolicy.DecideRelease(BlacksiteReleaseCause.ApproachRefused, cut, 50f, reserved: true, attemptOpen: true,
+        missionObjective: true, routeProven: null, PayloadCartBlockerKind.None, 0f, 0f, 0f, HalfChassis, false, false, holderReach: BlacksiteRouteReach.Unsupported);
+    Check(cutClose.Outcome == BlacksiteAttemptOutcome.Failed && cut.Failures == 1 && cutClose.CloseCause == BlacksiteObjectiveCloseCause.Unreachable,
+        "#1305 G1: the holder's own Unsupported route charges the three-probe close and names it Unreachable");
+    var probeHistory = new BlacksiteObjectiveAttempts(); var probeCloses = new BlacksiteObjectiveAttempts();
+    float ProbeRetry() => BlacksiteObjectivePolicy.DecideRelease(BlacksiteReleaseCause.ApproachRefused, probeHistory, 50f, reserved: true,
+        attemptOpen: true, missionObjective: true, routeProven: null, PayloadCartBlockerKind.None, 0f, 0f, 0f, HalfChassis, false, false,
+        localAttempts: BlacksiteObjectivePolicy.LocalProbeBudget, probes: probeCloses).RetryAt;
+    Check(ProbeRetry() == 50f + BlacksiteObjectivePolicy.ReleaseRetrySeconds && ProbeRetry() == 53f && probeCloses.Failures == 2 && probeHistory.Failures == 0,
+        "#1078: a deferred probe close advances its own backoff and retries on the longer of the floor and that backoff");
 }
-// The 4462 shape itself - a release with no verdict - is still an ordinary charged failure, so the
-// six-failure history stays for every drop the cart's verdict did not answer.
-Check(BlacksiteObjectivePolicy.CartStuckAnswer(false, false, false) == BlacksiteCartStuckAnswer.None
-        && BlacksiteObjectiveAttempts.DropOutcome(BlacksiteAttemptOutcome.Failed, false) == BlacksiteAttemptOutcome.Failed,
-    "#1233 S1: a drop no verdict answered keeps its Failed outcome and the six-failure history");
-Console.WriteLine("PASS #1233 S1 policy (window round1-adamance-payload.log:4462-4489): the first portal refusal is terminal, no failure charged, no backoff; the record ends written off inside or staged outside within lift. The replay itself is the native -Check Entrance row.");
 // #1078 AC3 / the open question's decision: `outstanding` is held through the LIVE RECORD, and
 // BeginBoardingServer is deliberately not blocked on it. So the two backstops have to be shown still
 // firing with a re-armed mission objective outstanding - otherwise the repair would trade a ship that
@@ -1288,7 +1337,7 @@ for (float t = .5f; t <= 21.5f; t += .5f)
     chase.Track(t, chaseRemaining);
     chase.Tick(t, BlacksiteJobPhase.Travel, chaseRemaining);
 }
-Check(chase.LastProgressAt == 0f && chase.DistanceProgressCount == 0, "Track never moves the progress clock");
+Check(chase.LastProgressAt == 0f, "Track never moves the progress clock");
 Check(Math.Abs(chase.BestRemaining - 40f) < .001f, "Track keeps the all-time-best watermark; a receding goal is not a new baseline");
 // Tracking is not a veto on progress: an escort that is actually closing on the moving man is
 // credited through the same Track calls, because closure is still decided by Tick's own epsilon.
@@ -1327,7 +1376,7 @@ for (float t = .5f; t <= 21.5f; t += .5f)
     oscillating.Track(t, wobble);
     oscillating.Tick(t, BlacksiteJobPhase.Travel, wobble);
 }
-Check(oscillating.LastProgressAt == 0f && oscillating.DistanceProgressCount == 0, "a 40 to 42 m oscillation is never credited as progress");
+Check(oscillating.LastProgressAt == 0f, "a 40 to 42 m oscillation is never credited as progress");
 Check(Math.Abs(oscillating.BestRemaining - 40f) < .001f, "the watermark stays the best distance the attempt ever reached");
 // The same shape at route scale: an incomplete route was charged +30 m and a complete one was not,
 // and a member crossing a storey boundary flipped between them every ten seconds without going anywhere.
@@ -1339,7 +1388,7 @@ for (float t = .5f; t <= 21.5f; t += .5f)
     routeFlip.Track(t, charged);
     routeFlip.Tick(t, BlacksiteJobPhase.Travel, charged);
 }
-Check(routeFlip.LastProgressAt == 0f && routeFlip.DistanceProgressCount == 0, "a route flipping complete to incomplete is never credited as progress");
+Check(routeFlip.LastProgressAt == 0f, "a route flipping complete to incomplete is never credited as progress");
 
 Console.WriteLine("PASS oscillating chase and route-flip watermark (#989 C1 round 2).");
 
@@ -2054,3 +2103,5 @@ Check(BlacksiteSquadPlannerRules.ArmsFollowers(true, 0f),
 Console.WriteLine("PASS #1305 S7 re-slot gate: a lead goal change under one column spacing re-slots nobody; one spacing, or a stall, re-slots the followers.");
 WorldModelChecks.Run(Check);
 PlannerDirtyChecks.Run(Check);
+ReleaseDoorChecks.Run(Check);
+FailedStandChecks.Run(Check);

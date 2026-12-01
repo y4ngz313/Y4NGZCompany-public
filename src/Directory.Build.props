@@ -20,13 +20,45 @@
       https://nuget.samboy.dev/v3/index.json
     </RestoreAdditionalProjectSources>
     <GameManagedDir Condition="'$(GameManagedDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Lethal Company\Lethal Company_Data\Managed</GameManagedDir>
-    <TestProfileRoot Condition="'$(TestProfileRoot)' == ''">$(APPDATA)\com.kesomannen.gale\lethal-company\profiles\Current</TestProfileRoot>
-    <BepInExCore Condition="'$(BepInExCore)' == ''">$(TestProfileRoot)\BepInEx\core</BepInExCore>
-    <BepInExPlugins Condition="'$(BepInExPlugins)' == ''">$(TestProfileRoot)\BepInEx\plugins</BepInExPlugins>
+    <TestProfileRoot>$(Y4NGZ_GALE_PROFILE)</TestProfileRoot>
+    <BepInExCore Condition="'$(BepInExCore)' == '' and '$(TestProfileRoot)' != ''">$(TestProfileRoot)\BepInEx\core</BepInExCore>
+    <BepInExPlugins Condition="'$(BepInExPlugins)' == '' and '$(TestProfileRoot)' != ''">$(TestProfileRoot)\BepInEx\plugins</BepInExPlugins>
     <!-- The worktree this build is running from. Every worktree resolves the same
          $(TestProfileRoot), so this is the only thing that distinguishes one build's
          deploy from another's. This file lives in src\, one level below the root. -->
     <CompanyRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</CompanyRepoRoot>
   </PropertyGroup>
+
+  <!-- In Release the compiler records source and PDB paths under /_/ instead of this machine's checkout
+       path; netcode-patched DLLs get the same through MapPatchedPdbPath in src\Directory.Build.targets. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PathMap>$(CompanyRepoRoot)\=/_/</PathMap>
+  </PropertyGroup>
+
+  <!-- Compile-only discovery never sets TestProfileRoot or a deploy destination. -->
+  <Target Name="Y4NGZResolveDawnLibReference"
+          AfterTargets="ResolveTargetingPackAssets"
+          BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(BepInExPlugins)' == '' and '$(DawnLibReferencePath)' == '' and '@(Reference->WithMetadataValue('Identity', 'com.github.teamxiaolan.dawnlib'))' != ''">
+    <ItemGroup>
+      <Y4NGZDawnLibCandidate Include="$(AppData)\com.kesomannen.gale\lethal-company\profiles\*\BepInEx\plugins\TeamXiaolan-DawnLib\DawnLib\com.github.teamxiaolan.dawnlib.dll" />
+    </ItemGroup>
+    <PropertyGroup>
+      <DawnLibReferencePath>%(Y4NGZDawnLibCandidate.FullPath)</DawnLibReferencePath>
+    </PropertyGroup>
+    <Error Condition="'$(DawnLibReferencePath)' == ''"
+           Text="DawnLib reference not found: install TeamXiaolan-DawnLib in a Gale profile, or pass -p:DawnLibReferencePath=&lt;DLL path&gt;." />
+    <ItemGroup>
+      <Reference Condition="'%(Reference.Identity)' == 'com.github.teamxiaolan.dawnlib'">
+        <HintPath>$(DawnLibReferencePath)</HintPath>
+      </Reference>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ValidateGaleProfile"
+          BeforeTargets="NetcodePatchAndDeploy;DeployY4NGZAssemblyWithStamp"
+          Condition="'$(Configuration)' == 'Release'">
+    <Error Condition="'$(DeployTarget)' == ''" Text="Y4NGZ_GALE_PROFILE is not set (full Gale profile folder path) and no -p:TestProfileRoot was passed; deploying to 'Current' is retired (#714)." />
+  </Target>
 
 </Project>

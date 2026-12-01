@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Y4NGZCompany.ShipSystems.Surveillance;
+using static Checks;
 
 internal static class ExposureChecks
 {
@@ -31,5 +32,4 @@ internal static class ExposureChecks
         Check(fresh.NightBlend < 0.001f && Math.Abs(fresh.Gain - 1) < 0.001f, "Disabled mode returns to neutral");
         Console.WriteLine("CCTV exposure checks passed.");
     }
-    private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 }

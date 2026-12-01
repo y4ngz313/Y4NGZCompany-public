@@ -10,13 +10,18 @@
     <PackageReference Include="HarmonyX" Version="2.10.2" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonsPlusContract*.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractCatalogueFormatter.cs" Link="MoonContractCatalogueFormatter.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Moons/MoonRowText.cs" Link="MoonRowText.cs" />
     <Compile Include="../../src/Shared/MoonCatalogueDetailRow.cs" Link="MoonCatalogueDetailRow.cs" />
     <Compile Include="../../src/Shared/MoonCatalogueColumns.cs" Link="MoonCatalogueColumns.cs" />
     <!-- #1219 H2: the 'contracts' takeover with the real shop suppression predicate, against the
          Interactive Terminal API / Lategame Upgrades fixture shared with TerminalCompatibilityRegression. -->
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractLguTerminalTakeover.cs" Link="MoonContractLguTerminalTakeover.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Interop/TypeLookup.cs" Link="TypeLookup.cs" />
     <Compile Include="../../src/Y4NGZCompany/Core/Compatibility/LategameUpgradesShopSuppression.cs" Link="LategameUpgradesShopSuppression.cs" />
     <Compile Include="../../src/Y4NGZCompany/Core/Compatibility/LategameUpgradesMembers.cs" Link="LategameUpgradesMembers.cs" />
     <Compile Include="../TerminalCompatibilityRegression/LguTerminalFixture.cs" Link="LguTerminalFixture.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
+    <Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
   </ItemGroup>
 </Project>

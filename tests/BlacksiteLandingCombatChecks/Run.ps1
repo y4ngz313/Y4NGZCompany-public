@@ -58,8 +58,17 @@ $versionName = Split-Path (Split-Path (Split-Path $UnityEditor -Parent) -Parent)
 foreach ($source in @('BlacksiteRappelGeometry.cs','BlacksiteWorldLadder.cs','BlacksiteWorldLadderMotor.cs','BlacksiteWorldLadderColumn.cs','BlacksiteBodyCollision.cs','BlacksiteLandingGeometry.cs','BlacksiteFlightCorridor.cs','BlacksiteLandingSearch.cs','BlacksiteLandingApproach.cs','BlacksiteEntrancePolicy.cs','BlacksiteBoardingGeometry.cs','BlacksitePhysicalStep.cs','BlacksiteShipNavigation.cs','BlacksitePassageQueue.cs','BlacksiteHullBlockers.cs','BlacksiteShotgunTrace.cs','BlacksiteLandingGearPolicy.cs','BlacksiteLandingAccess.cs','BlacksiteTraversalPresentation.cs','BlacksiteCargoLayout.cs','BlacksiteCargoLayout.Lanes.cs','BlacksiteDeploymentPolicy.cs','BlacksiteRaidJob.cs','BlacksiteGroundRouteFollower.cs','BlacksiteArrivalPolicy.cs','BlacksiteMotionPolicy.cs','BlacksiteRecoveryLadder.cs','BlacksiteMotionResult.cs','BlacksiteResourceLease.cs','BlacksiteResourceLane.cs','BlacksiteResourceBroker.cs')) {
     Copy-Item -LiteralPath (Join-Path $repoRoot "src/Y4NGZCompany/Escalations/BlacksiteRetrieval/$source") -Destination $editorRoot
 }
+# #1788 S2: the search's cached candidate and repeat-visit job share the dependency-free JSON store.
+foreach ($source in @('BlacksiteLandingPlacementCache.cs','BlacksiteLandingPlacementJob.cs')) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot "src/Y4NGZCompany/Escalations/BlacksiteRetrieval/$source") -Destination $editorRoot
+}
+Copy-Item -LiteralPath (Join-Path $repoRoot 'src/Y4NGZCore/Core/Y4NGZJson.cs') -Destination $editorRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src/Y4NGZCompany/Escalations/_Shared/EnemyBodyCollision.cs') -Destination $editorRoot
+Copy-Item -LiteralPath (Join-Path $repoRoot 'src/Y4NGZCompany/Escalations/_Shared/MoonContractTimingScope.cs') -Destination $editorRoot
+Copy-Item -LiteralPath (Join-Path $repoRoot 'src/Y4NGZCompany/Escalations/_Shared/PlanGeometry.cs') -Destination $editorRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectivePolicy.cs') -Destination $editorRoot
+# #1305 K2: the policy's release decision reads the cart refusal's blocker kind (PayloadCartBlockerKind).
+Copy-Item -LiteralPath (Join-Path $repoRoot 'src/Y4NGZCompany/Contracts/Payload/PayloadCartBlocker.cs') -Destination $editorRoot
 # #1271 S2: the objective policy's stand and counter predicates read the route reach and the close cause (both Unity-free).
 # #1305 G1: the reach is the route service's verdict (BlacksiteReachability.Verdict.cs).
 foreach ($source in @('BlacksiteReachability.Verdict.cs','BlacksiteObjectiveCloseCause.cs')) {

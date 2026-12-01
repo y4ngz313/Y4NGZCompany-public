@@ -6,17 +6,32 @@ using Y4NGZCompany.Experience.UITheme;
 
 namespace Y4NGZUI
 {
-    public sealed class CombatReticleHud : MonoBehaviour
+    /// <summary>
+    /// #1523 (H1): what a ControlTips theme attachment may set on the combat reticle. While a chrome
+    /// is applied the reticle draws with it instead of <see cref="ReticleChrome.Unthemed"/>; geometry,
+    /// pulses and the vanilla cursor hand-off stay the reticle's own. While a drawer is set the reticle
+    /// draws none of its own bars and hands each frame to the drawer instead.
+    /// </summary>
+    internal interface IReticleThemeHost
+    {
+        void ApplyThemeChrome(ReticleChrome chrome);
+
+        void ReleaseThemeChrome();
+
+        /// <summary>
+        /// Hands drawing to <paramref name="drawer"/>, or back to the reticle's own bars when null. A drawer it
+        /// replaces is cleared first.
+        /// </summary>
+        void SetThemeDrawer(IReticleThemeDrawer drawer);
+    }
+
+    public sealed class CombatReticleHud : MonoBehaviour, IReticleThemeHost
     {
         private const float HitPulseDuration = 0.16f;
         private const float FirePulseDuration = 0.18f;
         private const float TargetAcquireDuration = 0.12f;
         private const float CrosshairFadeSpeed = 12f;
         private const float InteractionFadeSpeed = 10f;
-        private const float HitBarLength = 18f;
-        private const float HitBarThickness = 3f;
-        private const float FirePulseGapBoost = 6f;
-        private const float StreamOpenGapBoost = 3f;
         private const float WeaponAlpha = 0.78f;
         private const float ActiveTargetAlpha = 0.90f;
         private const float DisabledTargetAlpha = 0.40f;
@@ -42,21 +57,34 @@ namespace Y4NGZUI
         private CanvasGroup _hitGroup;
         private RectTransform[] _hitBars;
         private Image[] _hitBarImages;
-        private Color _reticleColor = Color.white;
-        private Color _hitMarkerColor = Color.white;
+        private ReticleChrome _chrome;
         private bool _themeSubscribed;
+        // #1560 (U2): the turret focus fade on the reticle's own root group (#1523 (S2): to 0, with [Hide HUD] At Stations
+        // on). The reticle sits outside the gameplay HUD host's root, so it fades beside it; its visibility stays its own SetActive.
+        private GameplayUiRootFade _dimFade;
+        private CanvasGroup _rootGroup;
+        private IReticleThemeDrawer _drawer;
 
         private ReticleShape _weaponShape;
         private ReticleShape _targetShape;
         private bool _weaponRequested;
         private bool _targetRequested;
+        private bool _markRequested;
         private float _weaponAlpha;
         private float _targetAlpha;
         private float _lastWeaponRadius = 10f;
+        private float _lastRestRadius = 10f; // the weapon's inner radius without the fire, hit and stream-open widening
         private float _hitPulseStart = -999f;
         private float _targetAcquireStart = -999f;
         private float _lastInteractTickTime = -999f;
         private int _lastActiveTargetKey;
+
+        // #1523 (H1): the ControlTips theme's hold on this reticle, bound only while Y4NGZUI owns
+        // ControlTips. A theme that applies its chrome replaces the unthemed chrome until it lets go.
+        private readonly HudSurfaceSlot _themeSlot = new HudSurfaceSlot(HudSurface.ControlTips);
+        private ReticleChrome _themeChrome;
+        private bool _hasThemeChrome;
+        private bool _themeSlotSubscribed;
 
         private PlayerControllerB _capturedCursorPlayer;
         private Image _capturedCursorIcon;
@@ -72,7 +100,7 @@ namespace Y4NGZUI
         /// </summary>
         public static void UpdateWeaponState(PlayerControllerB player)
         {
-            if (!GameplayUiVisibility.IsVisible || !CanPresentForPlayer(player))
+            if (!ReticleGate.Open(new PlayerGate(player)))
             {
                 if (_instance != null)
                     _instance.SetWeaponState(ReticleShape.None);
@@ -96,7 +124,8 @@ namespace Y4NGZUI
         /// </summary>
         internal static void CaptureInteractionState(PlayerControllerB player)
         {
-            if (!GameplayUiVisibility.IsVisible || !CanPresentForPlayer(player))
+            var gate = new PlayerGate(player);
+            if (!ReticleGate.Open(in gate))
             {
                 SetPresentationVisible(false);
                 return;
@@ -117,6 +146,8 @@ namespace Y4NGZUI
                     capturedSprite,
                     capturedColor);
             }
+
+            SyncCentreMark(in gate, capturedEnabled);
 
             // Weapon-context only (Y4NGZUpgrades#384): the registered provider reports true only
             // while a weapon that draws a reticle is held. Without a provider there is no weapon
@@ -197,6 +228,8 @@ namespace Y4NGZUI
             if (_instance == null)
                 return;
 
+            // #1523 (H1): the theme lets go of the reticle before it is destroyed.
+            _instance.ReleaseThemeSlot();
             _instance.ClearPresentationAndRestoreCursor();
             Object.Destroy(_instance.gameObject);
             _instance = null;
@@ -210,15 +243,48 @@ namespace Y4NGZUI
             _instance.ClearPresentationAndRestoreCursor();
         }
 
-        private static bool CanPresentForPlayer(PlayerControllerB player)
+        // The reticle's gate terms, each read from the engine only when the gate reaches it.
+        private readonly struct PlayerGate : IReticleGateSource
         {
-            if (player == null || !player.IsOwner || !player.isPlayerControlled)
-                return false;
-            if (player != GameNetworkManager.Instance?.localPlayerController || player.isPlayerDead)
-                return false;
-            if (player.quickMenuManager != null && player.quickMenuManager.isMenuOpen)
-                return false;
-            return !player.isTypingChat && !player.inTerminalMenu && !player.inSpecialMenu;
+            private readonly PlayerControllerB _player;
+
+            internal PlayerGate(PlayerControllerB player) => _player = player;
+
+            public bool UiVisible => GameplayUiVisibility.IsVisible;
+            public bool Owner => _player != null && _player.IsOwner;
+            public bool Controlled => _player != null && _player.isPlayerControlled;
+            public bool Local => _player != null && _player == GameNetworkManager.Instance?.localPlayerController;
+            public bool Dead => _player != null && _player.isPlayerDead;
+            public bool MenuOpen => _player != null && _player.quickMenuManager != null && _player.quickMenuManager.isMenuOpen;
+            public bool TypingChat => _player != null && _player.isTypingChat;
+            public bool InTerminalMenu => _player != null && _player.inTerminalMenu;
+            public bool InSpecialMenu => _player != null && _player.inSpecialMenu;
+        }
+
+        /// <summary>
+        /// Asks for the centre mark, or withdraws it, from the same gate the weapon reticle passed. With the setting off
+        /// it only withdraws a request still standing. With the setting on and no reticle yet, this is the one place that
+        /// builds it. <paramref name="cursorIconShowing"/> is the game's own icon as the player's Update left it, read
+        /// before this reticle hides or fades it.
+        /// </summary>
+        private static void SyncCentreMark(in PlayerGate gate, bool cursorIconShowing)
+        {
+            CombatReticleHud hud = _instance;
+            if (!ReticleSettings.ShowCrosshair)
+            {
+                if (hud != null)
+                    hud.SetCentreMark(false);
+                return;
+            }
+
+            if (hud == null)
+            {
+                hud = Ensure();
+                if (hud == null)
+                    return;
+            }
+
+            hud.SetCentreMark(CentreMark.Requested(in gate, hud.WeaponShown, cursorIconShowing));
         }
 
         private static int ComputeTargetKey(
@@ -263,7 +329,10 @@ namespace Y4NGZUI
 
             CombatReticleHud hud = go.AddComponent<CombatReticleHud>();
             hud.Build();
+            hud.FollowTurretFocus();
             _instance = hud;
+            hud.SubscribeThemeSlot();
+            hud.SyncThemeSlot();
             return hud;
         }
 
@@ -279,6 +348,7 @@ namespace Y4NGZUI
 
         private void OnDisable()
         {
+            _drawer?.ClearReticle();
             if (!_themeSubscribed)
                 return;
             UiTheme.ThemeChanged -= OnThemeChanged;
@@ -288,24 +358,135 @@ namespace Y4NGZUI
         private void OnThemeChanged(HudColorPreset preset) => ApplyTheme();
 
         /// <summary>
-        /// Resolves the two palette colours the reticle draws from. Segment colour is written
-        /// per frame by <see cref="ApplySegment"/>, so only the hit bars - whose colour is set
-        /// once at build and modulated by the group's alpha - need retinting here. Runs before
-        /// <see cref="Build"/> has allocated the pools on the first enable, hence the guards.
+        /// Resolves the chrome without touching provider geometry or pulse state. Segments compare
+        /// their final styled dimensions and colors in <see cref="ApplySegment"/>; hit bars are
+        /// restyled here. The first enable runs before <see cref="Build"/> allocates the pools.
+        /// #1523 (H1): while a theme has applied its chrome that chrome is drawn; #1523 (T1):
+        /// otherwise the unthemed chrome with the Color Theme accent.
         /// </summary>
         private void ApplyTheme()
         {
-            _reticleColor = Y4ngzUiStyle.White;
-            _hitMarkerColor = Y4ngzUiStyle.Warning;
+            _chrome = _hasThemeChrome ? _themeChrome : ReticleChrome.Unthemed(UiThemeState.Palette.Accent);
 
-            if (_hitBarImages == null)
+            if (_hitBarImages == null || _hitBars == null)
                 return;
+            Vector2 hitBarSize = new Vector2(ReticleGeometry.HitBarLength, ReticleGeometry.HitBarThickness * _chrome.StrokeScale);
             for (int i = 0; i < _hitBarImages.Length; i++)
             {
-                if (_hitBarImages[i] != null)
-                    _hitBarImages[i].color = _hitMarkerColor;
+                if (_hitBarImages[i] != null && _hitBarImages[i].color != _chrome.HitMarkerColor)
+                    _hitBarImages[i].color = _chrome.HitMarkerColor;
+                if (_hitBars[i] != null && _hitBars[i].sizeDelta != hitBarSize)
+                    _hitBars[i].sizeDelta = hitBarSize;
             }
         }
+
+        /// <summary>
+        /// #1523 (H1): true while the reticle hides or fades the vanilla cursor icon for a target cue,
+        /// so a theme's own cursor yields to the cue as the vanilla icon does.
+        /// </summary>
+        internal static bool SuppressesVanillaCursor => _instance != null && _instance._cursorSuppressed;
+
+        void IReticleThemeHost.ApplyThemeChrome(ReticleChrome chrome)
+        {
+            _themeChrome = chrome;
+            _hasThemeChrome = true;
+            ApplyTheme();
+        }
+
+        void IReticleThemeHost.ReleaseThemeChrome()
+        {
+            if (!_hasThemeChrome)
+                return;
+            _hasThemeChrome = false;
+            ApplyTheme();
+        }
+
+        void IReticleThemeHost.SetThemeDrawer(IReticleThemeDrawer drawer)
+        {
+            if (ReferenceEquals(drawer, _drawer))
+                return;
+            IReticleThemeDrawer replaced = _drawer;
+            _drawer = drawer;
+            replaced?.ClearReticle();
+            if (drawer == null)
+                return;
+
+            // The pooled bars and the hit marker stay hidden while the drawer draws; their applied caches keep
+            // matching what each holds, so the first own draw after release rewrites exactly what differs.
+            HideAllSegments();
+            if (_hitGroup != null)
+            {
+                _hitGroup.alpha = 0f;
+                _appliedHitAlpha = 0f;
+            }
+        }
+
+        /// <summary>
+        /// #1523 (H1): the slot follows ControlTips ownership and the active package for the whole
+        /// life of this instance, active or not, so ownership loss always releases the theme first.
+        /// </summary>
+        private void SubscribeThemeSlot()
+        {
+            if (_themeSlotSubscribed)
+                return;
+            HudSurfaceOwnership.OwnershipChanged += SyncThemeSlot;
+            HudThemePackages.Changed += SyncThemeSlot;
+            GameplayHudMotion.LayoutChanged += RefreshThemeSlot;
+            _themeSlotSubscribed = true;
+        }
+
+        private void SyncThemeSlot()
+        {
+            if (!PromptPresentationPolicy.BindsThemeSlot(HudSurfaceOwnership.OwnerOf(HudSurface.ControlTips),
+                    this != null, HudThemePackages.RendererFor(HudSurface.ControlTips) != null))
+            {
+                _themeSlot.Unbind();
+                return;
+            }
+
+            if (!ReferenceEquals(_themeSlot.Root, transform))
+                _themeSlot.Bind(transform);
+            else
+                _themeSlot.SyncIfChanged();
+        }
+
+        // A resolution change moves the canvas units a hairline stroke converts through.
+        private void RefreshThemeSlot() => _themeSlot.Refresh();
+
+        private void ReleaseThemeSlot()
+        {
+            if (_themeSlotSubscribed)
+            {
+                HudSurfaceOwnership.OwnershipChanged -= SyncThemeSlot;
+                HudThemePackages.Changed -= SyncThemeSlot;
+                GameplayHudMotion.LayoutChanged -= RefreshThemeSlot;
+                _themeSlotSubscribed = false;
+            }
+            _themeSlot.Unbind();
+        }
+
+        // A scene change can destroy the canvas, and this reticle with it, without DestroyInstance.
+        private void OnDestroy()
+        {
+            ReleaseThemeSlot();
+            _drawer?.ClearReticle();
+            _drawer = null;
+            GameplayUiVisibility.TurretHudHideChanged -= OnTurretHudHideChanged;
+        }
+
+        // #1560 (U2): the root group the turret fade writes, under the registry's holder rule, starting where the focus is
+        // now. #1523 (S2): to 0 while [Hide HUD] At Stations is on, not at all while it is off.
+        private void FollowTurretFocus()
+        {
+            _rootGroup = gameObject.AddComponent<CanvasGroup>();
+            _dimFade = new GameplayUiRootFade(_rootGroup, null, true);
+            _dimFade.SetDim(GameplayUiVisibility.IsTurretHidingHud, 0f, 0f);
+            GameplayUiVisibility.TurretHudHideChanged += OnTurretHudHideChanged;
+        }
+
+        // An inactive reticle shows nothing and steps nothing, so it takes the new state at once.
+        private void OnTurretHudHideChanged(bool hides, float seconds) =>
+            _dimFade.SetDim(hides, 0f, isActiveAndEnabled ? seconds : 0f);
 
         private void Build()
         {
@@ -331,12 +512,10 @@ namespace Y4NGZUI
                 AddPooledSegment(i);
 
             _hitGroup = CreateGroup("HitMarker");
-            _hitBars = new RectTransform[4];
-            _hitBarImages = new Image[4];
-            AddHitBar(0, new Vector2(-9f, 9f), 45f);
-            AddHitBar(1, new Vector2(9f, 9f), -45f);
-            AddHitBar(2, new Vector2(-9f, -9f), -45f);
-            AddHitBar(3, new Vector2(9f, -9f), 45f);
+            _hitBars = new RectTransform[ReticleGeometry.HitBars.Length];
+            _hitBarImages = new Image[ReticleGeometry.HitBars.Length];
+            for (int i = 0; i < ReticleGeometry.HitBars.Length; i++)
+                AddHitBar(i, ReticleGeometry.HitBars[i]);
             _hitGroup.alpha = 0f;
             _appliedHitAlpha = 0f;
 
@@ -378,14 +557,14 @@ namespace Y4NGZUI
             Image image = segmentObject.AddComponent<Image>();
             image.sprite = GetPixelSprite();
             image.raycastTarget = false;
-            image.color = _reticleColor;
+            image.color = _chrome.SegmentColor;
 
             _segmentRects[index] = rect;
             _segmentImages[index] = image;
             segmentObject.SetActive(false);
         }
 
-        private void AddHitBar(int index, Vector2 position, float rotation)
+        private void AddHitBar(int index, ReticleSegment bar)
         {
             GameObject barObject = new GameObject("HitBar");
             barObject.transform.SetParent(_hitGroup.transform, worldPositionStays: false);
@@ -394,14 +573,14 @@ namespace Y4NGZUI
             rect.anchorMin = new Vector2(0.5f, 0.5f);
             rect.anchorMax = new Vector2(0.5f, 0.5f);
             rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.sizeDelta = new Vector2(HitBarLength, HitBarThickness);
-            rect.anchoredPosition = position;
-            rect.localRotation = Quaternion.Euler(0f, 0f, rotation);
+            rect.sizeDelta = new Vector2(bar.Width, bar.Height * _chrome.StrokeScale);
+            rect.anchoredPosition = new Vector2(bar.X, bar.Y);
+            rect.localRotation = Quaternion.Euler(0f, 0f, bar.RotationDegrees);
 
             Image image = barObject.AddComponent<Image>();
             image.sprite = GetPixelSprite();
             image.raycastTarget = false;
-            image.color = _hitMarkerColor;
+            image.color = _chrome.HitMarkerColor;
             _hitBars[index] = rect;
             _hitBarImages[index] = image;
         }
@@ -415,6 +594,43 @@ namespace Y4NGZUI
                 gameObject.SetActive(true);
             }
         }
+
+        // A weapon reticle is requested or still fading out.
+        private bool WeaponShown => _weaponRequested || _weaponAlpha > 0.001f;
+
+        // The mark draws only where no weapon reticle or cue does, so two marks never share the centre.
+        private bool MarkDrawn => _markRequested && _weaponAlpha <= 0.001f && _targetAlpha <= 0.001f;
+
+        // LateUpdate runs after this frame's Update drew, so a withdrawal here redraws without the mark at once rather than
+        // leaving it beside the game's icon or a cue for the frame that renders. No fade steps.
+        private void SetCentreMark(bool requested)
+        {
+            if (_markRequested == requested)
+                return;
+
+            bool wasDrawn = MarkDrawn;
+            _markRequested = requested;
+            if (requested)
+                gameObject.SetActive(true);
+            else if (wasDrawn && gameObject.activeSelf)
+                RedrawWithoutMark();
+        }
+
+        private void RedrawWithoutMark()
+        {
+            float now = Time.unscaledTime;
+            HitPulse(now, out float hitStrength, out float hitScale);
+            DrawCombinedGeometry(_lastWeaponRadius, TargetScale(now), hitStrength, hitScale);
+            if (!_weaponRequested && !_targetRequested && !AnythingDraws(hitStrength))
+                gameObject.SetActive(false);
+        }
+
+        private float TargetScale(float now) => _targetRequested && _targetShape != ReticleShape.DisabledInteractable
+            ? Mathf.Lerp(1f, 1.25f, Mathf.Clamp01((now - _targetAcquireStart) / TargetAcquireDuration))
+            : 1f;
+
+        private bool AnythingDraws(float hitStrength) =>
+            _weaponAlpha > 0.001f || _targetAlpha > 0.001f || hitStrength > 0.01f || MarkDrawn;
 
         private bool SetTargetState(ReticleShape shape, int targetKey)
         {
@@ -460,7 +676,8 @@ namespace Y4NGZUI
                 ? DisabledTargetAlpha
                 : ActiveTargetAlpha;
             EnsureDrawnLast();
-            DrawCombinedGeometry(_lastWeaponRadius, 1f);
+            HitPulse(Time.unscaledTime, out float hitStrength, out float hitScale);
+            DrawCombinedGeometry(_lastWeaponRadius, 1f, hitStrength, hitScale);
         }
 
         private void ClearTargetAndRestoreCursor()
@@ -488,7 +705,7 @@ namespace Y4NGZUI
                      || _appliedCursorMode != VanillaCursorIconMode.Fade
                      || color.a > 0.001f)
             {
-                // Fade is the only mode that mutates colour. Retain the last non-zero baseline while
+                // Fade is the only mode that mutates color. Retain the last non-zero baseline while
                 // our own alpha-zero write is what the next LateUpdate observes.
                 _capturedCursorColor = color;
             }
@@ -561,12 +778,14 @@ namespace Y4NGZUI
         {
             _weaponRequested = false;
             _targetRequested = false;
+            _markRequested = false;
             _weaponShape = ReticleShape.None;
             _targetShape = ReticleShape.None;
             _weaponAlpha = 0f;
             _targetAlpha = 0f;
             _lastActiveTargetKey = 0;
             ReleaseCursorCapture();
+            _drawer?.ClearReticle();
 
             if (_hitGroup != null)
             {
@@ -579,6 +798,7 @@ namespace Y4NGZUI
 
         private void Update()
         {
+            _dimFade?.Step(Time.unscaledDeltaTime);
             UpdateVisuals();
         }
 
@@ -623,8 +843,7 @@ namespace Y4NGZUI
                     fireStrength = 1f - fireAge / FirePulseDuration;
             }
 
-            float hitT = Mathf.Clamp01((now - _hitPulseStart) / HitPulseDuration);
-            float hitStrength = hitT < 1f ? 1f - hitT * hitT : 0f;
+            HitPulse(now, out float hitStrength, out float hitScale);
             bool streamOpen = _weaponRequested
                               && _weaponShape == ReticleShape.Stream
                               && fireFeedbackEnabled
@@ -650,11 +869,10 @@ namespace Y4NGZUI
                 requestedTargetAlpha,
                 Time.unscaledDeltaTime * InteractionFadeSpeed);
 
-            if (_hitGroup != null)
+            if (_hitGroup != null && _drawer == null)
             {
                 // Outside a hit pulse both values are already settled at their idle state, and the
                 // group is invisible either way, so nothing is written until a pulse changes them.
-                float hitScale = Mathf.Lerp(0.9f, 1.34f, hitT < 1f ? hitT : 1f);
                 if (!Mathf.Approximately(_appliedHitAlpha, hitStrength))
                 {
                     _appliedHitAlpha = hitStrength;
@@ -669,20 +887,13 @@ namespace Y4NGZUI
 
             if (_weaponRequested)
             {
-                _lastWeaponRadius = ResolveCrosshairInnerRadius(
-                    fireStrength,
-                    hitStrength,
-                    streamOpen);
+                _lastRestRadius = ResolveRestInnerRadius();
+                _lastWeaponRadius = ReticleGeometry.PulsedRadius(_lastRestRadius, fireStrength, hitStrength, streamOpen);
             }
 
-            float targetScale = 1f;
-            if (_targetRequested && _targetShape != ReticleShape.DisabledInteractable)
-            {
-                float acquireT = Mathf.Clamp01((now - _targetAcquireStart) / TargetAcquireDuration);
-                targetScale = Mathf.Lerp(1f, 1.25f, acquireT);
-            }
+            float targetScale = TargetScale(now);
 
-            DrawCombinedGeometry(_lastWeaponRadius, targetScale);
+            DrawCombinedGeometry(_lastWeaponRadius, targetScale, hitStrength, hitScale);
 
             if (!_weaponRequested && _weaponAlpha <= 0.001f)
             {
@@ -691,14 +902,19 @@ namespace Y4NGZUI
             if (!_targetRequested && _targetAlpha <= 0.001f)
                 _targetShape = ReticleShape.None;
 
-            bool anyVisible = _weaponAlpha > 0.001f
-                              || _targetAlpha > 0.001f
-                              || hitStrength > 0.01f;
-            if (!anyVisible)
+            if (!AnythingDraws(hitStrength))
                 gameObject.SetActive(false);
         }
 
-        private void DrawCombinedGeometry(float weaponRadius, float targetScale)
+        // The hit pulse at unscaled time now: its strength (1 at the hit, easing to 0) and the marker's scale (0.9 to 1.34).
+        private void HitPulse(float now, out float strength, out float scale)
+        {
+            float t = Mathf.Clamp01((now - _hitPulseStart) / HitPulseDuration);
+            strength = t < 1f ? 1f - t * t : 0f;
+            scale = Mathf.Lerp(0.9f, 1.34f, t);
+        }
+
+        private void DrawCombinedGeometry(float weaponRadius, float targetScale, float hitStrength, float hitScale)
         {
             bool targetVisible = _targetShape != ReticleShape.None && _targetAlpha > 0.001f;
 
@@ -726,11 +942,24 @@ namespace Y4NGZUI
                     weaponCount);
             }
 
-            int total = weaponCount + targetCount;
+            int cueEnd = weaponCount + targetCount;
+            int markCount = MarkDrawn ? ReticleGeometry.BuildCentreMark(_segments, cueEnd) : 0;
+            int total = cueEnd + markCount;
+            if (_drawer != null)
+            {
+                bool disabled = _targetShape == ReticleShape.DisabledInteractable;
+                _drawer.DrawReticle(new ReticleFrame(_segments, _weaponShape, weaponCount, _targetShape, targetCount,
+                    _weaponAlpha / WeaponAlpha, _targetAlpha / (disabled ? DisabledTargetAlpha : ActiveTargetAlpha), weaponRadius,
+                    _lastRestRadius, hitStrength, hitScale, _rootGroup != null ? _rootGroup.alpha : 1f, markCount));
+                return;
+            }
+
             for (int i = 0; i < total; i++)
             {
-                float alpha = i < weaponCount ? _weaponAlpha : _targetAlpha;
-                ApplySegment(i, _segments[i], alpha);
+                if (i >= cueEnd)
+                    ApplySegment(i, _segments[i], _chrome.MarkColor, CentreMark.Alpha);
+                else
+                    ApplySegment(i, _segments[i], _chrome.SegmentColor, i < weaponCount ? _weaponAlpha : _targetAlpha);
             }
 
             for (int i = total; i < ReticleGeometry.PoolSize; i++)
@@ -740,8 +969,9 @@ namespace Y4NGZUI
             }
         }
 
-        private void ApplySegment(int index, ReticleSegment segment, float alpha)
+        private void ApplySegment(int index, ReticleSegment segment, Color ink, float alpha)
         {
+            segment = _chrome.ApplyStroke(segment);
             RectTransform rect = _segmentRects[index];
             bool applied = _segmentApplied[index];
             ReticleSegment last = _appliedSegments[index];
@@ -753,8 +983,8 @@ namespace Y4NGZUI
             if (!applied || last.RotationDegrees != segment.RotationDegrees)
                 rect.localRotation = Quaternion.Euler(0f, 0f, segment.RotationDegrees);
 
-            Color color = _reticleColor;
-            color.a = Mathf.Clamp01(alpha * segment.Opacity);
+            Color color = ink;
+            color.a = Mathf.Clamp01(color.a * alpha * segment.Opacity);
             if (!applied || _appliedSegmentColors[index] != color)
             {
                 _appliedSegmentColors[index] = color;
@@ -779,37 +1009,11 @@ namespace Y4NGZUI
             }
         }
 
-        private float ResolveCrosshairInnerRadius(
-            float fireStrength,
-            float hitStrength,
-            bool streamOpen)
+        // The weapon's inner radius at rest: the provider's, else the family's fixed radius.
+        private float ResolveRestInnerRadius()
         {
             float radius = ResolveConeViewRadius();
-            if (radius < 0f)
-                radius = ResolveFixedFamilyRadius(_weaponShape);
-
-            float pulse = Mathf.Max(fireStrength, hitStrength * 0.75f);
-            radius += FirePulseGapBoost * pulse;
-            if (streamOpen)
-                radius += StreamOpenGapBoost;
-            return radius;
-        }
-
-        private static float ResolveFixedFamilyRadius(ReticleShape shape)
-        {
-            switch (shape)
-            {
-                case ReticleShape.Marksman:
-                    return 9f;
-                case ReticleShape.Rifle:
-                    return 12f;
-                case ReticleShape.Shotgun:
-                    return 16f;
-                case ReticleShape.Stream:
-                    return 14f;
-                default:
-                    return 10f;
-            }
+            return radius < 0f ? ReticleGeometry.FixedFamilyRadius(_weaponShape) : radius;
         }
 
         /// <summary>

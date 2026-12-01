@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
 
 namespace Y4NGZCore.Lifecycle
 {
@@ -7,12 +10,12 @@ namespace Y4NGZCore.Lifecycle
     /// The ordered per-frame pump every Y4NGZ feature ticks through, and the ordered shutdown
     /// every one of them tears down through.
     ///
-    /// <para><b>The problem it solves.</b> One host object ran one <c>LateUpdate</c> that called
-    /// six systems in a deliberate order (see <see cref="ModuleTickOrder"/>). After the split
-    /// there are three plugins and three hosts, and the order across them would be decided by
+    /// <para><b>The problem it solves.</b> Each plugin has its own host and its own
+    /// <c>LateUpdate</c>, and the order across hosts would be decided by
     /// Unity's script execution order — effectively the BepInEx load order. Features register
-    /// here with a declared slot instead, and whichever host pumps the registry runs them in
-    /// the declared order regardless of how many hosts exist or which one won the load race.</para>
+    /// here with a declared slot (see <see cref="ModuleTickOrder"/>) instead, and whichever host
+    /// pumps the registry runs them in the declared order regardless of how many hosts exist or
+    /// which one won the load race.</para>
     ///
     /// <para><b>Stable sort, always.</b> Two subscribers at the same order value run in
     /// registration order, never in some hash order that varies per process. The registry
@@ -22,17 +25,16 @@ namespace Y4NGZCore.Lifecycle
     ///
     /// <para><b>One subscriber's exception never skips the rest.</b> A throwing tick is
     /// caught, warned once per subscriber, and the pump continues with the next slot. A pump
-    /// that unwound would stop the input watchdog — the last entry — every frame a feature
-    /// earlier in the table threw, which is precisely when its report is wanted.</para>
+    /// that unwound would stop every later entry each frame a feature earlier in the table
+    /// threw.</para>
     ///
-    /// <para><b>Teardown is the same machinery, scoped per owner.</b> The pre-split shutdown
-    /// was a single ordered block behind one static latch. Here each feature registers its own
-    /// shutdown at its own slot and under its own assembly identity;
+    /// <para><b>Teardown is the same machinery, scoped per owner.</b> Each feature registers
+    /// its own shutdown at its own slot and under its own assembly identity;
     /// <see cref="RunTeardown"/> runs and latches the owners the calling host names, so the
-    /// second caller (a host's OnDestroy racing a plugin's OnDestroy) is a no-op exactly as
-    /// before. A process-wide latch would have been correct in the monolith and wrong after the
-    /// split, where the first of three hosts to die would tear down the other two plugins and
-    /// then silence their own OnDestroy — see <c>_tornDownOwners</c>.</para>
+    /// second caller (a host's OnDestroy racing a plugin's OnDestroy) is a no-op. A
+    /// process-wide latch would be wrong with several hosts, where the first host to die would
+    /// tear down the other plugins and then silence their own OnDestroy — see
+    /// <c>_tornDownOwners</c>.</para>
     ///
     /// <para><b>Not thread-safe, by design.</b> Everything here is called from the Unity main
     /// thread — registrations at plugin Awake, the pump from LateUpdate, teardown from
@@ -49,20 +51,23 @@ namespace Y4NGZCore.Lifecycle
             internal string Label;
             internal Action Callback;
             internal bool Faulted;
+
+            // Cost in the current perf window, in timestamp ticks; the perf report reads and
+            // clears it every window.
+            internal long WindowTicks;
+            internal long WindowMaxTicks;
         }
 
         private static readonly List<Entry> _ticks = new List<Entry>();
         private static readonly List<Entry> _teardowns = new List<Entry>();
-        private static readonly List<string> _faultLog = new List<string>();
 
         /// <summary>
         /// Which owners have already torn down. Per owner, not one process-wide bool.
         ///
-        /// <para><b>Why (#612 task 1.4, F7).</b> A single latch is correct in the monolith,
-        /// where one host owns everything, and silently wrong the moment there are three. Each
-        /// plugin gets its own host GameObject and its own <c>OnDestroy</c>; with one latch the
-        /// first host to die would run <em>every</em> plugin's shutdown — tearing down two
-        /// plugins that are still alive and still ticking — and the other two hosts'
+        /// <para><b>Why.</b> A single latch is silently wrong with several hosts. Each
+        /// plugin has its own host GameObject and its own <c>OnDestroy</c>; with one latch the
+        /// first host to die would run <em>every</em> plugin's shutdown — tearing down
+        /// plugins that are still alive and still ticking — and the other hosts'
         /// <c>OnDestroy</c> would then find the latch set and do nothing. Both halves of that
         /// are bugs, and neither produces an error.</para>
         /// </summary>
@@ -73,15 +78,41 @@ namespace Y4NGZCore.Lifecycle
         private static bool _teardownsSorted = true;
 
         /// <summary>
-        /// Optional sink for the one-shot warning a faulting subscriber produces. Left unset in
-        /// the off-engine harness; bound to a BepInEx logger by the plugin.
+        /// Owner (the plugin GUID a subscriber registered under) to the sink for that owner's
+        /// warnings. <c>CorePlugin</c> binds it to each plugin's own log source; unset in the
+        /// off-engine harness, where warnings are dropped.
         /// </summary>
-        public static Action<string> WarningSink { get; set; }
+        internal static Func<string, Action<string>> SinkForOwner { get; set; }
+
+        // The perf window. Y4NGZPerformance bills every subscriber to whichever host's
+        // LateUpdate pumped the registry first, so a playtest log cannot say which subscriber
+        // costs what; the registry is the only place that sees each call, so it measures them.
+        private const long PerfWindowSeconds = 10;
+        private const long PerfReportCooldownSeconds = 30;
+        private const double PerfReportThresholdMsPerFrame = 0.25;
+        private const double PerfListThresholdMsPerFrame = 0.02;
+
+        private static bool _perfWindowOpen;
+        private static long _perfWindowStart;
+        private static int _perfWindowFrames;
+        private static bool _perfHasReported;
+        private static long _perfLastReport;
 
         /// <summary>
-        /// True once every owner that registered a shutdown has torn down. In the monolith,
-        /// where one host tears down all three owners in one call, this is the same answer the
-        /// old single latch gave. Ask <see cref="HasOwnerTornDown"/> for one owner.
+        /// Test seam: replaces <see cref="Stopwatch.GetTimestamp"/> as the pump's clock. Null in
+        /// the shipped runtime, which then calls the stopwatch directly.
+        /// </summary>
+        internal static Func<long> TimestampSourceForTests { get; set; }
+
+        /// <summary>
+        /// Test seam: ticks per second of <see cref="TimestampSourceForTests"/>. Zero or less
+        /// means <see cref="Stopwatch.Frequency"/>.
+        /// </summary>
+        internal static long TimestampFrequencyForTests { get; set; }
+
+        /// <summary>
+        /// True once every owner that registered a shutdown has torn down. Ask
+        /// <see cref="HasOwnerTornDown"/> for one owner.
         /// </summary>
         public static bool HasTornDown
         {
@@ -107,12 +138,6 @@ namespace Y4NGZCore.Lifecycle
         /// <c>Time.frameCount</c> takes, so the very first pump is never swallowed.
         /// </summary>
         private static int _lastTickedFrame = int.MinValue;
-
-        /// <summary>How many per-frame subscribers are registered.</summary>
-        public static int TickCount => _ticks.Count;
-
-        /// <summary>How many shutdown subscribers are registered.</summary>
-        public static int TeardownCount => _teardowns.Count;
 
         /// <summary>
         /// Register a per-frame callback at <paramref name="order"/> — use a constant from
@@ -144,7 +169,7 @@ namespace Y4NGZCore.Lifecycle
             if (callback == null)
                 return false;
 
-            // #613 task 2.1 (V2): a torn-down owner may not re-register. RunTeardown removes an
+            // A torn-down owner may not re-register. RunTeardown removes an
             // owner's entries when it runs, and this is the other half of that: without it, a
             // late registration from a plugin that has already shut down would reappear in the
             // pump and be ticked by a SURVIVING host, against exactly the dismantled state the
@@ -180,20 +205,17 @@ namespace Y4NGZCore.Lifecycle
         /// per distinct <paramref name="frameToken"/>. Returns how many ran without throwing, and
         /// <c>0</c> for a repeat call within the same frame.
         ///
-        /// <para><b>Why this overload exists (#613 task 2.1).</b> Until the Ship Systems split
-        /// there was exactly one host GameObject, so exactly one <c>LateUpdate</c> pumped this
-        /// registry. There are two now (three after Wave 3), each owning its own plugin's
+        /// <para><b>Why this overload exists.</b> Every plugin's host owns its own plugin's
         /// lifetime, and every one of them has to pump — a host that did not would stop ticking
-        /// the moment the plugin that does pump is not installed, which is the whole point of the
-        /// split. But <see cref="Tick()"/> runs <em>every</em> registered subscriber, not just the
-        /// caller's own: the ordering guarantee from #612 task 1.4 is that all subscribers run in
-        /// one <see cref="ModuleTickOrder"/> sequence regardless of which host's frame reached
+        /// the moment the plugin that does pump is not installed. But <see cref="Tick()"/> runs
+        /// <em>every</em> registered subscriber, not just the caller's own: all subscribers run
+        /// in one <see cref="ModuleTickOrder"/> sequence regardless of which host's frame reached
         /// them, and per-owner pumping would give that ordering back to Unity's script execution
         /// order. So every host pumps the whole list, and the list must run once.</para>
         ///
-        /// <para>Without this de-duplication the two hosts would run every subscriber
-        /// <em>twice</em> per frame — the ship-systems tick, the quota tick, the gameplay-UI
-        /// publish and the input watchdog's sample, all doubled, silently.</para>
+        /// <para>Without this de-duplication the hosts would run every subscriber
+        /// <em>twice</em> per frame — the ship-systems tick, the quota tick and the gameplay-UI
+        /// publish, all doubled, silently.</para>
         ///
         /// <para><paramref name="frameToken"/> is any value that changes exactly once per frame;
         /// callers pass <c>UnityEngine.Time.frameCount</c>. It is a parameter rather than read
@@ -225,14 +247,132 @@ namespace Y4NGZCore.Lifecycle
         {
             EnsureSorted(_ticks, ref _ticksSorted);
 
+            // One timestamp between consecutive calls, so each call is billed the span
+            // from the previous call's end to its own end. Teardown is never timed.
+            long before = ReadTimestamp();
+            if (!_perfWindowOpen)
+            {
+                _perfWindowOpen = true;
+                _perfWindowStart = before;
+            }
+
             int ran = 0;
             for (int i = 0; i < _ticks.Count; i++)
             {
-                if (Invoke(_ticks[i], "tick"))
+                // Captured before Invoke: a subscriber can tear an owner down mid-pump, which
+                // compacts _ticks, and the cost still belongs to the entry that just ran.
+                Entry entry = _ticks[i];
+                if (Invoke(entry, "tick"))
                     ran++;
+
+                long after = ReadTimestamp();
+                long spent = after - before;
+                before = after;
+
+                entry.WindowTicks += spent;
+                if (spent > entry.WindowMaxTicks)
+                    entry.WindowMaxTicks = spent;
             }
 
+            _perfWindowFrames++;
+            long frequency = TimestampFrequency;
+            if (before - _perfWindowStart >= PerfWindowSeconds * frequency)
+                ClosePerfWindow(before, frequency);
+
             return ran;
+        }
+
+        private static long TimestampFrequency
+        {
+            get
+            {
+                long overridden = TimestampFrequencyForTests;
+                return overridden > 0 ? overridden : Stopwatch.Frequency;
+            }
+        }
+
+        private static long ReadTimestamp()
+        {
+            Func<long> source = TimestampSourceForTests;
+            return source == null ? Stopwatch.GetTimestamp() : source();
+        }
+
+        /// <summary>
+        /// Close the current perf window at <paramref name="now"/>: emit one line to Core's sink
+        /// when a subscriber averaged at least the report threshold per pump pass and the cooldown
+        /// has passed, then clear every window accumulator whether or not anything was emitted. A
+        /// window over threshold inside the cooldown is dropped.
+        ///
+        /// <para>Core's sink because the line covers every owner's subscribers.</para>
+        /// </summary>
+        private static void ClosePerfWindow(long now, long frequency)
+        {
+            int frames = _perfWindowFrames;
+            double msPerTick = 1000.0 / frequency;
+
+            bool overThreshold = false;
+            for (int i = 0; i < _ticks.Count; i++)
+            {
+                if (_ticks[i].WindowTicks * msPerTick / frames >= PerfReportThresholdMsPerFrame)
+                {
+                    overThreshold = true;
+                    break;
+                }
+            }
+
+            bool cooledDown = !_perfHasReported || now - _perfLastReport >= PerfReportCooldownSeconds * frequency;
+            if (overThreshold && cooledDown && SinkForOwner != null)
+            {
+                _perfHasReported = true;
+                _perfLastReport = now;
+                WarnOwner(ModuleHarmonyIds.Core,
+                    DescribePerfWindow((now - _perfWindowStart) * msPerTick / 1000.0, frames, msPerTick));
+            }
+
+            for (int i = 0; i < _ticks.Count; i++)
+            {
+                _ticks[i].WindowTicks = 0;
+                _ticks[i].WindowMaxTicks = 0;
+            }
+
+            _perfWindowStart = now;
+            _perfWindowFrames = 0;
+        }
+
+        private static string DescribePerfWindow(double windowSeconds, int frames, double msPerTick)
+        {
+            long windowTotal = 0;
+            var listed = new List<Entry>();
+            for (int i = 0; i < _ticks.Count; i++)
+            {
+                Entry entry = _ticks[i];
+                windowTotal += entry.WindowTicks;
+                if (entry.WindowTicks * msPerTick / frames >= PerfListThresholdMsPerFrame)
+                    listed.Add(entry);
+            }
+
+            listed.Sort(static (a, b) =>
+            {
+                int byCost = b.WindowTicks.CompareTo(a.WindowTicks);
+                return byCost != 0 ? byCost : a.Sequence.CompareTo(b.Sequence);
+            });
+
+            CultureInfo invariant = CultureInfo.InvariantCulture;
+            var line = new StringBuilder("[ModuleTickRegistry.Perf] window=");
+            line.Append(windowSeconds.ToString("F3", invariant)).Append("s frames=")
+                .Append(frames.ToString(invariant)).Append(" total=")
+                .Append((windowTotal * msPerTick / frames).ToString("F3", invariant)).Append("ms/frame");
+
+            for (int i = 0; i < listed.Count; i++)
+            {
+                Entry entry = listed[i];
+                line.Append("; ")
+                    .Append(entry.Owner).Append('/').Append(entry.Label).Append('=')
+                    .Append((entry.WindowTicks * msPerTick / frames).ToString("F3", invariant)).Append("ms/frame max=")
+                    .Append((entry.WindowMaxTicks * msPerTick).ToString("F3", invariant)).Append("ms");
+            }
+
+            return line.ToString();
         }
 
         /// <summary>
@@ -240,20 +380,16 @@ namespace Y4NGZCore.Lifecycle
         /// per owner. Returns how many ran without throwing.
         ///
         /// <para>Pass the owners the calling host actually owns. Passing none means "every
-        /// owner", which is what the monolith's single host does and what the off-engine
-        /// harness does — correct today because one host owns all three assemblies, and the
-        /// call site is the one line the split changes.</para>
+        /// owner", which is what the off-engine harness does.</para>
         ///
         /// <para>An owner that has already torn down is skipped, so the host's
         /// <c>OnDestroy</c> racing the plugin's safety-net <c>OnDestroy</c> is a no-op the
-        /// second time, exactly as the pre-split single latch made it.</para>
+        /// second time.</para>
         ///
-        /// <para><b>A torn-down owner's registrations are removed, not just latched
-        /// (#613 task 2.1, V2).</b> Latching alone was sufficient while one host owned every
-        /// assembly: the whole process was going down, so nothing would pump the registry again.
-        /// With a host per plugin that is no longer true. If the Ship Systems host is destroyed
-        /// while Contracted's lives - the #393 scenario this project has already seen once, where
-        /// another mod's <c>GameObject.Find</c> cleanup destroys a host mid-session - the
+        /// <para><b>A torn-down owner's registrations are removed, not just latched.</b>
+        /// With a host per plugin, latching alone is not enough: if the Ship Systems host is
+        /// destroyed while Contracted's lives - for example when another mod's
+        /// <c>GameObject.Find</c> cleanup destroys a host mid-session - the
         /// survivor's next <see cref="Tick(int)"/> would keep invoking the dead plugin's tick
         /// subscribers, every frame, forever, against state its teardown has just dismantled.
         /// Removal is what makes teardown mean "this owner is gone" rather than "this owner's
@@ -264,9 +400,8 @@ namespace Y4NGZCore.Lifecycle
         /// a later <see cref="ResetForTests"/> clears. Removing them means the "already torn
         /// down" answer does not depend on the latch surviving.</para>
         ///
-        /// <para>Removal happens <em>after</em> the callbacks run, so a subscriber may still read
-        /// <see cref="DescribeTeardownOrder"/> or <see cref="TeardownCount"/> from inside its own
-        /// shutdown and see a consistent list.</para>
+        /// <para>Removal happens <em>after</em> the callbacks run, never while the loop that runs
+        /// them is walking the list.</para>
         /// </summary>
         public static int RunTeardown(params string[] owners)
         {
@@ -305,7 +440,7 @@ namespace Y4NGZCore.Lifecycle
                     ran++;
             }
 
-            // #613 task 2.1 (V2). Removal happens after the loop above, over the CURRENT list
+            // Removal happens after the loop above, over the CURRENT list
             // contents - Invoke runs arbitrary subscriber code, so an entry a torn-down owner
             // added during its own shutdown is present by now and is swept out here too, because
             // it belongs to an owner that is gone. Add() refuses any that arrive after this
@@ -326,34 +461,6 @@ namespace Y4NGZCore.Lifecycle
             _teardowns.RemoveAll(entry => scope.Contains(entry.Owner));
 
             return ran;
-        }
-
-        /// <summary>
-        /// The registered tick labels in the order they will run. Diagnostics and regression
-        /// coverage read this; the pump does not.
-        /// </summary>
-        public static IReadOnlyList<string> DescribeTickOrder()
-        {
-            EnsureSorted(_ticks, ref _ticksSorted);
-            return Describe(_ticks);
-        }
-
-        /// <summary>The registered teardown labels in the order they will run.</summary>
-        public static IReadOnlyList<string> DescribeTeardownOrder()
-        {
-            EnsureSorted(_teardowns, ref _teardownsSorted);
-            return Describe(_teardowns);
-        }
-
-        /// <summary>One line per subscriber that has thrown at least once, with its first message.</summary>
-        public static IReadOnlyList<string> Faults() => _faultLog;
-
-        private static List<string> Describe(List<Entry> entries)
-        {
-            var labels = new List<string>(entries.Count);
-            for (int i = 0; i < entries.Count; i++)
-                labels.Add(entries[i].Label);
-            return labels;
         }
 
         private static void EnsureSorted(List<Entry> entries, ref bool sorted)
@@ -386,37 +493,52 @@ namespace Y4NGZCore.Lifecycle
                 {
                     entry.Faulted = true;
                     string message =
-                        $"[Y4NGZ] Module {phase} '{entry.Label}' (order {entry.Order}) threw and was "
+                        $"[Y4NGZ] Module {phase} '{entry.Label}' ({entry.Owner}, order {entry.Order}) threw and was "
                         + $"isolated; later subscribers still ran. First failure: {ex}";
-                    _faultLog.Add(message);
-
-                    try
-                    {
-                        WarningSink?.Invoke(message);
-                    }
-                    catch
-                    {
-                        // The sink is a logger. If logging the fault faults, there is nowhere left
-                        // to say so, and the pump must still finish this frame.
-                    }
+                    WarnOwner(entry.Owner, message);
                 }
 
                 return false;
             }
         }
 
-        /// <summary>Test hook: forget every registration, every fault and the teardown latch.</summary>
+        /// <summary>
+        /// Sends <paramref name="message"/> to <paramref name="owner"/>'s sink. No sink drops it.
+        /// </summary>
+        internal static void WarnOwner(string owner, string message)
+        {
+            try
+            {
+                SinkForOwner?.Invoke(owner)?.Invoke(message);
+            }
+            catch
+            {
+                // The sink is a logger. If logging the fault faults, there is nowhere left to say
+                // so, and the caller must still finish this frame.
+            }
+        }
+
+        /// <summary>
+        /// Test hook: forget every registration, every fault, the teardown latch, the perf
+        /// window and cooldown, the clock seams and the owner sink.
+        /// </summary>
         public static void ResetForTests()
         {
             _ticks.Clear();
             _teardowns.Clear();
-            _faultLog.Clear();
             _nextSequence = 0;
             _ticksSorted = true;
             _teardownsSorted = true;
             _tornDownOwners.Clear();
             _lastTickedFrame = int.MinValue;
-            WarningSink = null;
+            SinkForOwner = null;
+            _perfWindowOpen = false;
+            _perfWindowStart = 0;
+            _perfWindowFrames = 0;
+            _perfHasReported = false;
+            _perfLastReport = 0;
+            TimestampSourceForTests = null;
+            TimestampFrequencyForTests = 0;
         }
     }
 }

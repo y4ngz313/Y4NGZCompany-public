@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using DunGen;
+using Y4NGZCore;
+using Y4NGZCore.Diagnostics;
+using Y4NGZCore.Interop;
 
 namespace Y4NGZCompany.Facility.Interior.Placement
 {
@@ -51,8 +55,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
     internal static class InteriorPlacementReviewHints
     {
         private const string ApiTypeName = "Y4NGZCompany.Facility.Cameras.CctvPlacementReviewApi";
-        // Legacy standalone LethalCCTV.dll keeps the pre-#150 type name forever.
-        private const string LegacyApiTypeName = "LethalCCTV.Cameras.CctvPlacementReviewApi";
+        private const string LethalCctvGuid = "com.y4ngz.company.lethalcctv";
         private static bool _lookupAttempted;
         private static MethodInfo _tryGetMethod;
         private static FieldInfo _hasAnyReviewField;
@@ -79,7 +82,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
 
                 object[] args = { tile, null };
                 object result = _tryGetMethod.Invoke(null, args);
-                if (!(result is bool ok) || !ok || args[1] == null) return false;
+                if (!(bool)result || args[1] == null) return false;
 
                 object sourceHint = args[1];
                 hint = new InteriorPlacementReviewHint(
@@ -97,8 +100,9 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                     GetInt(_companyStashRejectCountField, sourceHint));
                 return hint.HasAnyReview;
             }
-            catch
+            catch (Exception ex)
             {
+                CallThrew(ex.InnerException ?? ex);
                 hint = default;
                 return false;
             }
@@ -109,57 +113,93 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             if (_lookupAttempted) return _tryGetMethod != null;
             _lookupAttempted = true;
 
-            // Probe order: the #393 home first, then the folded-in Y4NGZCompany build, then
-            // the pre-#150 standalone plugin, then a scan for anything else that provides it.
+            // Probe order: LethalCCTV, then every loaded assembly.
             Type apiType = Type.GetType($"{ApiTypeName}, LethalCCTV", throwOnError: false)
-                ?? Type.GetType($"{ApiTypeName}, Y4NGZCompany", throwOnError: false)
-                ?? Type.GetType($"{LegacyApiTypeName}, LethalCCTV", throwOnError: false)
                 ?? FindLoadedApiType();
-            if (apiType == null) return false;
+            if (apiType == null) return Unresolved(ApiTypeName);
 
             MethodInfo method = apiType.GetMethod(
                 "TryGetTilePlacementHint",
                 BindingFlags.Public | BindingFlags.Static);
-            if (method == null) return false;
+            if (method == null) return Unresolved("CctvPlacementReviewApi.TryGetTilePlacementHint");
 
             ParameterInfo[] parameters = method.GetParameters();
-            if (parameters.Length != 2 || parameters[0].ParameterType != typeof(object) || !parameters[1].IsOut)
-                return false;
+            Type hintType = method.ReturnType == typeof(bool) && parameters.Length == 2
+                && parameters[0].ParameterType == typeof(object) && parameters[1].IsOut
+                ? parameters[1].ParameterType.GetElementType()
+                : null;
+            if (hintType == null) return Unresolved("bool CctvPlacementReviewApi.TryGetTilePlacementHint(object, out hint)");
 
-            Type hintType = parameters[1].ParameterType.GetElementType();
-            if (hintType == null) return false;
-
-            _hasAnyReviewField = hintType.GetField("HasAnyReview", BindingFlags.Public | BindingFlags.Instance);
-            _importantRoomField = hintType.GetField("ImportantRoom", BindingFlags.Public | BindingFlags.Instance);
-            _mainframeCandidateField = hintType.GetField("MainframeCandidate", BindingFlags.Public | BindingFlags.Instance);
-            _companyStashCandidateField = hintType.GetField("CompanyStashCandidate", BindingFlags.Public | BindingFlags.Instance);
-            _objectiveScoreField = hintType.GetField("ObjectiveScore", BindingFlags.Public | BindingFlags.Instance);
-            _cameraScoreBonusField = hintType.GetField("CameraScoreBonus", BindingFlags.Public | BindingFlags.Instance);
-            _positiveCountField = hintType.GetField("PositiveCount", BindingFlags.Public | BindingFlags.Instance);
-            _hardRejectCountField = hintType.GetField("HardRejectCount", BindingFlags.Public | BindingFlags.Instance);
-            _skyboxRejectCountField = hintType.GetField("SkyboxRejectCount", BindingFlags.Public | BindingFlags.Instance);
-            _furnitureRejectCountField = hintType.GetField("FurnitureRejectCount", BindingFlags.Public | BindingFlags.Instance);
-            _mainframeRejectCountField = hintType.GetField("MainframeRejectCount", BindingFlags.Public | BindingFlags.Instance);
-            _companyStashRejectCountField = hintType.GetField("CompanyStashRejectCount", BindingFlags.Public | BindingFlags.Instance);
-
-            if (_hasAnyReviewField == null ||
-                _importantRoomField == null ||
-                _mainframeCandidateField == null ||
-                _companyStashCandidateField == null ||
-                _objectiveScoreField == null ||
-                _cameraScoreBonusField == null ||
-                _positiveCountField == null ||
-                _hardRejectCountField == null ||
-                _skyboxRejectCountField == null ||
-                _furnitureRejectCountField == null ||
-                _mainframeRejectCountField == null ||
-                _companyStashRejectCountField == null)
-            {
-                return false;
-            }
+            var missing = new List<string>();
+            _hasAnyReviewField = Field(hintType, "HasAnyReview", typeof(bool), missing);
+            _importantRoomField = Field(hintType, "ImportantRoom", typeof(bool), missing);
+            _mainframeCandidateField = Field(hintType, "MainframeCandidate", typeof(bool), missing);
+            _companyStashCandidateField = Field(hintType, "CompanyStashCandidate", typeof(bool), missing);
+            _objectiveScoreField = Field(hintType, "ObjectiveScore", typeof(float), missing);
+            _cameraScoreBonusField = Field(hintType, "CameraScoreBonus", typeof(float), missing);
+            _positiveCountField = Field(hintType, "PositiveCount", typeof(int), missing);
+            _hardRejectCountField = Field(hintType, "HardRejectCount", typeof(int), missing);
+            _skyboxRejectCountField = Field(hintType, "SkyboxRejectCount", typeof(int), missing);
+            _furnitureRejectCountField = Field(hintType, "FurnitureRejectCount", typeof(int), missing);
+            _mainframeRejectCountField = Field(hintType, "MainframeRejectCount", typeof(int), missing);
+            _companyStashRejectCountField = Field(hintType, "CompanyStashRejectCount", typeof(int), missing);
+            if (missing.Count != 0) return Unresolved(string.Join(", ", missing));
 
             _tryGetMethod = method;
             return true;
+        }
+
+        private static FieldInfo Field(Type hintType, string name, Type fieldType, List<string> missing)
+        {
+            FieldInfo field = hintType.GetField(name, BindingFlags.Public | BindingFlags.Instance);
+            if (field != null && field.FieldType == fieldType) return field;
+
+            missing.Add($"{hintType.Name}.{name} ({fieldType.Name})");
+            return null;
+        }
+
+        // The lookup runs once per session, so a miss stays for the session.
+        private static bool Unresolved(string member)
+        {
+            ShapeChanged(member, "interior placement goes without the CCTV camera review for the session");
+            return false;
+        }
+
+        // One Warning per session while LethalCCTV is loaded; nothing when it is absent.
+        private static void ShapeChanged(string member, string effect)
+        {
+            PluginPresence.WarnShapeChanged(
+                CoreDiagnostics.Log,
+                "Y4NGZ.InteriorPlacement",
+                nameof(InteriorPlacementReviewHints),
+                LethalCctvGuid,
+                member,
+                effect,
+                CorePlugin.PluginName,
+                CorePlugin.PluginVersion);
+        }
+
+        // One Warning and one Debug detail per session. Its own gate key, not the shape-changed one:
+        // a shape miss never reaches the call, and a throw is a different fault with different advice.
+        // Unlike ShapeChanged it also speaks when LethalCCTV is not a loaded plugin, because a
+        // folded-in provider can throw without it.
+        private static void CallThrew(Exception cause)
+        {
+            if (!LogGate.Once("Y4NGZ.InteriorPlacement.reviewApiThrew", LogScope.Session)) return;
+
+            string what = _tryGetMethod != null
+                ? "CctvPlacementReviewApi.TryGetTilePlacementHint"
+                : "the CctvPlacementReviewApi lookup";
+            string cctv = PluginPresence.TryGetVersion(LethalCctvGuid, out string name, out Version version)
+                ? $"{name} {version}"
+                : "LethalCCTV";
+
+            CoreDiagnostics.Log.LogWarning(
+                $"[Y4NGZ.InteriorPlacement] {nameof(InteriorPlacementReviewHints)}: {what} threw {cause.GetType().Name} "
+                + $"({cctv}, {CorePlugin.PluginName} {CorePlugin.PluginVersion}); "
+                + "interior placement goes without the CCTV camera review where it fails; the full exception is at Debug level.");
+            CoreDiagnostics.Log.LogDebug(
+                $"[Y4NGZ.InteriorPlacement] {nameof(InteriorPlacementReviewHints)}: {what} threw: {cause}");
         }
 
         private static Type FindLoadedApiType()
@@ -173,22 +213,11 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             return null;
         }
 
-        private static bool GetBool(FieldInfo field, object source)
-        {
-            object value = field.GetValue(source);
-            return value is bool typed && typed;
-        }
+        // EnsureResolved accepts only fields of these types, so the unboxing casts cannot fail.
+        private static bool GetBool(FieldInfo field, object source) => (bool)field.GetValue(source);
 
-        private static float GetFloat(FieldInfo field, object source)
-        {
-            object value = field.GetValue(source);
-            return value is float typed ? typed : 0f;
-        }
+        private static float GetFloat(FieldInfo field, object source) => (float)field.GetValue(source);
 
-        private static int GetInt(FieldInfo field, object source)
-        {
-            object value = field.GetValue(source);
-            return value is int typed ? typed : 0;
-        }
+        private static int GetInt(FieldInfo field, object source) => (int)field.GetValue(source);
     }
 }

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <!-- #1396 D3: the dummy-victim rules (who is a host dummy, the Stranger's dummy preference and
+         retarget, the dummy finisher start, the forced-critical damage gate) are a pure, Unity-free
+         and Netcode-free core, so the headless fixture compiles the production source directly.
+         BundyDummyVictims.cs is deliberately NOT linked: it is the live adapter over vanilla fields. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyDummyVictimPolicy.cs" Link="BundyDummyVictimPolicy.cs" />
+  </ItemGroup>
+</Project>

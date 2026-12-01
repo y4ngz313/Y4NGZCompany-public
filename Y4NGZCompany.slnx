@@ -1,13 +1,11 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/LethalCCTV/LethalCCTV.csproj" />
-    <Project Path="src/Y4NGZAtmosphere/Y4NGZAtmosphere.csproj" />
     <Project Path="src/Y4NGZBloodFX/Y4NGZBloodFX.csproj" />
     <Project Path="src/Y4NGZCompany/Y4NGZCompany.csproj" />
     <Project Path="src/Y4NGZCore/Y4NGZCore.csproj" />
     <Project Path="src/Y4NGZMonitorTakeover/Y4NGZMonitorTakeover.csproj" />
     <Project Path="src/Y4NGZShipSystems/Y4NGZShipSystems.csproj" />
-  <Project Path="src/Y4NGZTerminalUpgrades/Y4NGZTerminalUpgrades.csproj" />
     <Project Path="src/Y4NGZUI/Y4NGZUI.csproj" />
   </Folder>
 </Solution>

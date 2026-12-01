@@ -75,9 +75,22 @@ public abstract partial class BundyAIBase
         return cue;
     }
 
+    // #1746 SP4: cue ids are explicit and have gaps (the footstep cues were removed without
+    // renumbering, because the ids cross the network), so per-cue arrays are sized by the highest
+    // id rather than the member count.
+    private static readonly int AudioCueSlotCount = GetAudioCueSlotCount();
+
+    private static int GetAudioCueSlotCount()
+    {
+        int highest = -1;
+        foreach (BundyAudioCue cue in Enum.GetValues(typeof(BundyAudioCue)))
+            highest = Mathf.Max(highest, (int)cue);
+        return highest + 1;
+    }
+
     private static int[] CreateUnsetIndexArray()
     {
-        var values = new int[Enum.GetValues(typeof(BundyAudioCue)).Length];
+        var values = new int[AudioCueSlotCount];
         for (int i = 0; i < values.Length; i++)
             values[i] = -1;
         return values;
@@ -216,6 +229,92 @@ public abstract partial class BundyAIBase
 
         PlayBundyAudio(cue, index, volume, UnityEngine.Random.Range(minPitch, maxPitch));
         return index;
+    }
+
+    // ---- Door saw sounds ----------------------------------------------------------------------------
+    // The hinge saw's kick and the door breaking away play at the door, the kicked leaf's landing at each peer's own
+    // copy of it. Host-triggered once per release through PlayBundyAudio; they raise no noise (BundyAudioNoiseRules).
+    private const float DoorKickVolume = 1f;
+    private const float DoorBreakawayVolume = 0.7f;
+    private const float DoorLandVolume = 0.9f;
+    // The kick's contact point in his root frame once he stands aligned on the hinge saw's stand point: straight
+    // ahead at the hinge line, at the blade's height. The door emitter is put there at each play, on every peer.
+    private static readonly Vector3 DoorEmitterOffset =
+        new Vector3(0f, BundyDoorSawRules.HingeSawContactHeightMetres, BundyDoorSawRules.HingeSawStandOffMetres);
+    // A landing plays at the copy of the door released nearest the kick (the leaf box the copy spawned from lies within
+    // this of the kick point across the floor), within the copy's flight time after the kick.
+    private const float DoorLandKickRadiusMetres = 1.5f;
+    private AudioSource _doorAudioSource;
+    private Vector3 _doorKickPoint;
+    private float _doorKickAt = float.NegativeInfinity;
+
+    /// <summary>Host, right after the hinge saw's release: the kick and the breakaway, once each, at the door.</summary>
+    internal void PlayDoorReleaseSounds(string doorName, float secondsSinceSawStart)
+    {
+        PlayDoorSound(BundyAudioCue.DoorKick, DoorKickVolume, doorName, secondsSinceSawStart);
+        PlayDoorSound(BundyAudioCue.DoorBreakaway, DoorBreakawayVolume, doorName, secondsSinceSawStart);
+    }
+
+    /// <summary>Host, at the kicked leaf's first hard impact: the landing, at every peer's own copy of the leaf.</summary>
+    internal void PlayDoorLandSound(string doorName, float secondsSinceRelease)
+    {
+        PlayDoorSound(BundyAudioCue.DoorLand, DoorLandVolume, doorName, secondsSinceRelease);
+    }
+
+    private void PlayDoorSound(BundyAudioCue cue, float volume, string doorName, float seconds)
+    {
+        if (!IsServer || !IsSpawned || PlayRandomBundyAudio(cue, volume, 1f, 1f) < 0)
+            return;
+        BundyPlugin.Log?.LogInfo($"[Bundy] Door sound {cue} on '{doorName}' at {seconds:F2}s");
+    }
+
+    // The door emitter, a child of his body put at the kick's contact point; the kick also marks where the landing
+    // that follows looks for the copy.
+    private AudioSource ResolveDoorAudioSource(bool kick)
+    {
+        if (_doorAudioSource == null)
+        {
+            var doorObject = new GameObject("BundyDoorAudio");
+            doorObject.transform.SetParent(transform, false);
+            _doorAudioSource = doorObject.AddComponent<AudioSource>();
+            _doorAudioSource.playOnAwake = false;
+            _doorAudioSource.loop = false;
+            ApplyMixerRoutingToSource(_doorAudioSource, BundyAudioProfile.SawContact, addOcclude: true);
+        }
+
+        _doorAudioSource.transform.position = transform.position + transform.rotation * DoorEmitterOffset;
+        if (kick)
+        {
+            _doorKickPoint = _doorAudioSource.transform.position;
+            _doorKickAt = Time.time;
+        }
+
+        return _doorAudioSource;
+    }
+
+    // This peer's copy of the door his last kick released, with an emitter of his routing at its middle; once per
+    // kick. A peer that missed the kick or holds no copy plays nothing.
+    private AudioSource ResolveDoorLandAudioSource()
+    {
+        if (Time.time - _doorKickAt > BundyDoorLeafCopy.RestCapSeconds
+            || !BundyDoorBreakaway.TryGetCopyNear(_doorKickPoint, DoorLandKickRadiusMetres, out BundyDoorLeafCopy copy))
+            return null;
+
+        _doorKickAt = float.NegativeInfinity;
+        AudioSource source = copy.GetComponentInChildren<AudioSource>();
+        if (source != null)
+            return source;
+
+        var landObject = new GameObject("StrangerDoorLeafAudio");
+        landObject.transform.SetParent(copy.transform, false);
+        BoxCollider box = copy.GetComponent<BoxCollider>();
+        if (box != null)
+            landObject.transform.localPosition = box.center;
+        source = landObject.AddComponent<AudioSource>();
+        source.playOnAwake = false;
+        source.loop = false;
+        ApplyMixerRoutingToSource(source, BundyAudioProfile.SawContact, addOcclude: true);
+        return source;
     }
 
     private void UpdateMovementLoopAudioState()
@@ -563,11 +662,12 @@ public abstract partial class BundyAIBase
     // While the blade is in a body the engine BOGS: pitch drops, the throttle (and with it the
     // scream layer) collapses, and an engine-free grinding-resistance texture plays from the
     // blade. The bog DEEPENS on each finisher damage tick and relaxes between them — bog on
-    // contact, scream free between cuts. Armed/disarmed on every client by the paired-finisher
-    // begin/release RPCs; the max-duration backstop covers a lost release.
-    private float _sawCuttingUntil = float.NegativeInfinity;
+    // contact, scream free between cuts. Armed/disarmed on every client by its finisher presentation
+    // begin/release; #1702 S11 both windows are server-clock times on the finisher's timeline, and
+    // the presentation's end at recover covers a lost release.
+    private double _sawCuttingUntil = double.NegativeInfinity;
     private float _sawBogCurrent;
-    private float _sawBogPulseUntil = float.NegativeInfinity;
+    private double _sawBogPulseUntil = double.NegativeInfinity;
     private AudioSource _cutResistanceSource;
     private const float SawCuttingMaxSeconds = 12f;
     private const float SawBogBaseline = 0.55f;          // bog depth while cutting, between ticks
@@ -581,25 +681,27 @@ public abstract partial class BundyAIBase
     private static bool FinisherCuttingAudioEnabled =>
         BundyPlugin.ModConfig?.ChainsawFinisherCuttingAudio?.Value ?? true;
 
-    private bool IsSawCuttingActive => FinisherCuttingAudioEnabled && Time.time < _sawCuttingUntil;
+    private bool IsSawCuttingActive => FinisherCuttingAudioEnabled && FinisherClockNow() < _sawCuttingUntil;
 
-    // #323 takes the same arguments the paired-finisher begin RPC already carries, so the gore
-    // phases are scheduled from the same client-local moment #297's bog is armed from — one
-    // lifecycle, not two clocks that can drift apart.
-    private void BeginSawCuttingLocal(int bodyIndex = -1, string pairedActionId = null, PlayerControllerB victim = null)
+    // #323 is scheduled off the same finisher timeline #297's window is armed from — one lifecycle,
+    // one clock.
+    private void BeginSawCuttingLocal(
+        in BundyFinisherTimeline timeline,
+        int bodyIndex,
+        string pairedActionId,
+        PlayerControllerB victim)
     {
-        _sawCuttingUntil = Time.time + SawCuttingMaxSeconds;
-        _sawBogPulseUntil = Time.time + SawBogPulseSeconds; // the entry stab bogs immediately
-        // #321/#322/#323: this is the one call every client makes at the start of a cut, so it is
-        // also where the client-local teardown backstop for a lost release RPC is armed.
-        _finisherLocalTeardownAt = Time.time + FinisherLocalTeardownBackstopSeconds;
-        BeginFinisherGoreAudioLocal(bodyIndex, pairedActionId, victim); // #323
+        // #1702 S11 D1: offsets from the finisher's server-clock start, not from this client's begin
+        // frame. The entry stab bogs for its first SawBogPulseSeconds; a begin applied after that
+        // has elapsed (a late begin, a mid-cut join) starts no bog pulse.
+        _sawCuttingUntil = timeline.Start + SawCuttingMaxSeconds;
+        _sawBogPulseUntil = timeline.Start + SawBogPulseSeconds;
+        BeginFinisherGoreAudioLocal(timeline, bodyIndex, pairedActionId, victim); // #323
     }
 
     private void EndSawCuttingLocal(string reason = "saw cutting end", bool interrupted = false)
     {
-        _sawCuttingUntil = float.NegativeInfinity;
-        _finisherLocalTeardownAt = float.PositiveInfinity;
+        _sawCuttingUntil = double.NegativeInfinity;
         // #323: an interrupted cut hard-fades the phases; a normal release lets the bed ring out
         // under the removal's tail. The muffle releases either way off IsSawCuttingActive.
         EndFinisherGoreAudioLocal(reason, interrupted);
@@ -611,7 +713,7 @@ public abstract partial class BundyAIBase
     {
         float target = 0f;
         if (IsSawCuttingActive)
-            target = Time.time < _sawBogPulseUntil ? 1f : SawBogBaseline;
+            target = FinisherClockNow() < _sawBogPulseUntil ? 1f : SawBogBaseline;
 
         float smoothing = target > _sawBogCurrent ? SawBogAttackSeconds : SawBogReleaseSeconds;
         _sawBogCurrent = Mathf.Lerp(_sawBogCurrent, target, 1f - Mathf.Exp(-dt / smoothing));
@@ -725,7 +827,8 @@ public abstract partial class BundyAIBase
     public void PulseChainsawSwellClientRpc(float seconds)
     {
         // Max, not assign: a swing pulse must never TRUNCATE a contact swell already in flight (C2.2).
-        _loopSwellUntil = Mathf.Max(_loopSwellUntil, Time.time + Mathf.Clamp(seconds, 0.4f, 3f));
+        // The longest pulse is the hinge saw's, while its blade is in the hinges.
+        _loopSwellUntil = Mathf.Max(_loopSwellUntil, Time.time + Mathf.Clamp(seconds, 0.4f, BundyDoorSawRules.HingeSawContactEndSeconds));
     }
 
     [ClientRpc]
@@ -821,46 +924,19 @@ public abstract partial class BundyAIBase
             }
 
             // #297: each finisher damage tick is a cut going in — pulse the bog to full depth.
-            // Rides the replicated one-shot every client already receives, so the bog lands on
-            // the impact each listener actually hears, with no extra RPC.
+            // Rides the damage one-shot each client plays (#1702 S11: a presented finisher's from
+            // that client's own timeline), so the bog lands on the impact each listener actually
+            // hears, with no extra RPC.
             if (cue == BundyAudioCue.ChainsawFinisherDamage && IsSawCuttingActive)
-                _sawBogPulseUntil = Time.time + SawBogPulseSeconds;
-        }
-
-        // #212: every footstep cue propagates through the one emitter, so the two playback paths can
-        // no longer disagree about the same event and #213's gait boost lands on both.
-        if (IsFootstepCue(cue))
-        {
-            EmitFootstepNoise(source.transform.position);
-            return;
+                _sawBogPulseUntil = FinisherClockNow() + SawBogPulseSeconds;
         }
 
         if (RoundManager.Instance != null)
         {
-            float noiseRange = IsVocalCue(cue) ||
-                cue == BundyAudioCue.Throw ||
-                cue == BundyAudioCue.ChainsawBasicAttack ||
-                cue == BundyAudioCue.ChainsawFinisherDamage ||
-                cue == BundyAudioCue.ChainsawRev ||
-                cue == BundyAudioCue.ChainsawPullStart ||
-                cue == BundyAudioCue.ChainsawWallImpact ||
-                cue == BundyAudioCue.PlayerHit
-                ? 18f
-                : 8f;
-            RoundManager.Instance.PlayAudibleNoise(source.transform.position, noiseRange, 0.65f);
+            float noiseRange = BundyAudioNoiseRules.NoiseRange(cue, IsVocalCue(cue));
+            if (noiseRange > 0f)
+                RoundManager.Instance.PlayAudibleNoise(source.transform.position, noiseRange, 0.65f);
         }
-    }
-
-    // Issue #209 gave footsteps four cues instead of one. Everything that treated "is this a
-    // footstep" as a two-way comparison has to ask here instead, or the per-surface pools silently
-    // fall out of the footstep-specific handling (emitter, dedup window, noise propagation).
-    private static bool IsFootstepCue(BundyAudioCue cue)
-    {
-        return cue == BundyAudioCue.Footstep ||
-            cue == BundyAudioCue.ChainsawFootstep ||
-            cue == BundyAudioCue.ChainsawFootstepConcrete ||
-            cue == BundyAudioCue.ChainsawFootstepGrass ||
-            cue == BundyAudioCue.ChainsawFootstepMetal;
     }
 
     private bool TryReserveAudioCue(BundyAudioCue cue)
@@ -904,11 +980,6 @@ public abstract partial class BundyAIBase
             // watchdog + hunt loop racing to pull the same cord) must collapse to one.
             case BundyAudioCue.ChainsawPullStart:
                 return ChainsawRevDedupSeconds;
-            case BundyAudioCue.ChainsawFootstep:
-            case BundyAudioCue.ChainsawFootstepConcrete:
-            case BundyAudioCue.ChainsawFootstepGrass:
-            case BundyAudioCue.ChainsawFootstepMetal:
-                return FootstepAudioMinInterval;
             case BundyAudioCue.ChainsawWallImpact:
                 return ChainsawWallImpactCooldownSeconds;
             default:
@@ -922,8 +993,8 @@ public abstract partial class BundyAIBase
     {
         switch (cue)
         {
-            // Knockdown vocals are the knockdown system's own timeline (the down-hold IS the
-            // scream length) — nothing on the channel may block or outrank them.
+            // Knockdown vocals belong to the knockdown's own timeline: nothing on the channel may
+            // block or outrank them.
             case BundyAudioCue.KnockdownScream:
             case BundyAudioCue.KnockdownRecover:
                 return 6;
@@ -942,114 +1013,13 @@ public abstract partial class BundyAIBase
         }
     }
 
-    // The ship v02 locomotion clips carry no OnFootstep AnimationEvents (dropped by the R40
-    // rebake chain — see 2026-07-22 audio session), so no footsteps ever played. This fires
-    // the AUTHORED source-pack event times from animator playback: same cycle fractions, same
-    // OnFootstep entry point (which keeps its own min-interval dedup and RPC fan-out). Scope
-    // matches the authored events: WalkForward/RunForward only.
-    private void UpdateSyntheticFootsteps()
-    {
-        if (isEnemyDead || creatureAnimator == null ||
-            creatureAnimator.runtimeAnimatorController == null || creatureAnimator.layerCount <= 0)
-        {
-            _syntheticFootstepLastFrac = -1f;
-            _hasFootHeightSample = false;
-            return;
-        }
-
-        string clipName = GetBaseLayerClip(out float frac);
-        if (clipName.Length == 0)
-        {
-            _syntheticFootstepLastFrac = -1f;
-            _hasFootHeightSample = false;
-            return;
-        }
-
-        // The taunt is not in the authored event set (those times were captured from WalkForward and
-        // RunForward only), so it stomped in silence. It gets foot-plant detection instead of clip
-        // fractions: no captured timings exist for it, and a detector stays correct if the clip is
-        // ever re-timed. Deliberately runs on EVERY client, not just the owner — the local half arms
-        // the saw rev so the throttle blip lands on the stomp this client can see, while the audio
-        // itself still goes out once from the owner through the existing ClientRpc.
-        if (clipName.IndexOf("Taunt", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            _syntheticFootstepLastFrac = -1f;
-            UpdateTauntStompFootsteps();
-            return;
-        }
-
-        _hasFootHeightSample = false;
-        if (!IsOwner && !IsServer)
-        {
-            _syntheticFootstepLastFrac = -1f;
-            return;
-        }
-
-        float[] fractions;
-        int kind;
-        if (clipName.IndexOf("RunForward", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            fractions = RunFootstepCycleFractions;
-            kind = 2;
-        }
-        else if (clipName.IndexOf("WalkForward", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            fractions = WalkFootstepCycleFractions;
-            kind = 1;
-        }
-        // Issue #213. Before this the sprint fell through to the return below and played NOTHING —
-        // the gait was silent-footed, not mistimed. The intro and the loop get separate tables and
-        // separate kinds because they are different cadences (the intro is an acceleration ramp whose
-        // steps are not evenly spaced) and because the kind change is what resets the crossing
-        // tracker at the seam, so the hand-over cannot manufacture a spurious step.
-        else if (clipName.IndexOf("Sprint_Overhead_Loop", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            fractions = SprintLoopFootstepCycleFractions;
-            kind = 3;
-        }
-        else if (clipName.IndexOf("Sprint_Overhead_Intro", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            fractions = SprintIntroFootstepCycleFractions;
-            kind = 4;
-        }
-        else
-        {
-            // Sprint_Outro deliberately has no table: it is 0.3 s of deceleration into an attack's
-            // opening pose and its legs interpolate rather than plant, so there is no contact to
-            // sound. If a re-authored outro ever grows a real plant, it wants its own kind here.
-            _syntheticFootstepLastFrac = -1f;
-            return;
-        }
-
-        if (kind != _syntheticFootstepCycleKind || _syntheticFootstepLastFrac < 0f)
-        {
-            _syntheticFootstepCycleKind = kind;
-            _syntheticFootstepLastFrac = frac;
-            return;
-        }
-
-        float prev = _syntheticFootstepLastFrac;
-        _syntheticFootstepLastFrac = frac;
-        for (int i = 0; i < fractions.Length; i++)
-        {
-            float f = fractions[i];
-            bool crossed = prev <= frac
-                ? f > prev && f <= frac
-                : f > prev || f <= frac; // cycle wrapped this frame
-            if (crossed)
-            {
-                OnFootstep();
-                break;
-            }
-        }
-    }
-
-    // Taunt stomps. A plant is the frame a DESCENDING foot stops descending while it is near the
-    // ground: that is the impact frame regardless of how the clip is timed, which is the whole
-    // reason this is a detector and not another fractions table.
+    // Taunt stomps. The taunt clip carries no OnFootstep events, so a foot-plant detector drives it
+    // instead of an event table: a plant is the frame a DESCENDING foot stops descending while it is
+    // near the ground, which is the impact frame regardless of how the clip is timed. Runs on EVERY
+    // client off the base-layer clip name (the action state is owner-side only).
     private void UpdateTauntStompFootsteps()
     {
-        if (!TauntStompFootstepsEnabled)
+        if (!TauntStompFootstepsEnabled || !IsTauntClipPlaying())
         {
             _hasFootHeightSample = false;
             return;
@@ -1084,13 +1054,10 @@ public abstract partial class BundyAIBase
         if (!planted)
             return;
 
-        // Local, on every client: the rev has to land on the stomp this client is watching.
+        // Local, on every client: the rev has to land on the stomp this client is watching, and
+        // #1746 SP4 plays the stomp itself here too, through the same vanilla footstep path.
         _tauntLoopStompBlipAt = Time.time;
-
-        // The sound itself is still owner/server-authored and fans out through the same ClientRpc
-        // as every other footstep, so it cannot double-play on a listen server.
-        if (IsOwner || IsServer)
-            PlayFootstepImpact(TauntStompVolumeScale, TauntStompPitchScale, skipWalkAttenuation: true);
+        PlayVanillaFootstepLocal(tauntStomp: true);
     }
 
     private bool DetectFootPlant(Transform foot, float height, float dt, ref float lastHeight, ref bool descending)
@@ -1108,7 +1075,7 @@ public abstract partial class BundyAIBase
     }
 
     // Humanoid avatar first; the direct-sampled transform bundles are avatarless, so fall back to
-    // the same authored bone names BundyChainsawFootGrounding resolves. Latched on the animator so
+    // the authored foot_l / foot_r bone names. Latched on the animator so
     // a rig that has neither does not pay for a full recursive hierarchy scan every taunt frame,
     // while a rebuilt visual (new animator instance) still re-resolves.
     private void EnsureFootBones()
@@ -1135,15 +1102,6 @@ public abstract partial class BundyAIBase
 
     private void StartVocalPlayback(AudioSource source, AudioClip clip, float pitch, float volume)
     {
-        // Debug A/B isolator: substitute a VANILLA enemy voice clip through Bundy's exact
-        // pipeline (same source, anchors, mixer, rolloff, ducking). Native-sounding result =
-        // the recordings are the problem; still-floating result = settings/pipeline.
-        if ((BundyPlugin.ModConfig?.BundyVanillaVoiceClipTest?.Value ?? false) && _vanillaVoiceTestClip != null)
-        {
-            LogInfo($"VanillaVoiceClipTest: substituting '{_vanillaVoiceTestClip.name}' for '{clip.name}'.");
-            clip = _vanillaVoiceTestClip;
-        }
-
         source.pitch = pitch;
         source.clip = clip;
         // The outdoor lift is applied HERE and not at the call site because the call site is the
@@ -1222,6 +1180,11 @@ public abstract partial class BundyAIBase
     {
         switch (cue)
         {
+            case BundyAudioCue.DoorKick:
+            case BundyAudioCue.DoorBreakaway:
+                return ResolveDoorAudioSource(kick: cue == BundyAudioCue.DoorKick);
+            case BundyAudioCue.DoorLand:
+                return ResolveDoorLandAudioSource();
             case BundyAudioCue.ChainsawBasicAttack:
             case BundyAudioCue.ChainsawFinisherDamage:
             case BundyAudioCue.PlayerHit:
@@ -1242,12 +1205,6 @@ public abstract partial class BundyAIBase
             case BundyAudioCue.ChainsawPullStart:
             case BundyAudioCue.ChainsawWallImpact:
                 return creatureSFX ?? creatureVoice ?? _footstepAudioSource;
-            case BundyAudioCue.Footstep:
-            case BundyAudioCue.ChainsawFootstep:
-            case BundyAudioCue.ChainsawFootstepConcrete:
-            case BundyAudioCue.ChainsawFootstepGrass:
-            case BundyAudioCue.ChainsawFootstepMetal:
-                return _footstepAudioSource ?? creatureSFX ?? creatureVoice;
             case BundyAudioCue.Grunt:
             case BundyAudioCue.Throw:
             case BundyAudioCue.Dialogue:
@@ -1418,7 +1375,8 @@ public abstract partial class BundyAIBase
         float bestSq = 0f;
         for (int r = 0; r < renderers.Length; r++)
         {
-            if (renderers[r] == null)
+            // The saw effects' particle renderers under the prop are not the saw.
+            if (renderers[r] == null || renderers[r] is ParticleSystemRenderer)
                 continue;
             Bounds bounds = renderers[r].bounds;
             Vector3 center = bounds.center;
@@ -1736,33 +1694,25 @@ public abstract partial class BundyAIBase
         return _bladeProximity01;
     }
 
-    // Base-layer clip identity, sampled once per frame. Both the footstep driver and the loop
-    // modulation need it, both run on every client, and GetCurrentAnimatorClipInfo allocates.
-    private string GetBaseLayerClip(out float normalizedFraction)
+    // Base-layer clip identity, sampled once per frame. The taunt stomp detector, the heavy-gait
+    // noise and the loop modulation need it, all run on every client, and GetCurrentAnimatorClipInfo
+    // allocates.
+    private string GetBaseLayerClip()
     {
         if (_baseLayerClipFrame == Time.frameCount)
-        {
-            normalizedFraction = _baseLayerClipFraction;
             return _baseLayerClipName;
-        }
 
         _baseLayerClipFrame = Time.frameCount;
         _baseLayerClipName = string.Empty;
-        _baseLayerClipFraction = 0f;
         if (creatureAnimator != null &&
             creatureAnimator.runtimeAnimatorController != null &&
             creatureAnimator.layerCount > 0)
         {
             AnimatorClipInfo[] clipInfo = creatureAnimator.GetCurrentAnimatorClipInfo(0);
             if (clipInfo != null && clipInfo.Length > 0 && clipInfo[0].clip != null)
-            {
                 _baseLayerClipName = clipInfo[0].clip.name;
-                float normalized = creatureAnimator.GetCurrentAnimatorStateInfo(0).normalizedTime;
-                _baseLayerClipFraction = normalized - Mathf.Floor(normalized);
-            }
         }
 
-        normalizedFraction = _baseLayerClipFraction;
         return _baseLayerClipName;
     }
 
@@ -1770,19 +1720,20 @@ public abstract partial class BundyAIBase
     // client, and the action state is owner-side only.
     private bool IsTauntClipPlaying()
     {
-        return GetBaseLayerClip(out _).IndexOf("Taunt", StringComparison.OrdinalIgnoreCase) >= 0;
+        return GetBaseLayerClip().IndexOf("Taunt", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     /// <summary>
     /// Issue #213: the two gaits Lawson asked to announce themselves — "especially audible and travel
-    /// further outside when bundy is performing his sprint and his taunt animations."
+    /// further outside when bundy is performing his sprint and his taunt animations." Since #1746 SP4
+    /// this only scales the AI noise below; the audible step is vanilla's at every gait.
     ///
     /// Read off the base-layer CLIP for the same reason the taunt's own detection is: this has to be
     /// true on every client, and sprint phase (<c>_sprintPhase</c>) is owner-side state.
     /// </summary>
     private bool IsHeavyGaitFootstep()
     {
-        string clip = GetBaseLayerClip(out _);
+        string clip = GetBaseLayerClip();
         return clip.IndexOf("Sprint_Overhead", StringComparison.OrdinalIgnoreCase) >= 0 ||
             clip.IndexOf("Taunt", StringComparison.OrdinalIgnoreCase) >= 0;
     }
@@ -1790,14 +1741,8 @@ public abstract partial class BundyAIBase
     /// <summary>
     /// Issue #212/#213: a footstep's AI/mechanic noise propagation, in ONE place.
     ///
-    /// The two playback paths disagreed about the same event — the vanilla-clip RPC hardcoded
-    /// <c>PlayAudibleNoise(pos, 8f, 0.4f)</c> while <c>PlayBundyAudio</c>'s generic table pinned
-    /// footsteps at range 8 / loudness 0.35.
-    ///
     /// This is NOT the player-audibility dial. <c>PlayAudibleNoise</c> is what other enemies and the
-    /// radar react to; what a player hears is the AudioSource's volume, maxDistance and rolloff.
-    /// Turning this up produces no audible change while making the rest of the map notice him, which
-    /// is exactly why #213's "travel further" is answered on both dials separately.
+    /// radar react to; what a player hears is the vanilla movementAudio emitter (#1746 SP4).
     /// </summary>
     private void EmitFootstepNoise(Vector3 position)
     {
@@ -1809,29 +1754,6 @@ public abstract partial class BundyAIBase
             position,
             FootstepNoiseRange * gait,
             Mathf.Clamp01(FootstepNoiseLoudness * gait));
-    }
-
-    /// <summary>
-    /// Issue #213, the audible half: widen the footstep emitter's range while he sprints or taunts.
-    ///
-    /// maxDistance rather than volume, because the rolloff is a Custom curve evaluated over
-    /// <c>d/maxDistance</c> — widening the range lifts the whole shape, so every distance gets louder
-    /// rather than the silence line merely moving out. A volume scale cannot do this: Unity clamps
-    /// <c>AudioSource.volume</c> at 1 and <c>BundyFootstepVolume</c> is already 0.9.
-    ///
-    /// Client-local, and driven off the clip rather than the sprint state, because each listener
-    /// evaluates its own distance and remote clients do not have the owner's sprint phase.
-    /// </summary>
-    private void UpdateFootstepGaitRange()
-    {
-        if (!_audioMixerRoutingApplied || _footstepAudioSource == null)
-            return;
-
-        float target = GetConfiguredFootstepMaxDistance() * (IsHeavyGaitFootstep() ? HeavyGaitFootstepRangeScale : 1f);
-        if (Mathf.Abs(_footstepAudioSource.maxDistance - target) < 0.1f)
-            return;
-
-        _footstepAudioSource.maxDistance = target;
     }
 
     /// <summary>
@@ -1894,19 +1816,6 @@ public abstract partial class BundyAIBase
         float volume = Mathf.Clamp01(BasicAttackDamageAudioVolume * BloodLayerVolumeScale);
         source.PlayOneShot(clip, volume);
         WalkieTalkie.TransmitOneShotAudio(source, clip, volume);
-    }
-
-    private void ReleaseActivePairedBasicAttack(PlayerControllerB victim, string reason)
-    {
-        if (!_activeBasicVictimPaired)
-            return;
-
-        PlayerControllerB pairedVictim = victim ?? _activeBasicVictim;
-        if (pairedVictim != null)
-            ReleasePairedBasicAttack(pairedVictim, _activeAttackIndex, reason);
-
-        _activeBasicVictimPaired = false;
-        _activeBasicVictim = null;
     }
 
     private void ReleaseActivePairedFinisher(PlayerControllerB victim, string reason)

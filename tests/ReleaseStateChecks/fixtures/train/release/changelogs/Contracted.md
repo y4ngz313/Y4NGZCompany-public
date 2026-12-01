@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
 
 - Uses the new Core service; requires Core 1.1.0 (#4).
 

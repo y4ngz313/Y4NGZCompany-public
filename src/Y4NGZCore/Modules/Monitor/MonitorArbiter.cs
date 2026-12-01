@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using Y4NGZCore.Lifecycle;
 using Y4NGZCore.Modules.Layout;
 
 namespace Y4NGZCore.Modules.Monitor
@@ -179,71 +180,12 @@ namespace Y4NGZCore.Modules.Monitor
             return true;
         }
 
-        /// <summary>
-        /// Withdraws <paramref name="surfaceId"/>'s hardware — the screens are being destroyed.
-        ///
-        /// <para>Leases are kept and their owners are <em>not</em> notified: an owner whose
-        /// surface disappears mid-sequence gets it back when the hardware re-registers, which is
-        /// exactly what a ship refit needs. The snapshot is dropped without restoring, because
-        /// restoring onto a destroyed renderer is at best a no-op and at worst a null
-        /// dereference in somebody else's code.</para>
-        /// </summary>
-        public static void UnregisterSurface(string surfaceId)
-        {
-            string id = MonitorSurfaces.Normalize(surfaceId);
-            if (id.Length == 0)
-                return;
-
-            lock (Gate)
-            {
-                if (!Surfaces.TryGetValue(id, out SurfaceState state))
-                    return;
-
-                state.Binding = null;
-                state.Snapshot = null;
-                state.SnapshotTaken = false;
-            }
-        }
-
         /// <summary>True when a binding is registered for <paramref name="surfaceId"/>.</summary>
         public static bool IsSurfaceRegistered(string surfaceId)
         {
             string id = MonitorSurfaces.Normalize(surfaceId);
             lock (Gate)
                 return id.Length > 0 && Surfaces.TryGetValue(id, out SurfaceState s) && s.Binding != null;
-        }
-
-        /// <summary>
-        /// Hardware metadata for <paramref name="surfaceId"/>. False when nothing is registered.
-        /// </summary>
-        public static bool TryGetSurfaceInfo(string surfaceId, out MonitorSurfaceInfo info)
-        {
-            string id = MonitorSurfaces.Normalize(surfaceId);
-            IMonitorSurfaceBinding binding;
-            lock (Gate)
-            {
-                binding = id.Length > 0 && Surfaces.TryGetValue(id, out SurfaceState s)
-                    ? s.Binding
-                    : null;
-            }
-
-            if (binding == null)
-            {
-                info = default;
-                return false;
-            }
-
-            try
-            {
-                info = binding.Info;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                WarnBinding(id, "Info", ex);
-                info = default;
-                return false;
-            }
         }
 
         // ── Leasing ───────────────────────────────────────────────────────────
@@ -579,19 +521,10 @@ namespace Y4NGZCore.Modules.Monitor
         }
 
         /// <summary>
-        /// True when something at <paramref name="priority"/> or stronger is on screen on
-        /// <paramref name="surfaceId"/>. The capability query that replaces
-        /// "is that other feature's manager active right now" — the asker names a strength, not
-        /// a feature, so it keeps working when the feature ships in a different DLL or not at
-        /// all.
-        /// </summary>
-        public static bool IsHeldAtOrAbove(string surfaceId, MonitorPriority priority) =>
-            TryGetOwner(surfaceId, out MonitorLease owner)
-            && MonitorPriorities.Rank(owner.Priority) <= MonitorPriorities.Rank(priority);
-
-        /// <summary>
-        /// <see cref="IsHeldAtOrAbove"/> across every registered surface. For a caller that must
-        /// stand down while <em>any</em> screen is showing something that strong.
+        /// True when something at <paramref name="priority"/> or stronger is on screen on any
+        /// registered surface. The capability query that replaces "is that other feature's manager
+        /// active right now" — the asker names a strength, not a feature, so it keeps working when
+        /// the feature ships in a different DLL or not at all.
         /// </summary>
         public static bool IsAnyHeldAtOrAbove(MonitorPriority priority)
         {
@@ -709,17 +642,6 @@ namespace Y4NGZCore.Modules.Monitor
             return text.ToString().TrimEnd('\n');
         }
 
-        /// <summary>
-        /// The most recent refusals — requests that were rejected outright or parked behind a
-        /// stronger owner — newest last, capped so a per-frame requester cannot grow the list
-        /// without bound.
-        /// </summary>
-        public static MonitorLeaseRefusal[] RecentRefusals()
-        {
-            lock (Gate)
-                return Refusals.ToArray();
-        }
-
         /// <summary>The last refusal, or false when there has not been one.</summary>
         public static bool TryGetLastRefusal(out MonitorLeaseRefusal refusal)
         {
@@ -763,6 +685,19 @@ namespace Y4NGZCore.Modules.Monitor
 
             ShipLayoutNotifications.Subscribe(OnShipLayoutChanged, LayoutSubscriptionOrder);
         }
+
+        /// <summary>
+        /// Subscribes <see cref="ReleaseAllLeases"/> to <see cref="RoundEvent.Disconnected"/>:
+        /// every monitor presentation ends with the session, whether or not its owner got to say
+        /// so. Idempotent; call it from plugin startup.
+        ///
+        /// <para>Last in the event, so a feature's own Disconnected subscriber releases its leases
+        /// first. Safe for an owner that keeps a lease handle across sessions: the released handle
+        /// reads unheld, and the owner's next acquire takes a fresh lease.</para>
+        /// </summary>
+        internal static void SubscribeToRoundEvents() =>
+            RoundEvents.Subscribe(RoundEvent.Disconnected, ModuleHarmonyIds.Core, int.MaxValue,
+                nameof(MonitorArbiter) + "." + nameof(ReleaseAllLeases), () => ReleaseAllLeases("disconnect"));
 
         /// <summary>
         /// Re-establishes every monitor surface after the wall was rebuilt: forget the snapshot

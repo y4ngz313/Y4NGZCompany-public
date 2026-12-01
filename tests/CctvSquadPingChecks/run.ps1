@@ -5,7 +5,7 @@
 #             installed game assemblies. Real Camera.Render, NightVisionBaker, outline composite,
 #             CameraRenderProfile leases, FeedGuard and CCTVVanillaMonitorDisplay.Tick.
 # The project lives under the worktree's artifacts root, never inside the worktree.
-# Bundles are read in place or copied beside the fixture DLL; nothing is rebuilt or replaced.
+# Bundles are read in place or copied beside the fixture DLL that loads them; nothing is rebuilt or replaced.
 param(
     [string]$UnityEditor,
     [string]$ProjectDirectory,
@@ -43,7 +43,7 @@ if ($ProjectDirectory.StartsWith($repoRoot + [IO.Path]::DirectorySeparatorChar, 
 }
 if (-not $CctvAssembly) { $CctvAssembly = Join-Path $repoRoot 'src/LethalCCTV/bin/Debug/LethalCCTV.dll' }
 if (-not $CoreAssembly) { $CoreAssembly = Join-Path $repoRoot 'src/Y4NGZCore/bin/Debug/Y4NGZCore.dll' }
-if (-not $OutlineBundle) { $OutlineBundle = Join-Path $repoRoot 'runtime-assets/y4ngz-outlineeffect.lethalbundle' }
+if (-not $OutlineBundle) { $OutlineBundle = Join-Path $repoRoot 'runtime-assets/y4ngz-outlinehalo.lethalbundle' }
 if (-not $NightVisionBundle) { $NightVisionBundle = Join-Path $repoRoot 'runtime-assets/lethalcctv-nightvision.shaderbundle' }
 $CctvAssembly = Resolve-FullPath $CctvAssembly; $CoreAssembly = Resolve-FullPath $CoreAssembly
 $OutlineBundle = Resolve-FullPath $OutlineBundle; $NightVisionBundle = Resolve-FullPath $NightVisionBundle
@@ -79,11 +79,17 @@ $hdrpReferences = '"Unity.RenderPipelines.HighDefinition.Runtime","Unity.RenderP
 [IO.File]::WriteAllText((Join-Path $stubEditor 'CctvPingStubs.Editor.asmdef'), "{`"name`":`"CctvPingStubs.Editor`",`"references`":[`"CctvPingStubs.Runtime`",$hdrpReferences],`"includePlatforms`":[`"Editor`"],`"overrideReferences`":true,`"precompiledReferences`":[],`"autoReferenced`":false}")
 [IO.File]::WriteAllText((Join-Path $stubRuntime 'AssemblyInfo.cs'), '[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("CctvPingStubs.Editor")]')
 
-# Stub unit: production sources, copied verbatim.
+# Stub unit: production sources, copied verbatim. The outline module is Core's; the CCTV
+# bridge that drives it stays in LethalCCTV.
 $sourceRoot = Join-Path $repoRoot 'src/LethalCCTV/ShipSystems/Surveillance'
-$stubSources = @((Join-Path $sourceRoot 'CctvSquadPing.cs'), (Join-Path $sourceRoot 'CctvPingTargetPath.cs'))
-$stubSources += @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'OutlineEffect') -Filter '*.cs' -File | ForEach-Object FullName)
-$stubSources += @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'src/Y4NGZCore/ShipSystems/Rendering') -Filter '*.cs' -File | ForEach-Object FullName)
+$renderingRoot = Join-Path $repoRoot 'src/Y4NGZCore/ShipSystems/Rendering'
+$stubSources = @((Join-Path $sourceRoot 'CctvSquadPing.cs'), (Join-Path $sourceRoot 'CctvPingTargetPath.cs'), (Join-Path $sourceRoot 'CctvOutlineEffectBridge.cs'))
+# OffscreenTextRig.cs needs TextMeshPro, which this stub project does not reference, and no copied source uses it.
+$stubSources += @(Get-ChildItem -LiteralPath $renderingRoot -Filter '*.cs' -File | Where-Object Name -ne 'OffscreenTextRig.cs' | ForEach-Object FullName)
+$stubSources += @(Get-ChildItem -LiteralPath (Join-Path $renderingRoot 'Outlines') -Filter '*.cs' -File | ForEach-Object FullName)
+# The stub folder is flat, so two sources with one file name would silently overwrite each other.
+$collision = @($stubSources | Group-Object { [IO.Path]::GetFileName($_) } | Where-Object Count -GT 1 | Select-Object -First 1)
+if ($collision.Count -gt 0) { throw "Stub sources share the file name $($collision[0].Name): $($collision[0].Group -join ', ')" }
 Get-ChildItem -LiteralPath $stubRuntime -Filter '*.cs' -File | Where-Object Name -NE 'AssemblyInfo.cs' | Remove-Item -Force
 foreach ($source in $stubSources) { Copy-Item -LiteralPath $source -Destination $stubRuntime -Force }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'GameStubs.cs') -Destination $stubRuntime -Force
@@ -172,25 +178,34 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'RegistryChecks.cs') -Destinatio
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'RegistryFixtureItem.cs') -Destination $nativeRuntime -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FixtureScanNode.cs') -Destination $nativeRuntime -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SchedulerChecks.cs') -Destination $nativeRuntime -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'HintHostChecks.cs') -Destination $nativeRuntime -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'HdrpLaunch.cs') -Destination $nativeEditor -Force
 
-# Candidate DLLs and bundles sit together outside Assets/, exactly as the plugin folder lays them out
-# (the outline bundle deploys as .bundle; both loaders resolve beside the executing assembly).
+# Candidate DLLs and bundles sit outside Assets/ in one folder per package, exactly as the profile's
+# plugin folders lay them out. Each loader resolves beside its own assembly: the outline bundle
+# (deployed as .bundle) beside Y4NGZCore.dll, the night-vision bundle beside LethalCCTV.dll.
 # fixture/ is the shipped layout (night-vision bake); fixture-raw/ omits the night-vision bundle, so
 # the baker copies raw source to a separate display before compositing the outline.
 $fixtureRaw = Join-Path $ProjectDirectory 'fixture-raw'
-[void](New-Item -ItemType Directory -Path $fixtureRaw -Force)
-Remove-Item -LiteralPath (Join-Path $fixtureRaw 'lethalcctv-nightvision.shaderbundle') -Force -ErrorAction SilentlyContinue
+foreach ($directory in @($fixture, $fixtureRaw)) {
+    # Drop inputs staged flat in one folder and the outline bundle under its former y4ngz-outlineeffect name, so
+    # only the per-package layout of the current inputs remains.
+    foreach ($stale in @('LethalCCTV.dll', 'Y4NGZCore.dll', 'y4ngz-outlineeffect.bundle', 'lethalcctv-nightvision.shaderbundle', 'Y4NGZCore\y4ngz-outlineeffect.bundle')) {
+        Remove-Item -LiteralPath (Join-Path $directory $stale) -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($package in @('LethalCCTV', 'Y4NGZCore')) { [void](New-Item -ItemType Directory -Path (Join-Path $directory $package) -Force) }
+}
+Remove-Item -LiteralPath (Join-Path $fixtureRaw 'LethalCCTV\lethalcctv-nightvision.shaderbundle') -Force -ErrorAction SilentlyContinue
 $inputs = [ordered]@{
-    'LethalCCTV.dll' = $CctvAssembly
-    'Y4NGZCore.dll' = $CoreAssembly
-    'y4ngz-outlineeffect.bundle' = $OutlineBundle
-    'lethalcctv-nightvision.shaderbundle' = $NightVisionBundle
+    'LethalCCTV\LethalCCTV.dll' = $CctvAssembly
+    'LethalCCTV\lethalcctv-nightvision.shaderbundle' = $NightVisionBundle
+    'Y4NGZCore\Y4NGZCore.dll' = $CoreAssembly
+    'Y4NGZCore\y4ngz-outlinehalo.bundle' = $OutlineBundle
 }
 $manifest = foreach ($entry in $inputs.GetEnumerator()) {
     $hash = (Get-FileHash -LiteralPath $entry.Value -Algorithm SHA256).Hash
     foreach ($directory in @($fixture, $fixtureRaw)) {
-        if ($directory -eq $fixtureRaw -and $entry.Key -eq 'lethalcctv-nightvision.shaderbundle') { continue }
+        if ($directory -eq $fixtureRaw -and $entry.Key -eq 'LethalCCTV\lethalcctv-nightvision.shaderbundle') { continue }
         $destination = Join-Path $directory $entry.Key
         Copy-Item -LiteralPath $entry.Value -Destination $destination -Force
         if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $hash) { throw "Fixture copy of $($entry.Key) does not match its source." }
@@ -210,7 +225,7 @@ foreach ($mode in @(@{ Name = 'baked'; Directory = $fixture }, @{ Name = 'raw'; 
     Write-Host "=== native HDRP run: $($mode.Name) feed path ==="
     $run = Invoke-FixtureUnity ('hdrp-' + $mode.Name) @('-executeMethod', 'CctvSquadPingHdrpLaunch.Run', '-reviewOutput', ('"' + $evidence + '"'),
         '-feedPath', $mode.Name,
-        '-cctvAssembly', ('"' + (Join-Path $mode.Directory 'LethalCCTV.dll') + '"'), '-coreAssembly', ('"' + (Join-Path $mode.Directory 'Y4NGZCore.dll') + '"'),
+        '-cctvAssembly', ('"' + (Join-Path $mode.Directory 'LethalCCTV\LethalCCTV.dll') + '"'), '-coreAssembly', ('"' + (Join-Path $mode.Directory 'Y4NGZCore\Y4NGZCore.dll') + '"'),
         '-fixtureDependencies', ('"' + $BepInExRoot + '"')) 20
     Assert-FixtureRun $run 'CCTV HDRP OUTLINE CHECKS PASSED'
 }

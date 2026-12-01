@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+    <Compile Include="..\_Shared\UnityQuaternion.cs" Link="_Shared\UnityQuaternion.cs" />
+    <Compile Include="..\_Shared\UnityBounds.cs" Link="_Shared\UnityBounds.cs" />
+    <Compile Include="..\_Shared\UnityMathf.cs" Link="_Shared\UnityMathf.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\WeatherNameMatch.cs" Link="WeatherNameMatch.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Escalations\Congregation\CongregationWeatherBan.cs" Link="CongregationWeatherBan.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Escalations\Congregation\CongregationPlacementRules.cs" Link="CongregationPlacementRules.cs" />
+  </ItemGroup>
+</Project>

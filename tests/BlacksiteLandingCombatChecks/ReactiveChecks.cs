@@ -244,4 +244,193 @@ public static class BlacksiteReactiveChecks
             harmony.UnpatchSelf();
         }
     }
+
+    // #1702 S19 (-Check HullCargo): while a Blacksite hull waits Offsite with its hull hidden (S8), what it carries
+    // leaves the ship's screens with it, on every peer from replicated state alone (the hull phase, the crate's cable
+    // phase, the record list), and comes back with the recall.
+    //  CRATE_MARKER_FOLLOWS_HULL: the hull's retrieval crate on its deck has no BLACKSITE CRATE marker on the API
+    //    LethalCCTV reads (MoonContractObjectiveMarkerApi.GetActiveMarkers) while the hull is hidden; the same crate
+    //    standing on the moon, and after the recall, has it; a retrieval crate the hull does not carry keeps it
+    //    throughout. Red when MoonContractState's crate loop reads crate.SuppressVisualRenderers (the owner's raw
+    //    flag, which the hull ride never sets) instead of crate.VisualRenderersSuppressed.
+    //  RADAR_ICON_FOLLOWS_HULL: LateUpdateReplica deactivates the vanilla radar icon of a Loaded rack item and of a
+    //    closed crate's cargo riding the hidden hull, and activates exactly those again on the recall, when a record
+    //    leaves Loaded and on the mission's despawn. A closed crate on the moon hides its cargo's meshes but not its
+    //    icon; a Staged record, an item the manifest does not hold and an icon already inactive are never touched.
+    //    Red without LateUpdateReplica's ApplyRadarIcon call (the icons stay active on the hidden hull).
+    // Boundaries: nothing is spawned. Replicated values are written to their backing fields and the records into
+    // the list's NativeList; Resolve answers from the fixture map; the crate's hull, which RidesHiddenHull finds
+    // through the spawned active mission, is written where it caches it, and RefreshHullRide is called as the
+    // crate's Update calls it; the radar icon vanilla Start makes (itemRadarIconPrefab under mapPropsContainer) is
+    // a plain GameObject. No frame passes; the despawn is the mission's own OnNetworkDespawn, called directly.
+    public static void RunHullHiddenCargo(Assembly assembly, Harmony parent)
+    {
+        const string ns = "Y4NGZCompany.Escalations.BlacksiteRetrieval.";
+        const string MarkerRow = "#1702 S19 CRATE_MARKER_FOLLOWS_HULL: ", RadarRow = "#1702 S19 RADAR_ICON_FOLLOWS_HULL: ";
+        // BlacksiteCablePhase: hooked at the cable foot on the moon, standing on the deck, and parked unhooked on the
+        // moon while a hover ship is away (the ground cache).
+        const byte Ground = 0, Aboard = 3, Parked = 4;
+        var harmony = new Harmony(parent.Id + ".hullcargo");
+        var owned = new List<GameObject>();
+        object records = null;
+        GameObject Make(string name, Vector3 at) { var go = new GameObject(name); go.transform.position = at; owned.Add(go); return go; }
+        try
+        {
+            var shipType = assembly.GetType(ns + "BlacksiteShipController", true);
+            var shipPhaseType = assembly.GetType(ns + "BlacksiteShipPhase", true);
+            var recordType = assembly.GetType(ns + "BlacksiteObjectiveSnapshot", true);
+            var phaseType = assembly.GetType(ns + "BlacksiteObjectivePhase", true);
+            var kindType = assembly.GetType(ns + "BlacksiteObjectiveKind", true);
+            var crateType = assembly.GetType("Y4NGZCompany.Contracts.ShadowRaid.ShadowRaidCargoCrate", true);
+            var markers = AccessTools.Method(assembly.GetType("Y4NGZCompany.Contracts._Shared.MoonContractObjectiveMarkerApi", true), "GetActiveMarkers");
+            var refreshRide = AccessTools.Method(crateType, "RefreshHullRide");
+            Check(markers != null && refreshRide != null, "#1702 S19: the marker API and the crate's RefreshHullRide are where the fixture expects them");
+            harmony.Patch(AccessTools.Method(typeof(NetworkBehaviour), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteReactiveChecks), nameof(Skip)));
+            // The hull 185 m out, where an Offsite ship waits, with the two rack slots CargoAnchor finds by name.
+            var root = Make("HullCargoShip", new Vector3(185f, 40f, 0f));
+            var mission = root.AddComponent(assembly.GetType(ns + "BlacksiteRetrievalMissionController", true));
+            ((Behaviour)mission).enabled = false;
+            var ship = root.AddComponent(shipType);
+            ((Behaviour)ship).enabled = false;
+            for (int slot = 0; slot < 2; slot++)
+                Make("CargoSlot" + slot, root.transform.position + new Vector3(slot, 1f, 0f)).transform.SetParent(root.transform, true);
+            var manifest = Prop(mission, "Objectives");
+            records = Get(mission, "ObjectiveSnapshots");
+            var nativeRecords = Get(records, "m_List");
+            harmony.Patch(AccessTools.Method(records.GetType(), "GetEnumerator"), prefix: new HarmonyMethod(
+                AccessTools.Method(typeof(BlacksiteReactiveChecks), nameof(SnapshotEnumerator)).MakeGenericMethod(recordType)));
+            harmony.Patch(AccessTools.Method(manifest.GetType(), "Resolve"), prefix: new HarmonyMethod(typeof(BlacksiteReactiveChecks), nameof(Resolve)));
+            void Write(object owner, string field, object value) => Set(Get(owner, field), "m_InternalValue", value);
+            Component Crate(string name, Vector3 at)
+            {
+                var crate = Make(name, at).AddComponent(crateType);
+                Write(crate, "_retrievalCargo", true);
+                return crate;
+            }
+            var hullCrate = Crate("HullCargoCrate", root.transform.position);
+            var otherCrate = Crate("HullCargoOtherCrate", new Vector3(20f, 0f, 0f));
+            Set(ship, "_cargoContainer", hullCrate);
+            Set(hullCrate, "_hullShip", ship);
+            // One peer frame in production order: each crate's Update re-reads its hull ride, then the mission's
+            // LateUpdate runs the replica.
+            void Frame()
+            {
+                refreshRide.Invoke(hullCrate, null);
+                refreshRide.Invoke(otherCrate, null);
+                Call(manifest, "LateUpdateReplica");
+            }
+            void Hull(string phase, byte cargoMotion)
+            {
+                Write(ship, "_phase", Convert.ToByte(Enum.Parse(shipPhaseType, phase)));
+                Write(ship, "_cargoMotion", cargoMotion);
+                Frame();
+            }
+            bool Hidden() => (bool)Prop(ship, "HullHidden");
+            bool Marked(Component crate)
+            {
+                foreach (var marker in (IEnumerable)markers.Invoke(null, null))
+                    if (ReferenceEquals(Prop(marker, "Target"), crate) && (string)Prop(marker, "Label") == "BLACKSITE CRATE") return true;
+                return false;
+            }
+
+            // ---- CRATE_MARKER_FOLLOWS_HULL ----
+            Hull("Landed", Ground);
+            Check(!Hidden() && Marked(hullCrate) && Marked(otherCrate),
+                MarkerRow + "a landed hull with its crate on the moon draws both retrieval crates' markers");
+            Hull("Offsite", Aboard);
+            Check(Hidden() && !(bool)Prop(hullCrate, "SuppressVisualRenderers") && (bool)Prop(hullCrate, "VisualRenderersSuppressed"),
+                MarkerRow + "fixture: the Offsite hull is hidden, and its crate aboard is suppressed by the hull ride alone, its owner's flag clear");
+            Check(!Marked(hullCrate), MarkerRow + "the crate aboard a hull waiting Offsite has no BLACKSITE CRATE marker");
+            Check(Marked(otherCrate), MarkerRow + "a retrieval crate the hidden hull does not carry keeps its marker");
+            Hull("Offsite", Parked);
+            Check(Marked(hullCrate), MarkerRow + "the same crate parked on the moon rides nothing: its marker is drawn while the hull is away");
+            Hull("Offsite", Aboard);
+            Check(!Marked(hullCrate), MarkerRow + "back aboard the hidden hull, its marker goes again");
+            Hull("Returning", Aboard);
+            Check(!Hidden() && Marked(hullCrate) && Marked(otherCrate), MarkerRow + "the recall draws the crate's marker again");
+            Debug.Log("PASS hidden hull hides the CCTV crate marker (#1702 S19): the hull's crate aboard an Offsite hull has no "
+                + "BLACKSITE CRATE marker on MoonContractObjectiveMarkerApi, standing on the moon or after the recall it has, and a crate "
+                + "the hull does not carry keeps its marker throughout.");
+
+            // ---- RADAR_ICON_FOLLOWS_HULL ----
+            ulong nextId = 1702190UL;
+            ulong Item(string name, Vector3 at, out GrabbableObject item, out GameObject icon)
+            {
+                var host = Make(name, at);
+                item = host.AddComponent<FixtureCargo>();
+                item.enabled = false;
+                item.propColliders = Array.Empty<Collider>();
+                host.AddComponent<SkinnedMeshRenderer>();
+                var identity = host.GetComponent<NetworkObject>();
+                if (identity == null) identity = host.AddComponent<NetworkObject>();
+                identities[nextId] = identity;
+                icon = Make(name + "RadarIcon", at);
+                item.radarIcon = icon.transform;
+                return nextId++;
+            }
+            object Record(ulong id, string phase, int slot, bool container, Vector3 at)
+            {
+                var record = Activator.CreateInstance(recordType);
+                Set(record, "ObjectId", id); Set(record, "CarrierId", ulong.MaxValue);
+                Set(record, "Kind", Enum.Parse(kindType, "Loot")); Set(record, "Phase", Enum.Parse(phaseType, phase));
+                Set(record, "Slot", slot); Set(record, "ContainerCargo", container);
+                Set(record, "Position", at); Set(record, "Outside", true);
+                return record;
+            }
+            Vector3 aboard = root.transform.position, moon = new Vector3(10f, 0f, 0f);
+            ulong rackId = Item("HullCargoRackLoot", aboard, out var rack, out var rackIcon);
+            ulong cargoId = Item("HullCargoCrateCargo", aboard, out var cargo, out var cargoIcon);
+            ulong darkId = Item("HullCargoDarkIcon", aboard, out _, out var darkIcon);
+            ulong stagedId = Item("HullCargoStagedScrap", moon, out _, out var stagedIcon);
+            Item("HullCargoStrayScrap", moon + Vector3.forward, out _, out var strayIcon);
+            darkIcon.SetActive(false);
+            var rackRecord = Record(rackId, "Loaded", 0, false, aboard);
+            void Publish()
+            {
+                Call(nativeRecords, "Clear");
+                Call(nativeRecords, "Add", rackRecord);
+                Call(nativeRecords, "Add", Record(cargoId, "Loaded", 0, true, aboard));
+                Call(nativeRecords, "Add", Record(darkId, "Loaded", 1, false, aboard));
+                Call(nativeRecords, "Add", Record(stagedId, "Staged", 0, false, moon));
+            }
+            string Icons() => "rack=" + rackIcon.activeSelf + ", crateCargo=" + cargoIcon.activeSelf + ", alreadyDark=" + darkIcon.activeSelf
+                + ", staged=" + stagedIcon.activeSelf + ", stray=" + strayIcon.activeSelf;
+            bool Untouched() => !darkIcon.activeSelf && stagedIcon.activeSelf && strayIcon.activeSelf;
+            Publish();
+            Hull("Landed", Ground);
+            Check(rackIcon.activeSelf && cargoIcon.activeSelf && Untouched(), RadarRow + "a landed hull leaves every icon as it was: " + Icons());
+            Check(!cargo.GetComponent<SkinnedMeshRenderer>().enabled && cargoIcon.activeSelf,
+                RadarRow + "a closed crate on the moon hides its cargo's meshes, never its radar icon: " + Icons());
+            Hull("Offsite", Aboard);
+            Check(!rackIcon.activeSelf && !rack.GetComponent<SkinnedMeshRenderer>().enabled,
+                RadarRow + "a Loaded rack item on a hull waiting Offsite has no radar icon, as it has no meshes: " + Icons());
+            Check(!cargoIcon.activeSelf, RadarRow + "a closed crate's cargo aboard the hidden hull has no radar icon: " + Icons());
+            Check(Untouched(), RadarRow + "a Staged record, an item the manifest does not hold and an icon already dark are untouched: " + Icons());
+            for (int frame = 0; frame < 3; frame++) Frame();
+            Check(!rackIcon.activeSelf && !cargoIcon.activeSelf && Untouched(), RadarRow + "unchanged frames hold the same icons: " + Icons());
+            Hull("Returning", Aboard);
+            Check(rackIcon.activeSelf && cargoIcon.activeSelf, RadarRow + "the recall shows both icons the hidden hull took: " + Icons());
+            Check(Untouched(), RadarRow + "and only those: the icon that was dark before the hull hid stays dark: " + Icons());
+            Hull("Offsite", Aboard);
+            Check(!rackIcon.activeSelf && !cargoIcon.activeSelf, RadarRow + "the hull hiding again takes both icons again: " + Icons());
+            Set(rackRecord, "Phase", Enum.Parse(phaseType, "Staged")); Set(rackRecord, "Position", moon + Vector3.right);
+            Publish();
+            Frame();
+            Check(rackIcon.activeSelf && !cargoIcon.activeSelf && Untouched(),
+                RadarRow + "a record that leaves Loaded shows its icon while the crate's cargo still rides the hidden hull: " + Icons());
+            Call(mission, "OnNetworkDespawn");
+            Check(cargoIcon.activeSelf && Untouched(), RadarRow + "the mission's despawn shows every icon its replica hid, and only those: " + Icons());
+            Debug.Log("PASS hidden hull hides its cargo's radar icons (#1702 S19): a Loaded rack item's and a closed crate's cargo's vanilla "
+                + "radar icons are inactive while the hull waits Offsite and active again on the recall, when the record leaves Loaded and on "
+                + "the mission's despawn; a closed crate on the moon keeps its cargo's icon, and a Staged record, an item outside the "
+                + "manifest and an icon already inactive are never touched.");
+        }
+        finally
+        {
+            (records as IDisposable)?.Dispose();
+            identities.Clear();
+            for (int i = owned.Count - 1; i >= 0; i--) if (owned[i] != null) UnityEngine.Object.DestroyImmediate(owned[i]);
+            harmony.UnpatchSelf();
+        }
+    }
 }

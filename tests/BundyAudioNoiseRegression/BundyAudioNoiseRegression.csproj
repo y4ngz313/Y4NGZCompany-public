@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../_Shared/TestRun.cs" Link="_Shared/TestRun.cs" />
+    <!-- The cue ids and the noise-range rule are pure, Unity-free and Netcode-free, so the headless fixture compiles the production source directly. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyAudioCue.cs" Link="BundyAudioCue.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyAudioNoiseRules.cs" Link="BundyAudioNoiseRules.cs" />
+  </ItemGroup>
+</Project>

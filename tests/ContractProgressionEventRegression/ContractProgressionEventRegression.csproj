@@ -7,6 +7,15 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractProgressionEventIds.cs" Link="ContractProgressionEventIds.cs" />
+    <!-- The reward XP event and the engine-free builder of its per-participant copies. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractProgressionEvent.cs" Link="ContractProgressionEvent.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractRewardXpEvents.cs" Link="ContractRewardXpEvents.cs" />
+    <!-- #1684: the side-objective Notes wording and its line gate run here. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractProgressionEventKind.cs" Link="ContractProgressionEventKind.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportWording.cs" Link="PerformanceReportWording.cs" />
+    <!-- #1684: PerformanceReportWording.TakeSideObjectiveXp reads the XP sink. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportXpAmounts.cs" Link="PerformanceReportXpAmounts.cs" />
   </ItemGroup>
 </Project>

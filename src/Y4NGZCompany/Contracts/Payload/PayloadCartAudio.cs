@@ -25,6 +25,9 @@ namespace Y4NGZCompany.Contracts.Payload
         private const string ShovelClangFileName = "ShovelClang_01.mp3";
         private const string CartRunawayFileName = "CartRunaway_01.mp3";
         private const string FallbackClangFileName = "freesound_community-metallic-door-shut-98740.mp3";
+        // The game's own clip, matched by exact AudioClip.name in the Company Cruiser's collision sets
+        // and then the items' drop sounds, so the clip can be swapped for any of those by name alone.
+        private const string MagnetConnectVanillaClipName = "Cruiser_HitObstacle";
         internal const float RollingVolume = 1f;
         private const float RollingMinDistance = 4f;
         private const float RollingMaxDistance = 30f;
@@ -44,6 +47,7 @@ namespace Y4NGZCompany.Contracts.Payload
         private static string _resolvedAudioRoot;
         private static AudioClip _magnetClangClip;
         private static AudioClip _magnetEngageClip;
+        private static AudioClip _magnetConnectClip;
         private static AudioClip _shovelClangClip;
         private static AudioClip _runawayClip;
         private static AudioClip _fallbackClangClip;
@@ -76,7 +80,7 @@ namespace Y4NGZCompany.Contracts.Payload
 
         /// <summary>
         /// Kicks off the cart's clip loads. Every load — including the directory probing that resolves
-        /// each file's path — is staged one clip per frame (#299). #1233 S8: ContractsBootstrap starts
+        /// each file's path — is staged one clip per frame. ContractsBootstrap starts
         /// it on Plugin.CoroutineHost at plugin init, so the decode is paid at load time rather than
         /// across the nineteen frames after touchdown; the cart's own OnNetworkSpawn call is the
         /// no-op that proves the load was started.
@@ -109,6 +113,11 @@ namespace Y4NGZCompany.Contracts.Payload
             };
 
             double cpuMilliseconds = 0.0;
+            // The one step the line's total hides. The bundle is opened lazily inside
+            // the first bundled Load, so that step is the open and the first decode together.
+            double maxStepMilliseconds = 0.0;
+            string maxStepLabel = "none";
+            bool bundleOpened = false;
             int frames = 1;
             int resolved = 0;
             for (int i = 0; i < requests.Count; i++)
@@ -116,21 +125,43 @@ namespace Y4NGZCompany.Contracts.Payload
                 ClipRequest request = requests[i];
                 long segmentStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 AudioClip bundled = CompressedContractAudio.Load("contracts/" + request.Subfolder + "/" + request.FileName);
+                string bundleOpen = bundleOpened ? string.Empty : "bundle open + ";
+                bundleOpened = true;
                 if (bundled != null)
                 {
                     request.Assign?.Invoke(bundled);
                     resolved++;
-                    cpuMilliseconds += ToMilliseconds(System.Diagnostics.Stopwatch.GetTimestamp() - segmentStart);
+                    double stepMilliseconds = ToMilliseconds(System.Diagnostics.Stopwatch.GetTimestamp() - segmentStart);
+                    cpuMilliseconds += stepMilliseconds;
+                    if (stepMilliseconds > maxStepMilliseconds)
+                    {
+                        maxStepMilliseconds = stepMilliseconds;
+                        maxStepLabel = bundleOpen + "bundle decode " + request.FileName;
+                    }
                     yield return null;
                     frames++;
                     continue;
                 }
                 string path = ResolveAudioPath(request.Subfolder, request.FileName);
-                cpuMilliseconds += ToMilliseconds(System.Diagnostics.Stopwatch.GetTimestamp() - segmentStart);
+                double resolveMilliseconds = ToMilliseconds(System.Diagnostics.Stopwatch.GetTimestamp() - segmentStart);
+                cpuMilliseconds += resolveMilliseconds;
+                if (resolveMilliseconds > maxStepMilliseconds)
+                {
+                    maxStepMilliseconds = resolveMilliseconds;
+                    maxStepLabel = bundleOpen + "bundle miss + resolve " + request.FileName;
+                }
 
                 if (!string.IsNullOrEmpty(path))
                 {
-                    IEnumerator load = LoadClip(path, request.FileName, request.AudioType, request.Assign, ms => cpuMilliseconds += ms);
+                    IEnumerator load = LoadClip(path, request.FileName, request.AudioType, request.Assign, ms =>
+                    {
+                        cpuMilliseconds += ms;
+                        if (ms > maxStepMilliseconds)
+                        {
+                            maxStepMilliseconds = ms;
+                            maxStepLabel = "file decode " + request.FileName;
+                        }
+                    });
                     while (load.MoveNext())
                     {
                         yield return load.Current;
@@ -149,7 +180,7 @@ namespace Y4NGZCompany.Contracts.Payload
             _loadsComplete = true;
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Timing] Payload audio staged: {resolved}/{requests.Count} clip(s) over {frames} frame(s), " +
-                $"mainThreadCpu={cpuMilliseconds:0.00}ms.");
+                $"mainThreadCpu={cpuMilliseconds:0.00}ms, maxStep={maxStepMilliseconds:0.00}ms ({maxStepLabel}).");
         }
 
         private readonly struct ClipRequest
@@ -183,6 +214,19 @@ namespace Y4NGZCompany.Contracts.Payload
             }
 
             PlayOneShotAt(clip, position, volume, pitch, OneShotMaxDistance, "MagnetClang");
+        }
+
+        internal static void PlayMagnetConnectAt(Vector3 position)
+        {
+            AudioClip clip = ResolveMagnetConnectClip();
+            if (clip == null)
+            {
+                LogMissingClipOnce("magnet connect");
+                return;
+            }
+
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Audio] Magnet connect one-shot '{clip.name}' at {position}.");
+            PlayOneShotAt(clip, position, 1f, 1f, OneShotMaxDistance, "MagnetConnect");
         }
 
         internal static void PlayShovelClangAt(Vector3 position, float volume = 0.9f, float pitch = 1f)
@@ -234,17 +278,81 @@ namespace Y4NGZCompany.Contracts.Payload
             PlayOneShotAt(_runawayClip, position, volume, pitch, OneShotMaxDistance, "CartRunaway");
         }
 
-        internal static void PlayClangAt(Vector3 position, float volume = 0.9f, float pitch = 1f)
-        {
-            PlayMagnetClangAt(position, volume, pitch);
-        }
-
         private static AudioClip ResolveMagnetClangClip()
         {
             if (_magnetClangClip != null)
                 return _magnetClangClip;
 
             return ResolveLegacyClangClip();
+        }
+
+        // A miss is not cached: the Terminal and the item list may not exist yet, so the next dock
+        // searches again and this one falls back to the magnet clang rather than play nothing.
+        private static AudioClip ResolveMagnetConnectClip()
+        {
+            if (_magnetConnectClip != null)
+                return _magnetConnectClip;
+
+            _magnetConnectClip = FindVanillaClip(MagnetConnectVanillaClipName);
+            if (_magnetConnectClip != null)
+                return _magnetConnectClip;
+
+            if (MissingClipWarnings.Add(MagnetConnectVanillaClipName))
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.Payload.Audio] Vanilla clip '{MagnetConnectVanillaClipName}' not found; the magnet connect plays the magnet clang.");
+            return ResolveMagnetClangClip();
+        }
+
+        private static AudioClip FindVanillaClip(string clipName)
+        {
+            Terminal terminal = UnityEngine.Object.FindObjectOfType<Terminal>();
+            BuyableVehicle[] vehicles = terminal != null ? terminal.buyableVehicles : null;
+            if (vehicles != null)
+            {
+                for (int i = 0; i < vehicles.Length; i++)
+                {
+                    GameObject prefab = vehicles[i] != null ? vehicles[i].vehiclePrefab : null;
+                    VehicleController vehicle = prefab != null ? prefab.GetComponentInChildren<VehicleController>(true) : null;
+                    if (vehicle == null)
+                        continue;
+
+                    AudioClip clip = FindClipByName(vehicle.obstacleCollisions, clipName)
+                        ?? FindClipByName(vehicle.medCollisions, clipName)
+                        ?? FindClipByName(vehicle.minCollisions, clipName)
+                        ?? FindClipByName(vehicle.maxCollisions, clipName);
+                    if (clip != null)
+                        return clip;
+                }
+            }
+
+            AllItemsList allItems = StartOfRound.Instance != null ? StartOfRound.Instance.allItemsList : null;
+            List<Item> items = allItems != null ? allItems.itemsList : null;
+            if (items != null)
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    AudioClip drop = items[i] != null ? items[i].dropSFX : null;
+                    if (drop != null && drop.name == clipName)
+                        return drop;
+                }
+            }
+
+            return null;
+        }
+
+        // Returns a plain null on a miss, so callers can chain it with ??.
+        private static AudioClip FindClipByName(AudioClip[] clips, string clipName)
+        {
+            if (clips == null)
+                return null;
+
+            for (int i = 0; i < clips.Length; i++)
+            {
+                if (clips[i] != null && clips[i].name == clipName)
+                    return clips[i];
+            }
+
+            return null;
         }
 
         private static AudioClip ResolveShovelClangClip()
@@ -324,15 +432,19 @@ namespace Y4NGZCompany.Contracts.Payload
 
         private void EnsureRollingSource()
         {
-            if (_rollingSource != null)
-                return;
+            if (_rollingSource == null)
+                _rollingSource = CreateLoopSource();
+        }
 
-            _rollingSource = gameObject.AddComponent<AudioSource>();
-            ConfigureSpatialSource(_rollingSource, RollingMaxDistance, RollingMinDistance, AudioRolloffMode.Logarithmic);
-            _rollingSource.loop = true;
-            _rollingSource.playOnAwake = false;
-            _rollingSource.volume = 0f;
-            _rollingSource.dopplerLevel = 0f;
+        private AudioSource CreateLoopSource()
+        {
+            AudioSource source = gameObject.AddComponent<AudioSource>();
+            ConfigureSpatialSource(source, RollingMaxDistance, RollingMinDistance, AudioRolloffMode.Logarithmic);
+            source.loop = true;
+            source.playOnAwake = false;
+            source.volume = 0f;
+            source.dopplerLevel = 0f;
+            return source;
         }
 
         private static void ConfigureSpatialSource(
@@ -536,8 +648,7 @@ namespace Y4NGZCompany.Contracts.Payload
                 return candidate;
             }
 
-            // Only a miss is worth the per-candidate detail; the probe list used to log ~50 lines on
-            // the activation frame (#299).
+            // Only a miss is worth the per-candidate detail.
             for (int i = 0; i < roots.Length; i++)
                 ContractsBootstrap.Log?.LogInfo($"[MoonContracts.Payload.Audio] Audio candidate for '{fileName}': '{Path.Combine(roots[i], subfolder, fileName)}' exists=False.");
 
@@ -579,7 +690,7 @@ namespace Y4NGZCompany.Contracts.Payload
             }
 
             child.gameObject.layer = ResolvePropsLayer();
-            TrySetTag(child.gameObject, "Untagged");
+            child.gameObject.tag = "Untagged";
 
             PayloadCartHitbox hitbox = child.GetComponent<PayloadCartHitbox>();
             if (hitbox == null)
@@ -646,18 +757,6 @@ namespace Y4NGZCompany.Contracts.Payload
                 return props;
 
             return 6;
-        }
-
-        private static void TrySetTag(GameObject obj, string tag)
-        {
-            try
-            {
-                obj.tag = tag;
-            }
-            catch
-            {
-                obj.tag = "Untagged";
-            }
         }
     }
 }

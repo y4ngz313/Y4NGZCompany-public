@@ -1,53 +1,205 @@
 <Project Sdk="Microsoft.NET.Sdk">
 <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
 <ItemGroup>
+<Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+<Compile Include="../_Shared/UnityColor.cs" Link="_Shared/UnityColor.cs" />
+<Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
+<Compile Include="../_Shared/UnityQuaternion.cs" Link="_Shared/UnityQuaternion.cs" />
+<Compile Include="../_Shared/UnityRect.cs" Link="_Shared/UnityRect.cs" />
+<Compile Include="../_Shared/UnityVector2.cs" Link="_Shared/UnityVector2.cs" />
+<Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractObjective.cs" Link="MoonContractObjective.cs" />
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudObjectivePresentation.cs" Link="ContractHudObjectivePresentation.cs" />
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudScramble.cs" Link="ContractHudScramble.cs" />
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudAlertPresentation.cs" Link="ContractHudAlertPresentation.cs" />
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudArrival.cs" Link="ContractHudArrival.cs" />
-<!-- #959 S13: the belt's activity status is a pure, Unity-free and Netcode-free core, so the
+<!-- The belt's activity status is a pure, Unity-free and Netcode-free core, so the
      headless fixture compiles the production source directly. MoonContractType.cs and
      BlacksiteContractMode.cs come with it because Format() is keyed on the contract mode; both
      are already free of Unity types. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractType.cs" Link="MoonContractType.cs" />
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteContractMode.cs" Link="BlacksiteContractMode.cs" />
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteActivityStatus.cs" Link="BlacksiteActivityStatus.cs" />
-<!-- #966 S14 U4: the Whistleblower card rows are lifted out of MoonContractState into a pure
-     builder for exactly this reason. It has no UnityEngine using of its own and returns the same
+<!-- The Whistleblower card rows come from a pure builder apart from MoonContractState, so
+     it has no UnityEngine using of its own and returns the same
      MoonContractObjective rows the card consumes, so Select, WithStatusContext and
      PinCompletedActions can all be driven over the real rows headlessly. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/Whistleblower/WhistleblowerObjectiveLines.cs" Link="WhistleblowerObjectiveLines.cs" />
-<!-- #1076: the Blacksite possession ladder the three contract cards read is a pure, Unity-free
+<!-- Pure LGU row builders let the fixture catch embedded counters through the shared formatter. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/Lgu/LguContractObjectiveLines.cs" Link="LguContractObjectiveLines.cs" />
+<!-- The Blacksite possession ladder the three contract cards read is a pure, Unity-free
      and Netcode-free core for the same reason BlacksiteActivityStatus.cs is, so the fixture
      compiles the production source directly. BlacksitePossessionReader.cs is deliberately NOT
      linked: it is the live adapter and carries the mission controller with it. -->
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksitePossession.cs" Link="BlacksitePossession.cs" />
-<!-- #1196: the row-feedback policy and the ContractHudWordPulse primitive are Unity-free; the
+<!-- The row-feedback policy and the ContractHudWordPulse primitive are Unity-free; the
      TMP vertex renderer (ContractHudRowCueRenderer.cs) is deliberately NOT linked. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudRowFeedback.cs" Link="ContractHudRowFeedback.cs" />
-<!-- #1343: cue routing and cooldowns are pure; live HUD source/clip guards stay in ContractHudAudio.cs. -->
+<!-- Cue routing and cooldowns are pure; live HUD source/clip guards stay in ContractHudAudio.cs. So are the
+     loose clips' file names, vanilla fallbacks and ContractAudio/UI candidate paths; ContractHudClipLibrary.cs (the
+     UnityWebRequest loader) is deliberately NOT linked. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudAudioPolicy.cs" Link="ContractHudAudioPolicy.cs" />
-<!-- #1195: the side objective's copy table, phase/row policy and reveal rules are Unity-free and
+<!-- Which typing coroutines hold the card's one typewriter loop is engine-free; the AudioSource glue in
+     ContractHUDManager.cs is deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudTypewriterHold.cs" Link="ContractHudTypewriterHold.cs" />
+<!-- The side objective's copy table, phase/row policy and reveal rules are Unity-free and
      Netcode-free. The live adapter, sight check and network layer are deliberately NOT linked. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/SideObjectiveCopyTable.cs" Link="SideObjectiveCopyTable.cs" />
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/SideObjectivePolicy.cs" Link="SideObjectivePolicy.cs" />
-<!-- #1198: the Wesley's Moons trial step tables and step-mapping rules are Unity-free; the trial
+<!-- The Wesley's Moons trial step tables and step-mapping rules are Unity-free; the trial
      source and WesleysTrialsCompat are deliberately NOT linked. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/SideObjectiveTrialTable.cs" Link="SideObjectiveTrialTable.cs" />
-<!-- #1195: the card's SIDE section policy and stacking rules are Unity-free; the TMP section in
+<!-- A trial's header is its moon by the catalogue spelling (NumberlessMoonName), so the formatter and the
+     two pure catalogue layout helpers it calls are linked; all three are Unity-free. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractCatalogueFormatter.cs" Link="MoonContractCatalogueFormatter.cs" />
+<Compile Include="../../src/Y4NGZCore/Core/Moons/MoonRowText.cs" Link="MoonRowText.cs" />
+<Compile Include="../../src/Shared/MoonCatalogueDetailRow.cs" Link="MoonCatalogueDetailRow.cs" />
+<Compile Include="../../src/Shared/MoonCatalogueColumns.cs" Link="MoonCatalogueColumns.cs" />
+<!-- The card's SIDE section policy and stacking rules are Unity-free; the TMP section in
      ContractHUDManager.SideObjective.cs is deliberately NOT linked. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudSideSection.cs" Link="ContractHudSideSection.cs" />
-<!-- #1197: the pity timer's state machine is Unity-free; the target collection, outline and
+<!-- Ship power and the CodeRebirth crashed ship resolve to card sections through a pure
+     local policy; the escalation states that feed it in game are deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/SideObjectiveLocalPolicy.cs" Link="SideObjectiveLocalPolicy.cs" />
+<!-- The side sections' scan-pin rules (reuse, header) are Unity-free; SideObjectiveScanPins.cs,
+     the node glue, is deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/SideObjectiveScanPinPolicy.cs" Link="SideObjectiveScanPinPolicy.cs" />
+<!-- Fake ship-power providers feed the real facade and fault presentation policy. -->
+<Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+<Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+<Compile Include="../../src/Y4NGZCore/Modules/ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+<Compile Include="../../src/Y4NGZCore/Modules/ShipSystems/ShipSystemsContracts.cs" Link="ShipSystemsContracts.cs" />
+<!-- The pity timer's state machine is Unity-free; the target collection, outline and
      tick driver are deliberately NOT linked. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractPityTimer.cs" Link="ContractPityTimer.cs" />
-<!-- #1343: the escalation band's copy table, rising-edge rule, timeline and decode are Unity-free and
-     Netcode-free, so the fixture compiles the production source directly. The live band
-     (EscalationAnnouncementBand.cs) and the escalation network layer are deliberately NOT linked. -->
-<Compile Include="../../src/Y4NGZCompany/Escalations/_Shared/EscalationAnnouncementPolicy.cs" Link="EscalationAnnouncementPolicy.cs" />
-<!-- #1343: first-sight latch, envelope and Locate completion gate are Unity-free;
+<!-- The Locate-completion glint's latch, envelope and completion gate are Unity-free;
      sight raycasts, live target capture and the material renderer remain game-only. -->
 <Compile Include="../../src/Y4NGZCompany/Contracts/ObjectiveHints/ObjectiveGlintPolicy.cs" Link="ObjectiveGlintPolicy.cs" />
 <Compile Include="../../src/Y4NGZCompany/Contracts/ObjectiveHints/ObjectiveGlintTransition.cs" Link="ObjectiveGlintTransition.cs" />
+<!-- The first-sight outline's latch and timing, and Core's halo style it draws under (the vanilla scan-node
+     pop-in and fade), are Unity-free, as is the owner table naming its channel; the outline driver and the
+     runtime remain game-only. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/ObjectiveHints/FirstSightOutlinePolicy.cs" Link="FirstSightOutlinePolicy.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/ObjectiveHints/ObjectiveOutlineOwner.cs" Link="ObjectiveOutlineOwner.cs" />
+<Compile Include="../../src/Y4NGZCore/ShipSystems/Rendering/Outlines/OutlineHaloStyle.cs" Link="OutlineHaloStyle.cs" />
+<!-- The card's look policy (colour roles, repaint path and footprint arithmetic) is Unity-free;
+     ContractUiTheme and ContractHudFrame are NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudSkinPolicy.cs" Link="ContractHudSkinPolicy.cs" />
+<!-- Core's vanilla HUD text size table (Unity-free), which the card's text sizes above derive from. -->
+<Compile Include="../../src/Y4NGZCore/Experience/Fonts/VanillaHudText.cs" Link="VanillaHudText.cs" />
+<!-- The card's text face (TextFaceChecks): Core's face choice and the card's presentation gate, TMP-light,
+     against the shared Unity stubs; VanillaFonts (the live font scan) and ContractHUDManager are NOT linked. -->
+<Compile Include="../../src/Y4NGZCore/Experience/Fonts/VanillaHudFace.cs" Link="VanillaHudFace.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudTextFace.cs" Link="ContractHudTextFace.cs" />
+<!-- The card ink (ContractHudInkPolicy) and the report row's colour family (PerformanceReportInks) are
+     engine-free; both read Contracted's legacy theme facade, linked with its Core forwards and the Plugin.Log stand-in
+     HudCoreCompatibilityRegression uses, so PaletteInkChecks reads them over the real theme state and tables. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudInkPolicy.cs" Link="ContractHudInkPolicy.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportInks.cs" Link="PerformanceReportInks.cs" />
+<Compile Include="../../src/Y4NGZCompany/Experience/UITheme/LegacyUiThemeProbeSurface.cs" Link="LegacyUiThemeProbeSurface.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiThemeCommands.cs" Link="UiThemeCommands.cs" />
+<Compile Include="../../src/Y4NGZCore/Modules/Hud/GameplayUiVisibilitySignal.cs" Link="GameplayUiVisibilitySignal.cs" />
+<Compile Include="../../src/Y4NGZCore/Modules/Hud/GameplayHudMotionSignal.cs" Link="GameplayHudMotionSignal.cs" />
+<Compile Include="../../src/Shared/OptionalUnderPauseMenuSignal.cs" Link="OptionalUnderPauseMenuSignal.cs" />
+<Compile Include="../HudCoreCompatibilityRegression/LegacyFacadeStubs.cs" Link="LegacyFacadeStubs.cs" />
+<!-- The card and belt theme binding and the Core theme-package contract it reads, run
+     against the shared Unity hierarchy and UI boundary from HudCoreCompatibilityRegression. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudThemeBinding.cs" Link="ContractHudThemeBinding.cs" />
+<Compile Include="../../src/Y4NGZCore/Core/Diagnostics/LogGate.cs" Link="LogGate.cs" />
+<!-- Contracted's round-end report/XP theme binding, the Core GUID table it names its
+     ownership with, and the report's custom-subtree rule, all against the same Unity stubs. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractRoundEndThemeBinding.cs" Link="ContractRoundEndThemeBinding.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractPerformanceReportUi.RoundEndSource.cs" Link="ContractPerformanceReportUi.RoundEndSource.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractPerformanceReportData.cs" Link="ContractPerformanceReportData.cs" />
+<!-- The report's one sequence (order, beats on the report clock, count-ups, grade flicker, cues and
+     the XP hand-off call) behind its host and cells seam, with the prefab tiles' cells; the legacy cells and
+     the game host stay in ContractPerformanceReportUi.cs, deliberately NOT linked. The cue enum it plays
+     and the production CONTRACT/DEATHS/QUOTA builders the fixtures use are engine-free and linked with it. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractPerformanceReportUi.Sequence.cs" Link="ContractPerformanceReportUi.Sequence.cs" />
+<!-- The Notes labels' capture and restore, against the shared TMP stubs (NoteLabelChecks). -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractPerformanceReportUi.NoteLabels.cs" Link="ContractPerformanceReportUi.NoteLabels.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportAudioPolicy.cs" Link="PerformanceReportAudioPolicy.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportCells.cs" Link="PerformanceReportCells.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpLedger.cs" Link="PerformanceReportXpLedger.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpAmounts.cs" Link="PerformanceReportXpAmounts.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportCustomSubtree.cs" Link="PerformanceReportCustomSubtree.cs" />
+<Compile Include="../../src/Y4NGZCore/Core/Lifecycle/ModuleHarmonyIds.cs" Link="ModuleHarmonyIds.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudTheme.cs" Link="HudTheme.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSurface.cs" Link="HudSurface.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSurfaceOwnership.cs" Link="HudSurfaceOwnership.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiSkin.cs" Link="UiSkin.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiThemeState.cs" Link="UiThemeState.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudThemePackage.cs" Link="HudThemePackage.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudThemePackages.cs" Link="HudThemePackages.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSurfaceSlot.cs" Link="HudSurfaceSlot.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiPalette.cs" Link="UiPalette.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudColorPreset.cs" Link="HudColorPreset.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiColorTheme.cs" Link="UiColorTheme.cs" />
+<!-- The card's meaning for a prefab theme (ContractHudCardSource, ContractHudCardRows and the card
+     height), Unity-free apart from Core's card seam, run by CardSourceChecks against the shared Unity boundary. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudCardSource.cs" Link="ContractHudCardSource.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudContractCardState.cs" Link="HudContractCardState.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabViews.cs" Link="HudPrefabViews.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabContract.cs" Link="HudPrefabContract.cs" />
+<!-- The pick-up row item, its decode line and the lane seam HudPrefabViews' PickupRows view names, so the linked views compile. -->
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudMotionStep.cs" Link="HudMotionStep.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudScramble.cs" Link="HudScramble.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudBarcode.cs" Link="HudBarcode.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudDecodeLine.cs" Link="HudDecodeLine.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPickupRowItem.cs" Link="HudPickupRowItem.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/IHudPickupLane.cs" Link="IHudPickupLane.cs" />
+<!-- The suit log HudPrefabViews' DeathScreen view names, so the linked views compile. -->
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudDeathLog.cs" Link="HudDeathLog.cs" />
+<!-- The real shared round-end source and renderer, including the prefab/stock-claim base. -->
+<Compile Include="../HudCoreCompatibilityRegression/Stubs.cs" Link="UnityThemeStubs.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndState.cs" Link="HudRoundEndState.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndVanillaSource.cs" Link="HudRoundEndVanillaSource.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndRowCapacity.cs" Link="HudRoundEndRowCapacity.cs" />
+<!-- The round-end XP entry's rank store the shared source reads. -->
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndRank.cs" Link="HudRoundEndRank.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndPrefabRenderer.cs" Link="HudRoundEndPrefabRenderer.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndStamps.cs" Link="HudRoundEndStamps.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabSource.cs" Link="HudPrefabSource.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabRenderer.cs" Link="HudPrefabRenderer.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSuppressionRegistry.cs" Link="HudSuppressionRegistry.cs" />
+<Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSuppressionFader.cs" Link="HudSuppressionFader.cs" />
+<Compile Include="../../src/Y4NGZCore/Modules/Hud/RefCountedSuppression.cs" Link="RefCountedSuppression.cs" />
+<!-- The Contract Card mode's fade, wake and footprint policy is engine-free; the manager glue in
+     ContractHUDManager.CardMode.cs is deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractCardMode.cs" Link="ContractCardMode.cs" />
+<!-- The card style's options, preview and presentation resolution are engine-free. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractCardStyle.cs" Link="ContractCardStyle.cs" />
+<!-- The Vanilla card stack composer, its content-fit width and the style motion curves are engine-free;
+     the TMP/uGUI drawing in ContractHUDManager is deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudCardStack.cs" Link="ContractHudCardStack.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudCardLayout.cs" Link="ContractHudCardLayout.cs" />
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractHudStyleMotion.cs" Link="ContractHudStyleMotion.cs" />
+<!-- The vanilla control-tip offset's state and arithmetic, against the shared Unity stubs; the
+     measurement driver in ContractHUDManager.ControlTipOffset.cs is deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/VanillaControlTipOffset.cs" Link="VanillaControlTipOffset.cs" />
+<!-- Hairline's optional-row divider on the card prefab, with the chrome builder, tokens, card look and the
+     ledger the look names, against the shared Unity stubs. -->
+<Compile Include="../../src/Y4NGZUI/Themes/Hairline/Contract/HairlineContractSideRule.cs" Link="HairlineContractSideRule.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Hairline/Contract/HairlineContractLook.cs" Link="HairlineContractLook.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Hairline/HairlineChrome.cs" Link="HairlineChrome.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Hairline/HairlineStyle.cs" Link="HairlineStyle.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Shared/HudStockRestoreLedger.cs" Link="HudStockRestoreLedger.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorContractText.cs" Link="VisorContractText.cs" />
+<!-- The Immersive contract card's model with the tables, text style and frame geometry it compiles against;
+     all engine-free apart from Color32. -->
+<Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorPaintShapes.cs" Link="VisorPaintShapes.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorFrameLayout.cs" Link="VisorFrameLayout.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorFrameRim.cs" Link="VisorFrameRim.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorContractCardModel.cs" Link="VisorContractCardModel.cs" />
+<!-- The typing tick of the card's print (the limiter over the sound-out seam), exercised by VisorTypingTickRows. -->
+<Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorTypingTicks.cs" Link="VisorTypingTicks.cs" />
+<Compile Include="../../src/Y4NGZUI/Danger/HudSoundOut.cs" Link="HudSoundOut.cs" />
+<Compile Include="../../src/Y4NGZUI/Themes/Immersive/Tables/*.cs" LinkBase="Immersive/Tables" />
+<!-- VisorScanTable's per-kind helpers read the scan label classes. -->
+<Compile Include="../../src/Y4NGZUI/Hud/ScanLabelClass.cs" Link="ScanLabelClass.cs" />
+</ItemGroup>
+<ItemGroup>
+<!-- The linked HudCoreCompatibilityRegression/Stubs.cs uses BepInEx.Logging.ManualLogSource; BepInEx's build assets suppress copying it. -->
+<PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
 </ItemGroup>
 </Project>

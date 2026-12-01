@@ -2,11 +2,16 @@ using System;
 using System.Collections.Generic;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Core;
+using static Checks;
 
 namespace Y4NGZCompany.Tests.ContractCatalogRegression
 {
     internal static class Program
     {
+        // TerminalText.Wrap gives the ShipSystems MOONS detail box this description budget.
+        private const int MoonsDescriptionColumns = 58;
+        private const int MoonsDescriptionMaxLines = 3;
+
         private static int Main()
         {
             try
@@ -31,9 +36,9 @@ namespace Y4NGZCompany.Tests.ContractCatalogRegression
                 Assert(definition.Briefing.IndexOf("specimen", StringComparison.OrdinalIgnoreCase) >= 0,
                     "Catalog briefing no longer communicates the capture goal.");
 
-                // #803: the five Lategame Upgrades-backed directives. Ids are frozen once
+                // The five Lategame Upgrades-backed directives. Ids are frozen once
                 // shipped - a saved config names contracts by enum name and a moon assignment
-                // travels over the wire as the numeric value - and 2, 3, 10 and 11 are retired.
+                // travels over the wire as the numeric value - and 2, 3, 8, 10 and 11 are retired.
                 CheckLguContract(MoonContractType.LguDataRetrieval, 14, "Data Retrieval", "Data",
                     "DATA RETRIEVAL", ContractedConfigSections.DataRetrieval, "data");
                 CheckLguContract(MoonContractType.LguExtermination, 15, "Extermination", "Exterminate",
@@ -47,32 +52,29 @@ namespace Y4NGZCompany.Tests.ContractCatalogRegression
 
                 Assert(!Enum.IsDefined(typeof(MoonContractType), 2)
                        && !Enum.IsDefined(typeof(MoonContractType), 3)
+                       && !Enum.IsDefined(typeof(MoonContractType), 8)
                        && !Enum.IsDefined(typeof(MoonContractType), 10)
                        && !Enum.IsDefined(typeof(MoonContractType), 11),
-                    "A retired contract id (2, 3, 10, 11) was reused.");
+                    "A retired contract id (2, 3, 8, 10, 11) was reused.");
 
-                // "defuse" stays Contracted's own contract; "defusal" is LGU's. The two are
-                // mutually exclusive in the pool but are separate config sections.
-                Assert(ContractConfigRules.TryParseContract("defuse", out MoonContractType ownDefuse)
-                       && ownDefuse == MoonContractType.Defuse,
-                    "The 'defuse' alias must still resolve to Contracted's own Defuse.");
-                Assert(ContractedConfigSections.Defuse != ContractedConfigSections.Defusal,
-                    "Defuse and Defusal must not share a config section.");
+                // Native Defuse is gone. Its spellings must resolve to nothing - not to
+                // LGU's Defusal - so a stale "Defuse=1" in a saved weight string is skipped
+                // instead of silently re-weighting a different contract.
+                foreach (string retired in new[] { "Defuse", "defuse", "dead drop", "dead drop contract" })
+                {
+                    Assert(!ContractConfigRules.TryParseContract(retired, out _),
+                        $"The retired name '{retired}' still parses as a contract weight key.");
+                }
+                Dictionary<MoonContractType, int> stale = ContractConfigRules.ParseContractWeights("Defuse=1,Payload=2");
+                Assert(stale.Count == 1 && stale.TryGetValue(MoonContractType.Payload, out int payloadWeight) && payloadWeight == 2,
+                    "A stale Defuse entry must be skipped while the rest of the weight string still parses.");
 
-                // #804: the two parsers must agree. ContractConfigRules.TryParseContract reads
-                // config weights; ContractConfigRules.NormalizeContractName reads save files and
-                // terminal input. They disagreed on "defusal" - one said Contracted's Defuse,
-                // the other said Lategame Upgrades' Defusal - which meant the same word in a
-                // save file and in a weight string named two different contracts.
-                CheckParsersAgree("defusal", MoonContractType.LguDefusal);
-                CheckParsersAgree("defusal contract", MoonContractType.LguDefusal);
-                CheckParsersAgree("bomb defusal", MoonContractType.LguDefusal);
-                CheckParsersAgree("defuse", MoonContractType.Defuse);
-                CheckParsersAgree("dead drop", MoonContractType.Defuse);
-                CheckParsersAgree("dead drop contract", MoonContractType.Defuse);
+                // "defusal" and its longer spellings name Lategame Upgrades' Defusal in a weight string.
+                CheckWeightKey("defusal", MoonContractType.LguDefusal);
+                CheckWeightKey("defusal contract", MoonContractType.LguDefusal);
+                CheckWeightKey("bomb defusal", MoonContractType.LguDefusal);
 
-                // #874: the terminal's short names are Lawson's list. Native Defuse and LGU
-                // Defusal both read "Defusal" on the moons page while staying distinct contracts.
+                // The terminal's short names are Lawson's list.
                 var shortNames = new Dictionary<MoonContractType, string>
                 {
                     { MoonContractType.Whistleblower, "Whistle" },
@@ -87,7 +89,6 @@ namespace Y4NGZCompany.Tests.ContractCatalogRegression
                     { MoonContractType.LguExtermination, "Exterminate" },
                     { MoonContractType.LguExtraction, "Extract" },
                     { MoonContractType.LguExorcism, "Exorcism" },
-                    { MoonContractType.Defuse, "Defusal" },
                     { MoonContractType.LguDefusal, "Defusal" },
                 };
                 foreach (MoonContractType type in Enum.GetValues(typeof(MoonContractType)))
@@ -100,6 +101,18 @@ namespace Y4NGZCompany.Tests.ContractCatalogRegression
                         $"{type} short name must be one word so it cannot wrap inside a moon row.");
                 }
 
+                CheckGameplayDescriptions();
+                LootRulesChecks.Run(Assert);
+                ContractEffectConfigChecks.Run(Assert);
+                QuotaOverhaulFallbackChecks.Run(Assert);
+                RewardPackageChecks.Run(Assert);
+                RewardXpChecks.Run(Assert);
+                NoContractPresentationChecks.Run(Assert);
+                SurveyDeliveryRuleChecks.Run(Assert);
+                SurveyGuidanceRuleChecks.Run(Assert);
+                ContractDropshipAutoOpenRuleChecks.Run(Assert);
+                PackContractWeightsChecks.Run(Assert);
+
                 Console.WriteLine("Contract catalog regression tests passed.");
                 return 0;
             }
@@ -110,17 +123,11 @@ namespace Y4NGZCompany.Tests.ContractCatalogRegression
             }
         }
 
-        /// <summary>Both contract-name parsers must resolve <paramref name="token"/> to
-        /// <paramref name="expected"/>: the weight parser directly, the save-file normalizer via
-        /// the enum name it returns.</summary>
-        private static void CheckParsersAgree(string token, MoonContractType expected)
+        /// <summary>The weight parser must resolve <paramref name="token"/> to <paramref name="expected"/>.</summary>
+        private static void CheckWeightKey(string token, MoonContractType expected)
         {
             Assert(ContractConfigRules.TryParseContract(token, out MoonContractType parsed) && parsed == expected,
                 $"TryParseContract('{token}') did not resolve to {expected}.");
-
-            string normalized = ContractConfigRules.NormalizeContractName(token);
-            Assert(Enum.TryParse(normalized, ignoreCase: true, out MoonContractType fromName) && fromName == expected,
-                $"NormalizeContractName('{token}') produced '{normalized}', which is not {expected}.");
         }
 
         private static void CheckLguContract(
@@ -164,10 +171,56 @@ namespace Y4NGZCompany.Tests.ContractCatalogRegression
                 $"{displayName}'s config section name drifted from its display name.");
         }
 
-        private static void Assert(bool condition, string message)
+        private static void CheckGameplayDescriptions()
         {
-            if (!condition)
-                throw new InvalidOperationException(message);
+            foreach (MoonContractType type in Enum.GetValues(typeof(MoonContractType)))
+            {
+                string description = MoonContractCatalog.Get(type).GameplayDescription;
+                Assert(!string.IsNullOrWhiteSpace(description),
+                    $"{type} GameplayDescription is blank.");
+
+                List<string> lines = WrapGameplayDescription(description, MoonsDescriptionColumns);
+                Assert(lines.Count <= MoonsDescriptionMaxLines,
+                    $"{type} GameplayDescription wraps to {lines.Count} lines at {MoonsDescriptionColumns} columns; the MOONS box shows {MoonsDescriptionMaxLines}.");
+            }
+        }
+
+        private static List<string> WrapGameplayDescription(string text, int width)
+        {
+            var lines = new List<string>();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                lines.Add("No survey notes are available.");
+                return lines;
+            }
+
+            string normalized = text.Replace("\r", string.Empty);
+            foreach (string paragraph in normalized.Split('\n'))
+            {
+                string remaining = string.IsNullOrWhiteSpace(paragraph)
+                    ? string.Empty
+                    : string.Join(" ", paragraph.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+                if (remaining.Length == 0)
+                {
+                    lines.Add(string.Empty);
+                    continue;
+                }
+
+                while (remaining.Length > width)
+                {
+                    int split = remaining.LastIndexOf(' ', width);
+                    if (split <= 0)
+                        split = width;
+
+                    lines.Add(remaining.Substring(0, split).TrimEnd());
+                    remaining = remaining.Substring(split).TrimStart();
+                }
+
+                if (remaining.Length > 0)
+                    lines.Add(remaining);
+            }
+
+            return lines;
         }
     }
 }

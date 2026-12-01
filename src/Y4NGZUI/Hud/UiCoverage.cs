@@ -1,46 +1,42 @@
 using System;
 using BepInEx.Configuration;
 
+using Y4NGZCompany.Experience.UITheme;
+
 namespace Y4NGZUI
 {
-    internal enum UiCoverageElement { Chat, Compass, StatusText }
-    internal enum UiCoverageMode { Auto, On, Off }
+    internal enum UiCoverageElement { Chat, Compass }
 
     /// <summary>
     /// The per-element coverage vocabulary (#704, option A): every optional vanilla surface
-    /// Y4NGZUI covers carries one Auto/On/Off key. Auto yields the element to a competing
-    /// mod when the arbiter detects one; On and Off are unconditional. Coverage stays
-    /// subordinate to the global UI overhaul switch - a coverage module must not build while
-    /// the switch is off.
+    /// Y4NGZUI covers carries one Auto/On/Off key, under <c>[Elements]</c> beside the other element keys. Auto yields the
+    /// element to a competing mod when one is detected; On and Off ignore other HUD mods. Since #1523 these keys are
+    /// the <see cref="HudSurfaceOwnership.ModeProvider"/> and the HUD theme sits above them:
+    /// under Vanilla every surface resolves to the stock owner, so no coverage module engages.
     /// </summary>
     internal static class UiCoverageSettings
     {
-        internal const string ConfigSection = "07 - UI Coverage";
+        /// <summary>The section of the coverage modes and the compass visibility.</summary>
+        internal const string ConfigSection = "Elements";
 
         internal static ConfigEntry<string> ChatCoverage { get; private set; }
         internal static ConfigEntry<string> CompassCoverage { get; private set; }
         internal static ConfigEntry<string> StatusTextCoverage { get; private set; }
 
         /// <summary>
-        /// The compass strip's fade policy, orthogonal to its styling: Compass Coverage decides
-        /// whether Y4NGZUI touches the element at all, this decides what it does with the
-        /// element's visibility once it does. Read only through the CompassCoverage module,
-        /// which owns the vocabulary.
+        /// The compass strip's visibility choice. Hidden applies in every theme; Always is
+        /// enforced only while Compass Coverage is active.
         /// </summary>
         internal static ConfigEntry<string> CompassVisibility { get; private set; }
 
+        internal static bool HidesCompass =>
+            string.Equals(CompassVisibility?.Value, "Hidden", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>
-        /// The chat element's resting opacity, orthogonal to its styling in the same way the
-        /// compass keys are. Read only through the ChatCoverage module, which owns the semantics
-        /// of what "resting" means against vanilla's ping cycle.
+        /// ChatCoverage's resting opacity (<c>[Idle Fade] Chat Idle Opacity</c>), also used by the explicit Chat: Fade when
+        /// idle choice in every theme. Follow and Never retain the coverage layer's settle policy.
         /// </summary>
         internal static ConfigEntry<float> ChatIdleOpacity { get; private set; }
-
-        /// <summary>Whether the covered chat draws a panel behind itself while composing.</summary>
-        internal static ConfigEntry<bool> ChatBackplate { get; private set; }
-
-        /// <summary>Whether the covered clock readout draws a panel behind itself.</summary>
-        internal static ConfigEntry<bool> ClockBackplate { get; private set; }
 
         internal static event Action SettingsChanged;
 
@@ -53,121 +49,109 @@ namespace Y4NGZUI
 
             _config = config;
             ChatCoverage = BindMode("Chat Coverage",
-                "Y4NGZ styling and fade policy for the vanilla chat log, input, and typing indicator.");
+                "Restyles the game's chat log, input and typing indicator and controls how they fade. "
+                + "Auto steps aside when another HUD mod handles the chat; On and Off ignore other HUD mods. "
+                + "The Vanilla theme leaves the chat as the game draws it in every mode.");
             CompassCoverage = BindMode("Compass Coverage",
-                "Y4NGZ styling and visibility policy for the vanilla compass strip.");
+                "Restyles the game's compass strip and controls when it shows. "
+                + "Auto steps aside when another HUD mod handles the compass; On and Off ignore other HUD mods. "
+                + "The Vanilla theme leaves the compass as the game draws it in every mode.");
             StatusTextCoverage = BindMode("Status Text Coverage",
-                "Y4NGZ presentation for transient vanilla status text (hands-full notice, hint and warning toasts) and the clock/quota readouts.");
+                "Restyles the notification queue, the hands-full notice and the clock frame. Quota text follows the color preset instead. "
+                + "Auto steps aside when another HUD mod handles them; On and Off ignore other HUD mods. "
+                + "The Vanilla theme leaves them as the game draws them in every mode.");
 
             CompassVisibility = _config.Bind(ConfigSection, "Compass Visibility", "Vanilla",
                 new ConfigDescription(
-                    "How the covered compass strip behaves. Vanilla keeps the stock fade "
-                    + "(visible on a scan ping, then settling back); Always holds it steadily "
-                    + "readable; Hidden removes it. Ignored while Compass Coverage is inactive.",
+                    "How the compass strip behaves. Vanilla keeps the game's fade (it shows on a scan, then fades back); "
+                    + "Always keeps it readable while Compass Coverage is active; Hidden removes it in every theme.",
                     new AcceptableValueList<string>("Vanilla", "Always", "Hidden")));
 
-            ChatIdleOpacity = _config.Bind(ConfigSection, "Chat Idle Opacity", 0f,
+            ChatIdleOpacity = _config.Bind(HudIdleFadeSettings.ConfigSection, "Chat Idle Opacity", 0f,
                 new ConfigDescription(
-                    "Opacity the covered chat box rests at once it goes quiet, replacing vanilla's "
-                    + "faint 0.13. 0 makes it disappear entirely at rest; typing and incoming "
-                    + "messages still bring it to full through vanilla's own activity ping. "
-                    + "Ignored while Chat Coverage is inactive.",
+                    "Opacity the chat rests at once it goes quiet, in place of the game's faint 0.13. "
+                    + "0 hides it at rest; typing and new messages still bring it back to full. "
+                    + "Used by [Idle Fade] Chat = Fade in every theme, and by the restyled chat while Chat Coverage is active.",
                     new AcceptableValueRange<float>(0f, 1f)));
-
-            ChatBackplate = _config.Bind(ConfigSection, "Chat Backplate", true,
-                new ConfigDescription(
-                    "Draw a panel behind the chat log and input while a message is being composed, "
-                    + "so typed text stays readable over a bright scene. Ignored while Chat "
-                    + "Coverage is inactive."));
-
-            ClockBackplate = _config.Bind(ConfigSection, "Clock Backplate", true,
-                new ConfigDescription(
-                    "Draw a panel behind the clock readout, so the time stays readable over a "
-                    + "bright scene. The panel sits inside the clock element and follows vanilla's "
-                    + "own show/hide. Ignored while Status Text Coverage is inactive."));
 
             Subscribe(ChatCoverage);
             Subscribe(CompassCoverage);
             Subscribe(StatusTextCoverage);
             Subscribe(CompassVisibility);
             Subscribe(ChatIdleOpacity);
-            Subscribe(ChatBackplate);
-            Subscribe(ClockBackplate);
         }
 
-        internal static UiCoverageMode ModeFor(UiCoverageElement element)
+        /// <summary>
+        /// #1523: the <see cref="HudSurfaceOwnership.ModeProvider"/>. Chat and Compass follow
+        /// their own keys; Status Text Coverage covers both the notification toasts and the clock
+        /// readout; every other surface is Auto. Reads the bound entries on each call and
+        /// allocates nothing, so every resolve sees the current file.
+        /// </summary>
+        internal static HudSurfaceMode SurfaceMode(HudSurface surface)
         {
-            ConfigEntry<string> entry = element switch
+            switch (surface)
             {
-                UiCoverageElement.Chat => ChatCoverage,
-                UiCoverageElement.Compass => CompassCoverage,
-                UiCoverageElement.StatusText => StatusTextCoverage,
-                _ => null,
-            };
-            return ParseMode(entry?.Value);
+                case HudSurface.Chat:
+                    return ParseMode(ChatCoverage?.Value);
+                case HudSurface.Compass:
+                    return ParseMode(CompassCoverage?.Value);
+                case HudSurface.Clock:
+                case HudSurface.Notifications:
+                    return ParseMode(StatusTextCoverage?.Value);
+                default:
+                    return HudSurfaceMode.Auto;
+            }
         }
 
-        private static UiCoverageMode ParseMode(string value)
+        private static HudSurfaceMode ParseMode(string value)
         {
             if (string.Equals(value, "On", StringComparison.OrdinalIgnoreCase))
-                return UiCoverageMode.On;
+                return HudSurfaceMode.On;
             if (string.Equals(value, "Off", StringComparison.OrdinalIgnoreCase))
-                return UiCoverageMode.Off;
-            return UiCoverageMode.Auto;
+                return HudSurfaceMode.Off;
+            return HudSurfaceMode.Auto;
         }
 
         private static ConfigEntry<string> BindMode(string key, string description) =>
             _config.Bind(ConfigSection, key, "Auto",
-                new ConfigDescription(
-                    description + " Auto yields to a detected competing HUD mod; On and Off are unconditional.",
-                    new AcceptableValueList<string>("Auto", "On", "Off")));
+                new ConfigDescription(description, new AcceptableValueList<string>("Auto", "On", "Off")));
 
         private static void Subscribe<T>(ConfigEntry<T> entry)
         {
             if (entry != null)
-                entry.SettingChanged += (_, __) => SettingsChanged?.Invoke();
+                entry.SettingChanged += (_, __) => OnEntryChanged();
+        }
+
+        private static void OnEntryChanged()
+        {
+            // #1523: re-resolve ownership before any listener re-evaluates. A mode edit then
+            // reaches the modules through at most one OwnershipChanged, and the SettingsChanged
+            // listeners below already read the new owners rather than the previous ones.
+            HudSurfaceOwnership.Resolve();
+            SettingsChanged?.Invoke();
         }
     }
 
     /// <summary>
-    /// Decides whether a covered element is active right now. Competing-owner detection is
-    /// installed by the mod-compat layer through <see cref="CompetingOwnerProbe"/>; until a
-    /// probe is installed, Auto behaves as On. Callers re-evaluate on
-    /// <see cref="UiCoverageSettings.SettingsChanged"/> rather than caching.
+    /// Decides whether chat or compass coverage is active right now: whether
+    /// <see cref="HudSurfaceOwnership"/> hands that element's surface to Y4NGZUI (#1523). The
+    /// theme, the coverage mode and the known competing owners are all inputs to that answer,
+    /// resolved in Core; after the first resolve this is an array read. Callers re-evaluate on
+    /// <see cref="UiCoverageSettings.SettingsChanged"/> and
+    /// <see cref="HudSurfaceOwnership.OwnershipChanged"/> rather than caching.
     /// </summary>
     internal static class UiCoverageArbiter
     {
-        internal static Func<UiCoverageElement, bool> CompetingOwnerProbe { get; set; }
-
         internal static bool IsActive(UiCoverageElement element)
         {
-            if (!UiTheme.GlobalUiOverhaulEnabled)
-                return false;
-
-            switch (UiCoverageSettings.ModeFor(element))
+            switch (element)
             {
-                case UiCoverageMode.Off:
-                    return false;
-                case UiCoverageMode.On:
-                    return true;
+                case UiCoverageElement.Chat:
+                    return HudSurfaceOwnership.IsOwnedByY4ngzUi(HudSurface.Chat);
+                case UiCoverageElement.Compass:
+                    return HudSurfaceOwnership.IsOwnedByY4ngzUi(HudSurface.Compass);
                 default:
-                    return !HasCompetingOwner(element);
-            }
-        }
-
-        private static bool HasCompetingOwner(UiCoverageElement element)
-        {
-            Func<UiCoverageElement, bool> probe = CompetingOwnerProbe;
-            if (probe == null)
-                return false;
-
-            try
-            {
-                return probe(element);
-            }
-            catch
-            {
-                return false;
+                    return false;
             }
         }
     }

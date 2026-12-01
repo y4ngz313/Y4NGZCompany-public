@@ -20,9 +20,10 @@ foreach ($folder in @($editorRoot, (Join-Path $ProjectDirectory 'Packages'), (Jo
 $versionName = Split-Path (Split-Path (Split-Path $UnityEditor -Parent) -Parent) -Leaf
 [IO.File]::WriteAllText((Join-Path $ProjectDirectory 'ProjectSettings/ProjectVersion.txt'), "m_EditorVersion: $versionName`n")
 [IO.File]::WriteAllText((Join-Path $ProjectDirectory 'Packages/manifest.json'), '{"dependencies":{"com.unity.modules.physics":"1.0.0"}}')
-foreach ($source in @('PayloadCartController.Motion.cs', 'PayloadCartMotionMath.cs', 'PayloadCartGroundSampler.cs')) {
+foreach ($source in @('PayloadCartController.Motion.cs', 'PayloadCartController.MagnetDock.cs', 'PayloadCartMotionMath.cs', 'PayloadCartGroundSampler.cs')) {
     Copy-Item -LiteralPath (Join-Path $repoRoot "src/Y4NGZCompany/Contracts/Payload/$source") -Destination $editorRoot
 }
+Copy-Item -LiteralPath (Join-Path $repoRoot 'src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteDiagnosticFormat.cs') -Destination $editorRoot
 foreach ($source in @('GameStubs.cs', 'EditorChecks.cs')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $source) -Destination $editorRoot
 }

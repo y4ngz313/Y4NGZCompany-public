@@ -6,14 +6,35 @@
     dependency pins, asks Thunderstore for the live version of each package and of each
     pinned dependency, and applies the release rules of y4ngz313/Y4NGZCompany#1250:
 
-      - a changelog has at most one section above the live version (D5). `## Unreleased`
-        counts as above live, and for an unpublished package every section does;
-      - the top section is the candidate: `## Unreleased` when local == live, otherwise
-        `## <local>` (optionally `## <local> - ...`);
+      - a changelog never reads `## Unreleased`, and no version heading carries an
+        `Unreleased` suffix: each such heading is one failure. The fix is a bare version
+        heading: `## <local>` when local is above live (or the package is unpublished), or
+        `## <new version>` after bumping the package version above live when local equals
+        live;
+      - a changelog has at most one section above the live version (D5). A heading that
+        is still `Unreleased` counts as above live, and for an unpublished package every
+        section does;
+      - local == live with no new user-visible change means nothing is pending: the top
+        section is the live version and no section is above live. The first PR that lands
+        a new user-visible change while local == live bumps the package version above live
+        and opens `## <new version>` at the top. Local above live needs exactly one section
+        above live, and it is the top section, named `## <local>`;
+      - the top section's version equals local;
       - local is never behind live, and every local version source agrees;
       - a first-party pin never names a version above its dependency's live version,
         except a pin to a same-repo package whose local version equals the pin (same
-        release train, D6), which is reported as a WARN.
+        release train, D6), which is reported as a WARN;
+      - a candidate section (above live) fails on a bullet over 300 characters or more than
+        25 top-level bullets, and warns on a bullet of 201 to 300 characters; sections at or
+        below live are exempt (D7).
+
+    With -ChangelogBase <sha> only the live-section rule runs: a line added since <sha> to a
+    changelog never sits under a `## X.Y.Z` section whose version is not above the package's
+    live version, whatever suffix the heading carries (`## 1.0.0 - Unreleased` at live 1.0.0
+    fails too). The fix is to bump the version and add the line under a new section. Removed
+    lines, lines under a section above live, lines of an unpublished package, and lines above the
+    first section or under an ignored or numberless heading (`## Unreleased`) pass. A changed
+    changelog that no package or modpack owns fails, so it never passes unchecked.
 
     Nothing is built, staged or executed: stagers are read through the PowerShell AST.
 .PARAMETER Offline
@@ -22,6 +43,11 @@
     (unpublished), or {"error": "..."} for an API failure. A missing key is an API failure.
 .PARAMETER RepoRoot
     Repository root to read. Defaults to the repository that contains this script.
+.PARAMETER ChangelogBase
+    Commit to compare changelogs with (for example the SHA of origin/main). Runs only the
+    live-section rule against the lines the working tree adds to release/changelogs/*.md
+    since that commit (every package's changelog and the modpack's); no release table is
+    printed, and live data is read only for a package whose changelog adds a line.
 .NOTES
     Exit codes: 0 pass (warnings allowed), 1 rule failure, 2 live data unavailable,
     3 local sources unreadable or usage error.
@@ -31,7 +57,8 @@
 [CmdletBinding()]
 param(
     [string]$Offline,
-    [string]$RepoRoot
+    [string]$RepoRoot,
+    [string]$ChangelogBase
 )
 
 Set-StrictMode -Version Latest
@@ -46,6 +73,11 @@ $ProgressPreference = 'SilentlyContinue'
 # Changelog (full path) and Dependencies (manifest dependency strings). It
 # throws when a local source cannot be read.
 # ============================================================================
+
+# Where the changelogs live: the git pathspec of the changed-file query, and the -like pattern of
+# the "no package owns this changelog" rule.
+$script:ChangelogPathspec = 'release/changelogs'
+$script:ChangelogOrphanPattern = 'release/changelogs/*.md'
 
 function Read-StagerAssignments {
     # Evaluates only the named top-level `$Name = <literal>` assignments of a stager, in
@@ -152,6 +184,20 @@ function Get-LocalReleaseState {
     }
 }
 
+function Get-ChangelogOwners {
+    # The packages plus the modpack of release/modpack/pack.json, each with Key, Name and
+    # Changelog (full path), for the rules that read every changelog.
+    param([object[]]$Packages, [string]$Root)
+    $owners = @($Packages)
+    $packPath = Join-Path $Root 'release\modpack\pack.json'
+    if (Test-Path -LiteralPath $packPath -PathType Leaf) {
+        $pack = [IO.File]::ReadAllText($packPath) | ConvertFrom-Json
+        $changelog = Join-Path $Root ([string]$pack.changelog)
+        $owners += [pscustomobject]@{ Key = [IO.Path]::GetFileNameWithoutExtension($changelog); Name = [string]$pack.name; Changelog = $changelog }
+    }
+    return $owners
+}
+
 # ============================================================================
 # END LOCAL READER
 # ============================================================================
@@ -239,29 +285,138 @@ function Get-LiveState {
 }
 
 function Read-ChangelogSections {
-    # `## Unreleased` and `## X.Y.Z[ - anything]` are sections; any other `## ` heading
-    # is reported and ignored; `###` subheadings are not headings here.
+    # `## X.Y.Z[ - anything]` are sections. Any other heading whose title contains the word
+    # Unreleased (`## Unreleased`, `## Unreleased - 2026-10-02`) is a section of Kind
+    # 'Unreleased'. A section whose title is or contains Unreleased has IsUnreleased set and
+    # is reported as a failure by Test-Package. Any other `## ` heading is reported and
+    # ignored (Ignored holds one object per such heading, with Line and Title); `###`
+    # subheadings are not headings here. Each section carries the Line of its heading. A
+    # section runs to the next `## ` heading or the end of the file.
+    # Each section carries Bullets, one object per list item: Line (the item's first line),
+    # Text (what follows the `-`, `*` or `+` marker, with each continuation line trimmed and
+    # appended after one space, then trimmed), Length
+    # (Text.Length) and TopLevel (the marker is at column 0). A non-blank line that is not a
+    # heading (`#`) and not a new item continues the open item; a blank line or any heading
+    # ends it. Items above the first section or under an ignored heading belong to none.
     param([string]$Path)
     $sections = [System.Collections.Generic.List[object]]::new()
-    $ignored = [System.Collections.Generic.List[string]]::new()
+    $ignored = [System.Collections.Generic.List[object]]::new()
+    $bullets = $null
+    $openBullet = $null
     $lineNumber = 0
     foreach ($line in [IO.File]::ReadAllLines($Path)) {
         $lineNumber++
-        $heading = [regex]::Match($line, '^##(?!#)\s+(?<title>.*?)\s*$')
-        if (-not $heading.Success) { continue }
-        $title = $heading.Groups['title'].Value
-        $versionHeading = [regex]::Match($title, '^(?<version>\d+\.\d+\.\d+)(?:\s+-\s+.*)?$')
-        if ($title -match '^unreleased$') {
-            $sections.Add([pscustomobject]@{ Title = $title; Kind = 'Unreleased'; Version = $null })
+        if ($line -match '^#') {
+            $openBullet = $null
+            $heading = [regex]::Match($line, '^##(?!#)\s+(?<title>.*?)\s*$')
+            if (-not $heading.Success) { continue }
+            $bullets = [System.Collections.Generic.List[object]]::new()
+            $title = $heading.Groups['title'].Value
+            $versionHeading = [regex]::Match($title, '^(?<version>\d+\.\d+\.\d+)(?:\s+-\s+(?<suffix>.*))?$')
+            if ($versionHeading.Success) {
+                $suffixUnreleased = $versionHeading.Groups['suffix'].Value -match '\bunreleased\b'
+                $sections.Add([pscustomobject]@{ Title = $title; Line = $lineNumber; Kind = 'Version'; Version = [version]$versionHeading.Groups['version'].Value; IsUnreleased = $suffixUnreleased; Bullets = $bullets })
+            }
+            elseif ($title -match '\bunreleased\b') {
+                $sections.Add([pscustomobject]@{ Title = $title; Line = $lineNumber; Kind = 'Unreleased'; Version = $null; IsUnreleased = $true; Bullets = $bullets })
+            }
+            else {
+                $ignored.Add([pscustomobject]@{ Line = $lineNumber; Title = $title })
+                $bullets = $null
+            }
+            continue
         }
-        elseif ($versionHeading.Success) {
-            $sections.Add([pscustomobject]@{ Title = $title; Kind = 'Version'; Version = [version]$versionHeading.Groups['version'].Value })
+        if ([string]::IsNullOrWhiteSpace($line)) { $openBullet = $null; continue }
+        $item = [regex]::Match($line, '^(?<indent>\s*)[-*+]\s+(?<text>.*)$')
+        if ($item.Success) {
+            $openBullet = $null
+            if ($null -eq $bullets) { continue }
+            $text = $item.Groups['text'].Value.Trim()
+            $openBullet = [pscustomobject]@{ Line = $lineNumber; Length = $text.Length; TopLevel = ($item.Groups['indent'].Length -eq 0); Text = $text }
+            $bullets.Add($openBullet)
         }
-        else {
-            $ignored.Add("line ${lineNumber} '## $title'")
+        elseif ($null -ne $openBullet) {
+            $openBullet.Text = ($openBullet.Text + ' ' + $line.Trim()).Trim()
+            $openBullet.Length = $openBullet.Text.Length
         }
     }
+    foreach ($section in $sections) { $section.Bullets = $section.Bullets.ToArray() }
     return [pscustomobject]@{ Sections = $sections.ToArray(); Ignored = $ignored.ToArray() }
+}
+
+function Get-PackageLabel {
+    param($Package)
+    if ($Package.Name -ceq $Package.Key) { return $Package.Key }
+    return "$($Package.Key) ($($Package.Name))"
+}
+
+function Invoke-Git {
+    # Runs git in $Root and returns its standard output lines; a non-zero exit throws with
+    # git's standard error.
+    param([string]$Root, [string[]]$Arguments)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $output = @(& git -C $Root @Arguments 2>&1) }
+    finally { $ErrorActionPreference = $previous }
+    if ($LASTEXITCODE -ne 0) {
+        $errors = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ }) -join ' '
+        throw "git $($Arguments -join ' ') failed (exit $LASTEXITCODE): $errors"
+    }
+    return @($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
+}
+
+function Get-AddedLineNumbers {
+    # Working-tree line numbers of the non-blank lines that differ from $Base as additions in
+    # $RelativePath, read from the `@@ -a,b +start,count @@` hunks of a zero-context diff.
+    param([string]$Root, [string]$Base, [string]$RelativePath)
+    $added = [System.Collections.Generic.List[int]]::new()
+    $next = 0
+    foreach ($line in (Invoke-Git -Root $Root -Arguments @('diff', '--unified=0', '--no-color', '--no-renames', $Base, '--', $RelativePath))) {
+        $hunk = [regex]::Match($line, '^@@ -\d+(?:,\d+)? \+(?<start>\d+)(?:,\d+)? @@')
+        if ($hunk.Success) { $next = [int]$hunk.Groups['start'].Value; continue }
+        if ($next -eq 0 -or -not $line.StartsWith('+')) { continue }
+        if (-not [string]::IsNullOrWhiteSpace($line.Substring(1))) { $added.Add($next) }
+        $next++
+    }
+    return $added.ToArray()
+}
+
+function Test-LiveSections {
+    # The live-section rule: a version already on Thunderstore is closed, so a PR bumps the
+    # version and opens a new section instead of adding lines under a section whose version
+    # is not above live. Only changelogs that differ from $Base are read, and live data is
+    # asked for only when such a changelog adds a line; a package whose live version cannot
+    # be read stays in LiveStates as Unavailable. A changed changelog that no owner names
+    # fails. Returns Failures (FAIL lines) and Checked (the number of owners with added lines).
+    param([object[]]$Owners, [string]$Root, [string]$Base)
+    try { $null = Invoke-Git -Root $Root -Arguments @('rev-parse', '--verify', "$Base^{commit}") }
+    catch { throw "ChangelogBase is not a commit in ${Root}: $Base" }
+    $changed = @(Invoke-Git -Root $Root -Arguments @('diff', '--name-only', '--relative', $Base, '--', $script:ChangelogPathspec))
+    $failures = [System.Collections.Generic.List[string]]::new()
+    $checked = 0
+    foreach ($package in $Owners) {
+        $changelogLabel = Get-DisplayPath -Root $Root -Path $package.Changelog
+        if ($changed -notcontains $changelogLabel) { continue }
+        $addedLines = @(Get-AddedLineNumbers -Root $Root -Base $Base -RelativePath $changelogLabel)
+        if ($addedLines.Count -eq 0) { continue }
+        $checked++
+        $live = Get-LiveState -Name $package.Name
+        if ($live.Status -ne 'Published') { continue }
+        $changelog = Read-ChangelogSections -Path $package.Changelog
+        foreach ($number in $addedLines) {
+            $section = @($changelog.Sections | Where-Object { $_.Line -le $number }) | Select-Object -Last 1
+            if ($null -eq $section -or $section.Line -eq $number -or $section.Kind -ne 'Version') { continue }
+            $ignoredAbove = @($changelog.Ignored | Where-Object { $_.Line -le $number }) | Select-Object -Last 1
+            if ($null -ne $ignoredAbove -and $ignoredAbove.Line -gt $section.Line) { continue }
+            if ($section.Version -gt $live.Version) { continue }
+            $failures.Add("FAIL $(Get-PackageLabel $package): ${changelogLabel}:$number adds a line under '## $($section.Title)' ($($section.Version)), which is not above live $($live.Version); bump the version and add the line under a new section")
+        }
+    }
+    $owned = @($Owners | ForEach-Object { Get-DisplayPath -Root $Root -Path $_.Changelog })
+    foreach ($file in @($changed | Where-Object { $_ -like $script:ChangelogOrphanPattern -and $owned -notcontains $_ -and (Test-Path -LiteralPath (Join-Path $Root $_) -PathType Leaf) })) {
+        $failures.Add("FAIL ${file}: no package owns this changelog")
+    }
+    return [pscustomobject]@{ Failures = $failures.ToArray(); Checked = $checked }
 }
 
 function Test-Package {
@@ -302,34 +457,53 @@ function Test-Package {
     else {
         $changelog = Read-ChangelogSections -Path $Package.Changelog
         foreach ($ignoredHeading in $changelog.Ignored) {
-            $warnings.Add("${changelogLabel}: ignored unrecognized heading at $ignoredHeading")
+            $warnings.Add("${changelogLabel}: ignored unrecognized heading at line $($ignoredHeading.Line) '## $($ignoredHeading.Title)'")
         }
         if ($changelog.Sections.Count -eq 0) {
-            $failures.Add("no candidate section in ${changelogLabel}: expected '## Unreleased' or '## <version>' at the top")
+            $failures.Add("no section in ${changelogLabel}: expected '## $($Package.Local)' at the top")
             $aboveLabel = '0'
         }
         else {
             $candidate = $changelog.Sections[0]
-            if ($candidate.Kind -eq 'Version' -and $null -ne $local -and $candidate.Version -ne $local) {
-                $failures.Add("candidate section '## $($candidate.Title)' in $changelogLabel names $($candidate.Version) but local is $local")
+            foreach ($section in $changelog.Sections) {
+                if (-not $section.IsUnreleased) { continue }
+                $fix = if ($section.Kind -eq 'Version') { "name it '## $($section.Version)'" }
+                elseif ($localAboveLive) { "name it '## $($Package.Local)'" }
+                elseif ($live.Status -eq 'Published' -and $null -ne $local -and $local -eq $live.Version) { "bump the package version above live $liveLabel and name it '## <new version>'" }
+                else { "name it '## <version>'" }
+                $failures.Add("changelog heading '## $($section.Title)' in $changelogLabel is not allowed (a changelog never reads Unreleased): $fix")
             }
+            $mismatchCovered = $false
             if ($live.Status -ne 'Unavailable') {
                 $above = @($changelog.Sections | Where-Object {
-                        $_.Kind -eq 'Unreleased' -or $live.Status -eq 'Unpublished' -or $_.Version -gt $live.Version })
+                        $_.IsUnreleased -or $live.Status -eq 'Unpublished' -or $_.Version -gt $live.Version })
                 $aboveLabel = [string]$above.Count
                 if ($above.Count -gt 1) {
                     $headings = @($above | ForEach-Object { "'## $($_.Title)'" }) -join ', '
                     $failures.Add("$($above.Count) changelog sections above live $liveLabel in $changelogLabel (at most one candidate): $headings")
                 }
                 elseif ($above.Count -eq 0) {
-                    $failures.Add("no candidate section above live $liveLabel in ${changelogLabel}: expected '## Unreleased' at the top")
+                    if ($localAboveLive) {
+                        $failures.Add("no section above live $liveLabel in ${changelogLabel}: local $local is above live; expected '## $local' at the top")
+                        $mismatchCovered = $true
+                    }
                 }
                 elseif (-not [object]::ReferenceEquals($above[0], $candidate)) {
                     $failures.Add("candidate section must be the top section: '## $($above[0].Title)' is above live $liveLabel in $changelogLabel but '## $($candidate.Title)' comes first")
+                    $mismatchCovered = $true
                 }
-                if ($candidate.Kind -eq 'Unreleased' -and $localAboveLive) {
-                    $failures.Add("candidate section in $changelogLabel is '## $($candidate.Title)' but local $local is above live ${liveLabel}: name it '## $local'")
+                # Bullet limits apply to candidate sections only, so released history never fails.
+                foreach ($aboveSection in $above) {
+                    foreach ($bullet in $aboveSection.Bullets) {
+                        if ($bullet.Length -gt 300) { $failures.Add("${changelogLabel}:$($bullet.Line) bullet is $($bullet.Length) chars (limit 300)") }
+                        elseif ($bullet.Length -gt 200) { $warnings.Add("${changelogLabel}:$($bullet.Line) bullet is $($bullet.Length) chars (over 200; the release check fails over 300)") }
+                    }
+                    $topLevelCount = @($aboveSection.Bullets | Where-Object { $_.TopLevel }).Count
+                    if ($topLevelCount -gt 25) { $failures.Add("$changelogLabel section '## $($aboveSection.Title)' has $topLevelCount bullets (limit 25)") }
                 }
+            }
+            if (-not $mismatchCovered -and $candidate.Kind -eq 'Version' -and $null -ne $local -and $candidate.Version -ne $local) {
+                $failures.Add("candidate section '## $($candidate.Title)' in $changelogLabel names $($candidate.Version) but local is $local")
             }
         }
     }
@@ -355,7 +529,7 @@ function Test-Package {
     }
 
     $result = if ($failures.Count -gt 0) { 'FAIL' } elseif ($unknown) { 'UNKNOWN' } elseif ($warnings.Count -gt 0) { 'WARN' } else { 'PASS' }
-    $label = if ($Package.Name -ceq $Package.Key) { $Package.Key } else { "$($Package.Key) ($($Package.Name))" }
+    $label = Get-PackageLabel $Package
     return [pscustomobject]@{
         Package = $label
         Local = [string]$Package.Local
@@ -393,6 +567,7 @@ function Write-ReleaseTable {
     }
 }
 
+$liveSections = $null
 try {
     if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
     if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) { throw "RepoRoot is not a directory: $RepoRoot" }
@@ -409,19 +584,29 @@ try {
     }
     $packages = @(Get-LocalReleaseState -Root $RepoRoot)
     if ($packages.Count -eq 0) { throw "No packages found under $RepoRoot" }
-    $rows = @(foreach ($package in $packages) { Test-Package -Package $package -AllPackages $packages -Root $RepoRoot })
+    if ([string]::IsNullOrWhiteSpace($ChangelogBase)) {
+        $rows = @(foreach ($package in $packages) { Test-Package -Package $package -AllPackages $packages -Root $RepoRoot })
+    }
+    else { $liveSections = Test-LiveSections -Owners (Get-ChangelogOwners -Packages $packages -Root $RepoRoot) -Root $RepoRoot -Base $ChangelogBase }
 }
 catch {
     Write-Output "LOCAL SOURCES UNREADABLE - $($_.Exception.Message)"
     exit 3
 }
 
-Write-ReleaseTable -Rows $rows
 $failureCount = 0
 $warningCount = 0
-foreach ($row in $rows) {
-    foreach ($failure in $row.Failures) { Write-Output "FAIL $($row.Package): $failure"; $failureCount++ }
-    foreach ($warning in $row.Warnings) { Write-Output "WARN $($row.Package): $warning"; $warningCount++ }
+if ($null -ne $liveSections) {
+    foreach ($failure in $liveSections.Failures) { Write-Output $failure; $failureCount++ }
+    $scope = "$($liveSections.Checked) changelog(s) with added lines"
+}
+else {
+    Write-ReleaseTable -Rows $rows
+    foreach ($row in $rows) {
+        foreach ($failure in $row.Failures) { Write-Output "FAIL $($row.Package): $failure"; $failureCount++ }
+        foreach ($warning in $row.Warnings) { Write-Output "WARN $($row.Package): $warning"; $warningCount++ }
+    }
+    $scope = "$($rows.Count) package(s)"
 }
 $unavailable = @($script:LiveStates.Values | Where-Object { $_.Status -eq 'Unavailable' } | Sort-Object Name)
 foreach ($state in $unavailable) { Write-Output "LIVE $($state.Name): $($state.Detail)" }
@@ -431,10 +616,10 @@ if ($unavailable.Count -gt 0) {
     exit 2
 }
 if ($failureCount -gt 0) {
-    Write-Output "RESULT: FAIL - $failureCount failure(s), $warningCount warning(s) across $($rows.Count) package(s)"
+    Write-Output "RESULT: FAIL - $failureCount failure(s), $warningCount warning(s) across $scope"
     exit 1
 }
-Write-Output "RESULT: OK - $($rows.Count) package(s), $warningCount warning(s)"
+Write-Output "RESULT: OK - $scope, $warningCount warning(s)"
 exit 0
 
 # ============================================================================

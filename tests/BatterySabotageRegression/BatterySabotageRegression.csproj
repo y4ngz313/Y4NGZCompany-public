@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="HarmonyX" Version="2.10.2" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
+    <Compile Include="../_Shared/UnityBounds.cs" Link="_Shared/UnityBounds.cs" />
+    <Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
+    <!-- #1560: exercise shipped decisions, not copies of target/route/contact policy. -->
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatterySabotageDirector.cs" Link="BatterySabotageDirector.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryAttackerEligibility.cs" Link="BatteryAttackerEligibility.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryAttackerNames.cs" Link="BatteryAttackerNames.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatterySabotageRoutePatches.cs" Link="BatterySabotageRoutePatches.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/ExternalBatteryStation.Contact.cs" Link="ExternalBatteryStation.Contact.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/ShipOwnedColliders.cs" Link="ShipOwnedColliders.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryExteriorPlacement.cs" Link="BatteryExteriorPlacement.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryNoiseTrigger.cs" Link="BatteryNoiseTrigger.cs" />
+    <!-- #1560 F6: the director's after-break lines read the real Core mob-ignore bridge (no Debug Tools: nobody ignored). -->
+    <Compile Include="../../src/Y4NGZCore/Core/Compat/MobIgnoreBridge.cs" Link="MobIgnoreBridge.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Compat/MobIgnoreBridge.Players.cs" Link="MobIgnoreBridge.Players.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Net/NetworkRole.cs" Link="NetworkRole.cs" />
+  </ItemGroup>
+</Project>

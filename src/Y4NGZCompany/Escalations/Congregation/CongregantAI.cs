@@ -6,6 +6,7 @@ using UnityEngine.AI;
 
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
+using Y4NGZCompany.Experience.Scan;
 using Y4NGZCompany.Core.Compat;
 namespace Y4NGZCompany.Escalations.Congregation
 {
@@ -47,8 +48,12 @@ namespace Y4NGZCompany.Escalations.Congregation
         // the NavMesh" for an off-mesh point, so the agent is only enabled or warped onto a sampled hit.
         private const float AgentEnableSampleRadius = 2f;
         private const float AgentRecoverSampleRadius = 14f;
-        private const int ScanNodeLayer = 22;
-        private const int ExpectedVisualRevision = 12;
+        private const int ExpectedVisualRevision = 13;
+        // #1702 S10b perception points: the head bone (CC rig), or this far above the root on a rig
+        // without one; the chest a light can also catch.
+        private const string HeadBoneName = "CC_Base_Head";
+        private const float HeadFallbackHeight = 2.3f;
+        private const float ChestHeight = 1.5f;
         // Vanilla's PlayFootstepServer/PlayFootstepLocal numbers, as WhistleblowerEnemyAI uses them:
         // noise 17 m at 0.4 walking and 22 m at 0.6 running, audible steps at 0.6 and 0.9.
         private const float WalkFootstepNoiseRange = 17f;
@@ -67,13 +72,15 @@ namespace Y4NGZCompany.Escalations.Congregation
         // one or two 0.2 s AI intervals; ten 0.04 s visual ticks average across two of them.
         private const int ReplicatedMoveSampleCount = 10;
         private const float TravelFallbackSampleRadius = 4f;
-        private const int TravelRouteSpot = 0;
-        private const int TravelRouteSampled = 1;
-        private const int TravelRouteNode = 2;
-        private const int TravelNodeCandidates = 6;
+        // #1702 D3: arrival is measured against the ritual spot alone, never a fallback target. The
+        // presence radius adds hysteresis so a congregant nudged by avoidance keeps praying.
+        private const float RitualArrivalRadius = 1.45f;
+        private const float RitualPresenceRadius = 2f;
+        private const string NoCompletePathReason = "no complete path to its ritual spot";
         // #845 C: the measured strike needs the drummer's root on its spot, so its generic arrival
         // starts a short precise walk-in; one that has not settled in time is warped onto a sampled
-        // seat when it is within DrummerSettleMaxWarpMeters, and otherwise drums where it stands.
+        // seat when it is within DrummerSettleMaxWarpMeters. #1702 D3: farther away, or still off its
+        // spot after the warp, it keeps walking instead of drumming where it stands.
         private const float DrummerSettleStoppingDistance = 0.05f;
         private const float DrummerSettledDistance = 0.12f;
         private const float DrummerSettleTimeoutSeconds = 3f;
@@ -85,8 +92,9 @@ namespace Y4NGZCompany.Escalations.Congregation
         private const float AggroTargetLostGraceSeconds = 3f;
         private static readonly Vector3[] PathCornerBuffer = new Vector3[64];
 
-        // Sidecar animator contract (VisualRevision 12), hashed once. Presence is resolved once per
-        // animator in ResolveAnimatorParameters so a set never names a missing parameter or state.
+        // Sidecar animator contract (VisualRevision 13), hashed once. Presence is resolved once per
+        // animator in ResolveAnimatorParameters so a set never names a missing parameter or state;
+        // a revision-12 controller has no GlanceYaw and the glance is skipped.
         private static readonly int MoveSpeedHash = Animator.StringToHash("MoveSpeed");
         private static readonly int GaitRateHash = Animator.StringToHash("GaitRate");
         private static readonly int RunBlendHash = Animator.StringToHash("RunBlend");
@@ -99,6 +107,7 @@ namespace Y4NGZCompany.Escalations.Congregation
         private static readonly int DrummingHash = Animator.StringToHash("Drumming");
         private static readonly int HitHash = Animator.StringToHash("Hit");
         private static readonly int VisualRevisionHash = Animator.StringToHash("VisualRevision");
+        private static readonly int GlanceYawHash = Animator.StringToHash("GlanceYaw");
         private static readonly int IdleStateHash = Animator.StringToHash("Idle");
         private static readonly int FleeStateHash = Animator.StringToHash("Flee");
         private static readonly int PrayEnterStateHash = Animator.StringToHash("PrayEnter");
@@ -186,6 +195,7 @@ namespace Y4NGZCompany.Escalations.Congregation
         private bool _hasAttackNoneState;
         private int _attackLayer = -1;
         private bool _hasHit;
+        private bool _hasGlanceYaw;
         private bool _serverRunRequested;
         private readonly NetworkVariable<bool> _runRequested = new NetworkVariable<bool>();
         private float _runProgress;
@@ -214,7 +224,8 @@ namespace Y4NGZCompany.Escalations.Congregation
         // Every peer: the knife or drumstick in the right hand (#845 C), built locally on first use.
         private CongregantHandProp _handProp;
         private bool _hasPrayLoopState;
-        // Server: UpdateTravel saw the walk end; cleared whenever a new travel target is resolved.
+        // Server: UpdateTravel saw the congregant reach its ritual spot (#1702 D3: only the spot);
+        // cleared whenever a new travel target is resolved.
         private bool _travelArrived;
         // Server: when the drummer's precise settle onto its spot began (-1 = not settling).
         private float _drummerSettleStart = -1f;
@@ -223,7 +234,10 @@ namespace Y4NGZCompany.Escalations.Congregation
         private int _lastSurfaceFootstepClip = -1;
         private Vector3 _travelTarget;
         private bool _hasTravelTarget;
-        private int _travelRoute;
+        // Server: why the walk cannot end on the spot (a fallback target, no path, off the NavMesh);
+        // null on a complete path. Read by the arrival-timeout log.
+        private string _travelBlockReason;
+        private bool _drummerSettleRetryLogged;
         private bool _travelFallbackLogged;
         private float _nextTravelResolveTime;
         private bool _wantsMovement;
@@ -233,24 +247,32 @@ namespace Y4NGZCompany.Escalations.Congregation
         private PlayerControllerB _aggroPathTarget;
         private float _nextAggroPathCheckTime;
         private float _aggroTargetLostSince = -1f;
+        // #1702 S10b glance. _glanceStep is the server's chosen step, sent in both state RPCs and
+        // applied by clients; every peer eases _glanceYaw (the animator GlanceYaw) toward step / 3.
+        private int _glanceStep;
+        private int _sentGlanceStep;
+        private float _lastGlanceSendTime = float.NegativeInfinity;
+        private float _glanceYaw;
+        // Server: the player the current glance follows (kept while it stays a candidate).
+        private PlayerControllerB _glancePlayer;
+        // Server: the last player whose hit landed; the death path's NeighbourDeath alarm names them.
+        private PlayerControllerB _lastHitterServer;
+        private Transform _headBone;
+        private bool _headBoneResolved;
 
         internal CultistRole Role => _role;
         internal bool IsWhiteCultist => _role == CultistRole.White;
         internal bool IsAggroed => _aggroed;
         internal bool IsFleeingFromSeraphim => _phase == CultistRitualPhase.Fleeing;
         internal bool IsSeraphimExecutionLocked => _seraphimExecutionLocked;
-        // A pathless agent (StopAgentMotion cleared it) reads remainingDistance 0, so the path
-        // clause needs a live path; the arrival latch and the distance clauses cover a cultist
-        // already standing where its walk ended.
-        internal bool HasReachedRitualSpot => _travelArrived || (!AwaitsDrummerSettle && IsLooselyAtRitualSpot);
-        // Generic arrival: close enough for a ring congregant. A drummer not yet drumming only
-        // counts once UpdateTravel has settled it onto the exact spot and latched _travelArrived.
-        private bool IsLooselyAtRitualSpot
-            => (_agent != null && _agent.enabled && _agent.hasPath && ReachedDestination(1.35f))
-            || IsNearRitualSpot;
+        // #1702 D3: arrival means standing within RitualArrivalRadius of _ritualSpot. The end of a
+        // fallback walk (a sampled point, a partial path) never counts, so neither the travel target
+        // nor the agent's remaining distance takes part, and _travelArrived is only latched at the
+        // spot. A drummer not yet drumming only counts once UpdateTravel has settled it onto the
+        // exact spot and latched _travelArrived.
+        internal bool HasReachedRitualSpot => _travelArrived || (!AwaitsDrummerSettle && IsNearRitualSpot);
         private bool AwaitsDrummerSettle => _isDrummer && !_drumming;
-        private bool IsNearRitualSpot => HorizontalDistance(transform.position, _ritualSpot) <= 1.45f
-            || (_hasTravelTarget && HorizontalDistance(transform.position, _travelTarget) <= 1.45f);
+        private bool IsNearRitualSpot => HorizontalDistance(transform.position, _ritualSpot) <= RitualArrivalRadius;
 
         /// <summary>Server: the ceremony's drummer (#845 D).</summary>
         internal bool IsDrummer => _isDrummer;
@@ -258,9 +280,11 @@ namespace Y4NGZCompany.Escalations.Congregation
         internal bool IsDrummingServer => _drumming && !isEnemyDead;
         /// <summary>Server: still walking to its spot; takes the ceremony's phase on arrival.</summary>
         internal bool IsWalkingToRitualSpot => _phase == CultistRitualPhase.Traveling && !HasReachedRitualSpot;
-        /// <summary>Server: at its spot in a ceremony phase and not chasing anyone.</summary>
+        /// <summary>Server: at its spot in a ceremony phase and not chasing anyone. #1702 D3: "at its
+        /// spot" is measured, within <see cref="RitualPresenceRadius"/> of the ritual spot.</summary>
         internal bool IsPresentAtRitual => !isEnemyDead && !_aggroed && !_seraphimExecutionLocked
-            && (_phase == CultistRitualPhase.Phase1Idle || _phase == CultistRitualPhase.Phase2RedPray || _phase == CultistRitualPhase.Phase3AllPray);
+            && (_phase == CultistRitualPhase.Phase1Idle || _phase == CultistRitualPhase.Phase2RedPray || _phase == CultistRitualPhase.Phase3AllPray)
+            && HorizontalDistance(transform.position, _ritualSpot) <= RitualPresenceRadius;
         /// <summary>Server: in the looping prayer at its spot (PrayEnter does not count yet). A
         /// controller without a PrayLoop state counts the praying phase itself.</summary>
         internal bool IsPrayingForProgress => IsPresentAtRitual && ShouldPrayInCurrentPhase()
@@ -268,6 +292,39 @@ namespace Y4NGZCompany.Escalations.Congregation
         /// <summary>Every peer: the base layer is in the Drumming state.</summary>
         internal bool IsInDrummingState => _animator != null && _hasDrummingState
             && _animator.GetCurrentAnimatorStateInfo(0).shortNameHash == DrummingStateHash;
+        /// <summary>Server perception (#1702 S10b): the head, where sight starts and a light can
+        /// land; the CC head bone, else <see cref="HeadFallbackHeight"/> above the root.</summary>
+        internal Vector3 PerceptionHeadPoint => _headBone != null
+            ? _headBone.position
+            : transform.position + Vector3.up * HeadFallbackHeight;
+        /// <summary>Server perception: the chest point a light can also land on.</summary>
+        internal Vector3 PerceptionChestPoint => transform.position + Vector3.up * ChestHeight;
+        /// <summary>Server perception: the root's forward; the sight cone and the glance yaw are
+        /// measured from it, never from the animated head.</summary>
+        internal Vector3 PerceptionForward => transform.forward;
+        /// <summary>Server: may glance (#1702 S10b): alive, in a ritual phase of its own, not chasing
+        /// and not held by the Seraphim. Staring and fleeing are not ritual phases.</summary>
+        internal bool CanGlanceServer => !isEnemyDead && !_aggroed && !_seraphimExecutionLocked
+            && CongregationEscalationState.IsRitualPhase(_phase);
+        /// <summary>Server: the glance step last chosen and sent.</summary>
+        internal int GlanceStepServer => _glanceStep;
+        /// <summary>Server: the player the current glance follows, or null.</summary>
+        internal PlayerControllerB GlancePlayerServer => _glancePlayer;
+        /// <summary>Server: the last player whose hit landed on this congregant, or null.</summary>
+        internal PlayerControllerB LastHitterServer => _lastHitterServer;
+
+        /// <summary>Server, arrival-timeout log (#1702 D3): false when this congregant has reached its
+        /// spot; else its index, horizontal distance to the spot and why it is not there.</summary>
+        internal bool TryGetArrivalShortfall(out int index, out float spotDistance, out string reason)
+        {
+            index = _index;
+            spotDistance = HorizontalDistance(transform.position, _ritualSpot);
+            reason = isEnemyDead ? "dead"
+                : HasReachedRitualSpot ? null
+                : _aggroed ? "aggro"
+                : _travelBlockReason ?? "still walking";
+            return reason != null;
+        }
 
         // Vanilla counts stunNormalizedTimer down in EnemyAI.Update on every peer, and every peer
         // sets it locally (StunGrenadeItem.StunExplosion, EnemyAICollisionDetect), so no RPC.
@@ -300,6 +357,9 @@ namespace Y4NGZCompany.Escalations.Congregation
             _isDrummer = false;
             _ritualFacePoint = ritualPoint;
             _drumTempo = 1f;
+            _glanceStep = 0;
+            _glancePlayer = null;
+            _lastHitterServer = null;
             ConfigureAnimationPhaseOffset();
             enemyHP = Mathf.Max(1, ContractsBootstrap.CultistHealth.Value);
             isEnemyDead = false;
@@ -311,10 +371,11 @@ namespace Y4NGZCompany.Escalations.Congregation
             _hasTravelTarget = false;
             _travelArrived = false;
             _drummerSettleStart = -1f;
-            _travelRoute = TravelRouteSpot;
+            _travelBlockReason = null;
             _travelFallbackLogged = false;
+            _drummerSettleRetryLogged = false;
             ResetStuckWatchdog();
-            if (TryResolveTravelTarget(TravelRouteSpot))
+            if (TryResolveTravelTarget())
                 SetDestinationThrottled(_travelTarget, 0f);
             ApplyAnimationState(forceIdlePose: false);
             ApplyLocomotionCycleOffset();
@@ -351,7 +412,8 @@ namespace Y4NGZCompany.Escalations.Congregation
                 && _sentTargetClientId == _targetClientId
                 && _sentRitualPoint == _ritualPoint
                 && _sentRitualSpot == _ritualSpot
-                && _sentDrumming == _drumming)
+                && _sentDrumming == _drumming
+                && _sentGlanceStep == _glanceStep)
                 return;
 
             SendSyncState();
@@ -359,6 +421,7 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         private void SendSyncState()
         {
+            ClearGlanceUnlessEligibleServer();
             _hasSentSyncState = true;
             _syncStateResendRequested = false;
             _sentRole = _role;
@@ -369,18 +432,59 @@ namespace Y4NGZCompany.Escalations.Congregation
             _sentRitualPoint = _ritualPoint;
             _sentRitualSpot = _ritualSpot;
             _sentDrumming = _drumming;
-            SyncStateClientRpc((int)_role, (int)_phase, _ritualPoint, _ritualSpot, _index, _aggroed, _targetClientId, isEnemyDead, _drumming);
+            _sentGlanceStep = _glanceStep;
+            SyncStateClientRpc((int)_role, (int)_phase, _ritualPoint, _ritualSpot, _index, _aggroed, _targetClientId, isEnemyDead, _drumming, _glanceStep);
         }
 
-        // Phase-only sync. Records the three fields it carries so SyncStateIfChanged does not follow
-        // every phase change with a full-state resend on the next Update.
+        // Phase-only sync. Records the four fields it carries so SyncStateIfChanged does not follow
+        // every phase or glance change with a full-state resend on the next Update. Every server
+        // method that takes the congregant out of the ritual phases (stare, aggro, flee, Seraphim
+        // execution, a non-ritual SetRitualPhaseServer) ends here, so its own RPC carries the clear.
         private void SendPhaseSync()
         {
             ApplyBodyCollisionState();
+            ClearGlanceUnlessEligibleServer();
             _sentPhase = _phase;
             _sentAggroed = _aggroed;
             _sentTargetClientId = _targetClientId;
-            SyncPhaseClientRpc((int)_phase, _aggroed, _targetClientId);
+            _sentGlanceStep = _glanceStep;
+            SyncPhaseClientRpc((int)_phase, _aggroed, _targetClientId, _glanceStep);
+        }
+
+        /// <summary>Server, before either state RPC (#1702 S10b): a congregant that may no longer
+        /// glance drops its glance step and player.</summary>
+        private void ClearGlanceUnlessEligibleServer()
+        {
+            if (CanGlanceServer)
+                return;
+            _glanceStep = 0;
+            _glancePlayer = null;
+        }
+
+        /// <summary>Server, the Congregation's think tick (#1702 S10b): the glance it chose for this
+        /// congregant (a null player and step 0 on target loss). A changed step goes out through
+        /// the phase RPC, a clear at once and any other change at most every
+        /// <see cref="CongregantPerception.GlanceMinResendSeconds"/>; an ineligible congregant only
+        /// ever clears.</summary>
+        internal void SetGlanceServer(PlayerControllerB player, int step)
+        {
+            if (!IsServerAuthority())
+                return;
+            if (!CanGlanceServer)
+            {
+                player = null;
+                step = 0;
+            }
+
+            _glancePlayer = player;
+            step = CongregantPerception.ClampGlanceStep(step);
+            if (!CongregantPerception.ShouldSendGlance(step, _glanceStep, Time.time, _lastGlanceSendTime))
+                return;
+
+            _glanceStep = step;
+            _lastGlanceSendTime = Time.time;
+            if (NetworkObject != null && NetworkObject.IsSpawned)
+                SendPhaseSync();
         }
 
         private void OnEnable()
@@ -642,7 +746,20 @@ namespace Y4NGZCompany.Escalations.Congregation
             }
 
             enemyHP -= Mathf.Max(1, force);
-            if (enemyHP <= 0 && !isEnemyDead && (IsOwner || IsServerAuthority()))
+            bool lethal = enemyHP <= 0;
+            // #1702 S10b: only the server's copy of the hit alarms; a lethal hit only records the
+            // hitter, and the death path (NotifyCultistKilled) raises the alarm once.
+            if (IsServerAuthority())
+            {
+                _lastHitterServer = playerWhoHit;
+                if (CongregantPerception.DamageRaisesAlarmImmediately(lethal))
+                    CongregationEscalationState.NotifyCultistDamagedServer(this, playerWhoHit);
+            }
+            // The host owns every congregant (CES spawns it with Spawn() and never hands ownership
+            // on), so this server copy records the hitter before KillEnemy runs. If ownership ever
+            // moved, a client owner would kill first: the death alarm would then take the nearest
+            // player instead of the hitter, still once.
+            if (lethal && !isEnemyDead && (IsOwner || IsServerAuthority()))
                 KillEnemyOnOwnerClient();
         }
 
@@ -680,6 +797,7 @@ namespace Y4NGZCompany.Escalations.Congregation
 
             isEnemyDead = true;
             _seraphimExecutionLocked = false;
+            ClearGlanceOnDeath();
             StopAgentMotion();
             HandleDeadState();
             CancelAttackLocal();
@@ -841,7 +959,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             _drummerSettleStart = -1f;
             // StopAgentMotion cleared the path; the walk is issued here rather than on the next
             // UpdateTravel so the cultist does not stand for the resolve throttle first.
-            if (TryResolveTravelTarget(TravelRouteSpot))
+            if (TryResolveTravelTarget())
             {
                 _nextDestinationTime = 0f;
                 SetDestinationThrottled(_travelTarget, 0.4f);
@@ -961,16 +1079,13 @@ namespace Y4NGZCompany.Escalations.Congregation
             CongregationPropKind kind = HeldPropKind;
             if (kind == CongregationPropKind.None)
                 return;
-            GrabbableObject loot = CongregationLoot.DropServer(kind, transform.position, transform.eulerAngles.y, isOutside);
-            if (loot == null || NetworkObject == null || !NetworkObject.IsSpawned)
-                return;
-            SyncLootValueClientRpc(new NetworkObjectReference(loot.NetworkObject), loot.scrapValue);
+            CongregationLoot.DropServer(kind, transform.position, transform.eulerAngles.y, isOutside);
         }
 
         private void UpdateTravel()
         {
             if (AwaitsDrummerSettle && !_travelArrived
-                && (_drummerSettleStart >= 0f || IsLooselyAtRitualSpot)
+                && (_drummerSettleStart >= 0f || IsNearRitualSpot)
                 && !TrySettleDrummerOnSpot())
                 return;
 
@@ -999,7 +1114,7 @@ namespace Y4NGZCompany.Escalations.Congregation
                 if (Time.time < _nextTravelResolveTime)
                     return;
                 _nextTravelResolveTime = Time.time + 1f;
-                if (!TryResolveTravelTarget(TravelRouteSpot))
+                if (!TryResolveTravelTarget())
                     return;
                 _nextDestinationTime = 0f;
             }
@@ -1012,8 +1127,9 @@ namespace Y4NGZCompany.Escalations.Congregation
         /// agent to <see cref="_ritualSpot"/> with a near-zero stopping distance; the drummer counts
         /// as settled within <see cref="DrummerSettledDistance"/> or, after
         /// <see cref="DrummerSettleTimeoutSeconds"/>, is warped onto a NavMesh point sampled at the
-        /// spot when within <see cref="DrummerSettleMaxWarpMeters"/> of it (farther, it arrived at a
-        /// fallback target and drums where it stands). On settling it stops, restores the phase agent
+        /// spot when within <see cref="DrummerSettleMaxWarpMeters"/> of it. #1702 D3: a drummer still
+        /// farther than <see cref="RitualArrivalRadius"/> from its spot after that latches nothing;
+        /// the settle ends and it keeps walking. On settling it stops, restores the phase agent
         /// settings, faces the drum's strike direction at once and sends its final position, which
         /// vanilla's 0.35 m threshold would otherwise skip. True once settled.</summary>
         private bool TrySettleDrummerOnSpot()
@@ -1035,18 +1151,25 @@ namespace Y4NGZCompany.Escalations.Congregation
             {
                 if (Time.time - _drummerSettleStart < DrummerSettleTimeoutSeconds)
                     return false;
-                string outcome;
-                if (spotOffset > DrummerSettleMaxWarpMeters)
+                bool warped = spotOffset <= DrummerSettleMaxWarpMeters
+                    && TrySampleNavMesh(_ritualSpot, AgentEnableSampleRadius, out Vector3 seat) && _agent.Warp(seat);
+                float settledOffset = HorizontalDistance(transform.position, _ritualSpot);
+                if (settledOffset > RitualArrivalRadius)
                 {
-                    outcome = $"{spotOffset:0.0} m away, beyond the {DrummerSettleMaxWarpMeters:0} m warp bound; drumming where it stands";
+                    _drummerSettleStart = -1f;
+                    ApplyAgentPhaseSettings();
+                    _nextDestinationTime = 0f;
+                    if (!_drummerSettleRetryLogged)
+                    {
+                        _drummerSettleRetryLogged = true;
+                        ContractsBootstrap.Log?.LogInfo(
+                            $"[MoonContracts.Cult] Drummer {_index} did not settle on its spot {_ritualSpot} in {DrummerSettleTimeoutSeconds:0} s and stands {settledOffset:0.0} m from it at {transform.position}; it keeps walking and does not drum yet.");
+                    }
+                    return false;
                 }
-                else
-                {
-                    bool warped = TrySampleNavMesh(_ritualSpot, AgentEnableSampleRadius, out Vector3 seat) && _agent.Warp(seat);
-                    outcome = warped ? "warp placed it" : "warp failed, drumming";
-                }
+
                 ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Cult] Drummer {_index} did not settle on its spot {_ritualSpot} in {DrummerSettleTimeoutSeconds:0} s; {outcome} at {transform.position}.");
+                    $"[MoonContracts.Cult] Drummer {_index} did not settle on its spot {_ritualSpot} in {DrummerSettleTimeoutSeconds:0} s; {(warped ? "warp placed it" : $"drumming {settledOffset:0.00} m from it")} at {transform.position}.");
             }
 
             _drummerSettleStart = -1f;
@@ -1062,103 +1185,52 @@ namespace Y4NGZCompany.Escalations.Congregation
             return true;
         }
 
-        /// <summary>Server: picks where Traveling walks. The ritual spot when a complete path
-        /// reaches it; else a NavMesh point within <see cref="TravelFallbackSampleRadius"/> of it;
-        /// else the nearest reachable outside AI node to it; else, on a first resolve only, the
-        /// partial path toward the spot. <paramref name="firstRoute"/> skips the routes a stuck
-        /// cultist already failed on. False when the agent cannot path yet.</summary>
-        private bool TryResolveTravelTarget(int firstRoute)
+        /// <summary>Server: picks where Traveling walks: the ritual spot when a complete path reaches
+        /// it; else a NavMesh point within <see cref="TravelFallbackSampleRadius"/> of it that a
+        /// complete path reaches; else the end of the partial path toward the spot. #1702 D3: only the
+        /// spot itself counts as arrival, so the two fallbacks record why in
+        /// <see cref="_travelBlockReason"/> for the arrival-timeout log, and the old walk to the
+        /// nearest reachable outside AI node is gone. False when the agent cannot path yet or
+        /// nothing leads toward the spot.</summary>
+        private bool TryResolveTravelTarget()
         {
             if (_agent == null || !_agent.enabled || !_agent.isOnNavMesh)
+            {
+                _travelBlockReason = "off the NavMesh";
                 return false;
+            }
 
-            bool retryingNode = _hasTravelTarget && _travelRoute == TravelRouteNode;
             Vector3 target = _ritualSpot;
-            int route;
             string fallback = null;
-            if (firstRoute <= TravelRouteSpot && IsPathComplete(_ritualSpot))
+            if (!IsPathComplete(_ritualSpot))
             {
-                route = TravelRouteSpot;
-            }
-            else if (firstRoute <= TravelRouteSampled
-                && TrySampleNavMesh(_ritualSpot, TravelFallbackSampleRadius, out target)
-                && IsPathComplete(target))
-            {
-                route = TravelRouteSampled;
-                fallback = "NavMesh point near it";
-            }
-            else if (TryFindReachableOutsideNode(_ritualSpot, retryingNode, out target))
-            {
-                route = TravelRouteNode;
-                fallback = "nearest reachable outside AI node";
-            }
-            else if (firstRoute <= TravelRouteSpot && HasPartialPath(_ritualSpot))
-            {
-                target = _ritualSpot;
-                route = TravelRouteSpot;
-                fallback = "end of the partial path toward it";
-            }
-            else
-            {
-                return false;
+                if (TrySampleNavMesh(_ritualSpot, TravelFallbackSampleRadius, out Vector3 sampled) && IsPathComplete(sampled))
+                {
+                    target = sampled;
+                    fallback = "NavMesh point near it";
+                }
+                else if (HasPartialPath(_ritualSpot))
+                {
+                    fallback = "end of the partial path toward it";
+                }
+                else
+                {
+                    _travelBlockReason = "no path toward its ritual spot";
+                    return false;
+                }
             }
 
             _travelTarget = target;
-            _travelRoute = route;
             _hasTravelTarget = true;
             _travelArrived = false;
+            _travelBlockReason = fallback != null ? NoCompletePathReason : null;
             if (fallback != null && !_travelFallbackLogged)
             {
                 _travelFallbackLogged = true;
                 ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.Cult] Cultist {_index} has no complete path to its ritual spot {_ritualSpot}; travelling to the {fallback} at {target}.");
+                    $"[MoonContracts.Cult] Cultist {_index} has no complete path to its ritual spot {_ritualSpot}; travelling to the {fallback} at {target}, which does not count as arriving.");
             }
             return true;
-        }
-
-        private bool TryFindReachableOutsideNode(Vector3 near, bool excludeCurrent, out Vector3 position)
-        {
-            position = near;
-            RoundManager round = RoundManager.Instance;
-            GameObject[] nodes = round != null ? round.outsideAINodes : null;
-            if (nodes == null || nodes.Length == 0)
-                return false;
-
-            // Nearest first without sorting: each pass takes the next-nearest node past the last.
-            float floor = -1f;
-            for (int attempt = 0; attempt < TravelNodeCandidates; attempt++)
-            {
-                GameObject nearest = null;
-                float nearestSqr = float.MaxValue;
-                for (int i = 0; i < nodes.Length; i++)
-                {
-                    GameObject node = nodes[i];
-                    if (node == null)
-                        continue;
-                    float sqr = (node.transform.position - near).sqrMagnitude;
-                    if (sqr > floor && sqr < nearestSqr)
-                    {
-                        nearest = node;
-                        nearestSqr = sqr;
-                    }
-                }
-
-                if (nearest == null)
-                    return false;
-                floor = nearestSqr;
-
-                if (!TrySampleNavMesh(nearest.transform.position, AgentEnableSampleRadius, out Vector3 candidate))
-                    continue;
-                if (excludeCurrent && HorizontalDistance(candidate, _travelTarget) < 1f)
-                    continue;
-                if (IsPathComplete(candidate))
-                {
-                    position = candidate;
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private bool IsPathComplete(Vector3 goal)
@@ -1183,8 +1255,8 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         /// <summary>Server: a cultist that should be moving (Traveling, Aggro, Fleeing) and covers
         /// less than <see cref="StuckMinTravelMeters"/> in <see cref="StuckWindowSeconds"/> repaths;
-        /// a second still window takes the next travel fallback, drops the chase, or picks a new
-        /// flee point.</summary>
+        /// a second still window re-resolves the travel target from the spot (a path that has opened
+        /// or closed shows up there), drops the chase, or picks a new flee point.</summary>
         private void UpdateStuckWatchdog()
         {
             if (!_wantsMovement)
@@ -1216,7 +1288,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             switch (_phase)
             {
                 case CultistRitualPhase.Traveling:
-                    if (TryResolveTravelTarget(Mathf.Min(_travelRoute + 1, TravelRouteNode)))
+                    if (TryResolveTravelTarget())
                     {
                         _nextDestinationTime = 0f;
                         SetDestinationThrottled(_travelTarget, 0.4f);
@@ -1526,7 +1598,7 @@ namespace Y4NGZCompany.Escalations.Congregation
                 && !player.isPlayerDead
                 && !player.isInHangarShipRoom
                 && PlayerIsTargetable(player, cannotBeInShip: false, overrideInsideFactoryCheck: false)
-                && !MobIgnoreBridge.IsIgnored(player.actualClientId);
+                && !MobIgnoreBridge.IsIgnored(player);
         }
 
         /// <summary>A chase starts or continues only toward a player the agent can reach: a
@@ -1576,6 +1648,11 @@ namespace Y4NGZCompany.Escalations.Congregation
                 _animator = creatureAnimator != null ? creatureAnimator : GetComponentInChildren<Animator>(true);
             if (creatureAnimator == null && _animator != null)
                 creatureAnimator = _animator;
+            if (!_headBoneResolved && _animator != null)
+            {
+                _headBoneResolved = true;
+                _headBone = FindDescendant(_animator.transform, HeadBoneName);
+            }
 
             if (_audioSource == null)
             {
@@ -1677,6 +1754,7 @@ namespace Y4NGZCompany.Escalations.Congregation
                 else if (hash == AttackSpeedHash) _hasAttackSpeed = type == AnimatorControllerParameterType.Float;
                 else if (hash == DrummingHash) _hasDrumming = type == AnimatorControllerParameterType.Bool;
                 else if (hash == HitHash) _hasHit = type == AnimatorControllerParameterType.Trigger;
+                else if (hash == GlanceYawHash) _hasGlanceYaw = type == AnimatorControllerParameterType.Float;
                 else if (hash == VisualRevisionHash && type == AnimatorControllerParameterType.Int) revision = parameter.defaultInt;
             }
 
@@ -1713,7 +1791,6 @@ namespace Y4NGZCompany.Escalations.Congregation
             scanObject.transform.localPosition = new Vector3(0f, 1.38f, 0f);
             scanObject.transform.localRotation = Quaternion.identity;
             scanObject.transform.localScale = Vector3.one;
-            scanObject.layer = ResolveLayer("ScanNode", ScanNodeLayer);
             try
             {
                 scanObject.tag = "DoNotSet";
@@ -1743,21 +1820,8 @@ namespace Y4NGZCompany.Escalations.Congregation
                 return;
 
             scanNode.gameObject.name = "ScanNode";
-            scanNode.gameObject.layer = ResolveLayer("ScanNode", ScanNodeLayer);
-            scanNode.headerText = _role == CultistRole.White ? "Cult Leader" : "Cultist";
-            scanNode.subText = "The Congregation";
-            scanNode.maxRange = 32;
-            scanNode.minRange = 1;
-            scanNode.requiresLineOfSight = false;
-            scanNode.nodeType = 1;
-            scanNode.creatureScanID = -1;
+            ScanNodePolicy.Apply(scanNode, ScanNodeRole.Enemy, ScanNodePolicy.Danger, _role == CultistRole.White ? "Cult Leader" : "Cultist", "The Congregation");
             scanNode.scrapValue = 0;
-        }
-
-        private static int ResolveLayer(string layerName, int fallback)
-        {
-            int layer = LayerMask.NameToLayer(layerName);
-            return layer >= 0 ? layer : fallback;
         }
 
         private AudioSource EnsureLocalSfxSource()
@@ -1841,6 +1905,9 @@ namespace Y4NGZCompany.Escalations.Congregation
             SetBool(FleeingHash, _hasFleeing, _phase == CultistRitualPhase.Fleeing && !isEnemyDead);
             SetBool(PrayingHash, _hasPraying, praying);
             SetBool(DeadHash, _hasDead, isEnemyDead);
+            // #1702 S10b: the eased glance; a dead body's is 0.
+            if (isEnemyDead) _glanceYaw = 0f;
+            SetFloat(GlanceYawHash, _hasGlanceYaw, _glanceYaw);
             if (forceIdlePose) SetFloat(MoveSpeedHash, _hasMoveSpeed, 0f);
             // The controller owns PrayExit and the continuous flee state.
         }
@@ -1913,6 +1980,8 @@ namespace Y4NGZCompany.Escalations.Congregation
             _runProgress = CongregantLocomotion.Advance(_runProgress, run, delta);
             _runBlend = CongregantLocomotion.Blend(_runProgress);
             SetFloat(RunBlendHash, _hasRunBlend, _runBlend);
+            _glanceYaw = CongregantPerception.StepGlanceYaw(_glanceYaw, isEnemyDead ? 0 : _glanceStep, delta);
+            SetFloat(GlanceYawHash, _hasGlanceYaw, _glanceYaw);
             if (!movingPhase || isEnemyDead) speed = 0f;
             _smoothedMoveSpeed = Mathf.Lerp(_smoothedMoveSpeed, speed, 1f - Mathf.Exp(-delta / .12f));
             speed = _smoothedMoveSpeed;
@@ -2289,6 +2358,18 @@ namespace Y4NGZCompany.Escalations.Congregation
             SetBool(DeadHash, _hasDead, true);
         }
 
+        /// <summary>Every peer, on death (#1702 S10b): the glance ends at once, animator included.
+        /// Every peer runs the death (KillEnemy, or ApplyReplicatedDeath for a late joiner), so no
+        /// RPC carries the clear and the server records it as sent.</summary>
+        private void ClearGlanceOnDeath()
+        {
+            _glanceStep = 0;
+            _sentGlanceStep = 0;
+            _glancePlayer = null;
+            _glanceYaw = 0f;
+            SetFloat(GlanceYawHash, _hasGlanceYaw, 0f);
+        }
+
         /// <summary>Client: a late joiner never saw KillEnemyClientRpc, so the full-state resend
         /// carries the death. The local half of vanilla KillEnemy (scan node collider and agent off,
         /// Dead behaviour state) without its RPCs; Update then holds the pose.</summary>
@@ -2297,6 +2378,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             isEnemyDead = true;
             _deadHandled = true;
             _seraphimExecutionLocked = false;
+            ClearGlanceOnDeath();
             SwitchToBehaviourStateOnLocalClient(4);
             if (_scanNode != null)
             {
@@ -2494,11 +2576,26 @@ namespace Y4NGZCompany.Escalations.Congregation
             return null;
         }
 
-        private static Vector3 GetPlayerAimPoint(PlayerControllerB player)
+        internal static Vector3 GetPlayerAimPoint(PlayerControllerB player)
         {
             if (player?.gameplayCamera != null)
                 return player.gameplayCamera.transform.position;
             return player != null ? player.transform.position + Vector3.up * 1.5f : Vector3.zero;
+        }
+
+        /// <summary>Depth-first search of <paramref name="root"/>'s hierarchy for a transform named
+        /// <paramref name="name"/>; runs once per congregant at setup.</summary>
+        private static Transform FindDescendant(Transform root, string name)
+        {
+            if (root.name == name)
+                return root;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform found = FindDescendant(root.GetChild(i), name);
+                if (found != null)
+                    return found;
+            }
+            return null;
         }
 
         private static float HorizontalDistance(Vector3 a, Vector3 b)
@@ -2509,7 +2606,7 @@ namespace Y4NGZCompany.Escalations.Congregation
         }
 
         [ClientRpc]
-        private void SyncStateClientRpc(int role, int phase, Vector3 ritualPoint, Vector3 ritualSpot, int index, bool aggroed, ulong targetClientId, bool dead, bool drumming)
+        private void SyncStateClientRpc(int role, int phase, Vector3 ritualPoint, Vector3 ritualSpot, int index, bool aggroed, ulong targetClientId, bool dead, bool drumming, int glanceStep)
         {
             if (IsServerAuthority())
                 return;
@@ -2524,6 +2621,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             _targetClientId = targetClientId;
             _targetPlayer = FindPlayerByClientId(targetClientId);
             _drumming = drumming;
+            _glanceStep = dead || isEnemyDead ? 0 : CongregantPerception.ClampGlanceStep(glanceStep);
             if (identityChanged)
                 ConfigureAnimationPhaseOffset();
             EnsureRuntimeComponents();
@@ -2535,7 +2633,7 @@ namespace Y4NGZCompany.Escalations.Congregation
         }
 
         [ClientRpc]
-        private void SyncPhaseClientRpc(int phase, bool aggroed, ulong targetClientId)
+        private void SyncPhaseClientRpc(int phase, bool aggroed, ulong targetClientId, int glanceStep)
         {
             if (IsServerAuthority())
                 return;
@@ -2544,6 +2642,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             _aggroed = aggroed;
             _targetClientId = targetClientId;
             _targetPlayer = FindPlayerByClientId(targetClientId);
+            _glanceStep = isEnemyDead ? 0 : CongregantPerception.ClampGlanceStep(glanceStep);
             EnsureRuntimeComponents();
             ApplyAgentPhaseSettings();
             ApplyAnimationState(forceIdlePose: _phase == CultistRitualPhase.Stare);
@@ -2557,22 +2656,6 @@ namespace Y4NGZCompany.Escalations.Congregation
                 TriggerAttackLocal(attackIndex, targetClientId);
         }
 
-        /// <summary>Clients: the scrap value the server rolled for this congregant's death drop
-        /// (SetScrapValue is local; pattern of SyncCargoValueClientRpc). A player joining after the
-        /// drop misses it, as it misses vanilla's own scrap value sync.</summary>
-        [ClientRpc]
-        private void SyncLootValueClientRpc(NetworkObjectReference loot, int value)
-        {
-            if (IsServerAuthority() || !loot.TryGet(out NetworkObject lootObject))
-                return;
-            GrabbableObject grabbable = lootObject.GetComponent<GrabbableObject>();
-            if (grabbable == null)
-                return;
-            grabbable.SetScrapValue(value);
-            // The server added it in CongregationLoot.DropServer; vanilla keeps the total on every peer.
-            if (RoundManager.Instance != null)
-                RoundManager.Instance.totalScrapValueInLevel += value;
-        }
     }
 
     internal static class CultistVectorExtensions

@@ -10,5 +10,16 @@
     <!-- The shipped loose-file audio policy itself: BCL only, no engine stubs. Decode, playback
          and the takeover timeline are covered natively by tests/TakeoverAudioNativeChecks. -->
     <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\TakeoverAudioPolicy.cs" Link="TakeoverAudioPolicy.cs" />
+    <!-- The per-quota audio fallback over [Audio], with the quota Mode it reads. -->
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaAudioKeys.cs" Link="QuotaAudioKeys.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaMode.cs" Link="QuotaMode.cs" />
+    <!-- How the takeover recognises its own bundle when another loader mounted it first. -->
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Bootstrap\TakeoverBundleProbe.cs" Link="TakeoverBundleProbe.cs" />
+    <!-- The takeover media order and the once-per-session media notice queue. -->
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\TakeoverMediaPick.cs" Link="TakeoverMediaPick.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\TakeoverMediaNotices.cs" Link="TakeoverMediaNotices.cs" />
+    <!-- The payload the host rebuilds at a takeover start. -->
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaTakeoverPayload.cs" Link="QuotaTakeoverPayload.cs" />
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
   </ItemGroup>
 </Project>

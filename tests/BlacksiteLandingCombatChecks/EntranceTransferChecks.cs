@@ -411,6 +411,8 @@ public static class BlacksiteEntranceTransferChecks
             int Decisions() => (int)Prop(brain, "Decisions");
             bool Dirty() => (bool)Prop(brain, "Dirty");
             string Cause() => Prop(brain, "LastCause").ToString();
+            // The brain as this fixture receives it: the All path hands it a member that has decided before.
+            string arrived = "dirty=" + Dirty() + " cause=" + Cause() + " decisions=" + Decisions();
             string RequestsOn(int frame)
             {
                 string seen = "";
@@ -488,6 +490,20 @@ public static class BlacksiteEntranceTransferChecks
             //    squad's main entrance as its destination (log 36358, seq=76) - since #1305 G2 (R16)
             //    its far (inside) side, the order's real goal; the leg to it crosses.
             // =====================================================================================
+            // A decision records the FIRST cause since the last one (Brain.Invalidate keeps it while the
+            // member is dirty). A member that has decided before - the All path's shared member - can
+            // arrive still owing a decision for an event an earlier fixture raised; its own production
+            // frame settles that one first, so the order below is the next decision's first cause. A
+            // fresh member (no decision yet) owes only its first, which row R3 expects as Spawned.
+            string settled = "nothing";
+            if (Dirty() && Decisions() > 0)
+            {
+                settled = Cause();
+                await NextFrame();
+                ServerFrame();
+                Check(!Dirty(), "#1293 R3: fixture - the member settles the decision it arrived owing (" + settled
+                    + ") on its next frame; arrived " + arrived + ", now dirty=" + Dirty() + " cause=" + Cause());
+            }
             int planFrame = Time.frameCount;
             object outsideOrder = Plan();
             Check(HasAssignment(), "#874 F05: the outside member holds a planned approach");
@@ -515,7 +531,8 @@ public static class BlacksiteEntranceTransferChecks
             ServerFrame();
             Check(Decisions() == decisionsBeforeOrder + 1 && Cause() == expectedCause,
                 "#1293 R3: and the member answers it with one decision on the next frame, caused by " + expectedCause
-                + "; saw " + (Decisions() - decisionsBeforeOrder) + " decision(s), cause=" + Cause());
+                + "; saw " + (Decisions() - decisionsBeforeOrder) + " decision(s), cause=" + Cause()
+                + " (arrived " + arrived + ", settled " + settled + ")");
             Check(Requesting() && Vector3.Distance(Requested(), staleGoal) <= 1.45f,
                 "#874 F05: the decision loop leaves the order's goal standing in the coordinator, saw "
                 + (Requesting() ? Requested().ToString() : "no request"));

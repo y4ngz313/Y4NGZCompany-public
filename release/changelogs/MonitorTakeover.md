@@ -1,13 +1,49 @@
 # Monitor Takeover changelog
 
-## 1.1.0 - Unreleased
+## 1.1.1
 
+- The HUD settings page's Hide HUD section has During takeover: it hides the HUD for the takeover, fading out and back over the shared HUD transition time; requires Core 1.0.13 (#1631, #1882).
+- Milestone credits use Core's host reward provider and stay owed until the Terminal can accept them; requires Core 1.0.13 (#1702).
+- Each `[Quota N]` section gains `DeadlineDays`, `ForceRoute`, `GrantItems` and `GrantShipUpgrade`: a quota's own deadline, a forced next route, next-landing items and free ship upgrades #1741
+- Monitor Takeover now needs Core 1.0.14, so its warnings show under its own name in the game log #1955
+- Monitor Takeover's log lines for a failure name what failed and what to check; one start-up line lists its version, files and optional mods #1955
+- A quota rollover another mod skips no longer resets the deadline, grants quota rewards or queues a takeover #1955
+- The quota takeover no longer misses a rollover when another mod changes the quota while the game is setting it #1955
+- Deadline pricing now keeps another mod's change to the company buying rate, such as Lategame Upgrades' Sigurd bonus #1955
+- The `Dump Monitor Hierarchy On Orbit` setting in `Diagnostics` is removed; an existing config file loses it on the next start #1955
+- Without its video file, the takeover shows CRT static from the moment it takes the monitors instead of a black wall for the first five seconds #1955
+- Each `[Quota N]` section has a `Mode` setting (TakeoverAndRewards, RewardsOnly, TakeoverOnly or Nothing) replacing `Enable` and `TakeoverEnabled`; old configs convert to the matching Mode #1955
+- The reward screen shows a quota's new `Name` setting in capitals over QUOTA N, groups unlocks and grants in larger text, and ends a long list with +N MORE, keeping the route and payouts #1955
+- A quota now rewards 100 credits and no tokens by default; a section still at the old 3 tokens and 0 credits switches to the new default once #1955
+- An old quota that was switched off keeps playing the built-in takeover: the conversion empties its own dialogue and media, and the old config is kept as a .bak file #1955
+- A save already past some quotas gets a one-time payout of 100 credits per completed quota #1955
+- The takeover alarm is the game's own deadline alarm unless an alarm file is set #1955
+- Each quota can set its own alarm, voice clips and soundtrack; a blank or unusable one uses the global setting #1955
+- The ship's red alarm lamps flash while the takeover alarm plays #1955
+- A firing clears the quota reward record: each quota of the new run pays its rewards and shows its reward screen again #1955
+- A game's first quota takeover also shows its reward screen and forces its route; the screen lists a reward only when something installed can pay it, such as fuel only with the fuel system on #1955
+- Rewards that nothing installed can pay are no longer retried every few seconds #1955
+- A free ship upgrade the ship already owns counts as paid, is no longer offered again and is not listed on the reward screen #1955
+- With quota progression off, quotas pay no rewards and the reward screen lists none of their rewards #1955
+- Tokens a save was still owed before the 100-credit default are paid once, and players who join later still get them #1955
+- Every player needs the same Monitor Takeover build: the takeover and reward screen messages changed, and the connection check refuses a different one #1955
+- The Media section has Allow YouTube takeover videos, on by default; off downloads and runs no yt-dlp or FFmpeg on your PC, and a YouTube takeover video shows the built-in video #1955
+- Dropping quota4.mp4 (any quota number) or takeover.mp4 into the takeover media folder sets that quota's or every quota's video with no config edit; a filled-in setting still wins #1955
+- A missing, different or unusable takeover video, soundtrack or per-monitor video, or a takeover video that will not load, shows a tip once after the takeover ends #1955
+- When the host does not have the takeover video file, other players see the built-in video instead of their own unchecked copy #1955
+- A takeover video that does not start in time always falls back to the built-in video, instead of static after an earlier takeover showed the built-in video #1955
+- Every player now holds the host's current quota and what completing it unlocks and grants, for the Player Menu's QUOTA block #1955
+- From quota 10 on, every met quota pays one repeating reward, set once in `[Quotas 10 And Later]` (100 credits by default) #2095
+
+## 1.1.0
+
+- Updated the package icon with monochrome CCTV monitor artwork (#1407).
 - Quota-announcement cameras use Core's shared UI profile with unchanged rendering settings; requires Core 1.0.10 (#1219).
 - Fixed custom audio loading and retries; start delay is now at least 2 seconds (#861).
 - Fixed silent video soundtracks; failed Replace tracks restore voices and background audio (#715).
 - Audio files are rechecked each takeover, with clear rejection warnings (#861).
 
-## 1.0.1 - 2026-09-06
+## 1.0.1
 
 ### Added
 
@@ -28,7 +64,7 @@
 - The Mask Man takeover is gone (#860). It was a fixed one-shot that replaced quota three's broadcast the first time a save reached it, so on a fresh save quota three never showed the configured takeover. Quota three now plays the ordinary configurable takeover like every other quota. The `Mask Man Tail Buffer` setting is removed from `Presentation` and dropped during config migration; the `Y4NGZ_MaskManFired` flag in existing saves is ignored.
 - The unfinished quota ending is gone: the ending sequence, its forced-route lock and its `73 - Monitor Takeover - Ending` config section no longer exist. It was already unreachable because the moon it needed was de-shipped, so nothing changes on a normal install. Quota takeovers are unaffected. An old config file that still carries `[Ending]` (or `[73 - Monitor Takeover - Ending]`) keys still imports cleanly; those keys are ignored.
 
-## 1.0.0 - 2026-08-31
+## 1.0.0
 
 Initial standalone release.
 

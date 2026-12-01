@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <!-- #1301 body blood: link the real Unity-free decision files rather than restating them. The
+       rest of src/Y4NGZBloodFX names UnityEngine, HDRP, Harmony or PlayerControllerB and stays out. -->
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWoundGate.cs" Link="BloodFXWoundGate.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWoundBones.cs" Link="BloodFXWoundBones.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWoundQueue.cs" Link="BloodFXWoundQueue.cs" />
+  </ItemGroup>
+</Project>

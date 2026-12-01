@@ -4,21 +4,28 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Core;
+using static Checks;
 
 namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
 {
     /// <summary>
-    /// #715 / #861. The loose-file takeover audio rules every peer applies before a single clip is
+    /// The loose-file takeover audio rules every peer applies before a single clip is
     /// decoded: which configured name becomes which file, what the host publishes, what a client
     /// accepts, and how long the shared timeline waits for local audio. Every row runs the real
     /// <see cref="TakeoverAudioPolicy"/> against real files in a throwaway folder; nothing here
     /// reads production source text.
     ///
+    /// One row covers how the takeover finds its own asset bundle when another loader mounted it
+    /// first, using the container names the shipped bundle lists. Others run the per-quota
+    /// AlarmFile, VoiceFiles and Soundtrack fallback (<see cref="QuotaAudioKeys"/>) over the real
+    /// host check.
+    ///
     /// Decoding, playback, Replace recovery and the sequence timing are Unity behaviour and live in
     /// tests/TakeoverAudioNativeChecks, which runs the compiled plugin in a Unity editor.
     /// </summary>
-    internal static class Program
+    internal static partial class Program
     {
         private static readonly List<string> Results = new List<string>();
         private static int _failed;
@@ -37,6 +44,11 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
             Row("long multibyte voice names stay inside the wire fields without shifting a hash", JoinedVoiceFieldsStayInsideCaps);
             Row("wire-field capacity counts UTF-8 bytes as well as characters", WireFieldCountsUtf8Bytes);
             Row("the preparation window is the approved 2 s, never shortens the configured orbit delay, and raises a shorter one to 2 s", PreparationWindowIsBounded);
+            Row("the takeover finds its mounted bundle by an asset's exact file name in any case, never by part of one", PreloadedBundleProbeMatchesWholeFileNames);
+            Row("a quota's own soundtrack file plays for that quota, the global one for a quota without one, and none under Off", QuotaSoundtrackPrefersItsOwnFile);
+            Row("a missing quota soundtrack falls back to the global one and its rejection names [Quota 2] Soundtrack", MissingQuotaSoundtrackFallsBackToTheGlobalOne);
+            Row("a quota's own voice list labels its rejected and over-limit entries with [Quota 2] VoiceFiles", QuotaVoiceListLabelsItsEntries);
+            RegisterMediaRows();
 
             Console.WriteLine(string.Join(Environment.NewLine, Results));
             Console.WriteLine($"Takeover soundtrack regression: {Results.Count - _failed} passed, {_failed} failed.");
@@ -92,7 +104,7 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
 
             foreach (TakeoverAudioFileCheck check in new[] { missing, unsupported, bare })
             {
-                string message = check.Describe("the built-in alarm") ?? string.Empty;
+                string message = check.Describe("the game's alarm") ?? string.Empty;
                 Assert(message.IndexOf(check.Name, StringComparison.OrdinalIgnoreCase) >= 0,
                     "the diagnostic for " + check.Status + " does not name the file: " + message);
                 Assert(message.IndexOf("AlarmFile", StringComparison.OrdinalIgnoreCase) >= 0,
@@ -126,7 +138,7 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
                 "a file in a subfolder of the takeover folder was rejected: " + inside.Status);
 
             List<TakeoverAudioFileCheck> client = TakeoverAudioPolicy.VerifyPublishedVoices(
-                folder.Root, "..\\outside.wav", Sha(File.ReadAllBytes(outside)));
+                folder.Root, "VoiceFiles", "..\\outside.wav", Sha(File.ReadAllBytes(outside)));
             Assert(client.Count == 1 && !client[0].Accepted && client[0].Status == TakeoverAudioFileStatus.OutsideFolder,
                 "a client accepted a published name that leaves its folder");
         }
@@ -154,7 +166,7 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
                 "an overlong name selected the different file its truncation names");
 
             folder.Write("ok.mp3", folder.Bytes(11));
-            TakeoverVoiceSelection voices = TakeoverAudioPolicy.SelectHostVoices(folder.Root, longName + ",ok.mp3");
+            TakeoverVoiceSelection voices = TakeoverAudioPolicy.SelectHostVoices(folder.Root, "VoiceFiles", longName + ",ok.mp3");
             Assert(voices.Names == "ok.mp3", "the voice list published '" + voices.Names + "' instead of only ok.mp3");
             Assert(voices.Rejected.Count == 1 && voices.Rejected[0].Status == TakeoverAudioFileStatus.NameTooLong,
                 "the overlong voice entry was not reported as too long");
@@ -205,7 +217,7 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
             folder.Write("bad.txt", folder.Bytes(19));
 
             TakeoverVoiceSelection selection = TakeoverAudioPolicy.SelectHostVoices(
-                folder.Root, " ok1.mp3, missing.wav ,bad.txt,,ok2.ogg ,");
+                folder.Root, "VoiceFiles", " ok1.mp3, missing.wav ,bad.txt,,ok2.ogg ,");
             Assert(selection.Accepted.Select(c => c.Name).SequenceEqual(new[] { "ok1.mp3", "ok2.ogg" }),
                 "accepted voices: " + string.Join("|", selection.Accepted.Select(c => c.Name)));
             Assert(selection.Rejected.Select(c => c.Status).SequenceEqual(new[] { TakeoverAudioFileStatus.Missing, TakeoverAudioFileStatus.Unsupported }),
@@ -215,15 +227,15 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
             Assert(hashes.Length == 2 && SameHash(hashes[0], Sha(first)) && SameHash(hashes[1], Sha(second)),
                 "published voice hashes are not aligned with their names");
 
-            List<TakeoverAudioFileCheck> client = TakeoverAudioPolicy.VerifyPublishedVoices(folder.Root, selection.Names, selection.Hashes);
+            List<TakeoverAudioFileCheck> client = TakeoverAudioPolicy.VerifyPublishedVoices(folder.Root, "VoiceFiles", selection.Names, selection.Hashes);
             Assert(client.Count == 2 && client.All(c => c.Accepted), "a client with identical copies refused part of the voice list");
 
             File.WriteAllBytes(secondPath, folder.Bytes(20));
-            client = TakeoverAudioPolicy.VerifyPublishedVoices(folder.Root, selection.Names, selection.Hashes);
+            client = TakeoverAudioPolicy.VerifyPublishedVoices(folder.Root, "VoiceFiles", selection.Names, selection.Hashes);
             Assert(client.Count == 2 && client[0].Accepted && client[1].Status == TakeoverAudioFileStatus.HashMismatch,
                 "one mismatched client copy did not leave the other voice usable");
 
-            client = TakeoverAudioPolicy.VerifyPublishedVoices(folder.Root, selection.Names, hashes[0]);
+            client = TakeoverAudioPolicy.VerifyPublishedVoices(folder.Root, "VoiceFiles", selection.Names, hashes[0]);
             Assert(client.Count == 2 && client[0].Accepted && !client[1].Accepted,
                 "a published voice without a hash was trusted");
         }
@@ -238,7 +250,7 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
                 names.Add(name);
             }
 
-            TakeoverVoiceSelection selection = TakeoverAudioPolicy.SelectHostVoices(folder.Root, string.Join(",", names));
+            TakeoverVoiceSelection selection = TakeoverAudioPolicy.SelectHostVoices(folder.Root, "VoiceFiles", string.Join(",", names));
             Assert(selection.Accepted.Select(c => c.Name).SequenceEqual(names.Take(TakeoverAudioPolicy.MaxVoiceClips)),
                 "the first " + TakeoverAudioPolicy.MaxVoiceClips + " voices in configured order were not the ones published");
             Assert(selection.Rejected.Count == 1 && selection.Rejected[0].Name == names[names.Count - 1]
@@ -258,7 +270,7 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
             Assert(names.Sum(n => n.Length + 1) - 1 > TakeoverAudioPolicy.MaxVoiceNamesChars,
                 "fixture precondition: the configured list must exceed the joined-name cap");
 
-            TakeoverVoiceSelection selection = TakeoverAudioPolicy.SelectHostVoices(folder.Root, string.Join(",", names));
+            TakeoverVoiceSelection selection = TakeoverAudioPolicy.SelectHostVoices(folder.Root, "VoiceFiles", string.Join(",", names));
             Assert(selection.Names.Length <= TakeoverAudioPolicy.MaxVoiceNamesChars
                     && Encoding.UTF8.GetByteCount(selection.Names) <= TakeoverAudioPolicy.VoiceListFieldUtf8Bytes,
                 "the published voice names overflow their wire field: " + selection.Names.Length + " chars");
@@ -312,6 +324,104 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
             }
         }
 
+        private static void PreloadedBundleProbeMatchesWholeFileNames(Folder folder)
+        {
+            // The container names monitortakeover.bundle lists for its videos and voices.
+            string[] shipped =
+            {
+                "assets/modassets/monitortakeover/mask_man_video.mp4",
+                "assets/modassets/monitortakeover/mumble_01.ogg",
+                "assets/modassets/monitortakeover/mumble_02.ogg",
+                "assets/modassets/monitortakeover/mumble_03.ogg",
+                "assets/modassets/monitortakeover/mumble_04.ogg",
+                "assets/modassets/monitortakeover/mumble_05.ogg",
+                "assets/modassets/monitortakeover/y4ngz_monitor_takeover.mp4",
+            };
+            foreach (string probe in new[] { "y4ngz_monitor_takeover", "Y4NGZ_MONITOR_TAKEOVER", "Y4ngz_Monitor_Takeover" })
+                Assert(TakeoverBundleProbe.HasAsset(shipped, probe), "the shipped bundle was not recognised by '" + probe + "'");
+
+            string[] nearMisses =
+            {
+                "assets/modassets/monitortakeover/y4ngz_monitor_takeover_old.mp4",
+                "assets/othermod/my_y4ngz_monitor_takeover.mp4",
+                "assets/y4ngz_monitor_takeover/preview.png",
+            };
+            Assert(!TakeoverBundleProbe.HasAsset(nearMisses, "y4ngz_monitor_takeover"),
+                "a bundle whose asset names only contain the probe as part of a name was taken for the takeover bundle");
+        }
+
+        private static void QuotaSoundtrackPrefersItsOwnFile(Folder folder)
+        {
+            folder.Write("q2.ogg", folder.Bytes(300));
+            folder.Write("global.mp3", folder.Bytes(301));
+
+            foreach (TakeoverSoundtrackMode mode in new[] { TakeoverSoundtrackMode.Mix, TakeoverSoundtrackMode.Replace })
+            {
+                QuotaAudioChoice<TakeoverAudioFileCheck> quota2 = PickSoundtrack(folder, mode, 2, "q2.ogg", "global.mp3", out bool picked);
+                Assert(picked && quota2.Check.Accepted && quota2.Check.Name == "q2.ogg"
+                        && quota2.Setting == "[Quota 2] Soundtrack" && !quota2.OwnRejected,
+                    "under " + mode + " quota 2 played " + quota2.Check.Name + " (" + quota2.Setting + ") instead of its own q2.ogg");
+
+                QuotaAudioChoice<TakeoverAudioFileCheck> quota3 = PickSoundtrack(folder, mode, 3,
+                    QuotaAudioKeys.OwnValue(true, QuotaMode.TakeoverAndRewards, string.Empty), "global.mp3", out picked);
+                Assert(picked && quota3.Check.Accepted && quota3.Check.Name == "global.mp3"
+                        && quota3.Setting == "Soundtrack" && !quota3.OwnRejected,
+                    "under " + mode + " quota 3 without its own Soundtrack played " + quota3.Check.Name + " instead of the global global.mp3");
+            }
+
+            PickSoundtrack(folder, TakeoverSoundtrackMode.Off, 2, "q2.ogg", "global.mp3", out bool pickedOff);
+            Assert(!pickedOff, "SoundtrackMode Off picked a soundtrack");
+        }
+
+        private static void MissingQuotaSoundtrackFallsBackToTheGlobalOne(Folder folder)
+        {
+            folder.Write("global.mp3", folder.Bytes(302));
+
+            QuotaAudioChoice<TakeoverAudioFileCheck> choice = PickSoundtrack(
+                folder, TakeoverSoundtrackMode.Mix, 2, "absent.ogg", "global.mp3", out bool picked);
+            Assert(picked && choice.Check.Accepted && choice.Check.Name == "global.mp3" && choice.Setting == "Soundtrack",
+                "a missing quota soundtrack did not fall back to the global global.mp3: " + choice.Check.Name + " " + choice.Check.Status);
+            Assert(choice.OwnRejected && choice.OwnCheck.Status == TakeoverAudioFileStatus.Missing,
+                "the missing quota soundtrack was not kept as a rejected check: " + choice.OwnCheck.Status);
+            string message = choice.OwnCheck.Describe("the global Soundtrack is used");
+            Assert(message.StartsWith("[Quota 2] Soundtrack 'absent.ogg'", StringComparison.Ordinal),
+                "the rejection does not name [Quota 2] Soundtrack and its file: " + message);
+        }
+
+        private static void QuotaVoiceListLabelsItsEntries(Folder folder)
+        {
+            const string setting = "[Quota 2] VoiceFiles";
+            var names = new List<string> { "absent.wav" };
+            for (int index = 1; index <= TakeoverAudioPolicy.MaxVoiceClips + 1; index++)
+            {
+                string name = "q" + index.ToString("00") + ".wav";
+                folder.Write(name, folder.Bytes(400 + index));
+                names.Add(name);
+            }
+
+            TakeoverVoiceSelection selection = TakeoverAudioPolicy.SelectHostVoices(folder.Root, setting, string.Join(",", names));
+            Assert(selection.Accepted.Count == TakeoverAudioPolicy.MaxVoiceClips && selection.Accepted.All(c => c.Setting == setting),
+                "the accepted quota voices are not all labelled " + setting);
+            Assert(selection.Rejected.Select(c => c.Status).SequenceEqual(new[] { TakeoverAudioFileStatus.Missing, TakeoverAudioFileStatus.OverLimit }),
+                "the quota voice list did not reject the missing and the over-limit entry: " + string.Join("|", selection.Rejected.Select(c => c.Name + "=" + c.Status)));
+            foreach (TakeoverAudioFileCheck rejected in selection.Rejected)
+            {
+                string message = rejected.Describe("x");
+                Assert(rejected.Setting == setting && message.StartsWith(setting + " '" + rejected.Name + "'", StringComparison.Ordinal),
+                    "a rejected quota voice is not labelled " + setting + ": " + message);
+            }
+        }
+
+        // The host's soundtrack pick under the real host check over the throwaway folder.
+        private static QuotaAudioChoice<TakeoverAudioFileCheck> PickSoundtrack(
+            Folder folder, TakeoverSoundtrackMode mode, int quota, string own, string global, out bool picked)
+        {
+            picked = QuotaAudioKeys.PickSoundtrack(mode, quota, own, global,
+                (setting, value) => TakeoverAudioPolicy.CheckHostFile(folder.Root, setting, value),
+                check => check.Accepted, out QuotaAudioChoice<TakeoverAudioFileCheck> choice);
+            return choice;
+        }
+
         private static TakeoverAudioFileCheck Check(Folder folder, string configured, string setting = "AlarmFile") =>
             TakeoverAudioPolicy.CheckHostFile(folder.Root, setting, configured);
 
@@ -343,11 +453,6 @@ namespace Y4NGZCompany.Tests.TakeoverSoundtrackRegression
         {
             using (SHA256 sha = SHA256.Create())
                 return string.Concat(sha.ComputeHash(bytes).Select(b => b.ToString("x2")));
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition) throw new InvalidOperationException(message);
         }
 
         /// <summary>

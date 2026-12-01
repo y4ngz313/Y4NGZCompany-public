@@ -2,6 +2,7 @@ using System;
 using Y4NGZCompany.Facility.Cameras.Placement;
 using Y4NGZCompany.Facility.Interior.Placement;
 using UnityEngine;
+using static Checks;
 
 namespace InteriorPlacementReservationChecks
 {
@@ -38,6 +39,8 @@ namespace InteriorPlacementReservationChecks
             Run("rubber rooms padded cells never become candidates", RubberRoomsPaddedCellsNeverCandidates);
             Run("rubber tile names stay eligible under another flow", RubberTileNamesEligibleUnderOtherFlow);
             Run("authored record on a padded cell is skipped", AuthoredRecordOnPaddedCellSkipped);
+            Run("foreign prop claim rejects an overlapping pest square", ForeignPropClaimRejectsOverlappingPestSquare);
+            Run("obstacle claim blocks overlap but not separation", ObstacleClaimBlocksOverlapButNotSeparation);
 
             if (_failed == 0)
             {
@@ -459,6 +462,86 @@ namespace InteriorPlacementReservationChecks
                 "An authored record with no flow was treated as a padded cell.");
         }
 
+        private static void ForeignPropClaimRejectsOverlappingPestSquare()
+        {
+            FixtureReservationRegistry.ResetRunState();
+            // A Wesley trial prop as WesleyPropReservations claims it: an obstacle claim over its bounds.
+            Assert(
+                FixtureReservationRegistry.TryReserveObstacle(
+                    "wesley-trial:HangingCross#1",
+                    "wesley-trial",
+                    Box(new Vector3(1.2f, 2.5f, 1.2f)),
+                    new Vector3(1f, 0f, 1f),
+                    Quaternion.identity,
+                    out _,
+                    out _),
+                "The prop claim was rejected on an empty registry.");
+
+            // Same shape as PestControlTrapPlacer.CreateTrapFootprint: a 6 m square,
+            // TrapVolumeHeightMeters (3.5) tall, bottom-anchored, 0.5 m / 1.0 m padding.
+            var trap = new FixtureFootprint(
+                Vector3.forward,
+                Vector3.back,
+                Vector3.up,
+                new Vector3(6f, 3.5f, 6f),
+                0f,
+                0f,
+                0.5f,
+                1.0f);
+            Assert(
+                FixtureReservationRegistry.TryGetConflict(trap, Vector3.zero, Quaternion.identity, out FixtureReservationConflict conflict),
+                "A pest square over the prop was not rejected.");
+            Assert(conflict.ExistingSource == "wesley-trial", "The conflict did not name the prop's source.");
+            Assert(
+                !FixtureReservationRegistry.TryGetConflict(trap, new Vector3(12f, 0f, 0f), Quaternion.identity, out _),
+                "A pest square 12 m away was rejected.");
+        }
+
+        private static void ObstacleClaimBlocksOverlapButNotSeparation()
+        {
+            FixtureReservationRegistry.ResetRunState();
+            Assert(
+                FixtureReservationRegistry.TryReserve("fixture", Box(Vector3.one), new Vector3(40f, 0f, 0f), Quaternion.identity, out _),
+                "The fixture reservation failed.");
+            Assert(
+                FixtureReservationRegistry.TryReserveObstacle(
+                    "wesley-trial:HangingCross#1",
+                    "wesley-trial",
+                    Box(new Vector3(1.2f, 2.5f, 1.2f)),
+                    new Vector3(3f, 0f, 0f),
+                    Quaternion.identity,
+                    out FixtureReservationHandle obstacle,
+                    out _),
+                "The obstacle claim was rejected away from the fixture.");
+
+            float nearest = FixtureReservationRegistry.GetNearestReservationCenterDistance(Vector3.zero);
+            Assert(Math.Abs(nearest - 40f) < 0.0001f, $"Nearest distance was {nearest}, expected 40: the obstacle counted toward separation.");
+            Assert(
+                FixtureReservationRegistry.TryGetConflict(Box(Vector3.one), new Vector3(3f, 0f, 0f), Quaternion.identity, out FixtureReservationConflict conflict),
+                "A box over the obstacle was not rejected.");
+            Assert(conflict.ExistingSource == "wesley-trial", "The conflict did not name the obstacle's source.");
+
+            Assert(FixtureReservationRegistry.Release(obstacle), "Releasing the obstacle failed.");
+            Assert(
+                !FixtureReservationRegistry.TryGetConflict(Box(Vector3.one), new Vector3(3f, 0f, 0f), Quaternion.identity, out _),
+                "The released obstacle still blocked overlap.");
+
+            FixtureReservationRegistry.ResetRunState();
+            Assert(
+                FixtureReservationRegistry.TryReserveObstacle(
+                    "wesley-trial:HangingCross#1",
+                    "wesley-trial",
+                    Box(new Vector3(1.2f, 2.5f, 1.2f)),
+                    new Vector3(3f, 0f, 0f),
+                    Quaternion.identity,
+                    out _,
+                    out _),
+                "The obstacle claim was rejected on an empty registry.");
+            Assert(
+                float.IsPositiveInfinity(FixtureReservationRegistry.GetNearestReservationCenterDistance(Vector3.zero)),
+                "With only an obstacle live, the nearest distance was not infinite.");
+        }
+
         private static void ResetClearsReservations()
         {
             FixtureReservationRegistry.ResetRunState();
@@ -513,12 +596,6 @@ namespace InteriorPlacementReservationChecks
                 _failed++;
                 Console.Error.WriteLine($"FAIL: {name}: {ex.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
     }
 }

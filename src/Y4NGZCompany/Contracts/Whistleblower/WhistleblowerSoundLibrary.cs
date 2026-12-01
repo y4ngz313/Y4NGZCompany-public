@@ -7,11 +7,13 @@ using UnityEngine;
 using UnityEngine.Networking;
 
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCore.Diagnostics;
 
 namespace Y4NGZCompany.Contracts.Whistleblower
 {
     // Loads the Whistleblower combat foley (.ogg pools deployed under
-    // ContractAudio/Whistleblower) once per game session.
+    // ContractAudio/Whistleblower) once per game session, and finds the vanilla stun
+    // grenade whose pin and bang he plays.
     internal static class WhistleblowerSoundLibrary
     {
         private static readonly string[] SwingMissFiles =
@@ -48,6 +50,7 @@ namespace Y4NGZCompany.Contracts.Whistleblower
         private static readonly List<AudioClip> PunchImpacts = new List<AudioClip>();
         private static readonly List<AudioClip> Footsteps = new List<AudioClip>();
         private static bool _loadStarted;
+        private static StunGrenadeItem _stunGrenade;
 
         /// <summary>
         /// Starts the one-time load. #984: called from plugin bootstrap against the plugin's
@@ -77,6 +80,44 @@ namespace Y4NGZCompany.Contracts.Whistleblower
             if (BluntHits.Count == 0)
                 return null;
             return BluntHits[Mathf.Abs(seed) % BluntHits.Count];
+        }
+
+        /// <summary>
+        /// The vanilla stun grenade prefab in the item catalog. A find is kept for the session, and
+        /// each clip it lacks is warned about once; a miss is asked again on the next call and warned
+        /// about once per session.
+        /// </summary>
+        internal static StunGrenadeItem VanillaStunGrenade()
+        {
+            if (_stunGrenade != null)
+                return _stunGrenade;
+
+            StartOfRound round = StartOfRound.Instance;
+            if (round == null || round.allItemsList == null || round.allItemsList.itemsList == null)
+                return null;
+
+            foreach (Item item in round.allItemsList.itemsList)
+            {
+                // The Easter egg is a StunGrenadeItem too: no pin, and a damaging blast.
+                StunGrenadeItem grenade = item != null && item.spawnPrefab != null
+                    ? item.spawnPrefab.GetComponent<StunGrenadeItem>()
+                    : null;
+                if (grenade != null && !grenade.dontRequirePullingPin && !grenade.spawnDamagingShockwave)
+                {
+                    if (grenade.pullPinSFX == null && LogGate.Once("Contracted.Whistleblower.pullPinMissing", LogScope.Session))
+                        ContractsBootstrap.Log?.LogWarning(
+                            "[MoonContracts] Whistleblower: the vanilla stun grenade has no pullPinSFX; his wind-up plays no pin.");
+                    if (grenade.explodeSFX == null && LogGate.Once("Contracted.Whistleblower.explodeMissing", LogScope.Session))
+                        ContractsBootstrap.Log?.LogWarning(
+                            "[MoonContracts] Whistleblower: the vanilla stun grenade has no explodeSFX; his grenade plays no bang.");
+                    return _stunGrenade = grenade;
+                }
+            }
+
+            if (LogGate.Once("Contracted.Whistleblower.stunGrenadeMissing", LogScope.Session))
+                ContractsBootstrap.Log?.LogWarning(
+                    "[MoonContracts] Whistleblower: no vanilla stun grenade in the item catalog; his grenade plays no pin or bang.");
+            return null;
         }
 
         private static AudioClip RandomFrom(List<AudioClip> pool)

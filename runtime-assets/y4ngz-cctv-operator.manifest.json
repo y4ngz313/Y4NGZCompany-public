@@ -15,6 +15,7 @@
     "rebuildRigBuilders": true,
     "exitSeconds": 0.87,
     "preserveGameplayCamera": false,
+    "stopOnGameplayCameraDisplacement": false,
     "stopOnVanillaSpecialAnimation": false
   }
 }

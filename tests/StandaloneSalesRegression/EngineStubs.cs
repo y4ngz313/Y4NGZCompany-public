@@ -20,6 +20,11 @@ namespace BepInEx
 {
     public sealed class BepInPlugin : Attribute
     { public BepInPlugin(string guid, string name, string version) { } }
+    public sealed class BepInDependency : Attribute
+    {
+        public enum DependencyFlags { HardDependency = 1, SoftDependency = 2 }
+        public BepInDependency(string guid, DependencyFlags flags) { }
+    }
     public class BaseUnityPlugin
     { public Logging.ManualLogSource Logger { get; } = new(); }
 }

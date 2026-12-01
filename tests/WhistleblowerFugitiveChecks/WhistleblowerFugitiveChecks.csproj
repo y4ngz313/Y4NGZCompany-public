@@ -6,6 +6,7 @@
     <Nullable>disable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/Whistleblower/WhistleblowerFugitivePolicy.cs" Link="WhistleblowerFugitivePolicy.cs" />
   </ItemGroup>
 </Project>

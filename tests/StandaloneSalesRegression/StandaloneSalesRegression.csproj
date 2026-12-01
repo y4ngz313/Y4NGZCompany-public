@@ -14,5 +14,6 @@
     <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
     <Compile Include="../../src/Y4NGZCore/Modules/ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
     <Compile Include="../../src/Y4NGZCore/Modules/Sales/SalesCapacityContracts.cs" Link="SalesCapacityContracts.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
   </ItemGroup>
 </Project>

@@ -7,6 +7,7 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 using Object = UnityEngine.Object;
+using static BlacksiteNativeCheckHelpers;
 
 // #1233 S5 (rules 6 and 8): the navigator routes, the hand actuates, on geometry the author has
 // not seen. Round 2 of 2026-09-27 (round2-vow-shadowraid.log:3149-3297, 6157-6300) bunched four
@@ -80,8 +81,6 @@ public static class BlacksiteDoorRouteChecks
     private static object deciding;
     private static void DecisionRequested(object __instance) { if (!ReferenceEquals(__instance, deciding)) decisionRequested.Add(__instance); }
 
-    private static bool Skip() => false;
-    private static bool True(ref bool __result) { __result = true; return false; }
     private static bool CaptureLog(string area, string message) { Lines.Add("[UAT][" + area + "] " + message); return false; }
     private static bool Trigger(AnimatedObjectTrigger __instance)
     {
@@ -92,23 +91,7 @@ public static class BlacksiteDoorRouteChecks
         return false;
     }
 
-    private static object Get(object target, string name) => AccessTools.Field(target.GetType(), name).GetValue(target);
-    private static void Set(object target, string name, object value) => AccessTools.Field(target.GetType(), name).SetValue(target, value);
-    private static object Prop(object target, string name) => AccessTools.Property(target.GetType(), name).GetValue(target);
-    private static object Call(object target, string name, params object[] args) => AccessTools.Method(target.GetType(), name).Invoke(target, args);
     private static void Check(bool ok, string why) { if (!ok) throw new Exception(Row + ": " + why); }
-    private static string F(float v) => v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-
-    private static async Task NextFrame()
-    {
-        int frame = Time.frameCount;
-        do { await Task.Yield(); } while (Time.frameCount == frame);
-    }
-
-    private sealed class Member
-    {
-        internal EnemyAI Ai; internal NavMeshAgent Agent; internal object Navigator; internal bool Due = true;
-    }
 
     public static async Task Run(Assembly assembly, Harmony parent)
     {
@@ -138,18 +121,18 @@ public static class BlacksiteDoorRouteChecks
         try
         {
             Time.captureDeltaTime = FrameSeconds;
-            harmony.Patch(AccessTools.Method(soldierType, "IsServerAuthority"), prefix: new HarmonyMethod(typeof(BlacksiteDoorRouteChecks), nameof(True)));
+            harmony.Patch(AccessTools.Method(soldierType, "IsServerAuthority"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(True)));
             harmony.Patch(decide, postfix: new HarmonyMethod(typeof(BlacksiteDoorRouteChecks), nameof(DecisionRequested)));
-            harmony.Patch(AccessTools.PropertyGetter(diagnostics, "Enabled"), prefix: new HarmonyMethod(typeof(BlacksiteDoorRouteChecks), nameof(True)));
+            harmony.Patch(AccessTools.PropertyGetter(diagnostics, "Enabled"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(True)));
             harmony.Patch(AccessTools.Method(diagnostics, "Log"), prefix: new HarmonyMethod(typeof(BlacksiteDoorRouteChecks), nameof(CaptureLog)));
-            harmony.Patch(AccessTools.Method(typeof(EnemyAI), "SyncPositionToClients"), prefix: new HarmonyMethod(typeof(BlacksiteDoorRouteChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(typeof(Unity.Netcode.NetworkBehaviour), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteDoorRouteChecks), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(EnemyAI), "SyncPositionToClients"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(Unity.Netcode.NetworkBehaviour), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
             harmony.Patch(AccessTools.Method(typeof(AnimatedObjectTrigger), "TriggerAnimationNonPlayer"), prefix: new HarmonyMethod(typeof(BlacksiteDoorRouteChecks), nameof(Trigger)));
             foreach (Type host in new[] { typeof(AnimatedObjectTrigger), typeof(InteractTrigger), typeof(DoorLock), typeof(StartOfRound), typeof(RoundManager) })
                 foreach (string lifecycle in new[] { "Awake", "OnEnable", "OnDisable", "Start", "Update", "LateUpdate", "OnTriggerEnter", "OnTriggerStay", "OnTriggerExit" })
                 {
                     var method = AccessTools.Method(host, lifecycle);
-                    if (method != null) harmony.Patch(method, prefix: new HarmonyMethod(typeof(BlacksiteDoorRouteChecks), nameof(Skip)));
+                    if (method != null) harmony.Patch(method, prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
                 }
 
             if (StartOfRound.Instance == null)
@@ -368,13 +351,6 @@ public static class BlacksiteDoorRouteChecks
             Singleton(typeof(RoundManager), savedManager);
             Physics.SyncTransforms();
         }
-    }
-
-    private static void Singleton(Type type, object value)
-    {
-        var setter = AccessTools.PropertySetter(type, "Instance");
-        if (setter != null) { setter.Invoke(null, new[] { value }); return; }
-        AccessTools.Field(type, "Instance").SetValue(null, value);
     }
 
     /// <summary>A floor split by a wall with one doorway; the walls run past the floor so nothing walks around.</summary>

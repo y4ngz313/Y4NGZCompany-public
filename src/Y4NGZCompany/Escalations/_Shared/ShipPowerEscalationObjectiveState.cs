@@ -23,6 +23,13 @@ namespace Y4NGZCompany.Escalations._Shared
         internal static bool IsActive => _active;
         internal static string ActiveTitle => "POWER FAILURE";
 
+        /// <summary>
+        /// #1614: true from the update that resolves an emergency until the next one starts or the
+        /// round resets. The card's FAULT section reads the completed rows through it, so it can hold
+        /// its completion row after a fault it drew. Local on every peer, like the rest of this state.
+        /// </summary>
+        internal static bool RestoredThisRun => _restored;
+
         internal static void ResetRunState()
         {
             _active = false;
@@ -67,40 +74,51 @@ namespace Y4NGZCompany.Escalations._Shared
 
         internal static List<MoonContractObjective> GetActiveObjectives()
         {
-            if (!_active)
-                return new List<MoonContractObjective>();
-
-            var objectives = new List<MoonContractObjective>
-            {
-                // Explicit key: the recovery text comes from the Upgrades API and can vary
-                // without a state change, so the identity is pinned here (#520).
-                new MoonContractObjective(
-                    GetRestoreRecoveryObjectiveText(),
-                    _apparatusRecovered || _restored ? 1 : 0,
-                    1,
-                    key: "shippower.recover")
-            };
-
-            if (_apparatusRecovered || _restored)
-            {
-                objectives.Add(new MoonContractObjective(
-                    "Install the battery at the exterior socket",
-                    _restored ? 1 : 0,
-                    1,
-                    key: "shippower.install"));
-            }
-
+            var objectives = new List<MoonContractObjective>(2);
+            ReadObjectives(objectives);
             return objectives;
         }
 
         /// <summary>
-        /// The owner's wording for the recovery step, or this escalation's own when the owner
-        /// has none — unchanged behaviour, one read instead of a reflected call.
+        /// #1614: the same rows written into the caller's list (cleared first), so the card section's
+        /// poll reuses one buffer. A restored emergency stays readable, both rows complete, for the
+        /// section's completion hold; the signature reads these rows only while IsActive.
         /// </summary>
-        private static string GetRestoreRecoveryObjectiveText()
+        internal static void ReadObjectives(List<MoonContractObjective> objectives)
         {
-            string text = ShipSystemsServices.RestoreRecoveryObjectiveText;
-            return string.IsNullOrWhiteSpace(text) ? "Recover the apparatus" : text;
+            objectives.Clear();
+            if (!_active && !_restored)
+                return;
+
+            // Explicit key: the recovery text comes from the Upgrades API and can vary
+            // without a state change, so the identity is pinned here (#520).
+            objectives.Add(new MoonContractObjective(
+                RestoreRecoveryObjectiveText,
+                _apparatusRecovered || _restored ? 1 : 0,
+                1,
+                key: SideObjectiveLocalPolicy.ShipPowerRecoverKey));
+
+            if (_apparatusRecovered || _restored)
+            {
+                objectives.Add(new MoonContractObjective(
+                    SideObjectiveLocalPolicy.ShipPowerInstallText,
+                    _restored ? 1 : 0,
+                    1,
+                    key: "shippower.install"));
+            }
+        }
+
+        /// <summary>
+        /// The owner's current wording for the recovery step, or this escalation's own when the
+        /// owner has none. Read live so the card follows a mode change without an activation edge.
+        /// </summary>
+        internal static string RestoreRecoveryObjectiveText
+        {
+            get
+            {
+                string text = ShipSystemsServices.RestoreRecoveryObjectiveText;
+                return string.IsNullOrWhiteSpace(text) ? SideObjectiveLocalPolicy.ShipPowerRecoverFallbackText : text;
+            }
         }
 
         /// <summary>

@@ -68,19 +68,31 @@ public static class BlacksiteThreatTableChecks
             if (field == null) throw new Exception($"#1019 S5: {owner.GetType().Name}.{name} is missing.");
             return field.GetValue(owner);
         }
-        // The neutral context: no captured ally, no reaction vision, no blocked run, not
-        // withdrawing, not a carrier, no rifle warning fire (#874 N8). Every row this block asserts
-        // is therefore decided by the CLASS and the STATE alone, which is exactly the lens.
+        // The neutral context: no captured ally, not the elected observer, no reaction vision, not
+        // withdrawing, no rifle warning fire (#874 N8). Every row this block asserts is therefore
+        // decided by the CLASS and the STATE alone, which is exactly the lens. The context's
+        // blockedThinks input was deleted in 3dec9971 (#1233 S6) and its hazardOutsideWarningBand and
+        // protectedCarrier inputs in 28a8c27d (#1305 H: threats are constraints), so the neutral
+        // context is the remaining six inputs, all false.
         // Bound explicitly rather than through Activator.CreateInstance(Type, object[]), which
         // binds public constructors only - and every Blacksite type is internal.
         var contextConstructor = contextType.GetConstructor(
             BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null,
-            new[] { typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(int), typeof(bool), typeof(bool), typeof(bool) }, null);
+            new[] { typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool) }, null);
         if (contextConstructor == null)
-            throw new Exception("#1019 S5: BlacksiteSquadContext(bool,bool,bool,bool,bool,int,bool,bool,bool) is missing - "
+            throw new Exception("#1019 S5: BlacksiteSquadContext(bool,bool,bool,bool,bool,bool) is missing - "
                 + "the table cannot be asked anything without a context.");
-        object NeutralContext()
-            => contextConstructor.Invoke(new object[] { false, false, false, false, false, 0, false, false, false });
+        const int ReactionRangeArgument = 3;
+        Check(contextConstructor.GetParameters()[ReactionRangeArgument].Name == "contactInReactionRange",
+            "#1019 S5: BlacksiteSquadContext's fourth input is no longer contactInReactionRange: "
+            + contextConstructor.GetParameters()[ReactionRangeArgument].Name + ".");
+        object Context(bool contactInReactionRange)
+        {
+            var arguments = new object[] { false, false, false, false, false, false };
+            arguments[ReactionRangeArgument] = contactInReactionRange;
+            return contextConstructor.Invoke(arguments);
+        }
+        object NeutralContext() => Context(false);
 
         object Describe(EnemyAI enemy, out object state)
         {
@@ -271,7 +283,7 @@ public static class BlacksiteThreatTableChecks
                     $"#1086: a Jester is weapons-excluded AND carries the {range:0} m / {cone:0} deg non-watch reaction: "
                     + $"excluded={Excluded(jesterClass)} range={Field(jesterClass, "ReactionRange")} "
                     + $"cone={Field(jesterClass, "ReactionConeDegrees")} watch={Field(jesterClass, "ReactionIsWatch")}.");
-                object seenContext = contextConstructor.Invoke(new object[] { false, false, false, false, true, 0, false, false, false });
+                object seenContext = Context(true);
                 string SeenIntent(string role) => Field(decideCall.Invoke(null, new object[]
                 {
                     jesterClass, jesterState, Enum.Parse(roleEnum, role),

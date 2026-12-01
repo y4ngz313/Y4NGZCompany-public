@@ -50,9 +50,10 @@ tools/robust-weight-transfer/
 .claude/scheduled_tasks.lock
 .claude/approvals.local.json
 .claude/approvals.standing.json
+# Retired regression stamp: kept ignored so old local copies stay out of Git.
 .claude/regression-stamp.local.json
 
-# Generated agent setup evidence and Codex link to canonical Claude skills.
+# Generated agent setup evidence and the discovery link to the canonical skills.
 /.agents/local/
 /.agents/skills
 
@@ -77,6 +78,33 @@ tools/robust-weight-transfer/
 # Blacksite baton, rope animation and contextual voice sidecar.
 /runtime-assets/blacksite-equipment.bundle
 
+# #1462: Blender-authored battery sidecar is promoted separately from source.
+/runtime-assets/y4ngz-ship-battery.bundle
+
+# #1465: Blender-authored fuel sidecar is promoted separately from source.
+/runtime-assets/y4ngz-fuel-items.bundle
+
+# #1525: Ship paint sidecar is promoted separately from source.
+/runtime-assets/y4ngz-ship-paint.bundle
+# #1525 S7c: Blender-authored battery shield refit sidecar is promoted separately from source.
+/runtime-assets/y4ngz-ship-shield.bundle
+# #1525: Blender-authored fuel-efficiency sidecar is promoted separately from source.
+/runtime-assets/y4ngz-ship-fuel-efficiency.bundle
+# #1525 S7b: Blender-authored ship camera sidecar is promoted separately from source.
+/runtime-assets/y4ngz-ship-cameras.bundle
+# #1525: Flashlight shelf sidecar is promoted separately from source.
+/runtime-assets/y4ngz-ship-shelf.bundle
+# #1525 S7f sidecar, retired in #1760: kept ignored so old local copies stay out of Git.
+/runtime-assets/y4ngz-ship-emp.bundle
+# #1560: Blender-authored turret console sidecar is promoted separately from source.
+/runtime-assets/y4ngz-turret-console.bundle
+# #1560 S7d: Blender-authored roof turret sidecar is promoted separately from source.
+/runtime-assets/y4ngz-ship-turret.bundle
+# #1702 V5: Blender-authored slag ingot sidecar is promoted separately from source.
+/runtime-assets/y4ngz-slag-ingot.bundle
+# #1702 V6: the Whistleblower vanilla-rig sidecar is promoted separately from source.
+/runtime-assets/y4ngz-whistleblower.bundle
+
 # #874 S5.2: the sidecar a stage supersedes, kept beside it so the stale-bundle check has
 # something to run against. Same rule as the bundle it replaces: local evidence, never Git.
 /runtime-assets/stage5/
@@ -86,3 +114,6 @@ tools/robust-weight-transfer/
 # Unity bundle-build manifests remain local evidence.
 /runtime-assets/*.manifest
 /runtime-assets/runtime-assets
+
+# Orca image pastes (orca-paste-*.png), at any depth.
+orca-paste-*.png

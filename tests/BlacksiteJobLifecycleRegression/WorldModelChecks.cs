@@ -18,6 +18,8 @@ static class WorldModelChecks
         CheckSources(check);
         CheckLiveRows(check);
         CheckBookkeeping(check);
+        CheckDrone(check);
+        CheckDroneRound(check);
         Console.WriteLine("PASS #1293 R1 world model: one 14 s decay replaces every store lifetime, the own-sight bit keeps the 0.35 s grace, "
             + "Heard/Told never downgrade an eye or a Live row, Live rows never expire, Expire reports each row once and Reset clears.");
     }
@@ -228,5 +230,84 @@ static class WorldModelChecks
         world.Reset();
         check(world.Rows.Count == 0 && !world.TryGet(Witness, out _) && !world.TryGet(Player, out _) && !world.HasThreat,
             "#1293 R1 replaces the director's three ThreatMemory.Reset and PlayerKnowledge.Reset calls: Reset clears every row");
+    }
+
+    // #1840: the courier drone's one row (DroneKey, no subject). It decays like any sighting and it is a
+    // threat: it is news (ChangeCount), makes the squad aware (HasThreat) and is the alert of a member
+    // who does not see it, as a monster sighting is.
+    private static void CheckDrone(Action<bool, string> check)
+    {
+        const ulong Drone = BlacksiteWorldModel.DroneKey;
+        check(Drone != BlacksiteWorldModel.StimulusKey,
+            "#1840: the drone row has its own reserved key, not the kind-less stimulus row's");
+
+        var lifetime = Seen(Drone, BlacksiteWorldClass.Drone, 100f);
+        check(Present(lifetime, Drone, 113.9f) && !Present(lifetime, Drone, 114.1f),
+            "#1840: a Drone row out of sight is held at 13.9 s and expired after 14.1 s, the one decay");
+
+        var squad = new BlacksiteWorldModel();
+        int before = squad.ChangeCount;
+        squad.Saw(Drone, null, BlacksiteWorldClass.Drone, Here, false, Member, Slot, 100f);
+        bool alerted = squad.TryGetAlert(OtherSlot, out var alert);
+        check(squad.HasThreat && squad.ChangeCount == before + 1 && alerted && alert.Key == Drone
+                && !squad.TryGetAlert(Slot, out _),
+            "#1840 (Drone is a threat class): a drone sighting moves ChangeCount, makes the squad aware and is the alert of a "
+            + "member who does not see it, while the member who sees it is in contact rather than alerted");
+
+        squad.Unseen(Drone, Slot, 101f);
+        int afterLost = squad.ChangeCount;
+        check(afterLost == before + 2 && squad.Forget(Drone) && squad.ChangeCount == before + 3 && !squad.HasThreat,
+            "#1840: the squad losing sight of the drone, and forgetting it once it cannot be hit, are news too and leave no threat");
+    }
+
+    // #1840 G: covering fire at a remembered drone. ContinueWithoutContact drops the live drone flag
+    // and keeps the engaged row, so BeginSuppressionFire fires at the Drone row's remembered position.
+    // Driven through the two calls ResolveAuthoritativeShot makes: IsDroneRound on the engaged row's
+    // key, then RoundHitStep per sorted hit (PassThrough skips the hit, Drone ends the round on the
+    // drone, Classify is the teammate/player/enemy/world checks, the only step a Player or World
+    // result comes from).
+    private static void CheckDroneRound(Action<bool, string> check)
+    {
+        const ulong Drone = BlacksiteWorldModel.DroneKey;
+        // Vanilla layers: LineOfSight holds the players' LineOfSight cubes, ScanNode the scan nodes, and
+        // the drone's hitbox is a MapRadar trigger.
+        const int LineOfSightCube = 18, ScanNode = 22, MapRadarHitbox = 14;
+        var world = Seen(Drone, BlacksiteWorldClass.Drone, 100f);
+        world.Unseen(Drone, Slot, 100.4f);
+        check(world.TryGet(Drone, out BlacksiteWorldRow remembered) && remembered.Class == BlacksiteWorldClass.Drone
+                && !remembered.InSight,
+            "#1840 G: the Drone row is still remembered after the member loses sight of the drone");
+
+        bool droneRound = BlacksiteCombatPolicy.IsDroneRound(engaged: true, remembered.Key, Drone);
+        bool playerRound = BlacksiteCombatPolicy.IsDroneRound(engaged: true, Player, Drone);
+        bool monsterRound = BlacksiteCombatPolicy.IsDroneRound(engaged: true, Crawler, Drone);
+        check(droneRound && !playerRound && !monsterRound
+                && !BlacksiteCombatPolicy.IsDroneRound(engaged: false, Drone, Drone),
+            "#1840 G: a round at the remembered Drone row is a drone round; a player or monster round is not, "
+            + "nor is a Drone key a cleared engagement left behind");
+
+        for (int layer = 0; layer < 32; layer++)
+        {
+            bool skipped = layer == LineOfSightCube || layer == ScanNode;
+            check(BlacksiteCombatPolicy.RoundHitStep(droneRound, droneHitbox: false, layer)
+                    == (skipped ? BlacksiteRoundHitStep.PassThrough : BlacksiteRoundHitStep.Classify),
+                "#1840 G: a round at the remembered Drone row skips layers 18 and 22 and no other, layer=" + layer);
+            check(BlacksiteCombatPolicy.RoundHitStep(playerRound, droneHitbox: false, layer) == BlacksiteRoundHitStep.Classify
+                    && BlacksiteCombatPolicy.RoundHitStep(monsterRound, droneHitbox: false, layer) == BlacksiteRoundHitStep.Classify,
+                "#1840 G: a player or monster round skips no layer, layer=" + layer);
+            check(BlacksiteCombatPolicy.RoundHitStep(droneRound, droneHitbox: true, layer) == BlacksiteRoundHitStep.Drone
+                    && BlacksiteCombatPolicy.RoundHitStep(playerRound, droneHitbox: true, layer) == BlacksiteRoundHitStep.Drone,
+                "#1840 G: the drone's hitbox ends any round on the drone, ahead of the layer skip, layer=" + layer);
+        }
+
+        // The sorted hits [LineOfSight cube, scan node, drone hitbox]: no Classify step before the drone.
+        check(BlacksiteCombatPolicy.RoundHitStep(droneRound, droneHitbox: false, LineOfSightCube) == BlacksiteRoundHitStep.PassThrough
+                && BlacksiteCombatPolicy.RoundHitStep(droneRound, droneHitbox: false, ScanNode) == BlacksiteRoundHitStep.PassThrough
+                && BlacksiteCombatPolicy.RoundHitStep(droneRound, droneHitbox: true, MapRadarHitbox) == BlacksiteRoundHitStep.Drone,
+            "#1840 G: suppression round at a remembered Drone row skips layers 18/22 and never resolves as Player");
+        check(BlacksiteCombatPolicy.RoundHitStep(playerRound, droneHitbox: false, LineOfSightCube) == BlacksiteRoundHitStep.Classify,
+            "#1840 G: the same hits stop a player round at the LineOfSight cube, as before");
+        Console.WriteLine("PASS #1840 G: suppression round at a remembered Drone row skips layers 18/22 and never resolves as Player; "
+            + "a player or monster round skips no layer, and the drone's hitbox ends any round on the drone.");
     }
 }

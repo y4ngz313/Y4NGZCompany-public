@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 - Unreleased
+## 1.1.0
 
 - Synthetic change recorded under a stale version heading (#5).
 

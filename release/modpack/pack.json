@@ -1,0 +1,13 @@
+{
+  "namespace": "Y4NGZ313",
+  "name": "Y4NGZCompany",
+  "version_number": "1.0.4",
+  "description": "The Y4NGZ Lethal Company modpack: every Y4NGZ mod with the moons, interiors, creatures and fixes it is played with. Install it into an empty profile.",
+  "website_url": "https://github.com/y4ngz313",
+  "readme": "release/readmes/Y4NGZCompanyPack.md",
+  "icon": "release/icons/Y4NGZCompanyPack.png",
+  "changelog": "release/changelogs/Y4NGZCompanyPack.md",
+  "sourceProfile": "Y4NGZCompany",
+  "excluded": ["Y4NGZDiagnostics", "Y4NGZPerformance", "Y4NGZDebugTools"],
+  "conflicts": [["TeamXiaolan-DawnLib", "TeamXiaolan-DawnLibExperimental"]]
+}

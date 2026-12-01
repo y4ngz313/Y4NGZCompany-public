@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using static Checks;
 
 namespace PayloadPushArmChecks
 {
@@ -45,11 +46,11 @@ namespace PayloadPushArmChecks
         }
 
         // #1305 E5, Lawson D14: the first-person arms get the body's IK, rotation-only, hands on the
-        // grips. PayloadPushViewArms is the one owner of the first-person arm skeleton: it solves after
-        // the body has posed and restores what it captured on every push end. No arm bone ever gets a
-        // position or scale write (pass 7's per-bone writes stretched the open sleeves, #1293); the
-        // rig's only position writes are its reach-closure root (pelvis / localArmsTransform) and the
-        // release of that write.
+        // grips. PayloadPushViewArms is the one owner of the first-person arm skeleton: it captures once
+        // the grab has settled, solves after the body has posed and restores what it captured on every
+        // push end. No arm bone ever gets a position or scale write (pass 7's per-bone writes stretched
+        // the open sleeves, #1293); the rig's only position writes are its reach-closure root (pelvis /
+        // localArmsTransform) and the release of that write.
         private static void PushArmsOneIkOwner()
         {
             using ModuleDefinition module = ModuleDefinition.ReadModule(_dllPath);
@@ -112,8 +113,9 @@ namespace PayloadPushArmChecks
             Assert(applyLate != null && CallIndex(applyLate, CartType, "ApplyPushPoseLate") >= 0
                 && CallIndex(applyLate, ArmsType, "LateApply") > CallIndex(applyLate, CartType, "ApplyPushPoseLate"),
                 "Arms posed every frame after the body: PayloadCartController::ApplyLocalPushLate must call PayloadPushViewArms::LateApply after PayloadCartController::ApplyPushPoseLate.");
-            Assert(begin != null && CallIndex(begin, ArmsType, "Take") >= 0,
-                "Arms taken at push start: PayloadCartController::BeginLocalPush does not call PayloadPushViewArms::Take.");
+            int take = CallIndex(applyLate, ArmsType, "Take");
+            Assert(begin != null && CallIndex(begin, ArmsType, "Take") < 0 && take >= 0 && take < CallIndex(applyLate, ArmsType, "LateApply"),
+                "Arms captured after the grab settles: PayloadCartController::ApplyLocalPushLate must call PayloadPushViewArms::Take before PayloadPushViewArms::LateApply, and BeginLocalPush must not call Take.");
             Assert(endPaths > 0, "Guard: no PayloadCartController method stores false to _localPushActive; the release check would pass vacuously.");
             Assert(unreleased.Count == 0, "Every push end restores the arms: these methods end the push without PayloadPushViewArms::Release: " + string.Join("; ", unreleased));
             Assert(RestoresSavedRotation(FindMethod(arms, "Release")),
@@ -417,12 +419,6 @@ namespace PayloadPushArmChecks
                 _failed++;
                 Console.Error.WriteLine($"FAIL {name}: {error.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
     }
 }

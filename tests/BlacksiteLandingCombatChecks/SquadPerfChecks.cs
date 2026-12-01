@@ -66,6 +66,18 @@ using Object = UnityEngine.Object;
 //                  Mean / p95 / max of the six members' Update statements and of the brain's wall
 //                  and CPU share, the preempted brain calls, and the CPU-worst and wall-worst frames'
 //                  owner splits (SQUAD_PERF_OWNERS) are printed per rate.
+//  UAT_MUTED_BUILDS
+//                  #1433 S2: the squad at UatFps twice, each on fresh identities: UatWarmupSeconds stepped,
+//                  then UatIntervalSeconds with every member's detail window open (IsDetailOpen answered
+//                  true), unmuted then muted (OutputMuted answered by the fixture). Muted, the sink (Capture)
+//                  sees no Gait, no TraceMotion (Motion with stallOwner=) and no MotionRequest line; the
+//                  unmuted control sees Gait and TraceMotion lines, so the row can fail.
+//  UAT_MUTED_CENSUS
+//                  #1433 S2: the muted census (BlacksiteHitchTracer.CountUatLine calls plus sink lines) is
+//                  within UatCensusTolerance of the unmuted one (sink lines; Capture replaces Log, so
+//                  nothing there may count: CountUatLine counts zero unmuted, or a gate double counts),
+//                  and CountUatLine counts at least UatMinimumCountsPerMemberSecond lines per stepped
+//                  member per muted second.
 //
 // What runs, all production IL on the isolated fixture copy, as BlacksiteMovingRifleChecks runs it:
 //   * the actual BlacksiteSoldierVanilla prefab, bound by the production Start, the production
@@ -191,6 +203,22 @@ public static class BlacksiteSquadPerfChecks
         Hunts = new[] { 0, 0 }, Standing = new[] { false, true },
         Walls = new[] { new Bounds(new Vector3(2f, 1.5f, 6.5f), new Vector3(.3f, 3f, 7f)),
             new Bounds(new Vector3(-2f, 1.5f, 6.5f), new Vector3(.3f, 3f, 7f)) } };
+    // #1433 S2: UAT_MUTED_*: the squad layout twice, each interval on its own network identities so
+    // neither inherits the other's detail windows or change gates, warmed up then counted at UatFps.
+    private const string UatRow = "#1433 S2";
+    private const int UatFps = 60;
+    private const float UatWarmupSeconds = 1f, UatIntervalSeconds = 4f;
+    // The muted census within this share of the unmuted one (measured 577 against 578, 0.2%; at 35% a
+    // gait census that stopped counting still passed); CountUatLine calls per stepped member per
+    // muted second at least this (the gait alone is 5 Hz per member, the motion heartbeat 1 Hz).
+    private const float UatCensusTolerance = .10f;
+    private const int UatMinimumCountsPerMemberSecond = 3;
+    private static readonly Layout UatOnLayout = new Layout {
+        Name = "uatOn", IdBase = 159300, Loadout = Loadout, Members = MemberOffsets, Contacts = ContactOffsets,
+        Hunts = ContactHunts, Standing = new bool[Loadout.Length], Walls = new Bounds[0] };
+    private static readonly Layout UatMutedLayout = new Layout {
+        Name = "uatMuted", IdBase = 169300, Loadout = Loadout, Members = MemberOffsets, Contacts = ContactOffsets,
+        Hunts = ContactHunts, Standing = new bool[Loadout.Length], Walls = new Bounds[0] };
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     private static readonly List<string> Lines = new List<string>();
@@ -219,6 +247,9 @@ public static class BlacksiteSquadPerfChecks
     private static bool probeArmed;
     private static int probesOpen;
     private static long uatOutsideDecide;
+    // #1433 S2: set only while a UAT_MUTED_* interval counts; off, the three prefixes run the originals.
+    private static bool uatSection, uatMuted;
+    private static int uatCounted;
     // #1305 G7: the calling (main) thread's own cycle clock (the cycles it ran, user and kernel),
     // never its wall time; cycleThread is GetCurrentThread's pseudo-handle, resolved once in Run. Each
     // timed row calibrates cycles per ms over CalibrationWindows busy windows of CalibrationWindowMs wall.
@@ -329,6 +360,35 @@ public static class BlacksiteSquadPerfChecks
         }
     }
 
+    // #1433 S2: one UAT_MUTED_* interval: the sink's (Capture's) lines per area, TraceMotion's own Motion
+    // lines (stallOwner=; the event-driven Motion lines stay ungated), and the tracer's CountUatLine calls.
+    private sealed class UatInterval
+    {
+        internal bool Muted;
+        internal float Seconds;
+        internal int Members, Captured, TraceMotion, Counted;
+        internal readonly SortedDictionary<string, int> Areas = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        internal int Area(string area) => Areas.TryGetValue(area, out int n) ? n : 0;
+        // Every line built is counted once: by the sink when it reached it, by CountUatLine when the mute
+        // stopped it at its source. Unmuted, Capture replaces Log, so only the sink counts.
+        internal int Census => Muted ? Counted + Captured : Captured;
+        internal void Add(string line)
+        {
+            int open = line.IndexOf("[UAT][", StringComparison.Ordinal);
+            if (open < 0) return;
+            open += 6;
+            int close = line.IndexOf(']', open);
+            string area = close < 0 ? line.Substring(open) : line.Substring(open, close - open);
+            Captured++;
+            Areas.TryGetValue(area, out int n); Areas[area] = n + 1;
+            if (area == "Motion" && line.IndexOf("stallOwner=", StringComparison.Ordinal) >= 0) TraceMotion++;
+        }
+        internal string Line => UatRow + " UAT_MUTED_INTERVAL muted=" + (Muted ? "on" : "off") + " fps=" + UatFps + " seconds=" + F(Seconds)
+            + " members=" + Members + " gait=" + Area("Gait") + " motion=" + TraceMotion + " motionAll=" + Area("Motion")
+            + " motionRequest=" + Area("MotionRequest") + " captured=" + Captured + " countUatLine=" + Counted + " census=" + Census
+            + " areas=[" + string.Join(",", Areas.Select(a => a.Key + ":" + a.Value)) + "]";
+    }
+
     private static string F(double v) => v.ToString("0.000", Inv);
     private static void Check(bool ok, string why) { if (!ok) throw new Exception(why); }
     private static object Get(object o, string n) => AccessTools.Field(o.GetType(), n).GetValue(o);
@@ -369,6 +429,11 @@ public static class BlacksiteSquadPerfChecks
         }
         return false;
     }
+    // #1433 S2: the mute and the detail window, answered by the fixture only inside a UAT_MUTED_* interval.
+    private static bool UatMuted(ref bool __result) { if (!uatSection) return true; __result = uatMuted; return false; }
+    private static bool UatDetailOpen(ref bool __result) { if (!uatSection) return true; __result = true; return false; }
+    // #1433 S2: counts BlacksiteHitchTracer.CountUatLine inside an interval; the original always runs.
+    private static bool UatCounted() { if (uatSection) uatCounted++; return true; }
     // #1305 G7: the owner probe, prefix and finalizer (SpawnInstrumentation's shape), so a call that
     // throws still closes. Every armed call counts; the time is taken at the outermost entry only.
     private static void OwnerEnter(MethodBase __originalMethod)
@@ -574,6 +639,8 @@ public static class BlacksiteSquadPerfChecks
         var countUat = Required(ledgerType, "CountUatLine");
         var resetLedger = Required(ledgerType, "Reset");
         var addToCensus = Required(soldierType, "AddToCostCensus", ledgerType);
+        // #1433 S2: each UAT_MUTED_* interval starts with no rate limiter or detail window left over.
+        var resetDiagnostics = Required(diagnosticsType, "Reset");
         object[] ScopeArgs(string name)
         {
             if (!Enum.IsDefined(scopeType, name)) throw new Exception(Row + " squad perf: production BlacksiteHitchScope." + name + " is missing");
@@ -642,6 +709,10 @@ public static class BlacksiteSquadPerfChecks
             Patch(AccessTools.Method(typeof(EnemyAI), "HitEnemyOnLocalClient"), nameof(EnemyHit));
             Patch(AccessTools.PropertyGetter(diagnosticsType, "Enabled"), nameof(True));
             Patch(AccessTools.Method(diagnosticsType, "Log", new[] { typeof(string), typeof(string) }), nameof(Capture));
+            // #1433 S2: UAT_MUTED_*: the mute, every detail window and the census, the fixture's only inside an interval.
+            Patch(AccessTools.PropertyGetter(diagnosticsType, "OutputMuted"), nameof(UatMuted));
+            Patch(AccessTools.Method(diagnosticsType, "IsDetailOpen", new[] { typeof(int) }), nameof(UatDetailOpen));
+            Patch(AccessTools.Method(tracerType, "CountUatLine"), nameof(UatCounted));
             // The dogs are bodies the fixture places; none of their own Unity entry points run.
             foreach (var type in new[] { typeof(EnemyAI), typeof(MouthDogAI) })
                 foreach (var name in new[] { "OnEnable", "OnDisable", "Update", "LateUpdate", "FixedUpdate", "DoAIInterval" })
@@ -749,6 +820,9 @@ public static class BlacksiteSquadPerfChecks
             var eventFailures = new List<string>();
             var eventEvidence = new List<string>();
             await RunEventRows(eventFailures, eventEvidence);
+            // #1433 S2: UAT_MUTED_*: the unmuted control, then the muted interval, each on a fresh squad.
+            var uatOn = await RunUatInterval(UatOnLayout, false);
+            var uatOff = await RunUatInterval(UatMutedLayout, true);
 
             // ---- the evidence ------------------------------------------------------------------
             var evidence = new StringBuilder();
@@ -774,6 +848,7 @@ public static class BlacksiteSquadPerfChecks
                     evidence.AppendLine("SQUAD_PERF_SEQUENCE fps=" + r.Fps + " member=" + m + " equipment=" + Equipment(Loadout[m])
                         + " decisions=" + r.Sequences[m].Count + " sequence=" + string.Join(" ", r.Sequences[m].Select(d => d.Token + "@" + F(d.At))));
             foreach (var line in eventEvidence) evidence.AppendLine(line);
+            evidence.AppendLine(uatOn.Line); evidence.AppendLine(uatOff.Line);
             Directory.CreateDirectory(Path.GetDirectoryName(evidencePath));
             File.WriteAllText(evidencePath, evidence.ToString());
             File.WriteAllText(tracePath, trace.ToString());
@@ -851,6 +926,34 @@ public static class BlacksiteSquadPerfChecks
                 + string.Join("; ", results.Select(r => r.Fps + " fps brain CPU max=" + F(r.BrainCpuMs.Max()) + " ms (wall max=" + F(r.BrainMs.Max())
                     + " ms, preempted calls=" + r.PreemptedCalls + ") update max=" + F(r.UpdateMs.Max()) + " ms"))
                 + ". Evidence " + evidencePath + ", UAT trace " + tracePath + ".");
+
+            // ---- UAT_MUTED_BUILDS / UAT_MUTED_CENSUS ---------------------------------------------
+            // #1433 S2: muted, a gated producer builds nothing, and the census still counts every line it would have.
+            Debug.Log(uatOn.Line); Debug.Log(uatOff.Line);
+            Check(uatOff.Area("Gait") == 0 && uatOff.TraceMotion == 0 && uatOff.Area("MotionRequest") == 0
+                && uatOn.Area("Gait") > 0 && uatOn.TraceMotion > 0,
+                UatRow + " UAT_MUTED_BUILDS: with Blacksite UAT Output Muted on and every member's detail window open, no Gait, TraceMotion "
+                + "(Motion stallOwner=) or MotionRequest line may reach the sink, and the unmuted control must print Gait and TraceMotion lines; "
+                + "muted gait=" + uatOff.Area("Gait") + " motion=" + uatOff.TraceMotion + " motionRequest=" + uatOff.Area("MotionRequest")
+                + ", unmuted gait=" + uatOn.Area("Gait") + " motion=" + uatOn.TraceMotion + " motionRequest=" + uatOn.Area("MotionRequest")
+                + " (" + F(uatOff.Seconds) + " s / " + F(uatOn.Seconds) + " s at " + UatFps + " fps, " + uatOff.Members + " members). "
+                + uatOn.Line + " || " + uatOff.Line + ". Evidence " + evidencePath + ", UAT trace " + tracePath);
+            Debug.Log("PASS " + UatRow + " UAT_MUTED_BUILDS: muted, the sink saw no Gait, TraceMotion or MotionRequest line in "
+                + F(uatOff.Seconds) + " s; the unmuted control saw gait=" + uatOn.Area("Gait") + " motion=" + uatOn.TraceMotion
+                + " motionRequest=" + uatOn.Area("MotionRequest") + ".");
+            float uatMinimumCounted = UatMinimumCountsPerMemberSecond * uatOff.Members * uatOff.Seconds;
+            bool uatCensusHolds = uatOn.Census > 0 && Math.Abs(uatOff.Census - uatOn.Census) <= UatCensusTolerance * uatOn.Census;
+            Check(uatCensusHolds && uatOn.Counted == 0 && uatOff.Counted >= uatMinimumCounted,
+                UatRow + " UAT_MUTED_CENSUS: the muted census (CountUatLine calls + sink lines) must be within "
+                + (UatCensusTolerance * 100f).ToString("0", Inv) + "% of the unmuted census (sink lines), CountUatLine must count nothing "
+                + "unmuted (Capture replaces Log there, so any count is a gate's double count), and CountUatLine must count at least "
+                + UatMinimumCountsPerMemberSecond + " lines per member per muted second (" + F(uatMinimumCounted) + "); muted census="
+                + uatOff.Census + " (countUatLine=" + uatOff.Counted + " + sink=" + uatOff.Captured + "), unmuted census=" + uatOn.Census
+                + " (sink=" + uatOn.Captured + "), unmuted countUatLine=" + uatOn.Counted + " (must be 0). " + uatOn.Line + " || " + uatOff.Line
+                + ". Evidence " + evidencePath + ", UAT trace " + tracePath);
+            Debug.Log("PASS " + UatRow + " UAT_MUTED_CENSUS: muted census=" + uatOff.Census + " (countUatLine=" + uatOff.Counted + " + sink="
+                + uatOff.Captured + ", at least " + F(uatMinimumCounted) + " counted) against unmuted census=" + uatOn.Census + ", within "
+                + (UatCensusTolerance * 100f).ToString("0", Inv) + "%.");
         }
         finally
         {
@@ -867,6 +970,7 @@ public static class BlacksiteSquadPerfChecks
             AccessTools.Property(typeof(GameNetworkManager), "Instance").SetValue(null, oldNetwork);
             harmony.UnpatchSelf();
             probeArmed = false; probesOpen = 0; uatOutsideDecide = 0;
+            uatSection = false; uatMuted = false; uatCounted = 0;
             OwnerOf.Clear(); Array.Clear(OwnerProbed, 0, OwnerProbed.Length); Array.Clear(OwnerDepth, 0, OwnerDepth.Length);
             EndCosting();
             costLedger = null; tracerActive = null; countUatLine = null;
@@ -1395,6 +1499,43 @@ public static class BlacksiteSquadPerfChecks
                                 : "his first decision came " + F(answeredAfter[i]) + " s after the lease with cause " + answeredCause[i])
                             + ". Decisions: " + Recent(i));
                 }
+            }
+            finally { Teardown(s); }
+        }
+
+        // ---- UAT_MUTED_BUILDS / UAT_MUTED_CENSUS: one interval of a fresh hunting squad ------------
+        // #1433 S2: UatWarmupSeconds stepped as every other row, then UatIntervalSeconds with every detail
+        // window open and the mute answered `muted`; the sink's lines from the interval's first Step and
+        // the tracer's CountUatLine calls over the same Steps.
+        async Task<UatInterval> RunUatInterval(Layout layout, bool muted)
+        {
+            resetDiagnostics.Invoke(null, null);
+            var s = await Build(layout, UatFps, true);
+            try
+            {
+                trace.AppendLine("[Info   :MoonContracts] Priming round contract current=squad-" + layout.Name + "-" + UatFps + "fps muted="
+                    + (muted ? "on" : "off") + " seconds=" + F(UatIntervalSeconds) + " members=" + s.Members.Length);
+                while (Time.time - s.Began < UatWarmupSeconds)
+                {
+                    await NextFrame();
+                    Step(s);
+                }
+                int first = Lines.Count;
+                float countFrom = Time.time;
+                uatCounted = 0; uatMuted = muted; uatSection = true;
+                try
+                {
+                    while (Time.time - countFrom < UatIntervalSeconds)
+                    {
+                        await NextFrame();
+                        Step(s);
+                    }
+                }
+                finally { uatSection = false; uatMuted = false; }
+                var interval = new UatInterval { Muted = muted, Seconds = Time.time - countFrom, Counted = uatCounted,
+                    Members = layout.Standing.Count(standing => !standing) };
+                for (int k = first; k < Lines.Count; k++) interval.Add(Lines[k]);
+                return interval;
             }
             finally { Teardown(s); }
         }

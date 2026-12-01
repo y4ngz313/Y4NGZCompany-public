@@ -139,6 +139,9 @@ public static class BlacksiteObjectiveReachabilityChecks
             missionRoot = new GameObject("ObjectiveReachabilityMission");
             missionRoot.transform.position = Field;
             var mission = missionRoot.AddComponent(missionType);
+            // The squad director exists only for a server (SquadDirector => IsServer ? ... : null); the mission is
+            // one through the shipped setter, as ObjectiveApproachChecks' is (#1788 W3-S2).
+            AccessTools.Property(typeof(Unity.Netcode.NetworkBehaviour), "IsServer").SetValue(mission, true);
             missionRoot.AddComponent(shipType);
             records = Get(mission, "ObjectiveSnapshots");
             SetNetworkValue(mission, "_contract", Convert.ToInt32(Enum.Parse(contractType, "ShadowRaid")));

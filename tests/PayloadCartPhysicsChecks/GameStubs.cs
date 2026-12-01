@@ -3,7 +3,7 @@
 using UnityEngine;
 namespace Unity.Netcode
 {
-    public class NetworkBehaviour : MonoBehaviour { public bool IsServer => true; public bool IsSpawned => true; }
+    public class NetworkBehaviour : MonoBehaviour { public bool IsServer = true; public bool IsSpawned => true; }
     public class ServerRpcAttribute : System.Attribute { public bool RequireOwnership; }
     public struct ServerRpcParams { public ReceiveParams Receive; public struct ReceiveParams { public ulong SenderClientId; } }
 }
@@ -12,14 +12,20 @@ namespace GameNetcodeStuff
     public class PlayerControllerB : MonoBehaviour
     {
         public CharacterController thisController;
-        public bool isPlayerDead, inSpecialMenu, disableMoveInput, inSpecialInteractAnimation, isClimbingLadder;
+        public bool isPlayerDead, inSpecialMenu, disableMoveInput, inSpecialInteractAnimation, isClimbingLadder, isJumping;
+        public ulong actualClientId;
         public QuickMenu quickMenuManager;
-        public Actions playerActions = new Actions();
         public class QuickMenu { public bool isMenuOpen; }
-        public class Actions { public Moves Movement = new Moves(); }
-        public class Moves { public Action Move = new Action(); }
-        public class Action { public T ReadValue<T>() => default; }
     }
+}
+// Motion.cs reads the vanilla Move action through Core's binding lookup; no row reads live input.
+namespace UnityEngine.InputSystem
+{
+    public class InputAction { public TValue ReadValue<TValue>() where TValue : struct => default; }
+}
+namespace Y4NGZCore.Bindings
+{
+    public static class BindingLabel { public static UnityEngine.InputSystem.InputAction Vanilla(string actionName) => null; }
 }
 public class EnemyAI : MonoBehaviour { }
 public class StartOfRound { public static StartOfRound Instance; public int collidersAndRoomMaskAndDefault = ~0; }
@@ -40,10 +46,17 @@ namespace Y4NGZCompany.Bootstrap
     public class Balance { public Setting<bool> RunawayEnabled = new Setting<bool>(true); }
     public class Risk
     {
-        public Setting<float> PushSpeedMultiplier = new Setting<float>(0.4f);
-        public Setting<float> ReverseInputMultiplier = new Setting<float>(0.6f);
-        public Setting<float> UphillMinimumSpeedMultiplier = new Setting<float>(0.45f);
+        public Setting<float> PushSpeedMultiplier = new Setting<float>(Y4NGZCompany.Contracts.Payload.PayloadCartMotionMath.DefaultPushSpeedMultiplier);
+        public Setting<float> ReverseInputMultiplier = new Setting<float>(Y4NGZCompany.Contracts.Payload.PayloadCartMotionMath.DefaultReverseInputMultiplier);
+        public Setting<float> UphillMinimumSpeedMultiplier = new Setting<float>(Y4NGZCompany.Contracts.Payload.PayloadCartMotionMath.DefaultUphillMinimumSpeedMultiplier);
     }
+}
+namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
+{
+    // Mirrors BlacksiteObjectivePolicy.cs; Motion.cs passes NoProgress, Delivered and HolderLost.
+    internal enum BlacksiteReleaseCause : byte { PlanRefused, NoProgress, Threat, Separated, Stunned, PlayerTook, PortalRefused, Delivered, HolderLost, ApproachRefused }
+    // Mirrors BlacksiteDiagnostics.Enabled, the gate Motion.cs puts its unstick lines behind; on, so the harness log shows each nudge and refusal.
+    internal static class BlacksiteDiagnostics { internal static bool Enabled = true; }
 }
 namespace Y4NGZCompany.Contracts.Payload
 {
@@ -59,8 +72,8 @@ namespace Y4NGZCompany.Contracts.Payload
         public ulong AttachedClientId;
         private bool _deliveryStarted;
         private int _npcElevatorFrame = -10;
-        private void DetachServer() { IsAttached = false; ResetDriveInput(); }
-        private void ReleaseNpcPusherServer(string reason = null) { IsNpcAttached = false; }
+        private void DetachServer(string reason) { IsAttached = false; ResetDriveInput(); }
+        private void ReleaseNpcPusherServer(Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteReleaseCause cause) { IsNpcAttached = false; }
         private void UpdateServerHaul() { }
         private void UpdateNpcHaul() { }
         // Cart-only fixture. Real soldier coupling is exercised by the native RunPhysicalCoupling check.
@@ -70,14 +83,20 @@ namespace Y4NGZCompany.Contracts.Payload
         // #1305 H1: FixedUpdate's magnet rule lives in the un-copied PayloadCartController.cs; the pull
         // it sets is driven directly through TestPull.
         private bool TickShipMagnetServer() => false;
-        // #1305 H1: FixedUpdate runs a started rise before its terminal return; the harness never attaches.
+        // #1305 H1: FixedUpdate runs a started dock before its terminal return, in the un-copied
+        // partial; the dock's own motion (MagnetDock.cs) is copied and driven through TestDock and
+        // TestDockStep.
         private readonly object _magnetAttachHost = null;
-        private void RiseOntoMagnetServer() { }
+        private void DockOntoMagnetServer() { }
+        public Transform MagnetPoint;
         // #940 S11 U1 (orchestrator): the shared lost-handle grace is declared in the same un-copied partial; Motion.cs:138 reads it.
         internal const float LostHandleGraceSeconds = 1.25f;
         // #874 (orchestrator): the motor's yaw sub-step for an NPC-pushed cart, named in the same
         // un-copied .Blacksite.cs partial and read by Motion.cs.
         private const float NpcPivotStepDegrees = 2f;
+        // The Blacksite haul's own speed shares, declared in the same un-copied .Blacksite.cs partial.
+        internal const float NpcUphillMinimumSpeedMultiplier = .55f;
+        internal static float NpcPushSpeed => PayloadCartMotionMath.WalkReferenceSpeed * .45f;
         // 2026-09-16 (E1, orchestrator): StepCartMotion now turns an NPC-pushed cart about its
         // handle through ResolveNpcPivotRotation, which is declared in the same un-copied
         // .Blacksite.cs partial - the identical breakage TickBlacksiteMagnet above records.
@@ -146,7 +165,7 @@ namespace Y4NGZCompany.Contracts.Payload
             _driveTurnRate = 55f;
             _driveTargetYaw = routeYaw + FollowYawOffset;
             _driveTargetSpeed = PayloadCartMotionMath.CoupledHaulSpeed(transform.eulerAngles.y, _driveTargetYaw,
-                4.6f * RiskSettings.PushSpeedMultiplier.Value, _driveTurnRate, .02f);
+                NpcPushSpeed, _driveTurnRate, .02f);
             StepCartMotion(.02f);
             return Vector3.ProjectOnPlane(NpcHandlePosition - before, Vector3.up).magnitude;
         }
@@ -157,22 +176,55 @@ namespace Y4NGZCompany.Contracts.Payload
             _driveRequested = IsAttached || IsNpcAttached;
             _driveTargetSpeed = input;
             _driveTurnRate = 55f;
+            _driveSteer = steer;
             _driveTargetYaw = transform.eulerAngles.y + steer * 55f * .02f;
             StepCartMotion(.02f);
         }
-        // #1305 H1: one motor step with the ship magnet pulling an unheld cart.
-        public void TestPull(Vector3 pull)
+        // #1305 H1: one motor step with the ship magnet pulling an unheld cart along a unit direction,
+        // with that many flat metres left to the dock radius.
+        public void TestPull(Vector3 direction, float remaining)
         {
             Physics.SyncTransforms();
             _driveRequested = false;
-            _magnetPull = pull;
+            _magnetPull = direction;
+            _magnetPullRemaining = remaining;
             StepCartMotion(.02f);
+        }
+        // #1305 H1: the swept dock onto a dock pose, started from where the cart stands, and one step of it.
+        public void TestDock(Pose dock) => BeginMagnetDock(dock);
+        public string TestDockStep()
+        {
+            Physics.SyncTransforms();
+            return StepMagnetDock(.02f).ToString();
         }
         public void TestSubmit(float forward, float steer, ulong sender)
         {
             SubmitCartDriveServerRpc(forward, steer, new Unity.Netcode.ServerRpcParams {
                 Receive = new Unity.Netcode.ServerRpcParams.ReceiveParams { SenderClientId = sender } });
         }
+        // #1422: the pusher's hop request as the server receives it.
+        public void TestHop(ulong sender)
+        {
+            RequestCartHopServerRpc(new Unity.Netcode.ServerRpcParams {
+                Receive = new Unity.Netcode.ServerRpcParams.ReceiveParams { SenderClientId = sender } });
+        }
+        // #1702: one server motor step with the pusher where the replicated server sees him: on the
+        // handle's XZ at the scripted height. This is FixedUpdate's per-step order for a player-held
+        // cart (command reset, the pusher's drive and hop sample, then the motor), with a
+        // fresh drive command so the input timeout never idles the drive.
+        public void TestPushTick(GameNetcodeStuff.PlayerControllerB pusher, float pusherY, float forward = 0f)
+        {
+            Vector3 handle = DriverHandlePosition;
+            pusher.transform.position = new Vector3(handle.x, pusherY, handle.z);
+            Physics.SyncTransforms();
+            ResetMotorStepCommand();
+            if (IsAttached) { TestSubmit(forward, 0f, AttachedClientId); UpdatePlayerDriveServer(pusher); }
+            StepCartMotion(.02f);
+        }
+        public string TestHopPhase() => _hopPhase.ToString();
+        // #1702: the owner client's per-frame hop poll, and the cosmetic lift it derives.
+        public void TestLocalHop(GameNetcodeStuff.PlayerControllerB player) => UpdateLocalCartHop(player);
+        public bool TestOwnerLift(out float lift) => TryGetOwnerHopLift(out lift);
         public Vector2 TestInput() => new Vector2(_driveForward, _driveSteer);
         public void TestStaleDriver(GameNetcodeStuff.PlayerControllerB player)
         {

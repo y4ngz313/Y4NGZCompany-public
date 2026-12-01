@@ -1,0 +1,6 @@
+weather	tiers	author_blacklist	default_weight
+Hurricane	Industrial,Wreckage,Voidline	Atlantica,Calist,Core,Dune,Etern,Filitrios,Gratar,Heap	80
+Earthquakes	Wreckage,Voidline,Terminal	Atlantica,Calist,Thalasso	40
+Minefield	Voidline,Terminal,Unhallowed	Atlantica,Calist,Faith,Gratar,Thalasso,Vindict	8
+Forsaken	Terminal,Unhallowed	Calist	30
+Hallowed	Terminal,Unhallowed	Atlantica,Calist,Gratar,Thalasso,Vindict	8

@@ -25,6 +25,8 @@ namespace Y4NGZCore.Modules.Objectives
         private readonly string _briefing;
         private readonly string _gameplayDescription;
         private readonly string _artKey;
+        private readonly string _rewardSummary;
+        private readonly string _penaltySummary;
 
         /// <summary>Full name, e.g. <c>"Shadow Raid"</c>.</summary>
         public string DisplayName => _displayName ?? string.Empty;
@@ -47,6 +49,33 @@ namespace Y4NGZCore.Modules.Objectives
         /// </summary>
         public string ArtKey => _artKey ?? string.Empty;
 
+        /// <summary>
+        /// One line saying what succeeding pays, rendered by the assignment's owner (#1702; the
+        /// owner formats its reward plan with <c>Quota.ContractEffectText.Format(plan)</c>).
+        /// Empty when the owner supplied none, and the consumer then shows no reward line: it
+        /// never makes one up.
+        /// </summary>
+        public string RewardSummary => _rewardSummary ?? string.Empty;
+
+        /// <summary>
+        /// One line saying what failing costs, rendered by the assignment's owner. Same rules as
+        /// <see cref="RewardSummary"/>.
+        /// </summary>
+        public string PenaltySummary => _penaltySummary ?? string.Empty;
+
+        /// <summary>
+        /// True when the owner has no assignment to show for this moon: its no-assignment entry,
+        /// or a moon that never takes one. Consumers then blank the assignment name and brief.
+        /// Set only by the nine-argument constructor; the six- and eight-argument constructors
+        /// and <c>default</c> leave it false, which reads as a real assignment, as every owner
+        /// built before the flag existed publishes it. <see cref="HasContent"/> does not read it.
+        /// </summary>
+        public bool NoAssignment { get; }
+
+        /// <summary>
+        /// A presentation with no reward or penalty summary. Kept as its own overload so code
+        /// compiled against the six-field shape binds unchanged.
+        /// </summary>
         public MoonAssignmentPresentation(
             string displayName,
             string shortName,
@@ -54,6 +83,40 @@ namespace Y4NGZCore.Modules.Objectives
             string briefing,
             string gameplayDescription,
             string artKey)
+            : this(displayName, shortName, title, briefing, gameplayDescription, artKey, string.Empty, string.Empty)
+        {
+        }
+
+        /// <summary>
+        /// A presentation with reward and penalty summaries. Null summaries read as empty.
+        /// </summary>
+        public MoonAssignmentPresentation(
+            string displayName,
+            string shortName,
+            string title,
+            string briefing,
+            string gameplayDescription,
+            string artKey,
+            string rewardSummary,
+            string penaltySummary)
+            : this(displayName, shortName, title, briefing, gameplayDescription, artKey, rewardSummary, penaltySummary, false)
+        {
+        }
+
+        /// <summary>
+        /// A presentation with reward and penalty summaries and the owner's
+        /// <see cref="NoAssignment"/> verdict. Null summaries read as empty.
+        /// </summary>
+        public MoonAssignmentPresentation(
+            string displayName,
+            string shortName,
+            string title,
+            string briefing,
+            string gameplayDescription,
+            string artKey,
+            string rewardSummary,
+            string penaltySummary,
+            bool noAssignment)
         {
             _displayName = displayName ?? string.Empty;
             _shortName = shortName ?? string.Empty;
@@ -61,9 +124,16 @@ namespace Y4NGZCore.Modules.Objectives
             _briefing = briefing ?? string.Empty;
             _gameplayDescription = gameplayDescription ?? string.Empty;
             _artKey = artKey ?? string.Empty;
+            _rewardSummary = rewardSummary ?? string.Empty;
+            _penaltySummary = penaltySummary ?? string.Empty;
+            NoAssignment = noAssignment;
         }
 
-        /// <summary>True when there is anything at all to show.</summary>
+        /// <summary>
+        /// True when there is anything at all to show. The reward and penalty summaries do not
+        /// count: a reward line with no name, title or briefing to attach it to is not an
+        /// assignment.
+        /// </summary>
         public bool HasContent => DisplayName.Length > 0 || Title.Length > 0 || Briefing.Length > 0;
     }
 
@@ -124,106 +194,9 @@ namespace Y4NGZCore.Modules.Objectives
     }
 
     /// <summary>
-    /// The terminal's field-support desk, published under
-    /// <see cref="ModuleCapabilities.FieldSupport"/> by whichever assembly owns the contracts
-    /// that answer it.
-    ///
-    /// <para>Separate capability from <see cref="IMoonAssignmentDirectory"/> because it is a
-    /// separate question with a separate absence answer: a profile can have moon assignments and
-    /// no defuse contract, and the terminal's support page must degrade to its own copy rather
-    /// than to a blank moon list.</para>
-    ///
-    /// <para><b>Absent:</b> every read returns an empty string and the caller substitutes its
-    /// own fallback text. Nothing here throws.</para>
-    /// </summary>
-    public interface IFieldSupportDesk
-    {
-        /// <summary>Status banner for the support page. Empty when there is nothing to say.</summary>
-        string StatusText { get; }
-
-        /// <summary>The defuse manual body.</summary>
-        string ManualText { get; }
-
-        /// <summary>Preamble explaining what the diagnostic will ask for.</summary>
-        string DiagnosticInfoText { get; }
-
-        /// <summary>
-        /// Runs one wire diagnostic and returns the rendered result page.
-        ///
-        /// <para>The wire counts are passed as a
-        /// <see cref="WireDiagnosticRequest"/> rather than as ten positional arguments: the
-        /// reflected call this replaces bound ten parameters by position, where six consecutive
-        /// <c>int</c>s meant six different colours and a transposition compiled, bound and ran
-        /// silently.</para>
-        /// </summary>
-        string SubmitDiagnostic(WireDiagnosticRequest request);
-    }
-
-    /// <summary>One wire-diagnostic submission.</summary>
-    public readonly struct WireDiagnosticRequest
-    {
-        private readonly string _familyName;
-        private readonly string _displayName;
-        private readonly string _wireOrderCsv;
-
-        /// <summary>Device family the crew reported.</summary>
-        public string FamilyName => _familyName ?? string.Empty;
-
-        /// <summary>Device display name the crew reported.</summary>
-        public string DisplayName => _displayName ?? string.Empty;
-
-        /// <summary>Wire order as the crew entered it, comma-separated. Opaque to this layer.</summary>
-        public string WireOrderCsv => _wireOrderCsv ?? string.Empty;
-
-        /// <summary>Count of red wires.</summary>
-        public readonly int RedCount;
-
-        /// <summary>Count of blue wires.</summary>
-        public readonly int BlueCount;
-
-        /// <summary>Count of yellow wires.</summary>
-        public readonly int YellowCount;
-
-        /// <summary>Count of green wires.</summary>
-        public readonly int GreenCount;
-
-        /// <summary>Count of white wires.</summary>
-        public readonly int WhiteCount;
-
-        /// <summary>Count of black wires.</summary>
-        public readonly int BlackCount;
-
-        /// <summary>Total wires the crew counted, which need not equal the per-colour sum.</summary>
-        public readonly int TotalWires;
-
-        public WireDiagnosticRequest(
-            string familyName,
-            string displayName,
-            int redCount,
-            int blueCount,
-            int yellowCount,
-            int greenCount,
-            int whiteCount,
-            int blackCount,
-            int totalWires,
-            string wireOrderCsv)
-        {
-            _familyName = familyName ?? string.Empty;
-            _displayName = displayName ?? string.Empty;
-            RedCount = redCount;
-            BlueCount = blueCount;
-            YellowCount = yellowCount;
-            GreenCount = greenCount;
-            WhiteCount = whiteCount;
-            BlackCount = blackCount;
-            TotalWires = totalWires;
-            _wireOrderCsv = wireOrderCsv ?? string.Empty;
-        }
-    }
-
-    /// <summary>
-    /// Consumer-side facade for both contracts. Every member has a defined answer with no
-    /// provider registered, and a throwing provider can never reach the terminal's render path.
+    /// Consumer-side facade for <see cref="IMoonAssignmentDirectory"/>. Every member has a
+    /// defined answer with no provider registered, and a throwing provider can never reach the
+    /// terminal's render path.
     /// </summary>
     public static class MoonAssignments
     {
@@ -329,61 +302,6 @@ namespace Y4NGZCore.Modules.Objectives
                     "assignments." + key,
                     $"[Assignments] Lock '{key}' failed: {ex.GetType().Name}: {ex.Message}");
                 return false;
-            }
-        }
-    }
-
-    /// <summary>Consumer-side facade for <see cref="IFieldSupportDesk"/>.</summary>
-    public static class FieldSupport
-    {
-        /// <summary>True when a desk is registered. Diagnostics only.</summary>
-        public static bool IsAvailable =>
-            ModuleCapabilityRegistry.IsAvailable(ModuleCapabilities.FieldSupport);
-
-        /// <summary>
-        /// <see cref="IFieldSupportDesk.StatusText"/>, or an empty string when absent or
-        /// throwing. Never null; the caller substitutes its own fallback copy.
-        /// </summary>
-        public static string StatusText => Read("statusText", desk => desk.StatusText);
-
-        /// <summary>
-        /// <see cref="IFieldSupportDesk.ManualText"/>, or an empty string when absent or
-        /// throwing.
-        /// </summary>
-        public static string ManualText => Read("manualText", desk => desk.ManualText);
-
-        /// <summary>
-        /// <see cref="IFieldSupportDesk.DiagnosticInfoText"/>, or an empty string when absent or
-        /// throwing.
-        /// </summary>
-        public static string DiagnosticInfoText =>
-            Read("diagnosticInfoText", desk => desk.DiagnosticInfoText);
-
-        /// <summary>
-        /// <see cref="IFieldSupportDesk.SubmitDiagnostic"/>, or an empty string when absent or
-        /// throwing.
-        /// </summary>
-        public static string SubmitDiagnostic(WireDiagnosticRequest request) =>
-            Read("submitDiagnostic", desk => desk.SubmitDiagnostic(request));
-
-        private static string Read(string key, Func<IFieldSupportDesk, string> read)
-        {
-            if (!ModuleCapabilityRegistry.TryGet(
-                    ModuleCapabilities.FieldSupport, out IFieldSupportDesk desk))
-            {
-                return string.Empty;
-            }
-
-            try
-            {
-                return read(desk) ?? string.Empty;
-            }
-            catch (Exception ex)
-            {
-                ModuleDiagnostics.WarnOnce(
-                    "fieldSupport." + key,
-                    $"[FieldSupport] '{key}' failed: {ex.GetType().Name}: {ex.Message}");
-                return string.Empty;
             }
         }
     }

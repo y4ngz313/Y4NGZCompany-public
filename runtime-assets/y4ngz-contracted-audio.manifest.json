@@ -1,5 +1,5 @@
 {
-  "bundleSha256": "bd0242e7f5a300ba9287aca22a895ed9e3bcaa5e2f062941b4c83300438f2645",
+  "bundleSha256": "d20aa3a971b92785f96126c1b82f1d2ea4d582ad71b66c2161ff02798c396900",
   "clips": [
     {
       "source": "src/Y4NGZCompany/assets/audio/bundy/attack_box_dirt.wav",
@@ -110,6 +110,30 @@
       "sourceSha256": "c4c15c59619db8165ec61d0e0ed162892950b5772369cf36400a59d489856e0b",
       "address": "bundy/cut_resistance.wav",
       "samples": 118080,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/door_breakaway_01.wav",
+      "sourceSha256": "dd564c5dd0b17951f9147bc89dc5b6ad1ed13fa15e2d6e8324b09c94d800185a",
+      "address": "bundy/door_breakaway_01.wav",
+      "samples": 29040,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/door_kick_01.wav",
+      "sourceSha256": "8156250df740afcbe11007af76aee36e0ba48d9444078fade33d7424f61b1ee5",
+      "address": "bundy/door_kick_01.wav",
+      "samples": 44400,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/door_land_01.wav",
+      "sourceSha256": "d565b0d4c402eb4236a18855bc2c8d323d7b88cbf4b65558d72297cf48f5fd24",
+      "address": "bundy/door_land_01.wav",
+      "samples": 60720,
       "frequency": 48000,
       "channels": 1
     },
@@ -506,6 +530,38 @@
       "channels": 1
     },
     {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_cut_concrete.wav",
+      "sourceSha256": "f804a06987040ad7dd0579fc27c4add99519db9c46d8ac1edd2e2080a1f68d3a",
+      "address": "bundy/saw_cut_concrete.wav",
+      "samples": 288000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_cut_flesh.wav",
+      "sourceSha256": "b39d51614329febd488c988aa67ea013df28a9cf19f3c7d690a23dbc191b5a8b",
+      "address": "bundy/saw_cut_flesh.wav",
+      "samples": 288000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_cut_metal.wav",
+      "sourceSha256": "ae328c30dc3dd13c4d562d2d9805e1cfed2ffae54ee42973242f0e3c82d0223f",
+      "address": "bundy/saw_cut_metal.wav",
+      "samples": 288000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/bundy/saw_cut_wood.wav",
+      "sourceSha256": "50e35d25822520219efd7c7036f73f1ba368634af4231f0137bf66b5434e9c17",
+      "address": "bundy/saw_cut_wood.wav",
+      "samples": 288000,
+      "frequency": 48000,
+      "channels": 1
+    },
+    {
       "source": "src/Y4NGZCompany/assets/audio/bundy/saw_layer_chain.wav",
       "sourceSha256": "1d1a7cfa841b6956caa7585114696dd35d8f94698ef7d5b80ee4fa575cc95381",
       "address": "bundy/saw_layer_chain.wav",
@@ -762,6 +818,14 @@
       "channels": 2
     },
     {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/door_open.wav",
+      "sourceSha256": "34eedc3c36d779c6b51193b902b855bd2f7dd5522b062ab46173292f38245e7e",
+      "address": "contracts/wastedisposal/door_open.wav",
+      "samples": 105984,
+      "frequency": 44100,
+      "channels": 2
+    },
+    {
       "source": "src/Y4NGZCompany/assets/audio/contracts/WasteDisposal/ember_01.wav",
       "sourceSha256": "38ce491b16a99b8849bb481301c48f92784d8cb9f8fc4f78af0e678ca9e23da7",
       "address": "contracts/wastedisposal/ember_01.wav",
@@ -808,6 +872,70 @@
       "samples": 550153,
       "frequency": 24000,
       "channels": 2
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/Survey/survey_deploy_clicks.wav",
+      "sourceSha256": "1e1b275629d389d827bdf6a16bbb732f5dbe1efd6b91d3a304dfa71ead005c98",
+      "address": "contracts/survey/survey_deploy_clicks.wav",
+      "samples": 20638,
+      "frequency": 44100,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/Survey/survey_deploy_lift.wav",
+      "sourceSha256": "0603d6baddc4207ac871ef57ca7905b86997054b57ea501d494b36b9a1eb6c30",
+      "address": "contracts/survey/survey_deploy_lift.wav",
+      "samples": 25930,
+      "frequency": 44100,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/PestControl/pest_cage_slam.wav",
+      "sourceSha256": "2b9230003e9b9a093b531873ab1389751c879ad07cdda6528f83a86c528eed93",
+      "address": "contracts/pestcontrol/pest_cage_slam.wav",
+      "samples": 59456,
+      "frequency": 44100,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/PestControl/pest_lever_clack_a.wav",
+      "sourceSha256": "2f54927e2bc9aa4c66697da61803dee6512275266858098ac54bac16d8bb48c1",
+      "address": "contracts/pestcontrol/pest_lever_clack_a.wav",
+      "samples": 43449,
+      "frequency": 44100,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/PestControl/pest_lever_clack_b.wav",
+      "sourceSha256": "017d531909b2d6fb3e967b24996f17db109e81336054e8a140cb422721133e15",
+      "address": "contracts/pestcontrol/pest_lever_clack_b.wav",
+      "samples": 34506,
+      "frequency": 44100,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/PestControl/pest_winch_run_loop.wav",
+      "sourceSha256": "b89ebb13de0383539e4189cff44364e1a4efcd71a97be38a259135f4c6ad8353",
+      "address": "contracts/pestcontrol/pest_winch_run_loop.wav",
+      "samples": 30870,
+      "frequency": 44100,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/PestControl/pest_winch_stop.wav",
+      "sourceSha256": "8483c50741ca2022f6e8ce80734515361f5acd8f07fe7a2643649c34d7984d42",
+      "address": "contracts/pestcontrol/pest_winch_stop.wav",
+      "samples": 87195,
+      "frequency": 44100,
+      "channels": 1
+    },
+    {
+      "source": "src/Y4NGZCompany/assets/audio/contracts/PestControl/pest_zap.wav",
+      "sourceSha256": "f9305ac570c0e7a272decb72f89338fd92b439f0ee504fded99a9577af55f296",
+      "address": "contracts/pestcontrol/pest_zap.wav",
+      "samples": 59535,
+      "frequency": 44100,
+      "channels": 1
     }
   ]
 }

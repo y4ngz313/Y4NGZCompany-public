@@ -83,8 +83,9 @@ public static class BlacksiteDutyChecks
     public static void Run(Assembly assembly, Harmony harmony, EnemyAI soldier) => Run(assembly, harmony, soldier, false);
 
     // #1271 S3b: the Backup group (-Check Backup). The player-knowledge and backup-post rows sit
-    // behind NavigatorChecks on the All path, which stops at #1206's standing failure first, so this
-    // builds the navigator fixture's floor and soldier and runs only those rows on the mission fixture.
+    // behind NavigatorChecks on the All path, which since #1788 W3-S2 runs past #1206's ride row
+    // and now runs green after the #1019 S5 margin follow-up. This quick, isolated group builds the
+    // navigator fixture's floor and soldier and runs only those rows on the mission fixture.
     public static void RunBackup(Assembly assembly, Harmony harmony)
     {
         var sources = new List<NavMeshBuildSource> { new NavMeshBuildSource { shape = NavMeshBuildSourceShape.Box,
@@ -631,15 +632,23 @@ public static class BlacksiteDutyChecks
                 // The same destination, through the crowd claim (#874 S4.3): the second claimant on
                 // it is separated when its goal leaves room for the ring. #874 Q1: the room is the
                 // caller's acceptance radius; the navigator passes what its goal test allows, and
-                // this passes the arrival table's widest ring.
-                var claimMethod = AccessTools.Method(director.GetType(), "ClaimDestination");
+                // this passes the arrival table's widest ring. #1293 R4 narrowed ClaimDestination to
+                // the entrance queue, so the navigator's own TryClaimDestination is called with
+                // exact=false and that radius, and its out point is read.
+                var claimMethod = AccessTools.Method(director.GetType(), "TryClaimDestination");
                 float widestRing = (float)AccessTools.Field(
                     director.GetType().Assembly.GetType("Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteArrivalPolicy", true),
                     "MaxClaimOffset").GetValue(null);
+                Vector3 ClaimStaged(ulong token)
+                {
+                    var claimArgs = new object[] { soldier, token, staged, false, widestRing, null };
+                    claimMethod.Invoke(director, claimArgs);
+                    return (Vector3)claimArgs[5];
+                }
                 var openClaims = (IDictionary)Get(director, "_destinationClaims");
                 openClaims.Clear();
-                Vector3 owned = (Vector3)claimMethod.Invoke(director, new object[] { soldier, 6401UL, staged, false, widestRing });
-                Vector3 helper = (Vector3)claimMethod.Invoke(director, new object[] { soldier, 6402UL, staged, false, widestRing });
+                Vector3 owned = ClaimStaged(6401UL);
+                Vector3 helper = ClaimStaged(6402UL);
                 Check(Vector3.Distance(owned, staged) < .05f
                     && Vector3.ProjectOnPlane(helper - owned, Vector3.up).magnitude >= .8f,
                     "two members staging on one objective anchor are separated by the crowd claim, were "

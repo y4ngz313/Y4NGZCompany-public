@@ -34,6 +34,10 @@ namespace Y4NGZCore.Modules
         private static readonly Dictionary<string, object> Services =
             new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
+        // The capability warnings already written, keyed by ID and requested type (null for a
+        // refused register), so a repeat is answered before any key or message string is built.
+        private static readonly HashSet<(string Id, Type Requested)> Warned = new HashSet<(string Id, Type Requested)>();
+
         /// <summary>
         /// Raised after a capability becomes available, with its normalized ID. Subscribe when a
         /// consumer has work that was deferred because the capability was absent — the deferred
@@ -50,14 +54,18 @@ namespace Y4NGZCore.Modules
 
         /// <summary>
         /// Publishes <paramref name="service"/> under <paramref name="capability"/>, replacing
-        /// any previous registration. Returns false without registering when the ID is blank or
-        /// the service is null.
+        /// any previous registration. Returns false without registering, and warns once per ID,
+        /// when the ID is blank or the service is null.
         /// </summary>
         public static bool Register(string capability, object service)
         {
             string key = Normalize(capability);
             if (key.Length == 0 || service == null)
+            {
+                if (FirstWarning(key, null))
+                    ModuleDiagnostics.Warn($"[Capabilities] Capability register refused for '{key}': blank id or null service.");
                 return false;
+            }
 
             lock (Gate)
                 Services[key] = service;
@@ -104,7 +112,9 @@ namespace Y4NGZCore.Modules
         /// Resolves the capability as <typeparamref name="TService"/>. Returns false when
         /// nothing is registered <em>and</em> when the registered instance is not of the
         /// requested type — a provider registered against an older contract shape must be
-        /// treated as absent rather than crashing the consumer.
+        /// treated as absent rather than crashing the consumer. The second case warns once per
+        /// ID and requested type: no shipped consumer asks one ID for two types, so it means
+        /// version skew.
         /// </summary>
         public static bool TryGet<TService>(string capability, out TService service)
             where TService : class
@@ -122,7 +132,16 @@ namespace Y4NGZCore.Modules
             }
 
             service = registered as TService;
-            return service != null;
+            if (service == null)
+            {
+                if (FirstWarning(key, typeof(TService)))
+                    ModuleDiagnostics.Warn(
+                        $"[Capabilities] Capability '{key}' is registered as {registered.GetType().FullName} but "
+                        + $"{typeof(TService).FullName} was requested; treating as absent. Version skew between modules?");
+                return false;
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -151,7 +170,8 @@ namespace Y4NGZCore.Modules
 
         /// <summary>
         /// Drops every registration <em>and</em> detaches every
-        /// <see cref="CapabilityRegistered"/> / <see cref="CapabilityUnregistered"/> subscriber.
+        /// <see cref="CapabilityRegistered"/> / <see cref="CapabilityUnregistered"/> subscriber,
+        /// and forgets which capability warnings were written.
         ///
         /// <para>Both halves are necessary: a harness case that clears the services but leaves
         /// the subscribers attached lets the previous case's listener observe this case's
@@ -171,17 +191,25 @@ namespace Y4NGZCore.Modules
             CapabilityRegistered = null;
             CapabilityUnregistered = null;
             lock (Gate)
+            {
                 Services.Clear();
+                Warned.Clear();
+            }
         }
 
         /// <summary>
-        /// Capability IDs are trimmed and lower-cased before comparison, matching the marker-ID
-        /// handling in <c>Y4NGZCompany.Core.RouteFeatureApi</c>, so a config-sourced or
+        /// Capability IDs are trimmed and lower-cased before comparison, so a config-sourced or
         /// hand-typed ID cannot miss by whitespace or case.
         /// </summary>
         internal static string Normalize(string capability)
         {
             return (capability ?? string.Empty).Trim().ToLowerInvariant();
+        }
+
+        private static bool FirstWarning(string key, Type requested)
+        {
+            lock (Gate)
+                return Warned.Add((key, requested));
         }
 
         private static void Raise(Action<string> handlers, string key, string channel)

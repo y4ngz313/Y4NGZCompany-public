@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Unity-free turret console sources, linked directly. UnityEngine.Vector3 is the shared stub
+         because ShipTurretAuthority names it. The gun sides and the wall
+         mounts' per-gun yaw limits the authority and the console's look rules clamp to. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretAuthority.cs" Link="ShipTurretAuthority.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretSide.cs" Link="TurretSide.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretWallMount.cs" Link="TurretWallMount.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleRules.cs" Link="TurretConsoleRules.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleFocusMachine.cs" Link="TurretConsoleFocusMachine.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleScreenText.cs" Link="TurretConsoleScreenText.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleSightLayout.cs" Link="TurretConsoleSightLayout.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleScanlines.cs" Link="TurretConsoleScanlines.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleScreenBinding.cs" Link="TurretConsoleScreenBinding.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleFocusPolicy.cs" Link="TurretConsoleFocusPolicy.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleCameraBlend.cs" Link="TurretConsoleCameraBlend.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleBodyMask.cs" Link="TurretConsoleBodyMask.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsolePlacement.cs" Link="TurretConsolePlacement.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleSpec.cs" Link="TurretConsoleSpec.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleRegistration.cs" Link="TurretConsoleRegistration.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsolePrefabWarning.cs" Link="TurretConsolePrefabWarning.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipLayoutType.cs" Link="ShipLayoutType.cs" />
+    <!-- #1904 S2: the console's face and the per-side fixture layout. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\WiderShipSide.cs" Link="WiderShipSide.cs" />
+    <!-- #1560 U2: the HUD's turret-focus signal the console publishes into, and the plain-BCL
+         contract-layer log seam it warns through. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Hud\TurretFocusSignal.cs" Link="TurretFocusSignal.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="..\_Shared\Check.cs" Link="_Shared\Check.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+  </ItemGroup>
+</Project>

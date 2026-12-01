@@ -8,7 +8,8 @@ namespace Y4NGZCompany.Contracts._Shared
         internal readonly string ShortName;
         internal readonly string Title;
         internal readonly string Briefing;
-        // What the crew actually has to do, sized for two wrapped terminal box lines.
+        // Plain words for what the crew does, shown in the ShipSystems MOONS detail box.
+        // Must word-wrap to at most three 58-column lines; ContractCatalogRegression checks it.
         internal readonly string GameplayDescription;
         // One-line objective for the ship monitor.
         internal readonly string Objective;

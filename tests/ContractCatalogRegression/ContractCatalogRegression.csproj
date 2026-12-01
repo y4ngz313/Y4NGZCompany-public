@@ -7,10 +7,33 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+    <!-- Plugin-side reader of the LethalConstellations listing; BCL only. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Moons\ConstellationListing.cs" Link="ConstellationListing.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractType.cs" Link="MoonContractType.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractDefinition.cs" Link="MoonContractDefinition.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractCatalog.cs" Link="MoonContractCatalog.cs" />
+    <!-- #1760 W14-B: the no-contract presentation rule and the client's host-verdict cache. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractNoContractRule.cs" Link="MoonContractNoContractRule.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractNoContractVerdicts.cs" Link="MoonContractNoContractVerdicts.cs" />
+    <!-- The Survey beacon delivery decision: which drop ship state leaves the beacons in the ship, and when they count as its cargo. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\Survey\SurveyDeliveryRule.cs" Link="SurveyDeliveryRule.cs" />
+    <!-- The Survey beacon guidance decision: the main entrance outside, a site inside; a joining peer's copy takes the inside flag of where it is. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\Survey\SurveyGuidanceRule.cs" Link="SurveyGuidanceRule.cs" />
+    <!-- When a drop ship carrying contract cargo opens itself before it leaves. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractDropshipAutoOpenRule.cs" Link="ContractDropshipAutoOpenRule.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractConfigRules.cs" Link="ContractConfigRules.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectConfig.cs" Link="ContractEffectConfig.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectOffer.cs" Link="ContractEffectOffer.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectRoll.cs" Link="ContractEffectRoll.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\ContractEffects.cs" Link="ContractEffects.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRewards.cs" Link="QuotaRewards.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\WeightedLootPool.cs" Link="WeightedLootPool.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\RiskLootTable.cs" Link="RiskLootTable.cs" />
     <!-- #803. The real section-name table, so the five LGU-backed contracts are checked
          against the names players actually see in the config file. Pure BCL, like the rest
          of this closure. ContractEligibility.cs, which maps contract -> section, needs

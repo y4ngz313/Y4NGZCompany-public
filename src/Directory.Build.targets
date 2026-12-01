@@ -63,4 +63,78 @@
                       Lines="assembly=$(AssemblyName);branch=$(DeployStampBranch);commit=$(DeployStampCommit);state=$(DeployStampState);worktree=$(CompanyRepoRoot);configuration=$(Configuration);utc=$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))" />
   </Target>
 
+  <!-- netcode-patch records the absolute path of the PDB it writes in the DLL's CodeView
+       entry, which PathMap cannot reach. Finds that entry through the PE debug directory and
+       rewrites its path under RepoRoot to /_/ in place (same length, only the path bytes
+       change). Fails the build on a malformed PE or if the DLL still holds the repo root or
+       a user-profile path afterwards. -->
+  <UsingTask TaskName="MapPatchedPdbPath" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <AssemblyPath ParameterType="System.String" Required="true" />
+      <RepoRoot ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        byte[] bytes = File.ReadAllBytes(AssemblyPath);
+        string root = Path.GetFullPath(RepoRoot).TrimEnd('\\', '/');
+        int Rd(int off, int n)
+        {
+            if (off < 0 || off > bytes.Length - n) throw new InvalidDataException("offset " + off + " is outside the file");
+            return n == 2 ? BitConverter.ToUInt16(bytes, off) : BitConverter.ToInt32(bytes, off);
+        }
+        try
+        {
+            int lfanew = Rd(0x3C, 4);
+            if (Rd(lfanew, 4) != 0x4550) throw new InvalidDataException("no PE signature");
+            int sections = Rd(lfanew + 6, 2), opt = lfanew + 24, optSize = Rd(lfanew + 20, 2), magic = Rd(opt, 2);
+            if (magic != 0x10B && magic != 0x20B) throw new InvalidDataException("unknown optional header magic");
+            int dd = opt + (magic == 0x10B ? 96 : 112) + 6 * 8;
+            if (dd + 8 > opt + optSize) throw new InvalidDataException("optional header has no debug directory slot");
+            int rva = Rd(dd, 4), size = Rd(dd + 4, 4), dirOff = -1;
+            if (size < 0 || size % 28 != 0) throw new InvalidDataException("malformed debug directory (size " + size + ")");
+            for (int k = 0, s = opt + optSize; size > 0 && dirOff < 0 && k < sections; k++, s += 40)
+            {
+                int va = Rd(s + 12, 4);
+                if (rva >= va && rva - va < Math.Max(Rd(s + 8, 4), Rd(s + 16, 4))) dirOff = Rd(s + 20, 4) + rva - va;
+            }
+            if (size > 0 && dirOff < 0) throw new InvalidDataException("debug directory is not inside a section");
+            if (size > bytes.Length - dirOff) throw new InvalidDataException("malformed debug directory (size " + size + " does not fit the file)");
+            bool changed = false;
+            for (int e = dirOff; size > 0 && e + 28 <= dirOff + size; e += 28)
+            {
+                if (Rd(e + 12, 4) != 2) continue;
+                int dataSize = Rd(e + 16, 4), ptr = Rd(e + 24, 4);
+                if (Rd(ptr, 4) != 0x53445352 || dataSize <= 24 || dataSize > bytes.Length - ptr) throw new InvalidDataException("malformed CodeView entry");
+                int start = ptr + 24, end = Array.IndexOf(bytes, (byte)0, start, dataSize - 24);
+                if (end < 0) throw new InvalidDataException("CodeView path has no terminator");
+                string path = Encoding.UTF8.GetString(bytes, start, end - start);
+                if (!path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) continue;
+                byte[] mapped = Encoding.UTF8.GetBytes("/_/" + path.Substring(root.Length + 1).Replace('\\', '/'));
+                if (mapped.Length > end - start) throw new InvalidDataException("mapped PDB path '" + Encoding.UTF8.GetString(mapped) + "' does not fit the " + (end - start) + " bytes of the recorded path");
+                Array.Clear(bytes, start, end - start);
+                Array.Copy(mapped, 0, bytes, start, mapped.Length);
+                Log.LogMessage(MessageImportance.High, "MapPatchedPdbPath: {0}: {1} -> {2}", AssemblyPath, path, Encoding.UTF8.GetString(mapped));
+                changed = true;
+            }
+            if (changed) File.WriteAllBytes(AssemblyPath, bytes);
+        }
+        catch (Exception ex)
+        {
+            Log.LogError("{0}: cannot map the PDB path: {1}", AssemblyPath, ex.Message);
+            return false;
+        }
+        foreach (string text in new[] { Encoding.UTF8.GetString(bytes), Encoding.Unicode.GetString(bytes), bytes.Length > 1 ? Encoding.Unicode.GetString(bytes, 1, bytes.Length - 1) : "" })
+        {
+            if (text.IndexOf(root, StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf(":\\Users\\", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                Log.LogError("{0} still holds a build-machine path after netcode-patch ({1} or :\\Users\\).", AssemblyPath, root);
+                return false;
+            }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
 </Project>

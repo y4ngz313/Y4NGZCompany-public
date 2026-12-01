@@ -3,17 +3,16 @@ using System.Collections.Generic;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Contracts.Whistleblower;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
+using static Checks;
 
 internal static class Program
 {
-    static int count;
-    static void Check(bool value, string why) { count++; if (!value) throw new Exception(why); }
     static MoonContractObjective Step(string key, int done=0, int total=1, bool failed=false) => new MoonContractObjective(key,done,total,failed,key:key);
 
-    // #959 S13 historical reproduction. A transcription of BuildObjective() as it stood on 02ecf1f
-    // (the Stage 11H squash), label only. It is a RECORD of the rule that shipped, never an
+    // Historical reproduction: a transcription of the shipped BuildObjective(), label only. It is a
+    // RECORD of the rule that shipped, never an
     // assertion that the rule is correct: the H checks below assert the defect is present in this
-    // transcription, and the S13 checks assert the replacement does not have it.
+    // transcription, and the checks on the replacement assert it does not have it.
     // `reserved` is declared and deliberately unread - the shipped map had no access to the
     // objective snapshot list at all, which is exactly why no contract ever read CLOSING.
     static string HistoricalBlacksiteLabel(
@@ -62,10 +61,10 @@ internal static class Program
             new BlacksiteActivitySnapshotFlags(loaded, carriedOutside, carriedInside, reserved),
             returning, order, slipped);
 
-    // #966 S14 U4 historical reproduction. A transcription of MoonContractState
-    // .GetWhistleblowerObjectives as it stood on 537011d (the Stage 13 squash), rows only. It is a
+    // Historical reproduction: a transcription of MoonContractState
+    // .GetWhistleblowerObjectives as it shipped, rows only. It is a
     // RECORD of the rule that shipped, never an assertion that the rule is correct: the H6..H9
-    // checks assert the defects are present in this transcription, and the S14 U4 checks assert
+    // checks assert the defects are present in this transcription, and the replacement checks assert
     // the replacement does not have them.
     static List<MoonContractObjective> HistoricalWhistleblowerRows(bool inSight, bool neutralized) =>
         new List<MoonContractObjective>
@@ -81,7 +80,7 @@ internal static class Program
         bool neutralized = false, bool extracted = false, bool aboard = false) =>
         WhistleblowerObjectiveLines.Build(located, inCustody, beingExtracted, neutralized, extracted, aboard);
 
-    // #1076. ContractHUDManager.FormatObjectiveLine's tint ladder, modelled here for the same
+    // ContractHUDManager.FormatObjectiveLine's tint ladder, modelled here for the same
     // reason AnyFailed/AllComplete are: it lives in a file full of Unity and TMP types. The names
     // are the ContractUiTheme ones so a drift in the real file reads as a drift here.
     static string Tint(MoonContractObjective row) =>
@@ -89,7 +88,7 @@ internal static class Program
         : row.Lethal ? "Danger"
         : row.IsComplete ? "Dim" : "Accent";
 
-    // #1076. The pure possession ladder, driven the way the live adapter drives it: a list of
+    // The pure possession ladder, driven the way the live adapter drives it: a list of
     // (kind, phase, carrier) triples projected off the replicated manifest snapshots.
     static BlacksitePossessionReading Possession(int kind, params (int Kind, int Phase, ulong Carrier)[] records)
     {
@@ -99,7 +98,7 @@ internal static class Program
         return BlacksitePossessionPolicy.Resolve(projected, kind);
     }
 
-    // MoonContractState.IsCurrentContractFailed is exactly this scan over the row list, and
+    // ContractsPilotSection's failed flag is exactly this scan over the row list, and
     // MoonContractRoundEndState.IsContractComplete is exactly the other one. Modelled here rather
     // than linked because both live in files full of Unity and Netcode types.
     static bool AnyFailed(List<MoonContractObjective> rows)
@@ -166,7 +165,7 @@ internal static class Program
         Check(scrambled.Length == 36 && ContractHudScramble.GetText(5).Length == 36, "scramble has stable width in vanilla monospace font");
         Check(scrambled != ContractHudScramble.GetText(5), "scramble changes between ticks");
         Check(!scrambled.Contains('<') && !scrambled.Contains('>'), "scramble cannot inject TMP tags");
-        // #1336 S5: the Seraphim scan header is a 12-character window of this stream, polled every
+        // The Seraphim scan header is a 12-character window of this stream, polled every
         // frame on the HUD's 4 Hz tick. One simulated second at 60 frames a second must give exactly
         // four headers, each the cached leading window of that tick's HUD text.
         var scanHeaders = new List<string>();
@@ -183,7 +182,7 @@ internal static class Program
             lastScanHeader = header;
         }
         Check(scanHeaders.Count == 4, "seraphim scan header refreshes four times a second");
-        // #880: completion pins. A boolean action step that a provider reports incomplete after it
+        // Completion pins. A boolean action step that a provider reports incomplete after it
         // was seen complete is rewritten complete; counters, status rows and failures are untouched.
         var pinned = new HashSet<string>(StringComparer.Ordinal);
         var regressed = new List<string>();
@@ -215,8 +214,8 @@ internal static class Program
         Check(regressed.Count == 2, "null lists are safe");
 
         // ---------------------------------------------------------------------------------
-        // #959 S13 H1, H2, H4 and H5: historical reproduction of the shipped defects.
-        // The S13 checks below exercise the replacement's behavior.
+        // Historical reproduction of the shipped defects H1, H2, H4 and H5.
+        // The checks on the replacement below exercise its behavior.
         // ---------------------------------------------------------------------------------
         Check(HistoricalBlacksiteLabel("Infiltrating", "Missing", "Pending", reserved: true, shadowRaid: false)
               == HistoricalBlacksiteLabel("Infiltrating", "Missing", "Pending", reserved: false, shadowRaid: false),
@@ -236,7 +235,7 @@ internal static class Program
         Check(!historicalNamesPayload, "H5: the shipped map named the drive or the cache on every contract");
 
         // ---------------------------------------------------------------------------------
-        // #959 S13: inspect every status/mode pair for markup and duplicated source labels.
+        // Inspect every status/mode pair for markup and duplicated source labels.
         // ---------------------------------------------------------------------------------
         var statuses = (BlacksiteActivityStatus[])Enum.GetValues(typeof(BlacksiteActivityStatus));
         var modes = (BlacksiteContractMode[])Enum.GetValues(typeof(BlacksiteContractMode));
@@ -276,7 +275,7 @@ internal static class Program
         Check(Resolve(shipPhase: BlacksiteActivityWire.ShipDeparted) == BlacksiteActivityStatus.Withdrawing, "departed is withdrawal");
         Check(Resolve(missionState: BlacksiteActivityWire.MissionExtracting) == BlacksiteActivityStatus.Withdrawing,
             "the extracting mission state is withdrawal");
-        // #874 S6: t=+0 DRIVE ABOARD. Before any manifest record says Loaded, nothing reads as
+        // t=+0 DRIVE ABOARD. Before any manifest record says Loaded, nothing reads as
         // Loaded: the ship's cargo stand is not a proof of what is aboard.
         Check(Resolve(missionState: BlacksiteActivityWire.MissionInbound, driveState: BlacksiteActivityWire.DriveAtExpectedTarget,
                 shipPhase: BlacksiteActivityWire.ShipInbound, order: BlacksiteActivityWire.OrderDeploy) == BlacksiteActivityStatus.Inbound
@@ -371,7 +370,7 @@ internal static class Program
         Check(stickyReleased, "the sticky carrier releases once the two seconds are up");
 
         // ---------------------------------------------------------------------------------
-        // #966 S14 U4 H6..H9: the historical reproduction of today's Whistleblower card. These
+        // H6..H9: the historical reproduction of the shipped Whistleblower card. These
         // assert the SHIPPED rule's defects are present in the transcription above.
         // ---------------------------------------------------------------------------------
         bool historicalAlwaysOneRow = true, historicalNeverFails = true, historicalNeverStatus = true;
@@ -386,14 +385,14 @@ internal static class Program
             }
         Check(historicalAlwaysOneRow, "H6: the shipped card was one row in every state the contract could reach");
         Check(historicalNeverFails,
-            "H7: no state produced a failed row, so IsCurrentContractFailed could never find one and the catalog's \"or the contract voids\" was unreachable");
+            "H7: no state produced a failed row, so the contract could never fail and the catalog's \"or the contract voids\" was unreachable");
         Check(historicalNeverStatus,
             "H8: there was no status row at all, so WithStatusContext had nothing to append and the card could never say where the witness was");
         Check(HistoricalWhistleblowerRows(false, false)[0].SignatureKey != HistoricalWhistleblowerRows(true, false)[0].SignatureKey,
             "H9: the single row was keyless, so its identity was its display text and the locate/neutralize wording change re-typed the whole entry");
 
         // ---------------------------------------------------------------------------------
-        // #966 S14 U4: the replacement rows.
+        // The replacement rows.
         // ---------------------------------------------------------------------------------
         Check(Rows().Count == 1 && Rows()[0].Text == "Locate the witness" && Rows()[0].SignatureKey == "whistleblower.locate",
             "an undiscovered witness is one keyed action row");
@@ -402,7 +401,7 @@ internal static class Program
             "the locate/neutralize wording change keeps one stable key, because it is the same action");
         Check(Rows(inCustody: true)[0].Text == "Neutralize the witness",
             "a man in an escort's hands has been found whether or not anybody is looking at him");
-        // The 2026-09-16 playtest amends #1076: the custody status rows are DELETED. The belt
+        // The custody status rows are absent. The belt
         // already says WITNESS IN CUSTODY / EXTRACTING WITNESS / WITNESS ABOARD, so the card is the
         // action row alone and WithStatusContext has nothing left to append to it.
         Check(CardText(Rows(inCustody: true)) == "Neutralize the witness",
@@ -421,7 +420,7 @@ internal static class Program
         Check(AnyFailed(extractedRows), "extraction fails the contract through the row list, which is the whole mechanism");
         Check(ContractHudObjectivePresentation.Select(extractedRows)?.SignatureKey == "whistleblower.extracted",
             "the failed row is what the card selects");
-        // #1076 amends the S14 U4 copy: the failed row says what happened rather than naming a state.
+        // The failed row says what happened rather than naming a state.
         Check(ContractHudObjectivePresentation.Select(extractedRows)?.Text == "BLACKSITE TEAM LEFT WITH THE WITNESS",
             "the failed row names the departure, in the same words the Payload and Shadow Raid cards use");
         Check(extractedRows[0].Kind == MoonContractObjectiveKind.Status && extractedRows[0].IsFailed,
@@ -452,7 +451,7 @@ internal static class Program
                      Rows(), Rows(located: true), Rows(inCustody: true),
                      Rows(inCustody: true, beingExtracted: true),
                      Rows(located: true, neutralized: true), Rows(located: true, extracted: true),
-                     // #1076: the fourth custody reading has to satisfy the same hygiene rules.
+                     // The fourth custody reading has to satisfy the same hygiene rules.
                      Rows(inCustody: true, beingExtracted: true, aboard: true),
                  })
             foreach (var row in state)
@@ -466,14 +465,14 @@ internal static class Program
             }
         Check(witnessRowsClean,
             "every witness row is non-empty, markup-free and keyed, and every status row is in uppercase status form");
-        // 2026-09-16: two, not three - whistleblower.custody is gone, leaving the action row and
+        // Two, not three: whistleblower.custody does not exist, leaving the action row and
         // the failed departure row.
         Check(witnessKeys.Count == 2, "the contract's two remaining rows carry two distinct keys");
         Check(!witnessKeys.Contains("whistleblower.custody"),
             "and neither of them is the deleted custody status row");
 
         // ---------------------------------------------------------------------------------
-        // #1076: Blacksite possession in the objective body.
+        // Blacksite possession in the objective body.
         // ---------------------------------------------------------------------------------
         // The pure ladder first. Highest phase reached wins, because the card speaks about the
         // KIND and a kind can hold more than one record.
@@ -517,7 +516,7 @@ internal static class Program
               == BlacksitePossession.None,
             "no mission, no snapshots, no claim - the shipped card");
 
-        // The witness aboard their ship, through the real builder. 2026-09-16: still one row.
+        // The witness aboard their ship, through the real builder: still one row.
         var aboardRows = Rows(inCustody: true, beingExtracted: true, aboard: true);
         Check(CardText(aboardRows) == "Neutralize the witness",
             "aboard their ship is the belt's WITNESS ABOARD; the card line stays the bare action row");
@@ -528,7 +527,7 @@ internal static class Program
         Check(!AnyFailed(aboardRows), "aboard is not yet a failure; departure is");
 
         // The tint rule. With the status row deleted the action row's own Lethal flag is the ONLY
-        // thing left to tint the card line, which is why WP4 kept it.
+        // thing left to tint the card line.
         Check(Tint(aboardRows[0]) == "Danger",
             "a witness on their ship is a danger-tier line on the card, not a routine step");
         Check(Tint(Rows(inCustody: true)[0]) == "Accent",
@@ -543,7 +542,7 @@ internal static class Program
             "Lost is last and defaults false, so every pre-#1076 row and pin is unchanged");
 
         // ---------------------------------------------------------------------------------
-        // #1233 D6 (Lawson, option 2): the departed Shadow Raid drive. The card strikes and dims
+        // The departed Shadow Raid drive. The card strikes and dims
         // SHADOW RAID and shows one dim DRIVE LOST line - no checkbox, no voided line. Every
         // other failure keeps its row and 'Contract voided.'. GetShadowRaidObjectives lives in a
         // Unity file, so its departed rows are transcribed as it emits them: the failed, lost
@@ -598,7 +597,7 @@ internal static class Program
             "the title escapes the name it wraps, so only the renderer's strike tag is markup");
 
         // ---------------------------------------------------------------------------------
-        // #966 S14 U4: the custody-break status still has its own identity, not Contested.
+        // The custody-break status has its own identity, not Contested.
         Check(BlacksiteActivityText.StatusKey(BlacksiteActivityStatus.Slipped) == "blacksite.slipped",
             "the slipped status carries its own signature key");
         bool slippedNeverLethal = true;
@@ -635,22 +634,41 @@ internal static class Program
 
         ArrivalChecks.Run(Check);
         AlertBeltChecks.Run(Check);
-        EscalationBandChecks.Run(Check);
+        BlacksiteBeltLineChecks.Run(Check);
         RowFeedbackChecks.Run(Check);
         HudAudioChecks.Run(Check);
+        TypewriterLoopChecks.Run(Check);
         SideObjectiveChecks.Run(Check);
         TrialChecks.Run(Check);
         SideCardChecks.Run(Check);
+        SideSectionChecks.Run(Check);
+        SideCueChecks.Run(Check);
+        ScanPinChecks.Run(Check);
+        LguObjectiveLineChecks.Run(Check);
+        CopyStyleChecks.Run(Check);
         PityTimerChecks.Run(Check);
         FirstSightGlintChecks.Run(Check);
-        Console.WriteLine($"Contract HUD presentation: {count} checks passed.");
-    }
-}
-namespace UnityEngine
-{
-    internal static class Mathf
-    {
-        internal static int Max(int a,int b)=>Math.Max(a,b);
-        internal static int Clamp(int n,int a,int b)=>Math.Clamp(n,a,b);
+        FirstSightOutlineChecks.Run(Check);
+        SkinChecks.Run(Check);
+        PaletteInkChecks.Run(Check);
+        ControlTipOffsetChecks.Run(Check);
+        ThemeBindingChecks.Run(Check);
+        RoundEndThemeBindingChecks.Run(Check);
+        RoundEndRankChecks.Run(Check);
+        NoteLabelChecks.Run(Check);
+        ThemeCueChecks.Run(Check);
+        CardSourceChecks.Run(Check);
+        CardModeChecks.Run(Check);
+        CardStyleChecks.Run(Check);
+        CardStackChecks.Run(Check);
+        CardWidthChecks.Run(Check);
+        TextSizeChecks.Run(Check);
+        TextFaceChecks.Run(Check);
+        StyleMotionChecks.Run(Check);
+        HairlineSideRuleChecks.Run(Check);
+        VisorContractTextRows.Run(Check);
+        VisorContractCardRows.Run(Check);
+        VisorTypingTickRows.Run(Check);
+        Console.WriteLine($"Contract HUD presentation: {Checks.Passed} checks passed.");
     }
 }

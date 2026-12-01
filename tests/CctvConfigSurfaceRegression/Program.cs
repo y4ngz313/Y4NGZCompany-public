@@ -8,6 +8,8 @@ using System.Text;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Core;
+using static Checks;
 
 internal static class Program
 {
@@ -17,7 +19,6 @@ internal static class Program
         "Mainframe", "Radar", "Ship Monitor", "Diagnostics",
     };
 
-    private static readonly int[] CurrentSectionCounts = { 2, 19, 45, 15, 4, 3, 43, 7 };
 
     private sealed class OracleRow
     {
@@ -112,7 +113,7 @@ internal static class Program
         new OracleRow("Physical Cameras", "Security Lens Dot Glow", "Security Systems", "Security Lens Dot Glow", "float", "1.0"),
         new OracleRow("Company Stashes", "Enabled", "Company Stashes", "Enabled", "bool", "true"),
         new OracleRow("Company Stashes", "Loot Rolls", "Company Stashes", "Loot Rolls", "int", "2"),
-        new OracleRow("Company Stashes", "Loot Pool", "Company Stashes", "Loot Pool", "string", "Shotgun Shells|30|1;Small Caliber Rounds|30|1;Heavy Caliber Rounds|30|1;Fuel Tank|15|1;Pistol|10|1;Bolt-Action Rifle|8|1;Assault Rifle|6|1"),
+        new OracleRow("Company Stashes", "Loot Pool", "Company Stashes", "Loot Pool", "string", "Gold bar|25|1;Bronze Token|15|1;Silver Token|10|1;Gold Token|5|1;Pistol|7|1;Revolver|6|1;Crowbar|6|1;Machete|5|1;Fire Axe|4|1;Heavy Shotgun|4|1;Assault Rifle|3|1;Bolt-Action Rifle|3|1;Flamethrower|2|1;Extinguisher|2|1;Chainsaw|1|1;RPG-7|1|1;Portal Gun|1|1"),
         new OracleRow("Company Stashes", "Minimum Stashes - Risk D", "Company Stashes", "Minimum Stashes - Risk D", "int", "1"),
         new OracleRow("Company Stashes", "Maximum Stashes - Risk D", "Company Stashes", "Maximum Stashes - Risk D", "int", "4"),
         new OracleRow("Company Stashes", "Minimum Stashes - Risk C", "Company Stashes", "Minimum Stashes - Risk C", "int", "1"),
@@ -126,15 +127,12 @@ internal static class Program
         new OracleRow("Company Stashes", "Minimum Stashes - Unknown Risk", "Company Stashes", "Minimum Stashes - Unknown Risk", "int", "1"),
         new OracleRow("Company Stashes", "Maximum Stashes - Unknown Risk", "Company Stashes", "Maximum Stashes - Unknown Risk", "int", "4"),
         new OracleRow("Mainframe", "Enabled", "Mainframe", "Enabled", "bool", "true"),
-        new OracleRow("Security Protocols", "Enabled", "Mainframe", "Security Protocols Enabled", "bool", "false"),
-        new OracleRow("Security Protocols", "ProtocolBlackoutSeconds", "Mainframe", "Protocol Blackout Seconds", "float", "2.5"),
-        new OracleRow("Security Protocols", "LockdownDrillCooldownSeconds", "Mainframe", "Lockdown Drill Cooldown Seconds", "float", "300"),
         new OracleRow("Radar", "Use Vanilla Radar Feed", "Radar", "Use Vanilla Radar Feed", "bool", "true"),
         new OracleRow("Radar", "Show Item Blips", "Radar", "Show Item Blips", "bool", "true"),
         new OracleRow("Radar", "Radar Blip Scale", "Radar", "Radar Blip Scale", "float", "1.0"),
-        new OracleRow("Ship Monitor", "Cycle Seconds", "Ship Monitor", "Camera Cycle Seconds", "float", "8"),
         new OracleRow("Ship Monitor", "GeneralImprovements Feed Screen Index", "Ship Monitor", "General Improvements Feed Screen", "int", "-1"),
         new OracleRow("Ship Monitor", "GeneralImprovements Radar Screen Index", "Ship Monitor", "General Improvements Radar Screen", "int", "-1"),
+        new OracleRow("Ship Monitor", "Vanilla Monitor Render Gate", "Ship Monitor", "Vanilla Monitor Render Gate", "bool", "true"),
         new OracleRow("Performance", "Render Hz Per Monitor", "Ship Monitor", "Render Hz Per Monitor", "int", "24"),
         new OracleRow("Performance", "Bodycam Render Hz", "Ship Monitor", "Bodycam Render Hz", "int", "15"),
         new OracleRow("Performance", "Dynamic Active Renderer Enabled", "Ship Monitor", "Slow Unfocused Panes", "bool", "true"),
@@ -168,17 +166,14 @@ internal static class Program
         new OracleRow("Tracking Boxes", "Show Fire Exit Tracking Boxes", "Ship Monitor", "Show Fire Exit Tracking Boxes", "bool", "true"),
         new OracleRow("Tracking Boxes", "Show Apparatus Tracking Box", "Ship Monitor", "Show Apparatus Tracking Box", "bool", "true"),
         new OracleRow("Operator Controls", "Show Operator Controls Overlay", "Ship Monitor", "Show Operator Controls Overlay", "bool", "false"),
-        new OracleRow("Operator Controls", "Enable Operator Debug Tools", "Ship Monitor", "Enable Operator Debug Tools", "bool", "false"),
         new OracleRow("Operator Controls", "Mouselook Sensitivity Multiplier", "Ship Monitor", "Mouselook Sensitivity Multiplier", "float", "1.0"),
         new OracleRow("Operator Permissions", "Allow Radar View", "Ship Monitor", "Allow Radar View", "bool", "true"),
         new OracleRow("Operator Permissions", "Allow Camera Pings", "Ship Monitor", "Allow Camera Pings", "bool", "true"),
         new OracleRow("Operator Permissions", "Allow Walkie Talkie", "Ship Monitor", "Allow Walkie Talkie", "bool", "true"),
         new OracleRow("Operator Permissions", "Allow Target Scanning", "Ship Monitor", "Allow Target Scanning", "bool", "true"),
-        new OracleRow("Operator Permissions", "Allow Remote Hacking", "Ship Monitor", "Allow Remote Hacking", "bool", "true"),
         new OracleRow("Diagnostics", "Recon Logging Enabled", "Diagnostics", "Recon Logging Enabled", "bool", "false"),
         new OracleRow("Diagnostics", "Placement Debug Logging Enabled", "Diagnostics", "Placement Debug Logging Enabled", "bool", "false"),
         new OracleRow("Diagnostics", "Performance Timing Logging", "Diagnostics", "Performance Timing Logging", "bool", "false"),
-        new OracleRow("Diagnostics", "Enable Placement Probe", "Diagnostics", "Enable Placement Probe", "bool", "false"),
         new OracleRow("Display and Lighting", "Low Light Revision", "Diagnostics", "Low Light Revision", "int", "1"),
         new OracleRow("Display and Lighting", "Machine Vision Revision", "Diagnostics", "Machine Vision Revision", "int", "1"),
         new OracleRow("Performance", "Feed Quality Revision", "Diagnostics", "Feed Quality Revision", "int", "1"),
@@ -335,7 +330,14 @@ internal static class Program
             CheckV3MarkersKeepValues(root);
             CheckV3NamePrecedence(root);
             CheckV3RetiredOrphan(root);
+            CheckCameraCycleSecondsRetired(root);
+            CheckOperatorDebugToolsRetired(root);
+            CheckOperatorArmsTraceRetired(root);
+            CheckPlacementProbeRetired(root);
+            CheckLockdownDrillRetired(root);
             CheckFixtureEnableMigration(root);
+            CheckStashLootPoolDefaultMigration(root);
+            CheckStashLootAvailability();
 
             Console.WriteLine("LethalCCTV config surface regression tests passed.");
             return 0;
@@ -348,7 +350,6 @@ internal static class Program
 
     private static void CheckOracleFullSet(string root)
     {
-        Assert(Oracle.Length == 138, "Oracle should list 138 settings.");
         var oldPairs = new HashSet<string>(StringComparer.Ordinal);
         var newPairs = new HashSet<string>(StringComparer.Ordinal);
         foreach (OracleRow row in Oracle)
@@ -402,18 +403,13 @@ internal static class Program
 
         Assert(parsed.Headers.Count == CurrentSections.Length, "Expected eight section headings, got " + parsed.Headers.Count + ".");
         Assert(new HashSet<string>(parsed.Headers).SetEquals(CurrentSections), "Section set differs: " + string.Join(", ", parsed.Headers));
-        Assert(parsed.Entries.Count == Oracle.Length, "Expected 138 entries, got " + parsed.Entries.Count + ".");
+        Assert(parsed.Entries.Count == Oracle.Length, "Expected " + Oracle.Length + " entries, got " + parsed.Entries.Count + ".");
         var outputPairs = new HashSet<string>(parsed.Entries.Select(entry => entry.Section + "/" + entry.Key), StringComparer.Ordinal);
         Assert(outputPairs.Count == Oracle.Length, "Output repeats a setting.");
         Assert(outputPairs.SetEquals(newPairs), "Output names differ from the v3 names: " +
             string.Join(", ", outputPairs.Except(newPairs)) + " | missing " + string.Join(", ", newPairs.Except(outputPairs)));
         for (int i = 0; i < Oracle.Length; i++)
             AssertValue(output, Oracle[i].NewSection, Oracle[i].NewKey, sentinels[i]);
-        for (int s = 0; s < CurrentSections.Length; s++)
-        {
-            int count = parsed.Entries.Count(entry => entry.Section == CurrentSections[s]);
-            Assert(count == CurrentSectionCounts[s], CurrentSections[s] + " holds " + count + " settings.");
-        }
 
         Assert(File.Exists(path + ".pre-config-v3.bak"), "Full-set v3 backup missing.");
         Assert(File.ReadAllText(path + ".pre-config-v3.bak") == fixtureText, "Full-set v3 backup differs from the fixture.");
@@ -465,7 +461,7 @@ internal static class Program
             "[CCTV Security]\nBreakableCamerasEnabled = false\nCameraHealth = 9\n\n" +
             "[96 - CCTV Security - Shared]\nActiveCameraRatio = 0.3\n\n" +
             "[97 - CCTV Security - Alarms]\nAwarenessPingRange = 30\n\n" +
-            "[98 - CCTV Security - Protocols]\nEnabled = true\n\n" +
+            "[87 - CCTV - Operator Controls]\nShow Operator Controls Overlay = true\n\n" +
             "[CCTV Radar]\nRadar Blip Scale = 1.6\n\n" +
             "[84 - CCTV - Rendering]\nRender RT Width = 512\nCCTV Shadow Maps Enabled = false\n\n" +
             "[85 - CCTV - Display and Lighting]\nFeed Noise Strength = 0.018\nNight Vision Flip Y = false\n\n" +
@@ -487,7 +483,7 @@ internal static class Program
         AssertValue(output, "Security Systems", "Camera Health", "9");
         AssertValue(output, "Security Systems", "Active Camera Share - Unknown Risk", "0.3");
         AssertValue(output, "Security Systems", "Alarm Noise Range", "30");
-        AssertValue(output, "Mainframe", "Security Protocols Enabled", "true");
+        AssertValue(output, "Ship Monitor", "Show Operator Controls Overlay", "true");
         AssertValue(output, "Radar", "Radar Blip Scale", "1.6");
         AssertValue(output, "Ship Monitor", "Feed Resolution Width", "768");
         AssertValue(output, "Ship Monitor", "CCTV Shadows Enabled", "true");
@@ -575,6 +571,212 @@ internal static class Program
         AssertValue(aloneOutput, "Diagnostics", "Feed Quality Revision", "1");
         Assert(aloneConfig.ReloadCount == 1, "Lone orphan retirement should reload once.");
         Assert(File.ReadAllText(alonePath + ".pre-config-v3.bak") == aloneInput, "Lone orphan backup does not hold the original.");
+    }
+
+    // Camera Cycle Seconds goes on every run, under its v2 name Cycle Seconds as under its v3 name;
+    // every other key keeps its value and v2 names still move. A file without the key is left alone.
+    private static void CheckCameraCycleSecondsRetired(string root)
+    {
+        CheckRetiredKeyRemoved(root, "cycle-seconds-v2", "Cycle Seconds",
+            "[Display and Lighting]\nMachine Vision Revision = 1\nLow Light Revision = 1\n\n" +
+            "[Performance]\nFeed Quality Revision = 1\nRender Hz Per Monitor = 30\n\n" +
+            "[Ship Monitor]\nCycle Seconds = 12\nGeneralImprovements Feed Screen Index = 2\n" +
+            "GeneralImprovements Radar Screen Index = 3\nVanilla Monitor Render Gate = false\n\n" +
+            "[Someone Else]\nTheir Key = 7.25\n",
+            "moved 6 and retired 1 setting(s)", v2Backup: false,
+            ("Diagnostics", "Machine Vision Revision", "1"), ("Diagnostics", "Low Light Revision", "1"),
+            ("Diagnostics", "Feed Quality Revision", "1"), ("Ship Monitor", "Render Hz Per Monitor", "30"),
+            ("Ship Monitor", "General Improvements Feed Screen", "2"), ("Ship Monitor", "General Improvements Radar Screen", "3"),
+            ("Ship Monitor", "Vanilla Monitor Render Gate", "false"), ("Someone Else", "Their Key", "7.25"));
+
+        string v3Input = V3Revisions +
+            "[Ship Monitor]\nCamera Cycle Seconds = 12\nGeneral Improvements Feed Screen = 2\nVanilla Monitor Render Gate = false\n\n" +
+            "[Someone Else]\nTheir Key = 7.25\n";
+        CheckRetiredKeyRemoved(root, "cycle-seconds-v3", "Cycle Seconds", v3Input, "moved 0 and retired 1 setting(s)", v2Backup: false,
+            ParseConfig(v3Input).Entries.Where(entry => entry.Key != "Camera Cycle Seconds").ToArray());
+
+        CheckWithoutRetiredKeyUntouched(root, "cycle-seconds-absent",
+            v3Input.Replace("Camera Cycle Seconds = 12\n", string.Empty, StringComparison.Ordinal));
+    }
+
+    // Enable Operator Debug Tools goes on every run under each published section: 87 - CCTV - Operator Controls
+    // (1.0.x), Operator Controls (1.1.0, 1.2.0) and Ship Monitor (1.3.x). Every other key keeps its value and older
+    // names still move; an existing v3 backup is kept; a file without the key is left alone.
+    private static void CheckOperatorDebugToolsRetired(string root)
+    {
+        const string key = "Enable Operator Debug Tools";
+        string Input(string section) => V3Revisions + "[" + section + "]\nShow Operator Controls Overlay = true\n" + key +
+            " = true\nMouselook Sensitivity Multiplier = 1.5\n\n[Someone Else]\nTheir Key = 7.25\n";
+        (string Section, string Key, string Value)[] expected =
+            ParseConfig(Input("Ship Monitor")).Entries.Where(entry => entry.Key != key).ToArray();
+
+        CheckRetiredKeyRemoved(root, "debug-tools-v1", key, Input("87 - CCTV - Operator Controls"),
+            "moved 2 and retired 1 setting(s)", v2Backup: true, expected);
+        CheckRetiredKeyRemoved(root, "debug-tools-v2", key, Input("Operator Controls"),
+            "moved 2 and retired 1 setting(s)", v2Backup: false, expected);
+        CheckRetiredKeyRemoved(root, "debug-tools-v3", key, Input("Ship Monitor"),
+            "moved 0 and retired 1 setting(s)", v2Backup: false, expected);
+
+        string backedUp = Path.Combine(root, "debug-tools-backed-up.cfg");
+        File.WriteAllText(backedUp, Input("Ship Monitor"));
+        File.WriteAllText(backedUp + ".pre-config-v3.bak", "older backup");
+        CctvConfigSurfaceMigration.Migrate(new ConfigFile(backedUp), new ManualLogSource());
+        AssertDoesNotContain(File.ReadAllText(backedUp), key);
+        Assert(File.ReadAllText(backedUp + ".pre-config-v3.bak") == "older backup", "An existing v3 backup was replaced.");
+
+        CheckWithoutRetiredKeyUntouched(root, "debug-tools-absent",
+            Input("Ship Monitor").Replace(key + " = true\n", string.Empty, StringComparison.Ordinal));
+    }
+
+    // Operator Arms Trace Logging goes on every run from [Diagnostics], its only published section. Every other
+    // key keeps its value; a file without the key is left alone.
+    private static void CheckOperatorArmsTraceRetired(string root)
+    {
+        const string key = "Operator Arms Trace Logging";
+        string input = "[Diagnostics]\nMachine Vision Revision = 1\nLow Light Revision = 1\nFeed Quality Revision = 1\n" + key +
+            " = true\nPerformance Timing Logging = false\n\n[Someone Else]\nTheir Key = 7.25\n";
+        CheckRetiredKeyRemoved(root, "arms-trace", key, input, "moved 0 and retired 1 setting(s)", v2Backup: false,
+            ParseConfig(input).Entries.Where(entry => entry.Key != key).ToArray());
+
+        CheckWithoutRetiredKeyUntouched(root, "arms-trace-absent",
+            input.Replace(key + " = true\n", string.Empty, StringComparison.Ordinal));
+    }
+
+    // Enable Placement Probe goes on every run under each published section: 89 - CCTV - Diagnostics (1.0.x) and its
+    // v2 name Diagnostics. Every other key keeps its value and the v1 section still moves; a file without the key is
+    // left alone.
+    private static void CheckPlacementProbeRetired(string root)
+    {
+        const string key = "Enable Placement Probe";
+        const string keys = "Placement Debug Logging Enabled = true\n" + key + " = true\nRecon Logging Enabled = false\n\n" +
+            "[Someone Else]\nTheir Key = 7.25\n";
+        string v1Input = V3Revisions + "[89 - CCTV - Diagnostics]\n" + keys;
+        string v2Input = V3Revisions.TrimEnd('\n') + "\n" + keys;
+        (string Section, string Key, string Value)[] expected =
+            ParseConfig(v2Input).Entries.Where(entry => entry.Key != key).ToArray();
+
+        CheckRetiredKeyRemoved(root, "placement-probe-v1", key, v1Input, "moved 0 and retired 1 setting(s)", v2Backup: true,
+            expected);
+        CheckRetiredKeyRemoved(root, "placement-probe-v2", key, v2Input, "moved 0 and retired 1 setting(s)", v2Backup: false,
+            expected);
+
+        CheckWithoutRetiredKeyUntouched(root, "placement-probe-absent",
+            v2Input.Replace(key + " = true\n", string.Empty, StringComparison.Ordinal));
+    }
+
+    // The scheduled lockdown drill's three settings go on every run under each published name: Enabled,
+    // ProtocolBlackoutSeconds and LockdownDrillCooldownSeconds under 98 - CCTV Security - Protocols (1.0.x) and
+    // Security Protocols (1.1.0, 1.2.0), and Security Protocols Enabled, Protocol Blackout Seconds and Lockdown Drill
+    // Cooldown Seconds under Mainframe (1.3.x), each with the comment block that version wrote. Every other key keeps
+    // its value and older names still move, Alarm Blackout Seconds and the Mainframe master switch among them; an
+    // existing v3 backup is kept; a file without the three settings is left alone.
+    private static void CheckLockdownDrillRetired(string root)
+    {
+        const string retired = "Protocol";
+        static string Entry(string description, string type, string defaultValue, string range, string key, string value) =>
+            "\n## " + description + "\n# Setting type: " + type + "\n# Default value: " + defaultValue + "\n" +
+            (range == null ? string.Empty : "# Acceptable value range: From " + range + "\n") + key + " = " + value + "\n";
+        string V2Input(string alarms, string protocols) => V3Revisions +
+            "[" + alarms + "]\n" +
+            Entry("Seconds interior lights shut off when a CCTV security alarm first triggers while wall alarms stay red.",
+                "Single", "5", "0 to 8", "AlarmBlackoutSeconds", "6") + "\n" +
+            "[" + protocols + "]\n" +
+            Entry("When true, the unhacked mainframe schedules fire alarm tests, camera calibration sweeps, and lockdown drills.",
+                "Boolean", "false", null, "Enabled", "true") +
+            Entry("Seconds interior lights shut off at the start of each protocol event while wall alarms stay red.",
+                "Single", "2.5", "0 to 8", "ProtocolBlackoutSeconds", "4") +
+            Entry("Minimum seconds between lockdown drill protocol attempts.",
+                "Single", "300", "60 to 1200", "LockdownDrillCooldownSeconds", "120") + "\n" +
+            "[Someone Else]\nTheir Key = 7.25\n";
+        string V3Input(bool withDrill) => V3Revisions +
+            "[Mainframe]\n" +
+            Entry("Places the security mainframe in the facility, which players can hack to shut security down. On by default; " +
+                "when off there is no mainframe, cameras and alarms still work, and the only way to stop a camera is to break it. " +
+                "Host decides.", "Boolean", "true", null, "Enabled", "false") +
+            (!withDrill ? string.Empty :
+                Entry("Lets the security mainframe run surprise lockdown drills: an announcement, then the lights go out and gates " +
+                    "close over the main entrance and fire exits for 10 seconds. Off by default. Your own setting.",
+                    "Boolean", "false", null, "Security Protocols Enabled", "true") +
+                Entry("The shortest time the facility lights go out when a lockdown drill starts. Drills already keep the lights " +
+                    "off for their full 10 seconds, so at the default of 2.5 this changes nothing you can see. Your own setting.",
+                    "Single", "2.5", "0 to 8", "Protocol Blackout Seconds", "4") +
+                Entry("Base wait between lockdown drills; each wait is a random 2.5 to 4.5 times this. At the default of 300 a " +
+                    "drill comes roughly every 12 to 22 minutes, while Security Protocols Enabled is on. Your own setting.",
+                    "Single", "300", "60 to 1200", "Lockdown Drill Cooldown Seconds", "120")) + "\n" +
+            "[Security Systems]\n" +
+            Entry("When an alarm goes off the facility lights stay out for the whole alarm, and for at least this many seconds. " +
+                "At the default of 5 even a very short alarm keeps the lights off for 5 seconds. Your own setting.",
+                "Single", "5", "0 to 8", "Alarm Blackout Seconds", "6") + "\n" +
+            "[Someone Else]\nTheir Key = 7.25\n";
+        (string Section, string Key, string Value)[] expected = ParseConfig(V3Input(withDrill: false)).Entries.ToArray();
+        (string Section, string Key, string Value)[] expectedBefore13 =
+            expected.Where(entry => entry.Section != "Mainframe").ToArray();
+
+        CheckRetiredKeyRemoved(root, "lockdown-drill-v1", retired, V2Input("97 - CCTV Security - Alarms", "98 - CCTV Security - Protocols"),
+            "moved 1 and retired 3 setting(s)", v2Backup: true, expectedBefore13);
+        CheckRetiredKeyRemoved(root, "lockdown-drill-v2", retired, V2Input("Wall Alarms", "Security Protocols"),
+            "moved 1 and retired 3 setting(s)", v2Backup: false, expectedBefore13);
+        CheckRetiredKeyRemoved(root, "lockdown-drill-v3", retired, V3Input(withDrill: true),
+            "moved 0 and retired 3 setting(s)", v2Backup: false, expected);
+
+        string backedUp = Path.Combine(root, "lockdown-drill-backed-up.cfg");
+        File.WriteAllText(backedUp, V3Input(withDrill: true));
+        File.WriteAllText(backedUp + ".pre-config-v3.bak", "older backup");
+        CctvConfigSurfaceMigration.Migrate(new ConfigFile(backedUp), new ManualLogSource());
+        AssertDoesNotContain(File.ReadAllText(backedUp), retired);
+        Assert(File.ReadAllText(backedUp + ".pre-config-v3.bak") == "older backup", "An existing v3 backup was replaced.");
+
+        CheckWithoutRetiredKeyUntouched(root, "lockdown-drill-absent", V3Input(withDrill: false));
+    }
+
+    // A file without the retired key is not rewritten, reloaded, logged or backed up.
+    private static void CheckWithoutRetiredKeyUntouched(string root, string name, string input)
+    {
+        string directory = Path.Combine(root, name);
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, name + ".cfg");
+        File.WriteAllText(path, input);
+        string hash = Sha256(path);
+        var config = new ConfigFile(path);
+        var log = new ManualLogSource();
+        CctvConfigSurfaceMigration.Migrate(config, log);
+        Assert(Sha256(path) == hash && config.ReloadCount == 0 && log.Infos.Count == 0 && log.Warnings.Count == 0,
+            name + ": a file without the retired key was rewritten, reloaded or logged.");
+        Assert(Directory.GetFiles(directory).Length == 1, name + ": a file without the retired key got a backup.");
+    }
+
+    // One fixture in its own folder: the migration loads it (no skip warning, one reload of the rewritten
+    // file), removes the retired key and leaves exactly the expected entries, and writes the v3 backup once.
+    // A v1 section name also writes the v2 backup and its own log line.
+    private static void CheckRetiredKeyRemoved(
+        string root, string name, string retiredKey, string input, string logged, bool v2Backup,
+        params (string Section, string Key, string Value)[] expected)
+    {
+        string directory = Path.Combine(root, name);
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, name + ".cfg");
+        File.WriteAllText(path, input);
+        var config = new ConfigFile(path);
+        var log = new ManualLogSource();
+        CctvConfigSurfaceMigration.Migrate(config, log);
+        string output = File.ReadAllText(path);
+
+        AssertDoesNotContain(output, retiredKey);
+        List<(string Section, string Key, string Value)> actual = ParseConfig(output).Entries;
+        Assert(actual.Count == expected.Length && expected.All(actual.Contains),
+            name + ": removing " + retiredKey + " changed another key: " + string.Join(", ", actual));
+        Assert(log.Warnings.Count == 0 && config.ReloadCount == 1, name + ": the migrated file should reload once with no warning.");
+        Assert(log.Infos.Count == (v2Backup ? 2 : 1) && log.Infos.Count(line => line.Contains(logged, StringComparison.Ordinal)) == 1,
+            name + ": expected one v3 line with '" + logged + "'.");
+        Assert(File.ReadAllText(path + ".pre-config-v3.bak") == input, name + ": the v3 backup does not hold the original.");
+        Assert(!v2Backup || File.ReadAllText(path + ".pre-config-v2.bak") == input, name + ": the v2 backup does not hold the original.");
+
+        string beforeRepeat = Sha256(path);
+        var repeatConfig = new ConfigFile(path);
+        CctvConfigSurfaceMigration.Migrate(repeatConfig, new ManualLogSource());
+        Assert(Sha256(path) == beforeRepeat && repeatConfig.ReloadCount == 0, name + ": a second run changed or reloaded the file.");
+        Assert(File.ReadAllText(path + ".pre-config-v3.bak") == input && Directory.GetFiles(directory).Length == (v2Backup ? 3 : 2),
+            name + ": the v3 backup must be written once, beside no backup but the expected ones.");
     }
 
     private static void CheckV3NamePrecedence(string root)
@@ -729,6 +931,149 @@ internal static class Program
             Assert(File.ReadAllText(backupPath) == input, name + ": second migration replaced the backup.");
     }
 
+    // Every Loot Pool default LethalCCTV shipped before the current one, written out independently of the
+    // linked StashLootPools so a slip in the production list fails here.
+    private static readonly string[] PreviousStashLootPools =
+    {
+        "Shotgun Shells|30|1;.357 Rounds|30|1;Fuel Tank|20|1;Crossbow Bolt|20|2",
+        "Shotgun Shells|30|1;Small Caliber Rounds|30|1;Heavy Caliber Rounds|30|1;Fuel Tank|15|1;Pistol|10|1;Bolt-Action Rifle|8|1;Assault Rifle|6|1",
+        "Shotgun Shells|30|1;Small Caliber Rounds|30|1;Rifle Rounds|30|1;Fuel Tank|15|1;Pistol|10|1;Bolt-Action Rifle|8|1;Assault Rifle|6|1",
+    };
+
+    private static void CheckStashLootPoolDefaultMigration(string root)
+    {
+        // The oracle literal is the shipped default, and the production history is the three frozen pools.
+        Assert(StashLootPools.Default == Oracle.Single(row => row.NewSection == "Company Stashes" && row.NewKey == "Loot Pool").Default,
+            "The oracle Loot Pool default differs from StashLootPools.Default.");
+        Assert(StashLootPools.Previous.SequenceEqual(PreviousStashLootPools, StringComparer.Ordinal),
+            "StashLootPools.Previous differs from the three shipped historical defaults.");
+
+        for (int i = 0; i < PreviousStashLootPools.Length; i++)
+        {
+            string old = PreviousStashLootPools[i];
+            CheckStashPoolCase(root, "stash-current-default-" + i,
+                V3Revisions + "[Company Stashes]\nLoot Rolls = 2\nLoot Pool = " + old + "\n", null, true);
+            CheckStashPoolCase(root, "stash-legacy-default-" + i,
+                V3Revisions + "[StashLoot]\nAmmo Items = " + old + "\n", null, true);
+            CheckStashPoolCase(root, "stash-padded-default-" + i,
+                V3Revisions + "[Company Stashes]\nLoot Pool =   " + old + "  \n", null, true);
+            // One entry off the shipped default is a player's pool (only the retired ammo name inside it is renamed).
+            CheckStashPoolCase(root, "stash-edited-default-" + i,
+                V3Revisions + "[Company Stashes]\nLoot Pool = " + old + ";Flashlight|1|1\n",
+                old.Replace("Heavy Caliber Rounds", "Rifle Rounds") + ";Flashlight|1|1", old.Contains("Heavy Caliber Rounds"));
+        }
+
+        CheckStashPoolCase(root, "stash-custom", V3Revisions + "[Company Stashes]\nLoot Pool = Flashlight|5|1\n", "Flashlight|5|1", false);
+        CheckStashPoolCase(root, "stash-heavy-caliber-custom",
+            V3Revisions + "[Company Stashes]\nLoot Pool = Flashlight|5|1;Heavy Caliber Rounds|9|1\n", "Flashlight|5|1;Rifle Rounds|9|1", true);
+        CheckStashPoolCase(root, "stash-heavy-caliber-legacy-custom",
+            V3Revisions + "[StashLoot]\nAmmo Items = heavy caliber rounds|9|2\n", "Rifle Rounds|9|2", true);
+        CheckStashPoolCase(root, "stash-custom-current-then-legacy-default",
+            V3Revisions + "[Company Stashes]\nLoot Pool = Flashlight|5|1\n[StashLoot]\nAmmo Items = " + PreviousStashLootPools[2] + "\n",
+            "Flashlight|5|1", true, stashChanged: false);
+        CheckStashPoolCase(root, "stash-legacy-default-then-custom-current",
+            V3Revisions + "[StashLoot]\nAmmo Items = " + PreviousStashLootPools[2] + "\n[Company Stashes]\nLoot Pool = Flashlight|5|1\n",
+            "Flashlight|5|1", true, stashChanged: false);
+
+        // Any difference from an old default but the retired ammo name makes the pool the player's:
+        // inner spaces, entry order and letter case are all kept.
+        string rifleDefault = PreviousStashLootPools[2];
+        string spaced = rifleDefault.Replace(";Fuel Tank", "; Fuel Tank");
+        CheckStashPoolCase(root, "stash-inner-space-kept", V3Revisions + "[Company Stashes]\nLoot Pool = " + spaced + "\n", spaced, false);
+        string reordered = string.Join(";", Enumerable.Reverse(rifleDefault.Split(';')));
+        CheckStashPoolCase(root, "stash-order-kept", V3Revisions + "[Company Stashes]\nLoot Pool = " + reordered + "\n", reordered, false);
+        string lowered = rifleDefault.Replace("Rifle Rounds", "rifle rounds");
+        CheckStashPoolCase(root, "stash-case-kept", V3Revisions + "[Company Stashes]\nLoot Pool = " + lowered + "\n", lowered, false);
+        CheckStashPoolCase(root, "stash-custom-inner-spaces",
+            V3Revisions + "[Company Stashes]\nLoot Pool = Flashlight | 5 | 1;  shovel|2|1 ;Crowbar|1|1\n",
+            "Flashlight | 5 | 1;  shovel|2|1 ;Crowbar|1|1", false);
+        CheckStashPoolCase(root, "stash-heavy-caliber-inner-spaces",
+            V3Revisions + "[Company Stashes]\nLoot Pool = Flashlight | 5|1; Heavy Caliber Rounds |9| 1\n",
+            "Flashlight | 5|1; Rifle Rounds |9| 1", true);
+        // Spaces around the retired name keep the old default custom: the renamed pool is not default #3.
+        string spacedHeavy = PreviousStashLootPools[1].Replace(";Heavy Caliber Rounds|", ";  Heavy Caliber Rounds |");
+        CheckStashPoolCase(root, "stash-heavy-caliber-spaced-default",
+            V3Revisions + "[Company Stashes]\nLoot Pool = " + spacedHeavy + "\n",
+            spacedHeavy.Replace("Heavy Caliber Rounds", "Rifle Rounds"), true);
+
+        // The retired name in a different letter case inside the old default: the renamed text is the
+        // last shipped default, so the first start already drops it (the repeat run changes nothing).
+        CheckStashPoolCase(root, "stash-heavy-caliber-case-variant-default",
+            V3Revisions + "[Company Stashes]\nLoot Pool = " + PreviousStashLootPools[1].Replace("Heavy Caliber Rounds", "heavy caliber rounds") + "\n",
+            null, true);
+        CheckStashPoolCase(root, "stash-heavy-caliber-case-variant-default-legacy",
+            V3Revisions + "[StashLoot]\nAmmo Items = " + PreviousStashLootPools[1].Replace("Heavy Caliber Rounds", "HEAVY CALIBER ROUNDS") + "\n",
+            null, true);
+
+        // The current default is never rewritten.
+        string current = Oracle.Single(row => row.NewSection == "Company Stashes" && row.NewKey == "Loot Pool").Default;
+        CheckStashPoolCase(root, "stash-new-default",
+            V3Revisions + "[Company Stashes]\nLoot Pool = " + current + "\n", current, false);
+    }
+
+    // The stash's extra rolls draw only entries whose item exists in the game. The production default pool
+    // goes through the same filter the controller uses, with a resolver standing in for the item list.
+    private static void CheckStashLootAvailability()
+    {
+        List<WeightedLootEntry> none = WeightedLootPool.Parse(StashLootPools.Default);
+        Assert(none.Count > 1, "The production default pool should parse to several entries.");
+        var noneResolved = new List<string>();
+        StashLootPools.KeepResolved(none, name => null, noneResolved);
+        Assert(none.Count == 0 && noneResolved.Count == 0,
+            "Every pool name missing must leave no extra loot entries; the guaranteed Gold bar spawns from a separate path that does not read the pool.");
+        foreach (double roll in new[] { 0d, 0.5d, 0.999d })
+            Assert(WeightedLootPool.PickIndex(none, roll) == -1,
+                "With every pool name missing no extra draw may spawn (roll " + roll.ToString(CultureInfo.InvariantCulture) + "); only the guaranteed Gold bar remains.");
+
+        List<WeightedLootEntry> vanilla = WeightedLootPool.Parse(StashLootPools.Default);
+        var vanillaResolved = new List<string>();
+        StashLootPools.KeepResolved(vanilla, name => name == "Gold bar" ? name : null, vanillaResolved);
+        Assert(vanilla.Count == 1 && vanillaResolved.Count == 1, "Vanilla only (no Upgrades, Better Armory or Portal Gun) must keep exactly one entry.");
+        Assert(vanilla[0].Name == "Gold bar" && vanilla[0].Weight == 25 && vanilla[0].Count == 1 && vanillaResolved[0] == "Gold bar",
+            "The only vanilla entry must be Gold bar, rarity 25, count 1.");
+        foreach (double roll in new[] { 0d, 0.5d, 0.999d })
+            Assert(WeightedLootPool.PickIndex(vanilla, roll) == 0, "Every extra draw with vanilla items only must be a gold bar (roll " + roll.ToString(CultureInfo.InvariantCulture) + ").");
+
+        List<WeightedLootEntry> partial = WeightedLootPool.Parse(StashLootPools.Default);
+        var partialResolved = new List<string>();
+        StashLootPools.KeepResolved(partial, name => name == "Silver Token" || name == "Pistol" ? "item:" + name : null, partialResolved);
+        Assert(partial.Select(entry => entry.Name).SequenceEqual(new[] { "Silver Token", "Pistol" }, StringComparer.Ordinal),
+            "Kept entries must stay in pool order: Silver Token, Pistol.");
+        Assert(partialResolved.SequenceEqual(new[] { "item:Silver Token", "item:Pistol" }, StringComparer.Ordinal),
+            "Resolved items must align index for index with the kept entries.");
+        Assert(partial[0].Weight == 10 && partial[1].Weight == 7, "Kept entries must keep their own rarity.");
+    }
+
+    // expectedPool null means the saved pool was a shipped default and is gone, so the bind writes the current one.
+    private static void CheckStashPoolCase(
+        string root, string name, string input, string expectedPool, bool shouldRewrite, bool? stashChanged = null)
+    {
+        string path = Path.Combine(root, name + ".cfg");
+        File.WriteAllText(path, input);
+        var config = new ConfigFile(path);
+        var log = new ManualLogSource();
+        CctvConfigSurfaceMigration.Migrate(config, log);
+        string output = File.ReadAllText(path);
+
+        Assert(ReadValue(output, "Company Stashes", "Loot Pool") == expectedPool, name + ": unexpected Loot Pool.");
+        AssertDoesNotContain(output, "Ammo Items");
+        AssertDoesNotContain(output, "[StashLoot]");
+        Assert(config.ReloadCount == (shouldRewrite ? 1 : 0), name + ": unexpected reload count.");
+        Assert(log.Warnings.Count == 0, name + ": migration emitted a warning.");
+        string backupPath = path + ".pre-stash-loot.bak";
+        Assert(File.Exists(backupPath) == (stashChanged ?? shouldRewrite), name + ": unexpected stash backup state.");
+        if (File.Exists(backupPath))
+            Assert(File.ReadAllText(backupPath) == input, name + ": stash backup did not preserve the source.");
+        if (!shouldRewrite)
+            Assert(output == input, name + ": an unchanged pool was rewritten.");
+
+        string beforeRepeat = Sha256(path);
+        var repeatConfig = new ConfigFile(path);
+        CctvConfigSurfaceMigration.Migrate(repeatConfig, new ManualLogSource());
+        Assert(Sha256(path) == beforeRepeat, name + ": second migration changed the file.");
+        Assert(repeatConfig.ReloadCount == 0, name + ": second migration reloaded.");
+    }
+
     private sealed class ParsedConfig
     {
         internal readonly List<string> Headers = new List<string>();
@@ -788,10 +1133,4 @@ internal static class Program
 
     private static void AssertDoesNotContain(string value, string expected) =>
         Assert(!value.Contains(expected, StringComparison.Ordinal), "Unexpected: " + expected);
-
-    private static void Assert(bool condition, string message)
-    {
-        if (!condition)
-            throw new InvalidOperationException(message);
-    }
 }

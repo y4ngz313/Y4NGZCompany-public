@@ -4,16 +4,12 @@ namespace Y4NGZCore.Modules.ShipSystems
 {
     /// <summary>
     /// The ship-wide presentation scopes — full-wall external takeover, primary-monitor
-    /// takeover, quota presentation — held in Core rather than in either feature plugin
-    /// (#666).
+    /// takeover, quota presentation — held in Core instead of a feature plugin.
     ///
-    /// <para><b>Why the state moved here.</b> Until the #666 split one controller owned all
-    /// three flags and both of their consumers: the power visuals that must defer while a
-    /// takeover owns the wall, and the monitor row that must stand down. The split sends the
-    /// row to Y4NGZTerminalUpgrades while the power visuals stay in Y4NGZShipSystems, and a
-    /// takeover must keep coordinating both <em>whichever subset of the two is installed</em>.
-    /// A scope held by either feature would vanish with it; a scope held here outlives both,
-    /// exactly like the tick registry.</para>
+    /// <para><b>Why Core owns the state.</b> Ship Systems' power visuals must defer while
+    /// a takeover owns the wall. Monitor Takeover and Ship Systems are independently
+    /// installed; keeping the shared scope in Core lets the takeover coordinate the
+    /// visuals without depending on Ship Systems' lifetime.</para>
     ///
     /// <para><b>What this is not.</b> Not the arbitration — who may take the wall is still
     /// <c>Y4NGZCore.Modules.Monitor.MonitorArbiter</c>'s decision — and not a renderer:
@@ -24,10 +20,8 @@ namespace Y4NGZCore.Modules.ShipSystems
     /// <see cref="ModuleCapabilities.ShipPresentation"/>.</para>
     ///
     /// <para><b>Feature answers stay with their features.</b> The presentation coordinator's
-    /// three feature-flavored reads are delegated through the probe hooks below: the fuel
-    /// flag is installed by the fuel/power plugin, the two monitor descriptions by the
-    /// monitor-row owner. Absent hooks answer false / "unavailable", which are the pre-split
-    /// facade defaults.</para>
+    /// feature-specific reads are delegated through the probe hooks below. Absent hooks
+    /// answer false / "unavailable" without requiring a presentation owner.</para>
     /// </summary>
     public static class ShipPresentationScopes
     {

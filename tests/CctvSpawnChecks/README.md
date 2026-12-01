@@ -34,8 +34,10 @@ ripped project. A warm run takes about one minute.
 The measured code is the production code, unmodified:
 
 - `DungeonCameraSpawner`, subscribed to `RoundManager.OnFinishedGeneratingDungeon`.
-  The camera pass runs inside that event, so it completes under the loading
-  screen. It reads the entrance pads and the apparatus from the tiles'
+  Selection, placement and camera index assignment run inside that event, so
+  they complete under the loading screen; the camera props are then built a
+  3 ms slice per frame and `CamerasReady` follows the last one (#1516). It
+  reads the entrance pads and the apparatus from the tiles'
   `SpawnSyncedObject` markers, because `SpawnSyncedProps` spawns those props
   later;
 - the `SurveillanceBootstrap` CamerasReady follow-ups: the registry rebuild and
@@ -63,7 +65,8 @@ tiles. The world gets these vanilla steps:
   - the frame after the event is vanilla's `Players finished generating the
     new floor` point for one local host (`LoadNewLevelWait` yields one frame,
     then waits for every player's ack, which the host sends inside its own
-    event). The camera pass must complete before it;
+    event). Placement completes before it; the staged props and
+    `CamerasReady` follow on later frames;
   - `WaitForSeconds(0.3)` after the event, one frame runs `SpawnSyncedProps`
     (doors, the entrance and fire exits, and the apparatus),
     `dungeonFinishedGeneratingForAllPlayers` and `openingDoorsSequence`;
@@ -91,7 +94,56 @@ marker's `spawnPrefab` carries a `LungProp` as vanilla's does.
 
 Frames are paced to `-FrameRate` (default 60). Measurement ends
 `-TailFrames` (default 120) frames after CamerasReady. The CCTV terminal is not
-purchased, as in the 2026-09-29 playtest.
+purchased, as in the 2026-09-29 playtest, so the support camera injector stops
+before its search. `-Purchased` seeds it purchased, so the injector searches and
+`SUPPORT_SEARCH_SLICE` measures it; `inputs.txt` records `purchased=`.
+
+`-ConfigOverride 'Section|Key=Value'` (repeatable) sets LethalCCTV config entries for both passes, so one seed can be
+run under two settings and compared with `-Compare`: for example `-Label w0 -ConfigOverride 'Camera Placement|Aim Diversity Weight=0'`.
+The values are written into the fresh cfg before binding and checked afterwards; a key the measured DLL does not bind
+(`CONFIG_OVERRIDE missing <Section>|<Key>`) or an unparseable value fails the run, applied items log
+`CONFIG_OVERRIDE applied`, and `inputs.txt` records `config-override=<Section>|<Key>=<Value>`.
+
+`PLACEMENT_NATIVE` adds two rows to each run (#1741). `cross-instance-dedup` checks repeated
+tile prefabs for local aims at least 35 degrees apart, different mount classes, or a
+`kept-best` record for the later instance. It reports `SKIP-no-duplicates` if no prefab
+repeats. `fixture-renderer-gate` independently tests camera and fixture mesh-local
+oriented bounds, even on older DLLs. It excludes generated cameras and inactive
+objects. It lists room shells skipped because all three half-extents are at least
+2 m. Both rows use spawn poses and exclude support and EXT cameras. Run the command
+above with the default Factory seed 1271; add
+`-ConfigOverride 'Camera Placement|Cross-Instance Dedup=false'` for the negative
+dedup check. Rows and the pass/fail count appear in `results.txt` and `summary.txt`.
+Any failed row fails the run.
+
+`EXTERIOR_CAMERA_NATIVE` adds seven rows (#1741), each on a synthetic box-collider scene far from the
+generated interior. They call the private `ExteriorEntranceCamera.TryResolvePose` by reflection, so a DLL
+without the #1741 probe fails them red. `flush-facade-wall-mount` is the Calist shape: facade boxes flush
+with the door, which must give a wall mount on the arm, 2.8 m up, aimed at the door.
+`wall-arm-build-has-no-colliders` checks the arm every peer builds has no collider and its end block sits
+0.2 m behind the lens. `recessed-door-wall-mount` puts the door in a 2.4 m alcove and expects a side wall or
+facade mount. `no-facade-post-clear-of-door` has no facade: the post must stand at least 1.5 m off the door
+centreline, outside the door zone, and move to the other side when the +1.6 m site is blocked.
+`reject-counters-reported` checks the seven wall counters appear in order, with `too-far`, `not-vertical`
+and `none-hit` above zero. `door-leaf-not-a-mount` puts a 2.4 m by 3 m door leaf on the door plane outside the
+entrance's hierarchy, with no facade: the result must be a post (or the skip reason), never a mount on the leaf,
+with `no-view` counted. `lens-inside-door-span-rejected` stands wing walls beside a 2.2 m leaf, inner faces 1.2 m
+to the side, 0.75 m either side of the door plane: at every probe height the inner-face spot with room for the
+structural patch (front fan 130°/230°) puts the lens inside the door span on the door plane (the 2.8 m one is the
+cheapest on 3fc70812), so the result must be a post, with `no-view` counted. The rows run with the other
+native rows; see `docs/interior-placement/22-exterior-entrance-camera.md`.
+
+`DRONE_HIT` adds four rows (#1878) from `tests/CctvGameplayRegression/SecurityDroneHitNativeChecks.cs`, after the
+camera-damage rows. `prerequisites` calls the measured DLL's `SecurityDroneAssets.EnsureRegistered` (plugin load's
+registration) and reads its `DronePrefab`; a null prefab fails the row with the `[SecurityDrone]` log lines, which
+`DRONE_HIT_NOTE registration` also prints. Each row clones that prefab, never network-spawned, at an isolated position
+with its AI disabled (Awake only). `drone_hitbox_owns_kinematic_body` needs `UCX_Body` to own its `attachedRigidbody`,
+kinematic and gravity-free. `drone_shovel_cast_finds_hittable` replays `Shovel.HitShovel`'s cast from a standing eye
+(1.65 m above the floor the drone hovers 2 m over) at 1.2 m (contact) and 0.6 m from the drone root, then calls the
+resolved `IHittable.Hit`; with no listening `NetworkManager` the hit's server RPC is not sent, so damage is not
+exercised. `drone_shotgun_cast_finds_collision_detect` replays `ShotgunItem.ShootGun`'s enemy cast from 3 m and 8 m.
+Both need `RaycastHit.transform` to carry the drone's `EnemyAICollisionDetect`. The Drone Core is not checked: its
+`PhysicsProp` cannot be added here, so its registration logs a warning.
 
 Declared boundaries:
 
@@ -99,13 +151,15 @@ Declared boundaries:
 - `NetworkObject.Spawn` only marks the object spawned;
 - the vanilla lifecycle of the restored `EntranceTeleport` and `LungProp`, and of
   added `InteractTrigger`s, is skipped;
-- `AddComponent` of `ScanNodeProperties`/`InteractTrigger` gets a no-override
-  subclass, because the editor cannot add Assembly-CSharp plugin scripts;
+- `AddComponent` of `ScanNodeProperties`/`InteractTrigger`/`EnemyAICollisionDetect`
+  gets a no-override subclass, because the editor cannot add Assembly-CSharp plugin scripts;
 - TMP settings whose default font is built from the game's `LiberationSans.ttf`
   (the face of its `LiberationSans SDF`), with printable ASCII rasterised at
   setup and a built-in UI shader;
 - the Input System's editor update is skipped;
-- the BepInEx config is fresh and default.
+- the BepInEx config is fresh and default;
+- with `-Purchased`, `CCTVTerminalUnlockable.IsPurchased` answers true: the
+  fixture has no `NetworkManager`, so its live-session gate would answer false.
 
 ## Output
 
@@ -119,7 +173,9 @@ and `cctv-log.txt`, plus `summary.txt`. An existing label is refused.
   preDescentMaxFrameMs= postMaxFrameMs= postOver50=` gives CCTV main-thread
   time per frame.
   - The frames are charged exclusively to the innermost CCTV entry.
-  - The camera window runs from the dungeon event to CamerasReady.
+  - The camera window runs from the dungeon event to CamerasReady; the camera
+    bucket charges `OnDungeonFinished` and each staged
+    `StepStagedPropPass` slice (#1516).
   - `cameraTail` covers the next `-TailFrames` frames.
   - Alarm work started inside the CamerasReady follow-up counts as alarm, and
     so does the deferred alarm pass that waits for the inside teleports.
@@ -138,9 +194,9 @@ and `cctv-log.txt`, plus `summary.txt`. An existing label is refused.
   - `inShipPhaseAtCamerasReady` is `n/a` when CamerasReady never fired;
   - `cameraPassFrames` counts the frames from the event to CamerasReady,
     inclusive (`-1` when it never fired);
-  - a pass that completes on or after the Players-finished frame fails the
-    run: `camera pass completed at frame <n>, not before Players finished
-    generating (frame <m>)`;
+  - a pass whose `CamerasReady` lands on or after the descent frame fails the
+    run: `camera pass completed at frame <n>, not before the descent (frame
+    <m>)`;
   - `syncedPropsBeforeEvent` records the equivalence switch below; with it,
     the props spawn before recording starts and `firstTeleportAwakeFrame` is
     `-1`.
@@ -171,7 +227,65 @@ and `cctv-log.txt`, plus `summary.txt`. An existing label is refused.
   `RunSpawnPipeline` and `CameraPlacementSafety.Prepare` are timed in builds
   before and after they stopped being iterators. `InteriorSupportSpawner.SpawnFixture/Instantiate`
   counts only the `Object.Instantiate` made inside `SpawnFixture`. That time
-  includes the new object's `Awake`/`OnEnable`.
+  includes the new object's `Awake`/`OnEnable`. `SurfaceMount.ComputeBudgeted`
+  and `InteriorSupportCameraInjector.ChooseSupportCameraCandidateBudgeted`
+  (#1433) are `MISSING` on builds before the resumable support search.
+- `SUPPORT_SEARCH_SLICE pass= dll= steps= searchCalls= checks= workSteps=
+  maxWorkSteps= maxUnitMs= maxOvershootMs= maxSearchStepMs= p95SearchStepMs=
+  totalSearchMs= commits= commitMaxMs= gcSkipped= budgetMs= allowanceMs=
+  verdict= worstFrame= [reason=]` (#1433), in both passes, checks that the
+  support camera search stays inside the spawn frame budget and uses it:
+  - a step is one `MoveNext` of
+    `InteriorSupportCameraInjector.EnsureCamerasForSupportPosesBudgeted`, the
+    injector's work in one frame. Time spent in the commit calls
+    (`InstantiateAtPose`, `CameraPlacementReviewStore.ApplyCandidateDiagnostics`
+    and both `RegisterSupplementaryCamera`) is subtracted, leaving search time;
+    `commits` counts `InstantiateAtPose` calls and `commitMaxMs` is the largest
+    commit time taken out of one step. A commit method that does not resolve
+    prints a `FIXTURE_NOTE` and stays in the search time;
+  - a unit is the search time between two budget checks
+    (`InteriorSupportSpawner.ShouldYieldFrame` calls) inside a step, or between
+    the step's start or end and its nearest check; `checks` counts those calls
+    inside steps. A step that ends on a check that returned true yielded on
+    its budget; its final unit is the one just before that check;
+  - `searchCalls` counts entries into `SurfaceMount.Compute` and
+    `SurfaceMount.ComputeBudgeted`'s `MoveNext` made inside a step (either may
+    be missing, not both; `ComputeBudgeted` is absent before #1433). It guards
+    against a vacuous pass: retarget-only poses or an early return make steps
+    without any candidate search, which would time nothing and pass;
+  - steps that saw a gen-0 GC are left out of `maxUnitMs`, `maxOvershootMs`,
+    the max and the p95 and counted in `gcSkipped`; `totalSearchMs` and
+    `workSteps` (steps with at least 0.10 ms of search) cover every step;
+    `worstFrame` is the frame of the largest unit. `maxSearchStepMs` and
+    `p95SearchStepMs` are information only;
+  - `budgetMs` is `InteriorSupportSpawner.SpawnFrameBudgetMilliseconds` read
+    from the measured DLL; `allowanceMs` is 5.00;
+  - only the timing pass decides: `PASS`, or `FAIL` with `reason=` naming each
+    broken rule (`unit`, `overshoot`, `frames`), each with its own `FAIL`
+    line, which fails the run. The steps pass prints `INFO`, because its timers
+    inflate the steps:
+    - `unit`: `maxUnitMs <= budgetMs + allowanceMs`. A check cannot split a
+      unit, so a probe unit (a direction probe with its safety gates, or one
+      LOS candidate, measured up to 6.61 ms) plus batch-mode noise is the most
+      one stretch may cost;
+    - `overshoot`: `maxOvershootMs <= 0.50`, where a yielding step's overshoot
+      is its search time minus `budgetMs` minus its final unit (`n/a` when no
+      step yielded on its budget). A step stops at the first check after the
+      budget is spent, so it may pass the budget only by that final unit;
+    - `frames`: `workSteps <= maxWorkSteps`, which is
+      `ceil(totalSearchMs / budgetMs) + 3`. Each frame should do a budget's
+      worth of search, so a search that gives the frame back after one unit
+      spreads over far more frames;
+  - without `-Purchased` it prints `verdict=SKIP reason=terminal-unpurchased`
+    (`support-disabled` with `-NoSupport`) and never fails. A purchased run
+    that cannot hook the injector, `SurfaceMount` or `ShouldYieldFrame`
+    (`reason=hook-missing`), cannot read the budget (`budget-missing`),
+    records no step (`no-steps`), records steps with `searchCalls=0`
+    (`no-search`), searches with `checks=0` (`no-checks`: no unit can be
+    measured) or sees a GC in every step (`every-step-gc`) fails in either
+    pass, so the row never passes without measuring;
+  - the row is reported after `placements.txt` is written, so a red run still
+    diffs with `-Compare`. `summary.txt` carries it.
 - `placements.txt` is a sorted dump:
   - `CAMERA index= name= pos= euler= tile= source=` lines hold the camera's
     `CameraIndex` (2 digits), its object name, the spawn-time pose (before the
@@ -285,6 +399,15 @@ and `cctv-log.txt`, plus `summary.txt`. An existing label is refused.
 - `-SyncedPropsBeforeEvent` spawns the synced props in the frame before the
   dungeon event; every other gate stays put. Run base and change with it and
   compare, to check that both place identically on the same world.
+- `-NoMainframeRoute` refuses every mainframe player route while the round
+  runs, so the round has no physical mainframe. `MAINFRAME_NATIVE
+  row=no-pose-round` then needs one `PLAN_FAIL
+  role=MainframeStandingBackToWall ... reason=no-player-route` and no mainframe
+  `PLAN_OK` or `AUTHORED_SPAWN`, the hidden alarm owner (`SECURITY_CARRIER ...
+  spawned=true`), and no exception from a Y4NGZ assembly, and
+  `FIXTURE_MAINFRAME_OWNER` checks that owner as with `-DisableMainframe`. The
+  synthetic `MAINFRAME_NATIVE` rows run on the production route rule either
+  way.
 
 Compare two runs, for determinism or base-vs-change, without starting Unity.
 A bare label in place of a path reads

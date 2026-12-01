@@ -1,7 +1,142 @@
 # LethalCCTV changelog
 
-## Unreleased
+## 1.3.8
 
+- Lowered facility mainframe sounds to match the ship terminal, added Mainframe Audio Volume (0 to 2), routed cues to the game mixer and occluded the fan #2166
+- Fixed mainframe screen transition sounds doubling on the same frame as hack or submit cues #2166
+- Fixed entering or leaving the mainframe and CCTV station with First Person View or Better Armory weapons, including crouched entry, so the camera no longer shifts #2166
+- Added an opt-in Diagnostics Camera Trace switch (off by default) to record bounded local camera and First Person View CSV samples #2166
+- Fixed post-CCTV movement hitches: stopped the 30-second monitor-driver scene scan, per-frame screen-ownership reasserts and radar marker sweeps from running away from the ship, and throttled the unmanned radar camera to match Unmanned Idle Render Hz #2166
+
+## 1.3.7
+
+- Sitting down at or standing up from the CCTV station no longer flashes last round's fines card #2159
+- Standing up from the CCTV station no longer flicks your view to a different angle for one frame #2159
+
+## 1.3.6
+
+- The ship's CCTV station no longer turns the screen magenta when First Person View is installed #2157
+
+## 1.3.5
+
+- Landing with CCTV stutters less: the radar map, the first camera prop and the monitor text no longer each stall a single frame #2128
+- With First Person View installed, the facility mainframe no longer shows your suit in front of the screen. #2128
+- The CCTV radar view and camera zoom have Change Keybinds rows (Space and the mouse wheel by default) #2128
+- CCTV prompts, the station controls list and the Company Stash show your bound keys; E no longer works at the mainframe or stash once Interact is rebound #2128
+- The unused CCTV Toggle Controls Overlay keybind (H) is gone, and the exit keybinds no longer name a key #2128
+- The facility mainframe screen no longer goes black after you use the ship terminal with a terminal mod such as ClickableTerminal installed #2145
+- Company Stash loot sits on the stash's shelves instead of sinking into its base #2145
+- The facility mainframe only spawns where players can walk to it from an entrance or the Mineshaft elevator; a map with no reachable spot has no mainframe that round #2145
+
+## 1.3.4
+
+- The facility mainframe's screen is no longer black, with errors filling the log, when no other mod keeps the ship terminal's display on (y4ngz313/LethalCCTV#7, #2125).
+
+## 1.3.3
+
+- Company Stashes now draw Better Armory weapons, extra gold bars and Y4NGZ Upgrades token coins instead of ammo and fuel; a saved pool still on an old default switches over (#2095).
+- The CCTV station and the facility mainframe follow Y4NGZUI's Hide HUD at stations setting; the CCTV-only switch is gone and a saved off choice carries over (#1523).
+- The moon intro card shows `FACILITY SECURITY: ACTIVE` or `INACTIVE` once the security profile is known; late profile updates stay within the current intro and clear on round reset (#1741).
+- The EXT camera now mounts on the wall beside the main door, on a short arm when the wall is flush, instead of a post in front of it; the fallback post stands at least 1.6 m to the side (#1741).
+- LethalCCTV no longer requires LethalLib or LethalNetworkAPI; it uses DawnLib and Y4NGZCore. Every player needs the same build. Saves keep the controls sticky note and a bought CCTV Terminal (#1741).
+- Operator radar: Space+arrows pick the nearest camera, Page Up/Down step the camera list, a security heat strip replaces the legend, and larger glyphs get always-on name pills and floor tabs (#1741).
+- Outlines now come from Y4NGZCore (requires 1.0.14): teammates, tools and the beacon get a blue halo, enemies and traps red, scrap green; pings pop in and fade (#1560, y4ngz313/Y4NGZUpgrades#806).
+- Company Stash and ship CCTV access button scan nodes now need line of sight; the stash scans at 20 m and the operator sticky note at 13 m (#1702).
+- Cameras in repeated rooms pick different views and avoid pointing the same way, none mount inside pipes or vents or clip into their wall, and a new EXT feed watches the main entrance (#1741).
+- The fixtures bundle now carries the Security Drone and its wall bay models, animations and sounds; the existing fixtures are unchanged (#1741).
+- Camera security is now rolled per landing, with heat: each tripped camera raises it and escalates from drone to mark, siren and shutdown. The mainframe's actions are password games (#1741).
+- `Alarm Duration Seconds` now defaults to 10 instead of 15; existing configs keep their stored value (#1741).
+- The Trip Responses settings now default to drone, drone+mark, drone+siren, shutdown, so a quick second trip also marks you (#1741).
+- The Field Operations tablet (Y4NGZUpgrades) can no longer splice Company Stashes or the mainframe; mainframe actions work only at the physical mainframe (#1741).
+- Alarm and lockdown light pulses no longer turn the facility lights back on while a breaker lever is down or the apparatus is out, including rounds that start with the power off (#1741).
+- The facility mainframe now shows a ship-terminal-style screen: win a password game to log in and use its menu; losing locks it for everyone. Its keyboard now sits where your hands reach (#1741).
+- Remote mainframe hacking and controls are removed from the CCTV station; use the physical mainframe terminal. `Allow Remote Hacking` is dropped, not migrated (#1741).
+- Security Drones guard active facilities: tripped cameras launch them; they spread out at a distance, beep, shock, stagger when hit and blow up after 3 shovel hits or a shotgun blast (#1741, #1878).
+- The CCTV radar no longer draws a loot dot for an item whose vanilla radar icon is hidden, so loot aboard a Blacksite hover ship waiting off-site no longer shows at the off-site point (#1702).
+- Cameras now spark on hits and break with their own sounds; `Camera Health` defaults to 3 (three shovel hits, one near or two far shotgun shots), and existing configs keep their saved value (#1741).
+- LethalCCTV tells the terminal's MOONS page whether facility security can activate on each moon and its activation chance, from this machine's Security Systems settings (#1760).
+- Moons that never take a contract, such as Gordion, get no facility security, and the MOONS page shows no security line for them; with Contracted installed the host decides (#1760).
+- The Security Drone now also launches from the nearest vent when no wall bay can serve a trip, and returns to that vent; drone bays now spawn even with the mainframe and stashes disabled (#1741).
+- Mainframe screen: the text fills the glass even when another mod resizes the ship terminal; typing, page and idle sounds no longer burst or repeat, and only the operator hears hack sounds (#1741).
+- ENTRANCE BEACON outlines draw on their own outline pass on each player's own view and no longer show on CCTV feeds (#1741).
+- Mainframe intercom is a PA through the CCTV cameras. A camera that spots you ticks, then locks on red with one tone and flickers the room lights. All players need the same build (#1741).
+- The vanilla `store` page no longer lists the Bodycam while LethalCCTV blocks buying it with OpenBodyCams installed; bodycam routing comes with the CCTV Terminal (#1904).
+- Once owned, the CCTV Terminal reads `INSTALLED` on the vanilla `store` page instead of its price (#1904).
+- Security Drones flying home to the same bay or vent now take turns: the nearest docks while the others wait 2 m apart, so they no longer pass through or stack on each other (#1904).
+- Security drones lose a player who is not marked once they get more than 15 m away, look around where they last saw them for a few seconds, then fly home. #1933
+- A marked player is tracked by security drones anywhere inside the building until the mark ends. #1933
+- Closed doors now block a security drone's view. #1933
+- A security drone flies home after 3 shocks or 45 seconds on its target; a new camera trip can send it again. #1933
+- A security drone backs off and wobbles when a flashlight shines into its lens or a shovel is wound up next to it. #1933
+- New Security Drone settings: Break Off Distance Meters, Search Seconds and Shocks Per Dispatch. #1933
+- The Security Drone's hover is a softer, lower rotor hum (#1933).
+- A security camera that sends a drone after you now plays its own alert sound and flashes white-red three times before holding red; other lock-ons keep the old tone (#1933).
+- Security Drones now charge up for half a second before each zap, with a glowing lens and a rising tone; stepping out of reach, breaking line of sight, a hit or a flinch cancels it (#1933).
+- A Security Drone zap is now a thin white laser to your chest with a light flash and a spark, instead of the white star (#1933).
+- Security Drones no longer beep nonstop while chasing; they beep once when they spot you, lose you, get hit or flinch (#1933).
+- A launching Security Drone now plays a power-up and a launch sound you can hear from its bay or vent (#1933).
+- A saved `Loot Pool` that still names Heavy Caliber Rounds now gives Better Armory's Rifle Rounds: the entry is renamed at start (y4ngz313/Y4NGZUpgrades#820).
+- Security Drones can now be scanned: a red Security Drone node shows from up to 15 m away (#1933).
+- A Security Drone now glows softly around its body: white while it searches or flies home, red while it is on you (#1933).
+- A Security Drone's lens now shines white and turns red only while it is on you (#1933).
+- LethalCCTV's log lines for a failure name what failed and what to check; one start-up line lists its version, files and optional mods #1955
+- The glass cover on the CCTV access button now stays open when you enter the station and press the button, instead of flipping shut and open again (y4ngz313/Y4NGZUpgrades#848).
+- The Camera Cycle Seconds setting is removed from existing configs; nothing used it. #1955
+- The CCTV station's developer keys and editors are removed, with the Enable Operator Debug Tools setting; station positions saved with them are no longer applied. #1955
+- The Operator Arms Trace Logging and Enable Placement Probe settings are removed from existing configs; they only wrote developer log lines. #1955
+- Scheduled lockdown drills are removed, with the Security Protocols Enabled, Protocol Blackout Seconds and Lockdown Drill Cooldown Seconds settings. #1955
+- A missing fixture bundle no longer spawns grey-box stand-ins for the mainframe and stashes; they are left out and the log shows one error. #1955
+- The operator station no longer falls back to its old animation: if the seated animation cannot start, the station still works without it and the log says why. #1955
+- Broken and disabled cameras stay in sync for everyone after the host leaves and hosts again. #1955
+- With First Person View installed, your hands show at the operator station again: First Person View steps aside while you sit there and takes over again when you stand up (#2012).
+- Without Contracted, alarm lockdown gates are now Containment Breach's sliding gates: fitted to each doorway, entrance prompts hidden while shut, sliding open at round end. #1955
+
+## 1.3.2
+
+- New `[HUD] Hide HUD On CCTV Focus` setting (on by default, also on the Y4NGZUI HUD settings page): station focus now hides the HUD through the HUD hold it shares with Monitor Takeover and Y4NGZUI instead of dimming on its own (#1631).
+- Remote CCTV controls no longer check retired power costs (#1560).
+- The ship turret moved to ShipSystems as the TURRET refit; CCTV keeps its facility-turret commands (#1560).
+- The CCTV Terminal is always a normal vanilla ship upgrade, so terminals that list vanilla unlockables, including ShipSystems, show it (#767, #1525).
+- CCTV radar now shares outlined, color-coded markers, readable crew labels, separated stacked blips and a complete legend across live and fallback maps; following a dead player uses their resolved target height for floor filtering (#1529).
+- Seated bodycam selection and the vanilla radar target now stay in sync, the CCTV radar follows that player, and Space+Left/Right cycles radar players even without OpenBodyCams (#1529).
+- While nobody is using CCTV, the grey ship-monitor button cycles radar targets on the vanilla map and the red button switches feeds; the separate CCTV entry button is unchanged (#1529).
+- Spotting arcs and world markers keep their Vanilla look (detection colours; green and red markers) in every HUD theme and hand their presentation to an installed HUD theme package; camera beams keep their detection colours. Requires Y4NGZCore 1.0.12 (#1523).
+- With Ship Systems' Ship cameras refit, its four hull cameras show on the CCTV station as extra pages after the facility cameras; they never set off facility security (#1525).
+- Your first-person arms now stay with your view while you sit down at and stand up from the CCTV station, and are yours again the moment the view hands back; forced exits while seated (ship leaving, death, disconnect, terminal no longer owned) now stop the seated animation at once instead of finishing the 0.87 s stand-up clip (#1614).
+- In operating mode the hacking panel is now drawn sharp on your screen instead of on the low-resolution monitor, which dims meanwhile; it also closes when you die or the mainframe is destroyed or hacked by someone else, and CCTV screen text uses the game's sharp 3270 font (#1614).
+- The mainframe close-up now hides the HUD through the shared hold (`LethalCCTV.Mainframe`), so chat pings no longer show through mid-session (#1614).
+- Requires Y4NGZInteractions 1.0.4 (y4ngz313/Y4NGZUpgrades#660).
+
+## 1.3.1
+
+- Facility cameras no longer build every camera model in the one frame the interior finishes loading: the models are built a few milliseconds per frame afterwards, camera choice and numbering are unchanged, and the camera-spawn log line now shows where the time goes (#1516).
+- Fewer CCTV stalls on first arrival and less steady cost: the monitor's focus-chrome font warm-up runs in three frames instead of one 32 ms step, the fire-exit lamp search and first alarm-lamp clone are spread across frames, radar floor grouping and the contract-marker lookup split into smaller slices, the first station tick no longer runs a 12 ms debug-tools close, and camera lens hum checks, detection cone light writes and Company Stash lockers refresh on a short cadence or only when they change instead of every frame (#1498).
+- The ship monitor camera list is built once per round on its own frame instead of a 24 ms scene scan every 30 seconds, the monitor's first text and font are prepared a frame earlier, and the radar's tile bridges and picture copy now stop at the per-frame budget mid-tile to cut the remaining arrival stalls (#1498).
+- More first-arrival and new-moon CCTV work is spread across frames to reduce 20-140 ms stalls: the CCTV station, monitor overlay, camera page order, radar floor sorting and radar picture copy each build over several frames, and the controls note and alarm light-bar searches look in likely places before searching the whole scene (#1498).
+- Large radar tiles now fill across frames, matching alarm light-bar templates are reused between moons without overriding another interior's art, and monitor-driver scans run on their 30-second cadence instead of every second to reduce CCTV stalls (#1498).
+- First arrival on the ship no longer stacks the CCTV station, note, shader and monitor setup into one 30-40 ms stall: each runs on its own frame and the monitor is built privately over several frames, then appears all at once (#1498).
+- The CCTV controls note no longer triggers a 30-60 ms whole-scene search the first time a ship spawns it: the ship and the save are checked instead, and the scene-wide search runs only when a save listed the note, on its own frame (#1498).
+- CCTV radar setup and alarm expansion searches now spread more work across frames to reduce arrival stutters (#1478).
+- While you are not seated at the CCTV station, the ship monitors now stay within the Unmanned Idle Render Hz budget, and the radar no longer rescans dungeon rooms whenever unrelated objects spawn, for fewer frame spikes during Blacksite raids (#1433).
+- The vanilla ship monitor cameras (radar map, head cam, front-door and interior cams) no longer render while none of their screens is in view, for about 2 ms more per frame away from the ship; the Vanilla Monitor Render Gate setting turns this off (#1433).
+- Interior support cameras now spread their placement search across frames, a few milliseconds each, instead of stalling one frame for 130-176 ms, and interior support placement now uses its full per-frame budget instead of one step per frame; placements are unchanged (#1433).
+- Security cameras keep detecting Y4NGZDebugTools dummies while the host's mob ignore is on (Y4NGZPerformance#48).
+- Hosting a lobby no longer stutters twice for about 100 ms: the CCTV focus HUD scan now runs in small slices over several frames, the CCTV controls note does its full search once per round instead of every quarter second, and the CCTV monitor loads its shaders on earlier frames (#1433).
+- Two round-start CCTV costs of about 100 ms each are now spread over several frames: the CCTV radar map is drawn a few milliseconds per frame after the cameras are assigned, and the facility alarm fixtures stop rescanning the scene while they wait for the fire exits, then place over the next few frames (#1478).
+- Watching the CCTV radar no longer stalls the game for 50-190 ms several times a second: scrap, Mainframe and Company Stash blips now come from tracked lists instead of rescanning the whole scene, and camera and fixture blips find their floor once per round (#1478).
+- CCTV note discovery and spawning now run on separate frames, and monitor bindings share a scene scan with periodic driver checks spread across frames to reduce ship-side stalls (#1478).
+- Sitting down at the CCTV station and leaving it no longer causes 50-170 ms hitches from the HUD scan: the prompt overlay is found within the HUD only and its dimming is set up a few milliseconds per frame, and the seat-entry timings now break down by step for the next playtest (#1478).
+- Diagnostic logging during normal play is now off unless `Performance Timing Logging` is on: station pose and focus entry/exit timings, and the repeating monitor and camera-guard suppression warnings (now one Info line when suppression starts); spawn timings warn only above 20 ms (#1405, #1433).
+- Reloading a save no longer loses the ship's items when the CCTV controls note is in it (#1418).
+- After reloading a save, the CCTV controls note stays attached to the ship again instead of being left behind when the ship flies (#1418).
+- Sitting down at the CCTV station no longer trips the Interactions camera-movement safety stop, since CCTV moves the camera itself during the sit-down (#1418).
+- The sit-down camera can only pull back a short, fixed distance to frame the monitor and ignores a misread monitor position, instead of flinging the view across the ship (#1418).
+- If the operator animation is stopped by another mod or Interactions while you are at the station, you now stand up cleanly instead of being left half-seated (#1418).
+- Requires Y4NGZCore 1.0.11 (#1418).
+
+## 1.3.0
+
+- A lockdown gate closing at the main entrance now also shuts the main-entrance door if it was open, and the door cannot be opened until the gate lifts (#1367).
 - Config now has eight plain-English sections (General, Camera Placement, Security Systems, Company Stashes, Mainframe, Radar, Ship Monitor, Diagnostics) with spaced key names and rewritten descriptions; existing settings move automatically once, with a `.pre-config-v3.bak` backup, and a leftover unused Interior Support entry is removed (#1367).
 - Facility cameras no longer mount on bookshelves, cabinets, panels or other surfaces standing in front of a wall, corners count only between two real walls, and wall cameras prefer the higher mount spots (#1367).
 - Added a host-controlled all-passive camera switch and separate physical mainframe and Company Stash enables, preserving old fixture-off settings (#1367).
@@ -11,7 +146,7 @@
 - Facility cameras now mount only on flat structural walls and ceilings (about a 1.2 m patch), never on railings, pipes, beams or trim; a room without such a surface gets no camera instead of a guessed pose (#1313).
 - Replaced the facility camera's open dome with a closed, low-poly bullet camera, named yaw/pitch pivots and a socket-mounted status light (#1313).
 - Wall alarms now sit centred above doorway sockets at a consistent clearance, require a structural wall patch, and skip unsupported doorways instead of mounting beside the jamb (#1313).
-- Refreshed the package icon and animated promotional logo using captured CCTV footage with a screen-only crop and green title (#1315).
+- Replaced the package icon and animated promotional logo with new camera-pan corridor footage and an OCR-A terminal wordmark, LETHAL over CCTV in cool white on dark bands (#1402).
 - Company Stashes are 15% taller with a raised keypad and matching placement clearance, and scan only within 12 metres (#1313).
 - The facility camera pass now runs inside the level-loading freeze instead of as a ~1 s hitch after generation, and reads entrance, fire-exit and apparatus positions from the dungeon's spawn markers so those cameras place on every peer; wall alarms now wait for the facility's inside doors on every landing, not only the first (#1283).
 - Facility cameras and their props are now placed in one faster pass before the ship starts to descend, instead of over the ten seconds around landing, removing the landing and door-open stutter; placements are unchanged (#1271).
@@ -49,7 +184,7 @@
 - Flattened the default feed and simplified its metadata; old default display settings migrate once while custom values remain (#1061).
 - Requires Core 1.0.10; CCTV wire protocol revision 3 (#1061).
 
-## 1.2.0 - 2026-09-05
+## 1.2.0
 
 ### Added
 
@@ -58,7 +193,7 @@
 
 ### Changed
 
-- The CCTV Terminal is now sold in the vanilla ship-upgrade store at the configured price unless the Y4NGZ terminal shop plugin (Y4NGZTerminalUpgrades) is installed alongside Ship Systems. Previously any Ship Systems install hid the vanilla store entry, so standalone players could not buy the terminal.
+- The CCTV Terminal is now sold in the vanilla ship-upgrade store at the configured price unless the former standalone terminal shop plugin is installed alongside Ship Systems. Previously any Ship Systems install hid the vanilla store entry, so standalone players could not buy the terminal.
 - Lockdown gates now use a textured two-material shutter with a plate atlas instead of the untextured metallic material that rendered black inside facilities. The plate is seated 2 cm in front of the door assembly's front extent, so vanilla facility and mineshaft door handles no longer poke through it.
 - Lockdown door halves now emerge from the frame jambs when closing and retract behind them when opening, instead of appearing fully retracted on the wall outside the frame and sliding inward.
 - Camera placement and the follow-up station, registry, alarm-fixture, and monitor render-texture work are now spread across successive frames after dungeon generation instead of running in the frame the dungeon finishes, removing the landing stutter.
@@ -80,7 +215,7 @@
 
 - Removed the unused CCTV screen outline overlay; the semantic tracking boxes introduced in 1.1.0 replace it.
 
-## 1.1.0 - 2026-08-25
+## 1.1.0
 
 ### Added
 
@@ -119,7 +254,7 @@
 - Retired `Pitch Clamp Degrees` and `Yaw Clamp Degrees`; the signed-off 75-degree pitch and 90-degree yaw limits are now tuned constants.
 - Removed stale entries from the retired `82 - CCTV - Camera Placement`, `88 - CCTV - Exposure`, and `88 - CCTV - Station Props` sections during config-v2 migration.
 
-## 1.0.3 - 2026-08-25
+## 1.0.3
 
 ### Changed
 
@@ -131,7 +266,7 @@
 - Fixed bodycam feeds appearing black or frozen and freezing the monitor while switching past them.
 - Long player names now ellipsize inside a dedicated top-right label lane instead of overlapping the existing CCTV interface.
 
-## 1.0.2 - 2026-08-24
+## 1.0.2
 
 ### Changed
 

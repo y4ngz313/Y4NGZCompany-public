@@ -1,11 +1,11 @@
 using System;
 using Y4NGZCompany.Escalations.Congregation;
+using static Checks;
 
 // #845 D: the ceremony's progress model. Numbers are the defaults CongregationProgress hands
 // ContractsBootstrap's fixed settings.
 internal static class CongregationProgressChecks
 {
-    static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
     static bool Near(double a, double b, double tolerance) => Math.Abs(a - b) <= tolerance;
     static CongregationProgress Fresh() => new CongregationProgress(CongregationProgressSettings.Default);
 

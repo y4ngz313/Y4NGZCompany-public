@@ -1,0 +1,9 @@
+Battery/y4ngz-ship-battery.bundle
+Fuel/y4ngz-fuel-items.bundle
+PaintJobs/y4ngz-ship-paint.bundle
+Shield/y4ngz-ship-shield.bundle
+FuelEfficiency/y4ngz-ship-fuel-efficiency.bundle
+ShipCameras/y4ngz-ship-cameras.bundle
+FlashlightShelf/y4ngz-ship-shelf.bundle
+Turret/y4ngz-ship-turret.bundle
+TurretConsole/y4ngz-turret-console.bundle

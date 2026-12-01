@@ -5,20 +5,16 @@ public class BundyAIChainsaw : BundyAIBase
     private const int LeftSwingAttackIndex = 0;
     private static readonly int[] SingleTargetBasicAttackIndices = { LeftSwingAttackIndex, 1, 2 };
     private static readonly int[] CrowdBasicAttackIndices = { LeftSwingAttackIndex, 1, 2, 3 };
-    // Runtime aim diagnostics showed RightSwing/FullSpin contacts landing ~80-90 degrees off target.
-    // Keep RigLab on the known-good pack-authored left swing until those clips get clip-specific windows.
-    private static readonly int[] RigLabCuratedBasicAttackIndices = { LeftSwingAttackIndex };
     private const float ChainsawSingleSwingContactSeconds = 1.17f;
-    private const float ChainsawFullSpinContactSeconds = 1.55f;
     private const float ChainsawDoubleSwingContactSeconds = 1.47f;
     // Authored clip lengths, measured off the controller graph.
     private const float ChainsawSingleSwingClipSeconds = 2.333f;
-    private const float ChainsawFullSpinClipSeconds = 3.10f;
     private const float ChainsawDoubleSwingClipSeconds = 3.50f;
     private const float ChainsawSingleSwingRecoverSeconds = 2.2f;
-    private const float ChainsawFullSpinRecoverSeconds = 2.9f;
     private const float ChainsawDoubleSwingRecoverSeconds = 3.25f;
-    private const float ChainsawRunDistance = 8f;
+    // The hinge saw (Atk_DoorSaw_HingeJam): the blade meets the hinges at 0.50 s of its 5.50 s clip.
+    private const float ChainsawHingeJamContactSeconds = 0.50f;
+    private const float ChainsawHingeJamClipSeconds = 5.50f;
     private const float AuthoredChainsawWalkSpeed = 0.98f;
     private const float AuthoredChainsawRunSpeed = 3.6f;
     // Job 4.2 (2026-08-04). The walk's cadence reference is deliberately NOT its authored 0.98, and
@@ -45,7 +41,7 @@ public class BundyAIChainsaw : BundyAIBase
     // Rotate Bundy's local forward velocity onto each gait tree's exact authored forward child.
     private const float SourcePackWalkLocomotionAxisYawDegrees = -52.38f;
     private const float SourcePackRunLocomotionAxisYawDegrees = -49.25f;
-    protected override string VariantName => IsRigLabMode ? "Bundy Chainsaw Rig Lab" : "Bundy Chainsaw";
+    protected override string VariantName => "Bundy Chainsaw";
     protected override float WalkSpeed => Y4NGZCompany.Bootstrap.BundyPlugin.ModConfig?.ChainsawWalkSpeed?.Value ?? AuthoredChainsawWalkSpeed;
     protected override float RunSpeed => Y4NGZCompany.Bootstrap.BundyPlugin.ModConfig?.ChainsawRunSpeed?.Value ?? AuthoredChainsawRunSpeed;
     protected override bool UsesLocomotionSpeedMultiplier => true;
@@ -59,7 +55,6 @@ public class BundyAIChainsaw : BundyAIBase
     // Forced-critical finisher pipeline: exact, non-configurable damage keeps the state transition
     // legible. First hit from full health leaves 60; the next landed hit starts the six-second window.
     protected override int BasicAttackDamage => 40;
-    protected override float FinisherChance => (Y4NGZCompany.Bootstrap.BundyPlugin.ModConfig?.ChainsawFinisherChancePercent?.Value ?? 75) / 100f;
     protected override int FinisherBodyCount => 3;
     protected override bool UsesPullStart => true;
     protected override bool BasicActionsEnabled => true;
@@ -70,7 +65,6 @@ public class BundyAIChainsaw : BundyAIBase
     // ChainsawWallImpact cue for wall/stall hits only.
     protected override Y4NGZCompany.Escalations.Bundy.BundyAudioCue BasicAttackDamageAudioCue => Y4NGZCompany.Escalations.Bundy.BundyAudioCue.PlayerHit;
     protected override float BasicAttackDamageAudioVolume => 1f;
-    protected override Y4NGZCompany.Escalations.Bundy.BundyAudioCue FootstepAudioCue => Y4NGZCompany.Escalations.Bundy.BundyAudioCue.ChainsawFootstep;
     protected override Y4NGZCompany.Escalations.Bundy.BundyAudioCue? FinisherDamageAudioCue => Y4NGZCompany.Escalations.Bundy.BundyAudioCue.ChainsawFinisherDamage;
     // #293: the pull start plays its authored cord-yank/catch sequence, and the running loop
     // enters under its tail (see the pull-start latch in BundyAIBase.Audio). The generic rev is
@@ -142,12 +136,7 @@ public class BundyAIChainsaw : BundyAIBase
     // emote and the saw was flung around one-handed. Every other upper-body-active state holds the grip:
     // 0.92 in locomotion, 0.72-0.86 during basic attacks. ClassifyClipName now matches Chainsaw_Taunt into
     // the locomotion bucket, so the taunt keeps both hands on the tool and reads with weight.
-    // Note this flag never actually suppressed the clip in play — BlockedTargetTauntsEnabled below is true
-    // and PlayEmote(TauntEmoteIndex) fires from the blocked-pursuit path regardless, so the bad-looking
-    // taunt was already shipping on an 8s cooldown; the classifier fix repairs that path too.
     protected override bool TauntsEnabled => true;
-    protected override bool BlockedTargetTauntsEnabled => true;
-    protected override bool UsesBatterySabotageDiversion => !IsRigLabMode;
     protected override void PlayStaggerAnimation(int staggerType) => PlayStagger(staggerType);
     protected override bool UsesAttackLunge => true;
     protected override float AttackLungeSpeed => Y4NGZCompany.Bootstrap.BundyPlugin.ModConfig?.ChainsawLungeSpeed?.Value ?? 11f;
@@ -157,7 +146,6 @@ public class BundyAIChainsaw : BundyAIBase
     protected override float BasicAttackContactVerticalOffset => 1.05f;
     protected override float AttackActiveLeadSeconds => 0.16f;
     protected override float AttackActiveTrailSeconds => 0.22f;
-    protected override bool UsesBasicAttackVisualExit => IsRigLabMode;
     // R39 A1: config-backed for live dialing at the attack exit seam. Defaults preserve the shipped
     // 0.04 s blend exactly.
     protected override float BasicAttackVisualExitBlendSeconds =>
@@ -208,11 +196,10 @@ public class BundyAIChainsaw : BundyAIBase
         return distance > AttackLungeStopDistance + 0.5f;
     }
 
-    // #281: the chain attack alternates the two single swings, opener first. RigLab keeps its
-    // curated left-swing-only diet (RightSwing contact windows were measured ~80-90 degrees off).
+    // #281: the chain attack alternates the two single swings, opener first.
     private static readonly int[] ChainAttackSwingPattern = { LeftSwingAttackIndex, 1 };
     protected override int[] ChainAttackPattern => ChainAttackSwingPattern;
-    protected override float ChainAttackChance => IsRigLabMode ? 0f : 0.3f;
+    protected override float ChainAttackChance => 0.3f;
     // #281: reps 2+ crossfade from the live pose into the next swing. Handoff at 0.70 of the
     // 2.333s single-swing clip (~1.63s) sits well past its 1.17s contact; entering the next clip
     // 0.15 in (~0.35s) skips the neutral wind-in so the pair reads as one figure-8.
@@ -222,18 +209,14 @@ public class BundyAIChainsaw : BundyAIBase
         Y4NGZCompany.Bootstrap.BundyPlugin.ModConfig?.ChainsawChainAttackEntryOffsetFraction?.Value ?? 0.15f;
     protected override float ChainAttackCrossFadeSeconds =>
         Y4NGZCompany.Bootstrap.BundyPlugin.ModConfig?.ChainsawChainAttackBlendSeconds?.Value ?? 0.30f;
-    // #282: the spin loop repeats FullSpinSwing (3.10s clip); re-trigger at ~0.8 of the clip so
-    // each revolution mostly completes before the next blends in. Rolled only when surrounded or
-    // at point-blank (see RollComboAttack).
+    // The spin attack plays FullSpinSwing for 3-4 revolutions on BundySpinSchedule's timeline: one
+    // wind-up, cross-faded middle revolutions, one wind-down. Rolled only when surrounded or at
+    // point-blank (see RollComboAttack).
     protected override int SpinLoopAttackIndex => 2;
-    protected override float SpinLoopChance => IsRigLabMode ? 0f : 0.25f;
-    protected override float SpinLoopRepIntervalSeconds => 2.48f;
+    protected override float SpinLoopChance => 0.25f;
 
     protected override int SelectBasicAttackIndex(int nearbyLivingPlayerCount, int lastAttackIndex)
     {
-        if (IsRigLabMode)
-            return SelectFromAttackSet(RigLabCuratedBasicAttackIndices, lastAttackIndex);
-
         int[] attackIndices = nearbyLivingPlayerCount >= 2
             ? CrowdBasicAttackIndices
             : SingleTargetBasicAttackIndices;
@@ -272,9 +255,11 @@ public class BundyAIChainsaw : BundyAIBase
             case 1: // Chainsaw_Attack_RightSwing: contact at ~0.50 normalized of 2.333s.
                 return ChainsawSingleSwingContactSeconds;
             case 2: // Chainsaw_Attack_FullSpinSwing: contact at ~0.50 normalized of 3.10s.
-                return ChainsawFullSpinContactSeconds;
+                return BundySpinSchedule.ContactSeconds;
             case 3: // Chainsaw_Attack_DoubleSwing: contact at ~0.42 normalized of 3.50s.
                 return ChainsawDoubleSwingContactSeconds;
+            case 4: // Atk_DoorSaw_HingeJam: the blade enters the hinges.
+                return ChainsawHingeJamContactSeconds;
             default:
                 return base.GetBasicAttackImpactDelay(attackIndex);
         }
@@ -288,9 +273,11 @@ public class BundyAIChainsaw : BundyAIBase
             case 1: // Chainsaw_Attack_RightSwing
                 return ChainsawSingleSwingClipSeconds;
             case 2: // Chainsaw_Attack_FullSpinSwing
-                return ChainsawFullSpinClipSeconds;
+                return BundySpinSchedule.ClipSeconds;
             case 3: // Chainsaw_Attack_DoubleSwing
                 return ChainsawDoubleSwingClipSeconds;
+            case 4: // Atk_DoorSaw_HingeJam
+                return ChainsawHingeJamClipSeconds;
             default:
                 return base.GetBasicAttackClipLengthSeconds(attackIndex);
         }
@@ -303,27 +290,14 @@ public class BundyAIChainsaw : BundyAIBase
             case 0:
             case 1:
                 return ChainsawSingleSwingRecoverSeconds;
-            case 2:
-                return ChainsawFullSpinRecoverSeconds;
+            case 2: // Chainsaw_Attack_FullSpinSwing recovers when the animator has left the spin.
+                return BundySpinSchedule.ExitSeconds;
             case 3:
                 return ChainsawDoubleSwingRecoverSeconds;
+            case 4: // Atk_DoorSaw_HingeJam: the action ends once the kick's follow-through has played.
+                return BundyDoorSawRules.HingeSawActionEndSeconds;
             default:
                 return base.GetBasicAttackRecoverDelay(attackIndex);
-        }
-    }
-
-    protected override float GetBasicAttackVisualExitNormalizedTime(int attackIndex)
-    {
-        switch (attackIndex)
-        {
-            case 0: // Chainsaw_Attack_LeftSwing exits before the controller's 0.85 -> Idle blend.
-            case 1: // Chainsaw_Attack_RightSwing exits before the controller's 0.85 -> Idle blend.
-                return Y4NGZCompany.Bootstrap.BundyPlugin.ModConfig?.ChainsawAttackVisualExitSwingThreshold?.Value ?? 0.82f;
-            case 2: // Chainsaw_Attack_FullSpinSwing has the same generated transition shape.
-            case 3: // Chainsaw_Attack_DoubleSwing has the same generated transition shape.
-                return Y4NGZCompany.Bootstrap.BundyPlugin.ModConfig?.ChainsawAttackVisualExitHeavyThreshold?.Value ?? 0.83f;
-            default:
-                return base.GetBasicAttackVisualExitNormalizedTime(attackIndex);
         }
     }
 
@@ -351,7 +325,8 @@ public class BundyAIChainsaw : BundyAIBase
     /// </summary>
     protected override int SelectFinisherBodyIndex(int lastBodyIndex)
     {
-        return SelectAvailableChainsawFinisherBodyIndex(base.SelectFinisherBodyIndex(lastBodyIndex));
+        int preferred = SelectAvailableChainsawFinisherBodyIndex(base.SelectFinisherBodyIndex(lastBodyIndex));
+        return SelectClearChainsawFinisherBodyIndex(preferred);
     }
 
     protected override bool TryBeginPairedFinisher(GameNetcodeStuff.PlayerControllerB victim, int entryIndex, int bodyIndex)

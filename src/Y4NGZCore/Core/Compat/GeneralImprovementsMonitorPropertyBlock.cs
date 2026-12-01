@@ -164,15 +164,6 @@ namespace Y4NGZCompany.Core.Compat
             catch { _renderer.SetPropertyBlock(_working); }
         }
 
-        internal bool StillOwnsRenderer()
-        {
-            if (_released || _renderer == null) return false;
-            _probe.Clear();
-            try { _renderer.GetPropertyBlock(_probe, _materialIndex); }
-            catch { _renderer.GetPropertyBlock(_probe); }
-            return Mathf.Approximately(_probe.GetFloat(OwnerProperty), _ownerToken);
-        }
-
         internal void Release()
         {
             if (_released) return;

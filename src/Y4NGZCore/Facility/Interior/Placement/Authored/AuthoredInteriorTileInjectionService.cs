@@ -18,16 +18,6 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
             RestoreInjectedRules("run reset");
         }
 
-        internal static void ApplyForLevel(RoundManager round, params string[] objectKinds)
-        {
-            RestoreInjectedRules("new generation");
-
-            if (round?.currentLevel?.dungeonFlowTypes == null || round.dungeonFlowTypes == null)
-                return;
-
-            ApplyForFlowEntries(round, round.currentLevel.dungeonFlowTypes, objectKinds);
-        }
-
         internal static void ApplyForApprovedFlows(RoundManager round, IReadOnlyList<IntWithRarity> approvedFlows, params string[] objectKinds)
         {
             ApplyForApprovedFlows(round, approvedFlows, true, objectKinds);

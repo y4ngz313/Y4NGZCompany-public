@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <!-- #1301 bloody footprints. The real plain-BCL sources, not copies: contamination, the owner
+         step rules, the pool registry, the budget and timed fade, the host token bucket and ring,
+         and the Footprint/FootprintSnapshot codecs were split out of the Unity side for this.
+
+         BloodFXFootprints.cs, BloodFXFootprintRenderer.cs, BloodFXFootprintPatches.cs,
+         BloodFXRigidFrame.cs and BloodFXDecalRegistry.cs are deliberately NOT linked: they name
+         PlayerControllerB, NetworkManager, DecalProjector and UnityEngine. Foot-bone rays,
+         parenting, projector fades, relay delivery and the join snapshot need an in-game check
+         with a host and clients; source spelling is not evidence of those effects. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWire.cs" Link="BloodFXWire.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWireWriter.cs" Link="BloodFXWireWriter.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWireReader.cs" Link="BloodFXWireReader.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXFootprintWire.cs" Link="BloodFXFootprintWire.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXPoolRegistry.cs" Link="BloodFXPoolRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXFootprintContamination.cs" Link="BloodFXFootprintContamination.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXFootprintContacts.cs" Link="BloodFXFootprintContacts.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXFootprintLedger.cs" Link="BloodFXFootprintLedger.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXFootprintRelay.cs" Link="BloodFXFootprintRelay.cs" />
+  </ItemGroup>
+</Project>

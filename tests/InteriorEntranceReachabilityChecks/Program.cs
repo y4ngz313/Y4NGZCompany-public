@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Y4NGZCompany.Facility.Interior;
+using static Checks;
 
 namespace InteriorEntranceReachabilityChecks
 {
@@ -20,6 +21,11 @@ namespace InteriorEntranceReachabilityChecks
         private const float MineshaftEntranceAnchorY = -182.18f;
         private const float MineshaftMainframeFloorY = -232.99f;
         private const float MineshaftDeepExitAnchorY = -239.90f;
+
+        private const InteriorEntranceAnchorPolicy.ReachabilityOrigins EntrancesAndLift =
+            InteriorEntranceAnchorPolicy.ReachabilityOrigins.EntrancesAndLift;
+        private const InteriorEntranceAnchorPolicy.ReachabilityOrigins EntrancesOnly =
+            InteriorEntranceAnchorPolicy.ReachabilityOrigins.EntrancesOnly;
 
         private static int _passed;
         private static int _failed;
@@ -56,6 +62,28 @@ namespace InteriorEntranceReachabilityChecks
             Run("an entrance anchor 0.5 m inside the XZ faces is held, 0.4 m is not", EntranceAnchorXZInsetBoundary);
             Run("an entrance anchor 0.5 m past the vertical faces is held, 0.6 m is not", EntranceAnchorVerticalBoundary);
             Run("the live StartRoom entrance anchor is held by its tile", LiveStartRoomHoldsEntranceAnchor);
+            Run("calist validated recompute empty keeps provisional fail-open", CalistValidatedRecomputeEmptyKeepsProvisionalFailOpen);
+            Run("validated anchors that reach a tile restore the veto", ValidatedReachRestoresVeto);
+            Run("a validated sample below the fail-open minimum restores the veto", ValidatedTinySampleRestoresVeto);
+            Run("an unsuppressed round with nothing reachable takes the validated verdicts", UnsuppressedNothingToKeepTakesValidated);
+            Run("provisional reachable verdicts outlive validated anchors that reach nothing", ProvisionalReachOutlivesEmptyValidated);
+            Run("suppressed round with a provisional positive keeps the latch after an empty validated recompute", SuppressedProvisionalPositiveKeepsLatchAfterEmptyValidated);
+            Run("a tile only the lift landing reaches is reachable", LiftOnlyTileIsReachable);
+            Run("a lift-only tile keeps its entrance distance", LiftOnlyTileKeepsEntranceDistance);
+            Run("a caller's own entrance list stays entrance-only", OwnEntranceListStaysEntranceOnly);
+            Run("no elevator gives today's verdicts", NoElevatorGivesTodaysVerdicts);
+            Run("a lift no entrance reaches the top of gives no origin", LiftTopUnreachedGivesNoOrigin);
+            Run("a bottom landing that fails anchor validation gives no origin", LiftBottomRejectedGivesNoOrigin);
+            Run("a landing that reaches no other tile gives no origin", LiftIslandGivesNoOrigin);
+            Run("lift-only tiles give the base recovery, latch and promotion decisions", LiftOnlyTilesGiveBaseDecisions);
+            Run("one entrance positive gives the base decisions beside lift-only tiles", EntrancePositiveGivesBaseDecisionsBesideLiftOnlyTiles);
+            Run("a lift point gone after acceptance on the same controller re-decides the origin", LiftPointGoneRedecidesOrigin);
+            Run("a lift point that appears after refusal on the same controller re-decides the origin", LiftPointAppearsRedecidesOrigin);
+            Run("a landing near its tile's edge never counts that tile as another", LandingNearTileEdgeIsOwnTile);
+            Run("an entrance-only request refuses a lift-only tile and a normal request admits it", EntranceOnlyRequestRefusesLiftOnlyTile);
+            Run("a player-route request proves its walk in band and off band", PlayerRouteIgnoresEntranceBand);
+            Run("suppressed or unvalidated anchors give a player route no origin", PlayerRouteNeedsValidatedUnsuppressedAnchors);
+            Run("only an accepted lift whose top a player walks to starts a player route", PlayerRouteLiftNeedsWalkedTop);
 
             if (_failed == 0)
             {
@@ -287,6 +315,10 @@ namespace InteriorEntranceReachabilityChecks
             internal bool Suppressed { get; private set; }
             internal int RefreshCount { get; private set; }
 
+            /// <summary>The verdict tally the transition leaves behind (what GetEntranceReachabilityTally reads).</summary>
+            internal int TilesEvaluated { get; private set; }
+            internal int TilesReachable { get; private set; }
+
             internal InteriorEntranceAnchorPolicy.EntranceRecoveryStep Fail(int tilesEvaluated, int tilesReachable)
             {
                 InteriorEntranceAnchorPolicy.EntranceRecoveryStep step =
@@ -305,6 +337,63 @@ namespace InteriorEntranceReachabilityChecks
 
                 Suppressed = true;
                 return InteriorEntranceAnchorPolicy.EntranceRecoveryStep.SuppressVeto;
+            }
+
+            internal bool RefreshAttempted => _refreshAttempted;
+
+            /// <summary>
+            /// Mirrors the provisional -> validated transition in
+            /// InteriorAnchorService.GetInteriorEntrancePositions: only a validated set the policy
+            /// accepts ends the latch and frees the refresh rung; a kept provisional state leaves both.
+            /// The provisional positives are laid back over the validated verdicts only when the round
+            /// was not suppressed (assumed disjoint from the validated reachable tiles, all among the
+            /// tiles re-probed); a suppressed round already allows every tile and Reevaluate reads the
+            /// tally as current-anchor evidence.
+            /// </summary>
+            internal InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome ResolveValidatedAnchors(
+                int provisionalReachable,
+                int validatedEvaluated,
+                int validatedReachable)
+            {
+                bool wasSuppressed = Suppressed;
+                InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome outcome =
+                    DecideRecompute(wasSuppressed, provisionalReachable, validatedEvaluated, validatedReachable);
+                TilesEvaluated = validatedEvaluated;
+                TilesReachable = validatedReachable;
+                if (outcome == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.AcceptValidated)
+                {
+                    if (wasSuppressed)
+                    {
+                        Suppressed = false;
+                        _refreshAttempted = false;
+                    }
+
+                    return outcome;
+                }
+
+                if (!wasSuppressed)
+                    TilesReachable += provisionalReachable;
+
+                return outcome;
+            }
+
+            /// <summary>Mirrors InteriorAnchorService.ReevaluateReachabilitySuppression.</summary>
+            internal void Reevaluate(int tilesEvaluated, int tilesReachable)
+            {
+                if (!Suppressed || !InteriorEntranceAnchorPolicy.ShouldRestoreVeto(tilesEvaluated, tilesReachable))
+                    return;
+
+                Suppressed = false;
+                _refreshAttempted = false;
+            }
+
+            /// <summary>
+            /// Mirrors InteriorAnchorService.IsTileReachableFromEntrance for a tile whose cached
+            /// verdict is <paramref name="tileVerdict"/>.
+            /// </summary>
+            internal bool IsTileReachable(bool tileVerdict)
+            {
+                return Suppressed || tileVerdict;
             }
         }
 
@@ -376,6 +465,121 @@ namespace InteriorEntranceReachabilityChecks
                 "A cleared verdict cache is no evidence either way.");
         }
 
+        private static void CalistValidatedRecomputeEmptyKeepsProvisionalFailOpen()
+        {
+            // #1741 X2, Calist (FracturedComplexFlow, y ~ -501): the first scan ran before the
+            // inside entrance teleports existed, pathed 26 tiles from the surface main entrance and
+            // reached none, and the refresh validated nothing, so the round failed open. Half a
+            // second later four inside anchors validated and reached none of 29 tiles either; the
+            // veto they restored excluded every tile and no drone bay could be placed.
+            Assert(DecideRecompute(provisionalSuppressed: true, provisionalReachable: 0, validatedEvaluated: 29, validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.KeepProvisional,
+                "Validated anchors that reach nothing must not end the fail-open.");
+
+            var ladder = new RecoveryLadder(InteriorEntranceAnchorPolicy.EntranceRefreshOutcome.Unvalidated);
+            Assert(ladder.Fail(26, 0) == InteriorEntranceAnchorPolicy.EntranceRecoveryStep.SuppressVeto,
+                "The provisional round must fail open, as it did.");
+            Assert(ladder.ResolveValidatedAnchors(provisionalReachable: 0, validatedEvaluated: 29, validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.KeepProvisional,
+                "The transition must keep the provisional state.");
+            Assert(ladder.Suppressed && ladder.RefreshAttempted,
+                "The latch and the spent refresh rung must survive the transition.");
+            Assert(ladder.IsTileReachable(tileVerdict: false),
+                "An ordinary tile the validated anchors could not path to must stay placeable, not vetoed.");
+            Assert(ladder.Fail(29, 0) == InteriorEntranceAnchorPolicy.EntranceRecoveryStep.None,
+                "The kept fail-open must not re-enter the recovery ladder.");
+
+            ladder.Reevaluate(30, 1);
+            Assert(!ladder.Suppressed, "A later reachable tile must still end the kept fail-open.");
+            Assert(!ladder.IsTileReachable(tileVerdict: false),
+                "Once the veto is back, a tile the anchors cannot reach is vetoed again.");
+        }
+
+        private static void ValidatedReachRestoresVeto()
+        {
+            Assert(DecideRecompute(provisionalSuppressed: true, provisionalReachable: 0, validatedEvaluated: 1, validatedReachable: 1)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.AcceptValidated,
+                "One tile reached from the validated anchors is the evidence that ends the fail-open.");
+
+            var ladder = new RecoveryLadder(InteriorEntranceAnchorPolicy.EntranceRefreshOutcome.Unvalidated);
+            ladder.Fail(26, 0);
+            Assert(ladder.ResolveValidatedAnchors(provisionalReachable: 0, validatedEvaluated: 1, validatedReachable: 1)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.AcceptValidated,
+                "The transition must accept validated anchors that reach a tile.");
+            Assert(!ladder.Suppressed && !ladder.RefreshAttempted,
+                "An accepted validated set must end the latch and free the refresh rung.");
+            Assert(!ladder.IsTileReachable(tileVerdict: false),
+                "With the veto back, a tile the validated anchors cannot reach is vetoed.");
+        }
+
+        private static void ValidatedTinySampleRestoresVeto()
+        {
+            Assert(DecideRecompute(
+                       provisionalSuppressed: true,
+                       provisionalReachable: 0,
+                       validatedEvaluated: InteriorEntranceAnchorPolicy.MinTilesForFailOpen - 1,
+                       validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.AcceptValidated,
+                "A sample below the fail-open minimum must not count against the validated anchors.");
+            Assert(DecideRecompute(
+                       provisionalSuppressed: true,
+                       provisionalReachable: 0,
+                       validatedEvaluated: InteriorEntranceAnchorPolicy.MinTilesForFailOpen,
+                       validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.KeepProvisional,
+                "The minimum sample itself must count against them.");
+        }
+
+        private static void UnsuppressedNothingToKeepTakesValidated()
+        {
+            Assert(DecideRecompute(provisionalSuppressed: false, provisionalReachable: 0, validatedEvaluated: 0, validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.AcceptValidated,
+                "With no latch and no reachable verdict the transition is the plain swap.");
+            Assert(DecideRecompute(provisionalSuppressed: false, provisionalReachable: 0, validatedEvaluated: 29, validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.AcceptValidated,
+                "Nothing provisional to keep means the validated verdicts stand, even all-unreachable.");
+        }
+
+        private static void ProvisionalReachOutlivesEmptyValidated()
+        {
+            Assert(DecideRecompute(provisionalSuppressed: false, provisionalReachable: 2, validatedEvaluated: 5, validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.KeepProvisional,
+                "Reachable provisional verdicts must not be thrown away for validated anchors that reach nothing.");
+
+            var ladder = new RecoveryLadder(InteriorEntranceAnchorPolicy.EntranceRefreshOutcome.Rescan);
+            Assert(ladder.ResolveValidatedAnchors(provisionalReachable: 2, validatedEvaluated: 5, validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.KeepProvisional,
+                "The transition must keep the provisional verdicts.");
+            Assert(!ladder.Suppressed, "Keeping provisional verdicts must never latch a round that was not suppressed.");
+            Assert(ladder.TilesReachable == 2 && ladder.IsTileReachable(tileVerdict: true),
+                "An unsuppressed round keeps the provisional positives, so those tiles stay allowed.");
+            Assert(ladder.Fail(ladder.TilesEvaluated, ladder.TilesReachable) == InteriorEntranceAnchorPolicy.EntranceRecoveryStep.None,
+                "The inherited positives must keep the recovery ladder from latching the round.");
+            Assert(!ladder.Suppressed, "The inherited positives are not restore evidence; the round was never latched.");
+        }
+
+        private static void SuppressedProvisionalPositiveKeepsLatchAfterEmptyValidated()
+        {
+            // A suppressed round keeps collecting verdicts, so it can hold one provisional positive.
+            // Laying that positive back over the validated verdicts would hand
+            // ReevaluateReachabilitySuppression a reachable tile the validated probe never found.
+            var ladder = new RecoveryLadder(InteriorEntranceAnchorPolicy.EntranceRefreshOutcome.Unvalidated);
+            Assert(ladder.Fail(26, 0) == InteriorEntranceAnchorPolicy.EntranceRecoveryStep.SuppressVeto,
+                "The provisional round must fail open.");
+            Assert(ladder.ResolveValidatedAnchors(provisionalReachable: 1, validatedEvaluated: 29, validatedReachable: 0)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.KeepProvisional,
+                "Validated anchors that reach nothing keep the provisional state.");
+            Assert(ladder.Suppressed && ladder.RefreshAttempted,
+                "The latch and the spent refresh rung must survive the transition.");
+            Assert(ladder.TilesEvaluated == 29 && ladder.TilesReachable == 0,
+                "A suppressed round keeps the validated verdicts; the provisional positive must not be restored.");
+
+            ladder.Reevaluate(ladder.TilesEvaluated, ladder.TilesReachable);
+            Assert(ladder.Suppressed, "A stale provisional positive must not end the latch the validated probe failed to earn back.");
+            Assert(ladder.IsTileReachable(tileVerdict: false),
+                "An ordinary tile must stay placeable while the latch stands.");
+        }
+
         private static void SnapAdoptionStaysSubMetre()
         {
             // Entrance-room attribution discriminates at 0.5 m XZ containment and a 4 m centre
@@ -433,6 +637,239 @@ namespace InteriorEntranceReachabilityChecks
                 "A surface anchor above the interior is never held by a deep tile.");
         }
 
+        private static void LiftOnlyTileIsReachable()
+        {
+            ReachabilityVerdict verdict = InteriorEntranceAnchorPolicy.DecideReachability(EntrancesAndLift, false, 61f, true);
+            Assert(verdict.Reachable, "A tile no entrance reaches but the lift landing does must be reachable.");
+        }
+
+        private static void LiftOnlyTileKeepsEntranceDistance()
+        {
+            Assert(Math.Abs(InteriorEntranceAnchorPolicy.DecideReachability(EntrancesAndLift, false, 61f, true).Distance - 61f) < 0.001f,
+                "A lift-only tile must keep the entrance estimate, never a distance from the landing.");
+            Assert(Math.Abs(InteriorEntranceAnchorPolicy.DecideReachability(EntrancesAndLift, false, 61f, false).Distance - 61f) < 0.001f,
+                "The distance must be the same with and without a lift path.");
+            foreach (bool liftComplete in new[] { true, false })
+            {
+                ReachabilityVerdict reached = InteriorEntranceAnchorPolicy.DecideReachability(EntrancesAndLift, true, 42f, liftComplete);
+                Assert(reached.Reachable, $"A tile an entrance reached must be reachable whatever the lift found (liftComplete={liftComplete}).");
+                Assert(Math.Abs(reached.Distance - 42f) < 0.001f,
+                    $"A tile an entrance reached must keep its entrance path length (liftComplete={liftComplete}).");
+            }
+        }
+
+        private static void OwnEntranceListStaysEntranceOnly()
+        {
+            Assert(!InteriorEntranceAnchorPolicy.ShouldTryLiftOrigin(EntrancesOnly, true, false),
+                "An entrance-only answer must never path from the lift landing, usable or not.");
+            Assert(!InteriorEntranceAnchorPolicy.DecideReachability(EntrancesOnly, false, 61f, true).Reachable,
+                "An entrance-only answer must not count a lift path as reachable.");
+        }
+
+        private static void NoElevatorGivesTodaysVerdicts()
+        {
+            Assert(LiftOrigin(false, true, true, true) == InteriorEntranceAnchorPolicy.LiftOriginOutcome.NoLift,
+                "An interior with no lift must give no origin.");
+            Assert(!InteriorEntranceAnchorPolicy.ShouldTryLiftOrigin(EntrancesAndLift, false, false),
+                "With no usable origin no tile may pay for a lift path.");
+            foreach (bool entranceComplete in new[] { true, false })
+            {
+                ReachabilityVerdict verdict = InteriorEntranceAnchorPolicy.DecideReachability(EntrancesAndLift, entranceComplete, 61f, false);
+                Assert(verdict.Reachable == entranceComplete && Math.Abs(verdict.Distance - 61f) < 0.001f,
+                    $"With no lift path the verdict must be the entrance verdict alone (entranceComplete={entranceComplete}).");
+            }
+        }
+
+        private static void LiftTopUnreachedGivesNoOrigin()
+        {
+            Assert(LiftOrigin(true, true, false, true) == InteriorEntranceAnchorPolicy.LiftOriginOutcome.TopUnreached,
+                "A lift whose top point no validated entrance anchor reaches must give no origin.");
+        }
+
+        private static void LiftBottomRejectedGivesNoOrigin()
+        {
+            Assert(LiftOrigin(true, false, true, true) == InteriorEntranceAnchorPolicy.LiftOriginOutcome.BottomRejected,
+                "A bottom landing that fails entrance-anchor validation must give no origin.");
+        }
+
+        private static void LiftIslandGivesNoOrigin()
+        {
+            Assert(LiftOrigin(true, true, true, false) == InteriorEntranceAnchorPolicy.LiftOriginOutcome.Island,
+                "A landing that reaches no tile other than its own must give no origin.");
+            Assert(LiftOrigin(true, true, true, true) == InteriorEntranceAnchorPolicy.LiftOriginOutcome.Accepted,
+                "A landing that meets all three conditions must be an origin.");
+        }
+
+        private static void LiftOnlyTilesGiveBaseDecisions()
+        {
+            const int min = InteriorEntranceAnchorPolicy.MinTilesForFailOpen;
+            int evaluated = 0;
+            int reachable = 0;
+            for (int i = 0; i < min; i++)
+            {
+                Assert(InteriorEntranceAnchorPolicy.DecideReachability(EntrancesAndLift, false, 61f, true).Reachable,
+                    "A lift-aware answer must admit a tile only the lift landing reaches.");
+                InteriorEntranceAnchorPolicy.AddToReachabilityTally(false, false, ref evaluated, ref reachable);
+            }
+
+            Assert(evaluated == min && reachable == 0,
+                $"Lift-only tiles must tally as evaluated and unreached, got ({evaluated}, {reachable}).");
+            Assert(Decide(alreadySuppressed: false, anchorRefreshAttempted: false, evaluated, reachable)
+                   == InteriorEntranceAnchorPolicy.EntranceRecoveryStep.RefreshAnchors,
+                "Lift-only tiles must not stop the recovery ladder's anchor refresh.");
+            Assert(Decide(alreadySuppressed: false, anchorRefreshAttempted: true, evaluated, reachable)
+                   == InteriorEntranceAnchorPolicy.EntranceRecoveryStep.SuppressVeto,
+                "Lift-only tiles must not stop the fail-open after a spent refresh.");
+            Assert(!InteriorEntranceAnchorPolicy.ShouldRestoreVeto(evaluated, reachable),
+                "Lift-only tiles must not end the fail-open latch.");
+            Assert(DecideRecompute(true, 0, evaluated, reachable)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.KeepProvisional,
+                "Lift-only tiles must not let validated anchors end a latched fail-open.");
+            Assert(DecideRecompute(false, 1, evaluated, reachable)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.KeepProvisional,
+                "Lift-only tiles must not let validated anchors replace the provisional positives.");
+        }
+
+        private static void EntrancePositiveGivesBaseDecisionsBesideLiftOnlyTiles()
+        {
+            const int min = InteriorEntranceAnchorPolicy.MinTilesForFailOpen;
+            int evaluated = 0;
+            int reachable = 0;
+            InteriorEntranceAnchorPolicy.AddToReachabilityTally(true, true, ref evaluated, ref reachable);
+            Assert(evaluated == 0 && reachable == 0, "A tile an entrance anchor stands in must add nothing to the tally.");
+            InteriorEntranceAnchorPolicy.AddToReachabilityTally(false, true, ref evaluated, ref reachable);
+            for (int i = 1; i < min; i++)
+                InteriorEntranceAnchorPolicy.AddToReachabilityTally(false, false, ref evaluated, ref reachable);
+
+            Assert(evaluated == min && reachable == 1,
+                $"One entrance positive beside lift-only tiles must tally ({min}, 1), got ({evaluated}, {reachable}).");
+            foreach (bool anchorRefreshAttempted in new[] { false, true })
+            {
+                Assert(Decide(false, anchorRefreshAttempted, evaluated, reachable) == InteriorEntranceAnchorPolicy.EntranceRecoveryStep.None,
+                    $"One entrance positive must leave the gate alone (anchorRefreshAttempted={anchorRefreshAttempted}).");
+            }
+
+            Assert(InteriorEntranceAnchorPolicy.ShouldRestoreVeto(evaluated, reachable),
+                "One entrance positive must end the fail-open latch.");
+            Assert(DecideRecompute(true, 0, evaluated, reachable)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.AcceptValidated,
+                "Validated anchors with one entrance positive must end a latched fail-open.");
+            Assert(DecideRecompute(false, 1, evaluated, reachable)
+                   == InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome.AcceptValidated,
+                "Validated anchors with one entrance positive must replace the provisional positives.");
+        }
+
+        private static void LiftPointGoneRedecidesOrigin()
+        {
+            var decided = new LiftOriginInputs(1, 2, 3);
+            Assert(LiftOrigin(decided.HasBothPoints, true, true, true) == InteriorEntranceAnchorPolicy.LiftOriginOutcome.Accepted,
+                "The lift decided with both points must have been accepted.");
+            var current = new LiftOriginInputs(1, 2, 0);
+            Assert(InteriorEntranceAnchorPolicy.ShouldRedecideLiftOrigin(decided, current),
+                "A bottom point gone from the same controller must re-decide the origin.");
+            Assert(LiftOrigin(current.HasBothPoints, true, true, true) == InteriorEntranceAnchorPolicy.LiftOriginOutcome.NoLift,
+                "The new decision for a lift without its bottom point must give no origin.");
+            Assert(!InteriorEntranceAnchorPolicy.ShouldRedecideLiftOrigin(decided, new LiftOriginInputs(1, 2, 3)),
+                "An unchanged lift must not be decided again.");
+        }
+
+        private static void LiftPointAppearsRedecidesOrigin()
+        {
+            var decided = new LiftOriginInputs(1, 2, 0);
+            Assert(LiftOrigin(decided.HasBothPoints, true, true, true) == InteriorEntranceAnchorPolicy.LiftOriginOutcome.NoLift,
+                "A lift decided without its bottom point must have been refused.");
+            var current = new LiftOriginInputs(1, 2, 3);
+            Assert(InteriorEntranceAnchorPolicy.ShouldRedecideLiftOrigin(decided, current),
+                "A bottom point that appears on the same controller must re-decide the origin.");
+            Assert(current.HasBothPoints, "The lift must then have both its points.");
+            Assert(InteriorEntranceAnchorPolicy.ShouldRedecideLiftOrigin(current, new LiftOriginInputs(1, 2, 4)),
+                "A replaced bottom point must re-decide the origin.");
+        }
+
+        // The same 10 x 4 x 10 m tile at the origin as HeldByBoxTile.
+        private static void LandingNearTileEdgeIsOwnTile()
+        {
+            Assert(LiftLandingHeldByBoxTile(0.25f, 1f, 5f),
+                "A landing 0.25 m inside the -X face is in its own tile and must never count it as another.");
+            Assert(!HeldByBoxTile(0.25f, 1f, 5f),
+                "The entrance-anchor inset would let that tile pass as another, which is why the landing has its own rule.");
+            Assert(LiftLandingHeldByBoxTile(-0.25f, 1f, 5f),
+                "A landing 0.25 m outside the -X face stands on the seam and must count that tile as its own.");
+            Assert(!LiftLandingHeldByBoxTile(-2f, 1f, 5f),
+                "A landing 2 m outside the -X face is in another tile, which the landing may count as reached.");
+        }
+
+        private static void EntranceOnlyRequestRefusesLiftOnlyTile()
+        {
+            Assert(!InteriorEntranceAnchorPolicy.ShouldTryLiftOrigin(InteriorEntranceAnchorPolicy.OriginsFor(true), true, false),
+                "An entrance-only request must never path from the lift landing.");
+            Assert(!InteriorEntranceAnchorPolicy.DecideReachability(InteriorEntranceAnchorPolicy.OriginsFor(true), false, 61f, true).Reachable,
+                "An entrance-only request must refuse a tile only the lift landing reaches.");
+            Assert(InteriorEntranceAnchorPolicy.DecideReachability(InteriorEntranceAnchorPolicy.OriginsFor(false), false, 61f, true).Reachable,
+                "A normal request must admit a tile only the lift landing reaches.");
+            Assert(InteriorEntranceAnchorPolicy.DecideReachability(InteriorEntranceAnchorPolicy.OriginsFor(true), true, 42f, false).Reachable,
+                "An entrance-only request must admit a tile an entrance reaches.");
+            foreach (bool entranceReachabilityOnly in new[] { true, false })
+            {
+                Assert(!InteriorEntranceAnchorPolicy.DecideReachability(
+                           InteriorEntranceAnchorPolicy.OriginsFor(entranceReachabilityOnly), false, 61f, false).Reachable,
+                    $"No request may admit an unreachable tile (entranceReachabilityOnly={entranceReachabilityOnly}).");
+            }
+        }
+
+        private static void PlayerRouteIgnoresEntranceBand()
+        {
+            foreach (bool withinEntranceBand in new[] { true, false })
+            {
+                Assert(InteriorEntranceAnchorPolicy.DecideRouteProof(true, withinEntranceBand)
+                       == InteriorEntranceAnchorPolicy.RouteProof.PlayerRoute,
+                    $"A player-route request must prove its walk (withinEntranceBand={withinEntranceBand}).");
+            }
+
+            Assert(InteriorEntranceAnchorPolicy.DecideRouteProof(false, true) == InteriorEntranceAnchorPolicy.RouteProof.None,
+                "Any other request inside the band must prove no route.");
+            Assert(InteriorEntranceAnchorPolicy.DecideRouteProof(false, false) == InteriorEntranceAnchorPolicy.RouteProof.EntranceRoute,
+                "Any other request off the band must prove an entrance route.");
+        }
+
+        private static void PlayerRouteNeedsValidatedUnsuppressedAnchors()
+        {
+            foreach (bool liftAccepted in new[] { true, false })
+            {
+                Assert(!InteriorEntranceAnchorPolicy.TryDecidePlayerRouteOrigins(false, false, liftAccepted, true, out _),
+                    $"An unvalidated anchor set must give no origin (liftAccepted={liftAccepted}).");
+                Assert(!InteriorEntranceAnchorPolicy.TryDecidePlayerRouteOrigins(true, true, liftAccepted, true, out _),
+                    $"A suppressed reachability veto must give no origin (liftAccepted={liftAccepted}).");
+                Assert(InteriorEntranceAnchorPolicy.TryDecidePlayerRouteOrigins(true, false, liftAccepted, true, out _),
+                    $"Validated anchors under a live veto must give origins (liftAccepted={liftAccepted}).");
+            }
+        }
+
+        private static void PlayerRouteLiftNeedsWalkedTop()
+        {
+            foreach (InteriorEntranceAnchorPolicy.LiftOriginOutcome outcome in
+                     (InteriorEntranceAnchorPolicy.LiftOriginOutcome[])Enum.GetValues(typeof(InteriorEntranceAnchorPolicy.LiftOriginOutcome)))
+            {
+                bool liftAccepted = outcome == InteriorEntranceAnchorPolicy.LiftOriginOutcome.Accepted;
+                foreach (bool liftTopWalked in new[] { true, false })
+                {
+                    Assert(InteriorEntranceAnchorPolicy.TryDecidePlayerRouteOrigins(true, false, liftAccepted, liftTopWalked,
+                               out InteriorEntranceAnchorPolicy.ReachabilityOrigins origins),
+                        $"Validated anchors must give origins (outcome={outcome}, liftTopWalked={liftTopWalked}).");
+                    InteriorEntranceAnchorPolicy.ReachabilityOrigins expected = liftAccepted && liftTopWalked
+                        ? EntrancesAndLift
+                        : EntrancesOnly;
+                    Assert(origins == expected,
+                        $"A lift decided {outcome} with liftTopWalked={liftTopWalked} must give {expected}, got {origins}.");
+                }
+            }
+        }
+
+        private static bool LiftLandingHeldByBoxTile(float x, float y, float z)
+        {
+            return InteriorEntranceAnchorPolicy.HoldsLiftLanding(x, y, z, 0f, 0f, 0f, 10f, 4f, 10f);
+        }
+
         private static bool HeldByBoxTile(float x, float y, float z)
         {
             return InteriorEntranceAnchorPolicy.HoldsEntranceAnchor(x, y, z, 0f, 0f, 0f, 10f, 4f, 10f);
@@ -452,6 +889,20 @@ namespace InteriorEntranceReachabilityChecks
                 InteriorEntranceAnchorPolicy.MinTilesForFailOpen);
         }
 
+        private static InteriorEntranceAnchorPolicy.ValidatedRecomputeOutcome DecideRecompute(
+            bool provisionalSuppressed,
+            int provisionalReachable,
+            int validatedEvaluated,
+            int validatedReachable)
+        {
+            return InteriorEntranceAnchorPolicy.DecideValidatedRecompute(
+                provisionalSuppressed,
+                provisionalReachable,
+                validatedEvaluated,
+                validatedReachable,
+                InteriorEntranceAnchorPolicy.MinTilesForFailOpen);
+        }
+
         private static bool ShouldFailOpen(int tilesEvaluated, int tilesReachable)
         {
             return InteriorEntranceAnchorPolicy.ShouldFailOpen(
@@ -463,6 +914,15 @@ namespace InteriorEntranceReachabilityChecks
         private static EntranceAnchorVerdict Evaluate(float anchorY, bool hasNavMeshNearby)
         {
             return InteriorEntranceAnchorPolicy.Evaluate(anchorY, hasNavMeshNearby, CaveBandMinY, CaveBandMaxY, Tolerance);
+        }
+
+        private static InteriorEntranceAnchorPolicy.LiftOriginOutcome LiftOrigin(
+            bool hasLift,
+            bool bottomValidated,
+            bool topReachedFromEntrance,
+            bool reachesOtherTile)
+        {
+            return InteriorEntranceAnchorPolicy.DecideLiftOrigin(hasLift, bottomValidated, topReachedFromEntrance, reachesOtherTile);
         }
 
         private static void Run(string name, Action test)
@@ -477,12 +937,6 @@ namespace InteriorEntranceReachabilityChecks
                 _failed++;
                 Console.Error.WriteLine($"FAILED {name}: {ex.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
     }
 }

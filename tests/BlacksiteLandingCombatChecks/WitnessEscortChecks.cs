@@ -555,6 +555,12 @@ public static class BlacksiteWitnessEscortChecks
         var boardingPoint = new GameObject("BoardingPoint").transform;
         boardingPoint.SetParent(shipHost.transform, false);
         boardingPoint.localPosition = new Vector3(0f, 0f, 5.4f);
+        // The prefab's other boarding anchor: BlacksiteShipController.BoardingSlot measures every seat's
+        // walk from DoorApproach (#870), so the seat taken below reads it. Two metres doorward of the
+        // boarding point, as WitnessCaptureChecks' ship hosts place it.
+        var doorApproach = new GameObject("DoorApproach").transform;
+        doorApproach.SetParent(shipHost.transform, false);
+        doorApproach.localPosition = new Vector3(0f, 0f, 7.4f);
         var mission = shipHost.AddComponent(missionType);
         var ship = shipHost.AddComponent(shipType);
         object manifest = Prop(mission, "Objectives");

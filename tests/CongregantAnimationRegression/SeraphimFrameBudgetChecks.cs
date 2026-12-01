@@ -1,11 +1,10 @@
 using System;
 using Y4NGZCompany.Escalations.Congregation;
+using static Checks;
 
 // #1336 S3: the Seraphim's per-frame throttles, culling switches and the 10 s frame-cost sampler.
 internal static class SeraphimFrameBudgetChecks
 {
-    static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
-
     internal static void Run()
     {
         // Aura and light ticks: due once the interval has elapsed, never a frame early; a fresh
@@ -62,6 +61,7 @@ internal static class SeraphimFrameBudgetChecks
     {
         // One tick = 1 µs, so the synthetic frames read directly in milliseconds.
         var window = new SeraphimFrameCostWindow(1_000_000);
+        window.BeginFrame(timingEnabled: true);
         window.AddFrame(totalTicks: 3000, baseTicks: 1000, visualTicks: 1500, serverTicks: 500);
         Require(!window.IsDue(100.0), "The window was due on its first frame");
         window.AddFrame(totalTicks: 5000, baseTicks: 2000, visualTicks: 2000, serverTicks: 1000);
@@ -85,15 +85,80 @@ internal static class SeraphimFrameBudgetChecks
             "Report counts are wrong: " + report);
 
         // The next window starts at the flush and carries nothing over.
-        Require(!window.IsFinalFlushDue(), "A just-flushed window was due for a final flush");
+        Require(!window.IsFinalFlushDue(true), "A just-flushed window was due for a final flush");
         window.AddFrame(totalTicks: 1000, baseTicks: 1000, visualTicks: 0, serverTicks: 0);
-        Require(!window.IsDue(110.9) && !window.IsFinalFlushDue(), "A despawn flushed a window shorter than 1 s");
-        Require(!window.IsDue(111.0) && window.IsFinalFlushDue(), "A despawn skipped a window of 1 s");
+        Require(!window.IsDue(110.9) && !window.IsFinalFlushDue(true), "A despawn flushed a window shorter than 1 s");
+        Require(!window.IsDue(111.0) && window.IsFinalFlushDue(true), "A despawn skipped a window of 1 s");
+        Require(!window.IsFinalFlushDue(false), "A despawn flushed a window with Performance Timing Logging off");
         Require(!window.IsDue(119.999) && window.IsDue(120.0), "The second window was not 10 s from the flush");
         string next = window.BuildReport("client", lights: 2, enabledLights: 1, shadowedLights: 0);
         Require(next.Contains(" 1f role=client update avg 1.000ms max 1.000ms (base 1.000 visuals 0.000 server 0.000 late 0.000)")
             && next.Contains("aura updates 0 segments 0 culledFrames 0 agentToggles 0"),
             "The window did not reset after its report: " + next);
+
+        CheckFrameCostSwitch();
+    }
+
+    // #1405: healthy play must not sample or report; the switch is read per frame.
+    static void CheckFrameCostSwitch()
+    {
+        var off = new SeraphimFrameCostWindow(1_000_000);
+        bool anyDue = false;
+        // 30 s of 60 fps frames, three full windows, every counter fed as the enemy would.
+        for (int frame = 0; frame < 1800; frame++)
+        {
+            double now = 100.0 + frame / 60.0;
+            Require(!off.BeginFrame(timingEnabled: false) && !off.Sampling, "The switch off still started sampling");
+            off.AddFrame(3000, 1000, 1500, 500);
+            off.AddLateUpdate(200);
+            off.AddAuraUpdate(288);
+            off.AddAuraCulledFrame();
+            off.AddAgentToggle();
+            anyDue |= off.IsDue(now);
+        }
+
+        Require(!anyDue, "A report was due over three windows with the switch off");
+        Require(!off.IsFinalFlushDue(false) && off.ElapsedSeconds == 0.0, "A switched-off window kept a partial window");
+
+        // Switched on: the same stream reports at the 10 s mark and carries the samples.
+        var on = new SeraphimFrameCostWindow(1_000_000);
+        int reports = 0;
+        string report = null;
+        for (int frame = 0; frame < 1800; frame++)
+        {
+            double now = 100.0 + frame / 60.0;
+            on.BeginFrame(timingEnabled: true);
+            on.AddFrame(3000, 1000, 1500, 500);
+            on.AddAuraUpdate(288);
+            if (on.IsDue(now))
+            {
+                reports++;
+                string built = on.BuildReport("host", 1, 1, 0);
+                report ??= built;
+            }
+        }
+
+        Require(reports == 2, $"The switch on produced {reports} reports over 30 s, expected 2");
+        Require(report != null && report.Contains("update avg 3.000ms") && report.Contains("aura updates "),
+            "A report with the switch on carried no samples: " + report);
+
+        // Off after on discards the partial window; on again starts fresh, no stale frames.
+        var toggled = new SeraphimFrameCostWindow(1_000_000);
+        toggled.BeginFrame(true);
+        toggled.AddFrame(9_000_000, 9_000_000, 0, 0);
+        toggled.AddAgentToggle();
+        toggled.IsDue(200.0);
+        toggled.IsDue(205.0);
+        Require(toggled.IsFinalFlushDue(true), "A 5 s partial window was not flushable before switching off");
+        toggled.BeginFrame(false);
+        Require(!toggled.IsDue(206.0) && !toggled.IsFinalFlushDue(true), "The partial window survived switching the sampler off");
+        toggled.BeginFrame(true);
+        toggled.AddFrame(1000, 1000, 0, 0);
+        Require(!toggled.IsDue(300.0), "Switching on did not start a fresh window");
+        Require(toggled.IsDue(310.0), "The fresh window was not 10 s from its own first frame");
+        string fresh = toggled.BuildReport("host", 0, 0, 0);
+        Require(fresh.Contains(" 1f role=host update avg 1.000ms max 1.000ms") && fresh.Contains("agentToggles 0"),
+            "Stale pre-switch data reached the report: " + fresh);
     }
 
     static float Sqr(float meters) => meters * meters;

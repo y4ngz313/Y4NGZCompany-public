@@ -2,9 +2,368 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
+    <!-- VisorText.Kind (VisorPaintShapes.cs) is filled by the frame's painters, which are plugin-only. -->
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../_Shared/UnityColor.cs" Link="_Shared/UnityColor.cs" />
+    <Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
+    <Compile Include="../_Shared/UnityQuaternion.cs" Link="_Shared/UnityQuaternion.cs" />
+    <Compile Include="../_Shared/UnityRect.cs" Link="_Shared/UnityRect.cs" />
+    <Compile Include="../_Shared/UnityVector2.cs" Link="_Shared/UnityVector2.cs" />
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
     <Compile Include="../../src/Shared/OptionalUnderPauseMenuSignal.cs" Link="OptionalUnderPauseMenuSignal.cs" />
     <Compile Include="../../src/Y4NGZCore/Modules/Hud/GameplayUiVisibilitySignal.cs" Link="GameplayUiVisibilitySignal.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudTheme.cs" Link="HudTheme.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSurface.cs" Link="HudSurface.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiSkin.cs" Link="UiSkin.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSurfaceOwnership.cs" Link="HudSurfaceOwnership.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSettingsContracts.cs" Link="HudSettingsContracts.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiThemeState.cs" Link="UiThemeState.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudThemePackage.cs" Link="HudThemePackage.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudThemePackages.cs" Link="HudThemePackages.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSurfaceSlot.cs" Link="HudSurfaceSlot.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiThemeCommands.cs" Link="UiThemeCommands.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiPalette.cs" Link="UiPalette.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudColorPreset.cs" Link="HudColorPreset.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/UiColorTheme.cs" Link="UiColorTheme.cs" />
+    <!-- #1523 S1: Contracted's legacy reflective facade (Y4NGZCompany.Experience.UITheme.UiTheme), so the palette rows read
+         every bridge-visible slot through it; its HUD motion forward needs the Core signal, and LegacyFacadeStubs.cs
+         stands in for Contracted's Plugin.Log. -->
+    <Compile Include="../../src/Y4NGZCompany/Experience/UITheme/LegacyUiThemeProbeSurface.cs" Link="LegacyUiThemeProbeSurface.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Hud/GameplayHudMotionSignal.cs" Link="GameplayHudMotionSignal.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Hud/RefCountedSuppression.cs" Link="RefCountedSuppression.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSuppressionRegistry.cs" Link="HudSuppressionRegistry.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudSuppressionFader.cs" Link="HudSuppressionFader.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabContract.cs" Link="HudPrefabContract.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabSource.cs" Link="HudPrefabSource.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabViews.cs" Link="HudPrefabViews.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPrefabRenderer.cs" Link="HudPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudContractCardState.cs" Link="HudContractCardState.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudVitalsPrefabRenderer.cs" Link="HudVitalsPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudHotbarPrefabRenderer.cs" Link="HudHotbarPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudClockPrefabRenderer.cs" Link="HudClockPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudHideOnlyRenderer.cs" Link="HudHideOnlyRenderer.cs" />
+    <!-- #1523 (S8/S10): the group 2 renderers over the same base. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudScanPrefabRenderer.cs" Link="HudScanPrefabRenderer.cs" />
+    <!-- #1523 K1: the Scan attachment's code-drawn sweep ring. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudScanSweepRing.cs" Link="HudScanSweepRing.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudNotificationPrefabRenderer.cs" Link="HudNotificationPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudControlTipsPrefabRenderer.cs" Link="HudControlTipsPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudContractCardPrefabRenderer.cs" Link="HudContractCardPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudContractCardWidth.cs" Link="HudContractCardWidth.cs" />
+    <!-- #1523: source rebinds cross Hairline's real reader and Core's prefab attachment. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Contract/HairlineBeltDocks.cs" Link="HairlineBeltDocks.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Contract/HairlineContractCardReader.cs" Link="HairlineContractCardReader.cs" />
+    <!-- #1523 wave 1: the Chat prefab renderer over the same base; G3e: its width rule. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudChatPrefabRenderer.cs" Link="HudChatPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudChatWidth.cs" Link="HudChatWidth.cs" />
+    <!-- #1523 G3b: the round-end card (one shared RoundEnd instance per card root), its state seam and the vanilla
+         reader, over the same base and the stub HUDManager's round-end fields. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndState.cs" Link="HudRoundEndState.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndVanillaSource.cs" Link="HudRoundEndVanillaSource.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndRowCapacity.cs" Link="HudRoundEndRowCapacity.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndPrefabRenderer.cs" Link="HudRoundEndPrefabRenderer.cs" />
+    <!-- The wipe stamp rule the card's AllDead lanes read and the vanilla all-dead picture takes. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndStamps.cs" Link="HudRoundEndStamps.cs" />
+    <!-- #1523 G3i: the round-end XP entry's rank store the source reads, and the vanilla capture over the stub
+         HUDManager's level fields (HudRoundEndRankPatches.cs, its Harmony glue, is plugin-only). -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndRank.cs" Link="HudRoundEndRank.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudRoundEndVanillaRankCapture.cs" Link="HudRoundEndVanillaRankCapture.cs" />
+    <!-- The ammo readout a HUD ammo row publishes and the compact claim, so HudAmmoReadoutRows run the real contract. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudAmmoReadout.cs" Link="HudAmmoReadout.cs" />
+    <!-- #1882: Y4NGZUI's round-end binding (its slots and their one cue helper), so HudRoundEndRows drive its hand-back of a
+         MoreCompany-sized report over the real card, its stock claims and the real round boundary (HudRoundEndCard.EndRound). -->
+    <Compile Include="../../src/Y4NGZUI/Hud/RoundEndThemeSlots.cs" Link="RoundEndThemeSlots.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HudSurfaceSlotMotion.cs" Link="HudSurfaceSlotMotion.cs" />
+    <!-- #1523 G3d: an idle quota theme rebind must not draw the authored full-alpha banner. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudQuotaBannersPrefabRenderer.cs" Link="HudQuotaBannersPrefabRenderer.cs" />
+    <!-- #1523 (S3): the Hairline fallback rows run the real bundle catalog, the real fallback notice
+         (its engine-free part; the Install wiring is BepInEx-bound) and the bundle suite's fake source. -->
+    <Compile Include="../../src/Y4NGZUI/Theme/UiThemeManifest.cs" Link="UiThemeManifest.cs" />
+    <Compile Include="../../src/Y4NGZUI/Theme/UiThemeAssetCatalog.cs" Link="UiThemeAssetCatalog.cs" />
+    <Compile Include="../../src/Y4NGZUI/Theme/HudThemeFallbackNotice.cs" Link="HudThemeFallbackNotice.cs" />
+    <!-- #1882 C2: the cached optional VR probe, real Hairline availability and visor step-aside. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/LcvrSession.cs" Link="LcvrSession.cs" />
+    <Compile Include="../../src/Y4NGZUI/PostFx/VisorPostFxCoexistence.cs" Link="VisorPostFxCoexistence.cs" />
+    <Compile Include="../UiThemeBundleRegression/FakeThemeSource.cs" Link="FakeThemeSource.cs" />
+    <!-- #1523 (S3): the real Hairline package's engine-free half (its availability rule and its prefab and
+         carrier wiring) over IThemePrefabAssets; the bundle-backed constructor and the code-drawn
+         renderers live in the plugin-only partial files. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Shared/HudRendererCache.cs" Link="HudRendererCache.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Shared/IThemePrefabAssets.cs" Link="IThemePrefabAssets.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/HairlineThemePackage.cs" Link="HairlineThemePackage.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/HairlineThemePackage.Gameplay.cs" Link="HairlineThemePackage.Gameplay.cs" />
+    <!-- The Immersive theme's package, the frame's surface registry it reads and the frame's gate, exercised by
+         ImmersiveFrameSwitchRows, ImmersiveRightGroupRows and LcvrSessionRows. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/ImmersiveThemePackage.cs" Link="ImmersiveThemePackage.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/ImmersiveSurfaceRegistry.cs" Link="ImmersiveSurfaceRegistry.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/ImmersiveFrameGate.cs" Link="ImmersiveFrameGate.cs" />
+    <!-- The package's token strip and player menu renderers and the Y4NGZUpgrades names it checks the strip by; the menu's
+         attachment, which walks the live menu, is a stub here. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorRoundEndTokenStrip.cs" Link="VisorRoundEndTokenStrip.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/PlayerMenu/VisorPlayerMenuRenderer.cs" Link="VisorPlayerMenuRenderer.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Upgrades/HairlineUpgradesHudLook.cs" Link="HairlineUpgradesHudLook.cs" />
+    <!-- The scan's table, which names the scan's mesh parts the package gates on, and what it reads; the style table is also read by the boot line, loading text and moon card models below. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/Tables/VisorScanTable.cs" Link="VisorScanTable.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/Tables/ImmersiveStyle.cs" Link="ImmersiveStyle.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanLabelClass.cs" Link="ScanLabelClass.cs" />
+    <!-- The frame tips' hold on Hairline's ControlTips Lines node, which ImmersiveRightGroupRows runs over the real registry. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorTipLinesHold.cs" Link="VisorTipLinesHold.cs" />
+    <!-- Hairline's contract card paths (engine-free apart from Color), which ImmersiveRightGroupRows claims through the real VisorStockLeaves. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Contract/HairlineContractLook.cs" Link="HairlineContractLook.cs" />
+    <!-- The escalation belt's attachment over the stub TMP and the counted VanillaFonts, which HairlineBeltUnderlayRows run. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Shared/HudAttachmentBase.cs" Link="HudAttachmentBase.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Shared/HudOwnedRelease.cs" Link="HudOwnedRelease.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Contract/HairlineContractChrome.cs" Link="HairlineContractChrome.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Contract/HairlineEscalationBeltAttachment.cs" Link="HairlineEscalationBeltAttachment.cs" />
+    <!-- #1523 (S3): the edge CompassCoverage hands the strip back on when Hairline's compass claim lets go;
+         CompassCoverage itself needs Harmony, UnityEngine.UI and the recolour. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HideOnlyReleaseEdge.cs" Link="HideOnlyReleaseEdge.cs" />
+    <!-- #1523 (G2): the hotbar view model and the prefab row replay (engine-free apart from Sprite and
+         Color), so P12 runs the unlocked-only replay against the real Hotbar attachment. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HotbarViewModel.cs" Link="HotbarViewModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HotbarPrefabRow.cs" Link="HotbarPrefabRow.cs" />
+    <!-- The ammo provider's binding, its once-a-frame cache and the frame hotbar's readout ownership (all engine-free), so
+         the VF-OWN rows run HotbarAmmoProvider.OwnsAmmoReadout's rule over the real packages, owners and a stand-in
+         provider, and the VF-AMMO-FRAME rows count a stand-in provider's calls over stepped frames. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HotbarAmmoSource.cs" Link="HotbarAmmoSource.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HotbarFeedCache.cs" Link="HotbarFeedCache.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HotbarReadout.cs" Link="HotbarReadout.cs" />
+    <!-- #1614 (P4): the engine-free scan-node pin set; PinnedScanNodes, its Harmony/HUDManager adapter, is plugin-only. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/Scan/ScanNodePinSet.cs" Link="ScanNodePinSet.cs" />
+    <!-- The engine-free hit reordering behind Core's ScanCreaturesFirst (its Harmony adapter is plugin-only). -->
+    <Compile Include="../../src/Y4NGZCore/Experience/Scan/ScanHitOrder.cs" Link="ScanHitOrder.cs" />
+    <!-- #1631: the idle fade's engine-free model and its config (HudIdleFade.Install.cs, its game-side driver, is
+         plugin-only), over the real suppression registry, so HudIdleFadeRows step it with an explicit delta. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HudIdleFadeSettings.cs" Link="HudIdleFadeSettings.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HudIdleFade.cs" Link="HudIdleFade.cs" />
+    <!-- The Idle Fade "Control tips" row on the control tips a theme draws (engine-free), so TP-21 steps it beside HudIdleFade. -->
+    <Compile Include="../../src/Y4NGZUI/Prompt/ControlTipIdle.cs" Link="ControlTipIdle.cs" />
+    <!-- #1882 (R2b): HUD opacity's multiplier, its stock-target half and its rescale of what holds saved for the groups
+         outside the stock elements that carry it (HudOpacity.Install.cs, the setting watch, tick and the host's groups,
+         is plugin-only) and the compass's Always pin, so HudOpacityRows run every stock writer over the real idle fade,
+         Minimal and registry. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HudOpacity.cs" Link="HudOpacity.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HudOpacity.Stock.cs" Link="HudOpacity.Stock.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HudOpacity.Carriers.cs" Link="HudOpacity.Carriers.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/CompassAlwaysTarget.cs" Link="CompassAlwaysTarget.cs" />
+    <!-- The HUD flicker: the hit's depth, brightness and route, its sound-led dip and the helmet kick's gap, the HUD sound
+         seam and the sound driver's arithmetic (HudHitFlicker.cs and HudThemeAudio.cs, the engine glue, are plugin-only),
+         and the pure model of the flutter, the insanity flicker and every surface's multiplier (HudFlicker.cs, the engine
+         driver, is plugin-only), over the light's numbers the model turns a display brightness into an alpha with, so
+         HudFlickerRows, HudFlickerModelRows and HudFlutterRows run them beside HUD opacity's dip. -->
+    <Compile Include="../../src/Y4NGZUI/Danger/HudHitFlicker.Depth.cs" Link="HudHitFlicker.Depth.cs" />
+    <Compile Include="../../src/Y4NGZUI/Danger/HudHitFlicker.Dip.cs" Link="HudHitFlicker.Dip.cs" />
+    <Compile Include="../../src/Y4NGZUI/Danger/HudSoundOut.cs" Link="HudSoundOut.cs" />
+    <Compile Include="../../src/Y4NGZUI/Danger/HudThemeAudio.Heard.cs" Link="HudThemeAudio.Heard.cs" />
+    <Compile Include="../../src/Y4NGZUI/Danger/HudFlickerModel.cs" Link="HudFlickerModel.cs" />
+    <!-- The fear loop's and the bursts' dip tables, held to their curve JSONs and WAV headers by HudSoundTablesRows. -->
+    <Compile Include="../../src/Y4NGZUI/Danger/HudSoundDips.cs" Link="HudSoundDips.cs" />
+    <Compile Include="../_Shared/RepoRoot.cs" Link="_Shared/RepoRoot.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorHudLightModel.cs" Link="VisorHudLightModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorHudLightPlan.cs" Link="VisorHudLightPlan.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/SrgbCurve.cs" Link="SrgbCurve.cs" />
+    <!-- The insanity HUD dropout's model, its effects over the suppression registry and its cue set (HudDropout.cs and
+         HudDropoutAudioPatch.cs, the game side, are plugin-only), so HudDropoutRows run them. -->
+    <Compile Include="../../src/Y4NGZUI/Danger/HudDropoutModel.cs" Link="HudDropoutModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Danger/HudDropoutEffects.cs" Link="HudDropoutEffects.cs" />
+    <Compile Include="../../src/Y4NGZUI/Danger/HudDropoutCues.cs" Link="HudDropoutCues.cs" />
+    <!-- #1523 C2: the terminal's chat ping filter (engine-free; its Harmony window and the alpha sink that calls it are
+         plugin-only), so the C2 rows run it over the real idle fade and Minimal activity. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/TerminalChatPing.cs" Link="TerminalChatPing.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/UiCoverage.cs" Link="UiCoverage.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ChatIdleOpacityOverride.cs" Link="ChatIdleOpacityOverride.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/CompassHidden.cs" Link="CompassHidden.cs" />
+    <!-- #1523 C1: the Minimal chat's clock, target owner, themed push and stock half (engine-light; ChatCoverage, its
+         LateUpdate driver, and the writer patch that notes vanilla's pings are plugin-only), so the C1 rows run them
+         against the real Chat attachment, idle fade and coverage override. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ChatMinimal.cs" Link="ChatMinimal.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ChatStockMinimal.cs" Link="ChatStockMinimal.cs" />
+    <!-- #1882 C2: the runtime's (surface, GUID) registrations, so ThirdPartyOwnerRows resolve the chat mods as the game does. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HudKnownOwnerRegistration.cs" Link="HudKnownOwnerRegistration.cs" />
+    <!-- The scan mods' (surface, GUID) registrations, so VS-Y1 resolves them under the frame as the game does. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanKnownOwnerRegistration.cs" Link="ScanKnownOwnerRegistration.cs" />
+    <!-- #1882 C4: the reader the registration's Oxygen Vitals rule asks. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/IHudMeterReader.cs" Link="IHudMeterReader.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/OxygenMeterReader.cs" Link="OxygenMeterReader.cs" />
+    <!-- #1523 (N1): the chat's lift above the Command Net minimap and its tween (engine-free; ChatCoverage, which measures
+         and writes the layer, is plugin-only), so the N1 rows run the rules and the real out-cubic curve. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ChatMinimapLift.cs" Link="ChatMinimapLift.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudEasing.cs" Link="HudEasing.cs" />
+    <!-- The HUD text and barcode motion's engine-free pieces (step clock, scramble, barcode index, decode line), so HudMotionRows run them. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudMotionStep.cs" Link="HudMotionStep.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudScramble.cs" Link="HudScramble.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudBarcode.cs" Link="HudBarcode.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudDecodeLine.cs" Link="HudDecodeLine.cs" />
+    <!-- The decode line's TextMeshPro writer, which the Scan attachment's tags and total write through. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/Motion/HudDecodeText.cs" Link="HudDecodeText.cs" />
+    <!-- The drop-off rows' engine-free model (item text, timeline, stack and sink), so HudPickupRowRows run it, the lane seam
+         HudPrefabViews' PickupRows view names, and the PickupRows prefab renderer, so DR5 measures its rows on screen. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPickupRowItem.cs" Link="HudPickupRowItem.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPickupRowTimeline.cs" Link="HudPickupRowTimeline.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPickupRowStack.cs" Link="HudPickupRowStack.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/IHudPickupRowSink.cs" Link="IHudPickupRowSink.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/IHudPickupLane.cs" Link="IHudPickupLane.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPickupRowsPrefabRenderer.cs" Link="HudPickupRowsPrefabRenderer.cs" />
+    <!-- Hairline's scrap drop-off: its attachment over the scrap cards' host seam, the engine-free card, cue and slot rules
+         (and the desk-sale receipt they share a file with) and the force-off set it hides the hologram with, so
+         HairlineDropOffRows run it; PickupRowsHud, the presenter it posts to, is a recording stub. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Events/ScrapCollected/HairlineDropOffAttachment.cs" Link="HairlineDropOffAttachment.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScrapCollectedThemeHost.cs" Link="ScrapCollectedThemeHost.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/EventReceiptThemeRules.cs" Link="EventReceiptThemeRules.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/DeskSaleReceiptModel.cs" Link="DeskSaleReceiptModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ScrapCollectedSlotModel.cs" Link="ScrapCollectedSlotModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorForcedOff.cs" Link="VisorForcedOff.cs" />
+    <!-- The death screen's engine-free half (the log's text and the timeline with its sink), so HudDeathScreenRows run them. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudDeathLog.cs" Link="HudDeathLog.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudDeathSequence.cs" Link="HudDeathSequence.cs" />
+    <!-- The death screen's Unity-bound half: the prefab renderer (with the decoded text writer it uses, linked above), the
+         engine-light presenter, its item capture and trigger gate (DeathScreenHud.cs, its patches and game reads, is
+         plugin-only), and the death layer's sibling index rule, so HudDeathScreenRows DS6 to DS18 run them. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudDeathScreenPrefabRenderer.cs" Link="HudDeathScreenPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Hud/CanvasSiblingOrder.cs" Link="CanvasSiblingOrder.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/DeathScreenTrigger.cs" Link="DeathScreenTrigger.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/DeathScreenCapture.cs" Link="DeathScreenCapture.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/DeathScreenPresenter.cs" Link="DeathScreenPresenter.cs" />
+    <!-- The death cue's gate and stop over the HUD sound seam (DeathScreenHud.cs plays it, plugin-only), so HudThemeSoundRows run them. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/DeathScreenCue.cs" Link="DeathScreenCue.cs" />
+    <!-- The Immersive frame chat's stock claim (the stock Minimal chat's plate and field hold, and Core's hide-only claim
+         on the log and the typing indicator) and the presence ChatCoverage hands the frame chat (ChatCoverage and the
+         frame's renderer are plugin-only), so the IC rows run them. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorStockLeaves.cs" Link="VisorStockLeaves.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorVitalsStock.cs" Link="VisorVitalsStock.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorBatteryStock.cs" Link="VisorBatteryStock.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorChatStock.cs" Link="VisorChatStock.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/ChatFramePresence.cs" Link="ChatFramePresence.cs" />
+    <!-- #1631 (SB1): [Elements] Control Tips (its key, the stock Never hold and the temporary Cook fallback) over Core's
+         critical-prompt seam; HudIdleFade reads the key for the Always pin, so ControlTipsVisibilityRows run them all
+         over the real registry. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudCriticalPrompt.cs" Link="HudCriticalPrompt.cs" />
+    <Compile Include="../../src/Y4NGZUI/Prompt/ControlTipsVisibility.cs" Link="ControlTipsVisibility.cs" />
+    <Compile Include="../../src/Y4NGZUI/Prompt/ControlTipsNeverHold.cs" Link="ControlTipsNeverHold.cs" />
+    <Compile Include="../../src/Y4NGZUI/Prompt/ControlTipCriticalFallback.cs" Link="ControlTipCriticalFallback.cs" />
+    <!-- #1631 (SB1): the transition seconds seam HudIdleFadeSettings writes, the gameplay layers' transition fade and
+         the Visibility rows' hold state machines (engine-free; HudHideHolds.cs, their game-side driver, is plugin-only),
+         so HudHideHoldRows drive them over the real registry. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudTransitionFade.cs" Link="HudTransitionFade.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/GameplayUiTransition.cs" Link="GameplayUiTransition.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HudHoldWindows.cs" Link="HudHoldWindows.cs" />
+    <!-- #1882 (R2b): the Hide HUD key's rules and holder (HudManualHideKey, the key reader, is plugin-only), so
+         ManualHideHoldRows drive them over the real registry. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HudManualHide.cs" Link="HudManualHide.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HudManualHideHold.cs" Link="HudManualHideHold.cs" />
+    <!-- #1882 (R2b): [Theme] HUD Scale's key and driver (HudScale.Install.cs, its tick and setting glue, is plugin-only),
+         so HudScaleRows drive it over stub transforms; the box geometry and the prompt column's rules (engine-free), so a
+         stand-down row runs the column top the overlay computes from the driver's reported scales. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HudScaleSettings.cs" Link="HudScaleSettings.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HudScale.cs" Link="HudScale.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/HudScaleGeometry.cs" Link="HudScaleGeometry.cs" />
+    <Compile Include="../../src/Y4NGZUI/Prompt/PromptPresentationPolicy.cs" Link="PromptPresentationPolicy.cs" />
+    <Compile Include="../../src/Y4NGZUI/Prompt/PromptPrefabReplay.cs" Link="PromptPrefabReplay.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/IVisorTipRows.cs" Link="IVisorTipRows.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/VanillaHudBox.cs" Link="VanillaHudBox.cs" />
+    <!-- #1523 (P4): the planet info card's mount and exact hand-back (Transform, RectTransform and its parking group),
+         so HudPlanetCardRows run the real capture and restore beside the real transit window and the card layer's fade.
+         G3d: the PlanetCard prefab renderer and the presenter that binds it over the mount's card. -->
+    <Compile Include="../../src/Y4NGZUI/PlayerHud/PlanetCardMount.cs" Link="PlanetCardMount.cs" />
+    <Compile Include="../../src/Y4NGZUI/PlayerHud/PlanetCardPresenter.cs" Link="PlanetCardPresenter.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudPlanetCardPrefabRenderer.cs" Link="HudPlanetCardPrefabRenderer.cs" />
+    <!-- The Immersive frame moon card's own seam (the card layer's alpha the presenter hands it), so the PC5 rows record
+         what the presenter gives a stand-in frame card. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/IVisorMoonCardView.cs" Link="IVisorMoonCardView.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/IVisorLoadingView.cs" Link="IVisorLoadingView.cs" />
+    <!-- The frame's turn-on (its model and the holder FrameSwitchRows set the clock of) and the start-up table both read. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorTurnOnModel.cs" Link="VisorTurnOnModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorTurnOn.cs" Link="VisorTurnOn.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/Tables/VisorStartupTable.cs" Link="VisorStartupTable.cs" />
+    <!-- The Immersive boot line's presenter, its driver and its model, with the engine-free files the model reads (the loading text model's cut reads the notice line's rules and so the notification queue), so ImmersiveBootLineRows run the real hand-back, steps and log lines. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/Boot/ImmersiveBootLinePresenter.cs" Link="ImmersiveBootLinePresenter.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/Boot/ImmersiveBootDriver.cs" Link="ImmersiveBootDriver.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorBootLineModel.cs" Link="VisorBootLineModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorLoadingTextModel.cs" Link="VisorLoadingTextModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorMoonCardModel.cs" Link="VisorMoonCardModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorFrameLayout.cs" Link="VisorFrameLayout.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorFrameRim.cs" Link="VisorFrameRim.cs" />
+    <!-- The frame compass's strip and clock alphas, which HudPrefabRendererRows.RunClockCompassIdle feeds with the compass's own idle fade. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorFrameCompassModel.cs" Link="VisorFrameCompassModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorPaintShapes.cs" Link="VisorPaintShapes.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorTopRightModel.cs" Link="VisorTopRightModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorFrameNoticeModel.cs" Link="VisorFrameNoticeModel.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorLabelLean.cs" Link="VisorLabelLean.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Immersive/VisorNoticeLine.cs" Link="VisorNoticeLine.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/NotificationQueue.cs" Link="NotificationQueue.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/NotificationThemeRules.cs" Link="NotificationThemeRules.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/NotificationIntake.cs" Link="NotificationIntake.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/NotificationStockClaims.cs" Link="NotificationStockClaims.cs" />
+    <!-- #1523 G3d: the Loading prefab renderer and the engine-light presenter that follows vanilla's loading text
+         (LoadingScreenHud.cs, its tick, edges and layer raise, is plugin-only), so HudLoadingRows run the real cover. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudLoadingPrefabRenderer.cs" Link="HudLoadingPrefabRenderer.cs" />
+    <Compile Include="../../src/Y4NGZUI/Hud/LoadingScreenPresenter.cs" Link="LoadingScreenPresenter.cs" />
+    <!-- #1523: the presenter's contract name reads Core's MoonAssignments facade over the real capability registry and its
+         diagnostics seam, so HudLoadingRows register a fake directory where Contracted registers its own. -->
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Objectives/MoonAssignmentContracts.cs" Link="MoonAssignmentContracts.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Security/FacilitySecurityStatus.cs" Link="FacilitySecurityStatus.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Security/IFacilitySecurityStatus.cs" Link="IFacilitySecurityStatus.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Security/FacilitySecurityText.cs" Link="FacilitySecurityText.cs" />
+    <Compile Include="../../src/LethalCCTV/Facility/Security/CctvPlanetCardSession.cs" Link="CctvPlanetCardSession.cs" />
+    <!-- #1631: the CCTV focus and Monitor Takeover holds on the shared suppression stack (engine-light, destruction
+         injected), so CctvFocusHudHoldRows and TakeoverHudHoldRows run them over the real registry. -->
+    <Compile Include="../../src/LethalCCTV/ShipSystems/Surveillance/CctvFocusHudHold.cs" Link="CctvFocusHudHold.cs" />
+    <Compile Include="../../src/Y4NGZMonitorTakeover/ShipSystems/Takeover/TakeoverHudHold.cs" Link="TakeoverHudHold.cs" />
+    <!-- #1614: the mainframe session's hold on the same stack, so MainframeHudHoldRows run it over the real registry. -->
+    <Compile Include="../../src/LethalCCTV/ShipSystems/Surveillance/MainframeHudHold.cs" Link="MainframeHudHold.cs" />
+    <!-- #1631: Contracted's round-end HUD hold (engine-light: CanvasGroup, GameObject, HUDElement and the registry),
+         so ContractReportHudHoldRows run the report's real claims and releases over the real registry and fader. -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractReportHudHold.cs" Link="ContractReportHudHold.cs" />
+    <!-- #1523 (S2): Core's station HUD hold (the Ship Systems turret fallback's and the Upgrades purchase menu's hide) and
+         the shared Hide HUD at stations signal every station reads, so TurretStockHudHoldRows and StationHudHideRows run
+         the real hold and gates over the real registry and fader (TurretFocusStockHudFallback, the BepInEx-bound driver,
+         is plugin-only). -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/StationHudHold.cs" Link="StationHudHold.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Hud/StationHudHideSignal.cs" Link="StationHudHideSignal.cs" />
+    <!-- The one Hide HUD setting for the landing, the takeoff and the report: Y4NGZUI's entry over a real ConfigFile, Core's
+         signal it is published on and Contracted's read of it, so TransitAndReportHudHideRows run all three readers. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/HudVisibilitySettings.cs" Link="HudVisibilitySettings.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Hud/TransitAndReportHudHideSignal.cs" Link="TransitAndReportHudHideSignal.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractReportHudSetting.cs" Link="ContractReportHudSetting.cs" />
+    <!-- #1523 B1: Hairline's boot line (engine-light: the ledger, the real style tokens and rule builder, the line and the
+         presenter that binds it; HairlineBootLineHud, its Harmony and teardown host, is plugin-only), so HairlineBootLineRows
+         run the real restyle and hand-back over the real suppression registry. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Shared/HudStockRestoreLedger.cs" Link="HudStockRestoreLedger.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/HairlineStyle.cs" Link="HairlineStyle.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/HairlineChrome.cs" Link="HairlineChrome.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Boot/HairlineBootLine.cs" Link="HairlineBootLine.cs" />
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/Boot/HairlineBootLinePresenter.cs" Link="HairlineBootLinePresenter.cs" />
+    <!-- #1523 P1 / #1560: the control-tips claim over the stock tip lines and the hold meter's fill (its claim mode, its hand-back
+         and the ring's source sample), over the real suppression registry; UiPlugin and VanillaUiThemePolish are stubs. -->
+    <Compile Include="../../src/Y4NGZUI/Prompt/PromptStockPresentation.cs" Link="PromptStockPresentation.cs" />
+    <Compile Include="../../src/Y4NGZUI/Prompt/PromptStockClaims.cs" Link="PromptStockClaims.cs" />
+    <Compile Include="../../src/Y4NGZUI/Theme/StockHudHandback.cs" Link="StockHudHandback.cs" />
+    <Compile Include="../../src/Y4NGZUI/Prompt/HoldRingSource.cs" Link="HoldRingSource.cs" />
+    <Compile Include="../../src/Y4NGZUI/Prompt/HoldRingPolicy.cs" Link="HoldRingPolicy.cs" />
+    <!-- #1882 (C4): the Vitals driver's host rebind decision (engine-light; NativePlayerHudController, which applies it in
+         Ensure, is plugin-only), so VitalsHostRebindRows run it over Unity-null stub hosts and managers. -->
+    <Compile Include="../../src/Y4NGZUI/PlayerHud/VitalsHostRebind.cs" Link="VitalsHostRebind.cs" />
+    <!-- The mic icon's lit rule (engine-free; NativePlayerHudController, which gathers its inputs from comms, is plugin-only),
+         so the MIC rows run it over both voice modes. -->
+    <Compile Include="../../src/Y4NGZUI/PlayerHud/HudMicLight.cs" Link="HudMicLight.cs" />
+    <!-- #1882 (C4): Oxygen's and InsanityDisplay's Hairline bars (engine-light; NativePlayerHudController, which ticks them
+         on its own host's instance through VitalsHostRebind.OwnInstance, is plugin-only), so HairlineModMeterRows run them
+         over the real Vitals slot and prefab renderer with fake readers. -->
+    <Compile Include="../../src/Y4NGZUI/Themes/Hairline/HairlineModMeters.cs" Link="HairlineModMeters.cs" />
+    <!-- #2066 (S3): the scan tags' placement and a scan node's box, tag and barcode motion (engine-free), so ScanNodeRows run them. -->
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudScanTagLayout.cs" Link="HudScanTagLayout.cs" />
+    <Compile Include="../../src/Y4NGZCore/Experience/UITheme/HudScanNodeMotion.cs" Link="HudScanNodeMotion.cs" />
+    <!-- #2066 (S3): the scan tags' text rules (engine-free apart from Vector2/Vector3), so ScanSettingFlip rows build a tag's texts as ScanOverlay does before the real renderer decodes them. -->
+    <Compile Include="../../src/Y4NGZUI/Hud/ScanPrefabRules.cs" Link="ScanPrefabRules.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- #1631: the real ConfigFile behind HudIdleFadeSettings; BepInEx's build assets suppress copying it. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
   </ItemGroup>
 </Project>

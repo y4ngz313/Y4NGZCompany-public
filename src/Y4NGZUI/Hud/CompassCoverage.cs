@@ -11,14 +11,14 @@ namespace Y4NGZUI
     internal enum CompassVisibilityMode { Vanilla, Always, Hidden }
 
     /// <summary>
-    /// #702: Y4NGZUI's coverage of the vanilla compass. Two independent halves, both gated on
-    /// <see cref="UiCoverageArbiter.IsActive"/> for <see cref="UiCoverageElement.Compass"/>:
-    /// the strip is restyled in place into the player-HUD token vocabulary (the vanilla texture
-    /// is preserved — only graphic colors move), and its visibility follows the configured mode.
+    /// #702: Y4NGZUI's coverage of the vanilla compass, gated on <see cref="UiCoverageArbiter.IsActive"/>
+    /// for <see cref="UiCoverageElement.Compass"/>: the strip's visibility follows the configured mode,
+    /// and #1523 (H1) a theme renderer bound to the element draws it. #1523 (T1): this module paints
+    /// no color of its own; unthemed the strip keeps vanilla's colors and the preset tint.
     ///
-    /// <para>The element is restyled, never rebuilt. <c>HUDManager.compassImage.uvRect</c> is
-    /// scrolled with player yaw by vanilla every frame and the strip stays vanilla geometry, so
-    /// coverage owns colors and <c>targetAlpha</c> and nothing else.</para>
+    /// <para>The element is never rebuilt. <c>HUDManager.compassImage.uvRect</c> is scrolled with
+    /// player yaw by vanilla every frame and the strip stays vanilla geometry, so coverage owns
+    /// <c>targetAlpha</c> and nothing else.</para>
     ///
     /// <para>Every path here restores what it found: dropping coverage at runtime, changing the
     /// mode, and teardown all hand the vanilla element back untouched.</para>
@@ -34,10 +34,6 @@ namespace Y4NGZUI
         // reads as ambient chrome rather than as an alert.
         private const float AlwaysAlpha = 0.85f;
 
-        // The strip carries a texture, so it is tinted well under full opacity: dim enough to sit
-        // behind the player HUD's meters, opaque enough for the cardinal marks to stay legible.
-        private const float StripTintAlpha = 0.72f;
-
         private static bool _initialized;
 
         private static HUDManager _hud;
@@ -47,7 +43,6 @@ namespace Y4NGZUI
 
         private static Graphic[] _graphics;
         private static Color[] _originalColors;
-        private static Color _appliedStripColor;
 
         private static CompassCoverageTicker _ticker;
 
@@ -56,22 +51,63 @@ namespace Y4NGZUI
         private static bool _targetOverridden;
         private static float _originalTargetAlpha;
 
+        // #1523 (H1): a theme renderer that draws the compass binds to its element while the compass
+        // is ours; the visibility mode keeps running underneath.
+        private static readonly HudSurfaceSlot ThemeSlot = new HudSurfaceSlot(HudSurface.Compass);
+
+        // #1523 (S3): whether Hairline's compass claim let go while the compass stays covered.
+        private static readonly HideOnlyReleaseEdge ClaimEdge = new HideOnlyReleaseEdge();
+
+        /// <summary>
+        /// #1523 (H1): true for the strip this module bound while a theme draws the compass. The theme
+        /// owns the strip's color then, so the Color Theme recolor neither paints it nor writes its
+        /// pre-theme snapshot back; after the theme lets go the strip is ordinary stock again.
+        /// #1523 (T1): the same holds for any graphic the attached theme added under the element (its
+        /// chrome: Hairline's caret), whichever package it is;
+        /// the element's other stock graphics, captured at attach, stay ordinary stock.
+        /// #1523 (S3): a hide-only claim whose carrier (Hairline's Clock prefab) is not drawing leaves the
+        /// strip ordinary stock too.
+        /// </summary>
+        internal static bool IsThemedStrip(Graphic graphic)
+        {
+            if (graphic == null || !ThemeSlot.IsThemed || HudHideOnlyRenderer.Yields(ThemeSlot.Attachment))
+                return false;
+            if (graphic == _strip)
+                return true;
+            Transform root = ThemeSlot.Root;
+            return root != null && graphic.transform.IsChildOf(root) && !IsStockGraphic(graphic);
+        }
+
+        private static bool IsStockGraphic(Graphic graphic)
+        {
+            if (_graphics == null)
+                return false;
+            for (int i = 0; i < _graphics.Length; i++)
+            {
+                if (_graphics[i] == graphic)
+                    return true;
+            }
+            return false;
+        }
+
         internal static void Initialize()
         {
             if (_initialized)
                 return;
 
             _initialized = true;
-            UiTheme.ThemeChanged += OnThemeChanged;
             UiCoverageSettings.SettingsChanged += OnSettingsChanged;
+            HudSurfaceOwnership.OwnershipChanged += OnOwnershipChanged;
+            HudThemePackages.Changed += OnThemePackagesChanged;
         }
 
         internal static void Shutdown()
         {
             if (_initialized)
             {
-                UiTheme.ThemeChanged -= OnThemeChanged;
                 UiCoverageSettings.SettingsChanged -= OnSettingsChanged;
+                HudSurfaceOwnership.OwnershipChanged -= OnOwnershipChanged;
+                HudThemePackages.Changed -= OnThemePackagesChanged;
                 _initialized = false;
             }
 
@@ -81,6 +117,8 @@ namespace Y4NGZUI
             // longer be released by handle.
             HudSuppressionRegistry.ReleaseAll(SuppressionHolder);
         }
+
+        internal static void ResetForSession() => Detach();
 
         /// <summary>Binds to a freshly started HUD. Idempotent for the same instance.</summary>
         internal static void Attach(HUDManager hud)
@@ -105,14 +143,17 @@ namespace Y4NGZUI
             _element = element;
             _group = group;
             _strip = hud.compassImage;
-            _originalTargetAlpha = element.targetAlpha;
+            // #1882 (R2b): kept without HUD opacity, as the Always pin keeps it (CompassAlwaysTarget).
+            _originalTargetAlpha = HudOpacity.Remove(element, element.targetAlpha);
 
             // Defensive: the element root is whatever the scene hands us. Everything drawable
             // under it is captured so the restore is complete even if a pack mod added a child.
+            // #1523 (D2): through the recolor's pre-tint snapshot, because its HUD pass walks every
+            // HUD graphic and may already have tinted part of the strip for a non-Default preset.
             _graphics = group.GetComponentsInChildren<Graphic>(true);
             _originalColors = new Color[_graphics.Length];
             for (int i = 0; i < _graphics.Length; i++)
-                _originalColors[i] = _graphics[i] != null ? _graphics[i].color : Color.white;
+                _originalColors[i] = _graphics[i] != null ? VanillaUiThemePolish.StockColorOf(_graphics[i]) : Color.white;
 
             Transform tickerParent = hud.HUDContainer != null ? hud.HUDContainer.transform : group.transform;
             var tickerObject = new GameObject(TickerObjectName);
@@ -131,10 +172,14 @@ namespace Y4NGZUI
         {
             if (_element == null || _group == null)
             {
-                if (_hud == null && (_engaged || _suppressing))
+                if (_hud == null)
                     Detach();
                 return;
             }
+
+            // Both sides of a coverage handover run in this call. The explicit Hidden choice
+            // has an unthemed holder too; no frame between releasing one and taking the other.
+            CompassHidden.Apply(_element);
 
             if (!UiCoverageArbiter.IsActive(UiCoverageElement.Compass))
             {
@@ -142,11 +187,8 @@ namespace Y4NGZUI
                 return;
             }
 
-            if (!_engaged)
-            {
-                _engaged = true;
-                ApplyTint();
-            }
+            _engaged = true;
+            SyncThemeSlot();
 
             switch (ResolveMode())
             {
@@ -171,38 +213,67 @@ namespace Y4NGZUI
                     break;
             }
 
-            MaintainTint();
+            // #1523 (S3): after the policy writers, so their target is the one re-hidden. A theme claim on
+            // the stock compass (Hairline's hide-only renderer: its Clock prefab draws the tape) must be
+            // re-asserted every frame, because a scan ping raises the target to 0.8 and it settles at 0.12;
+            // the same Refresh hands the compass back while the Clock prefab is not drawing.
+            // Only a claim: a drawing attachment's Refresh re-lays it out, so those keep their own cadence.
+            if (ThemeSlot.Attachment is HudPrefabAttachment)
+                ThemeSlot.Refresh();
+
+            // #1523 (S3): the recolor skips the strip while that claim hides it, so a claim that let go
+            // while the compass stays covered (the Clock prefab yielded or disengaged, or the theme left
+            // Hairline) hands the strip back as Disengage does: stock colors, then the current preset over
+            // the compass graphics alone. Edge-triggered: once per release, nothing on other frames.
+            if (ClaimEdge.Released(ThemeSlot))
+                StockHudHandback.HandBack(_graphics, RestoreStockColors);
+        }
+
+        /// <summary>
+        /// #1523 (H1): keeps the theme slot on the compass element. The renderer is re-read here
+        /// because an ownership change reaches this before <see cref="HudThemePackages.Changed"/>, with
+        /// the new theme's renderers already resolved.
+        /// </summary>
+        private static void SyncThemeSlot()
+        {
+            Transform root = _group.transform;
+            HudSurfaceRenderer renderer = HudThemePackages.RendererFor(HudSurface.Compass);
+            ThemeSlot.Bind(root);
+            if (!ReferenceEquals(ThemeSlot.Renderer, renderer))
+                ThemeSlot.Sync();
+            else
+                ThemeSlot.SyncIfChanged();
         }
 
         /// <summary>
         /// Holds the element at a steady readable target. Continuous, because vanilla writes the
         /// target constantly: a scan ping raises it to 0.8 and it settles back to 0.12.
         ///
-        /// <para>Two owners outrank this and both are yielded to. The registry answers for the
-        /// holders that go through it (the round-end performance report). A zeroed target answers
-        /// for everything else that hides the element by driving it directly — LethalCCTV's
-        /// mainframe session, and vanilla's own HUD hide — because nothing in the vanilla compass
-        /// vocabulary ever settles at exactly zero. Whoever zeroed it restores a non-zero target
-        /// when it is done, and enforcement resumes on that frame.</para>
+        /// <para>Two gates outrank this. The registry covers the round-end report and LethalCCTV's
+        /// mainframe session (holder LethalCCTV.Mainframe), which holds the group without zeroing
+        /// its target. The zero-target check covers vanilla's own HUD hide and other direct writers;
+        /// normal compass fades never settle at exactly zero. Enforcement resumes once the hold is
+        /// released and the target is non-zero. #1882 (R2b): the steady target carries HUD opacity
+        /// (<see cref="CompassAlwaysTarget"/>).</para>
         /// </summary>
         private static void EnforceAlways()
         {
+            HudIdleMode idle = HudIdleFadeSettings.Compass?.Value ?? HudIdleMode.Follow;
+            if (IdleOwnsCompass(idle))
+            {
+                _targetOverridden = false;
+                return;
+            }
+
             if (HudSuppressionRegistry.IsSuppressed(_group))
                 return;
 
-            float target = _element.targetAlpha;
-            if (target == 0f)
-                return;
-
-            if (!_targetOverridden)
-            {
-                _originalTargetAlpha = target;
-                _targetOverridden = true;
-            }
-
-            if (target != AlwaysAlpha)
-                _element.targetAlpha = AlwaysAlpha;
+            CompassAlwaysTarget.Enforce(_element, AlwaysAlpha, ref _targetOverridden, ref _originalTargetAlpha);
         }
+
+        // #1882 (R2): the idle fade owns the compass's target only while the master is on and the mode is Fade or Hide.
+        private static bool IdleOwnsCompass(HudIdleMode idle) =>
+            idle != HudIdleMode.Minimal && HudIdleFadeSettings.IdleDrives(idle);
 
         private static CompassVisibilityMode ResolveMode()
         {
@@ -214,55 +285,13 @@ namespace Y4NGZUI
             return CompassVisibilityMode.Vanilla;
         }
 
-        private static void ApplyTint()
-        {
-            if (_graphics == null)
-                return;
-
-            for (int i = 0; i < _graphics.Length; i++)
-            {
-                Graphic graphic = _graphics[i];
-                if (graphic == null)
-                    continue;
-
-                if (graphic is RawImage)
-                {
-                    // The scrolling strip itself: the dim member of the palette, so it reads as
-                    // the same family as the player HUD's backplates.
-                    graphic.color = Y4ngzUiStyle.WithAlpha(Y4ngzUiStyle.Dim, StripTintAlpha);
-                }
-                else
-                {
-                    // Marks and needles keep their own opacity and take the accent, which is the
-                    // only thing on the strip that should draw the eye.
-                    graphic.color = Y4ngzUiStyle.WithAlpha(Y4ngzUiStyle.Accent, _originalColors[i].a);
-                }
-            }
-
-            _appliedStripColor = _strip != null ? _strip.color : default;
-        }
-
-        /// <summary>
-        /// Re-asserts the tint after another pass repaints the strip. VanillaUiThemePolish walks
-        /// every HUD graphic on a frame budget, so its coroutine can land after this module's
-        /// first apply; comparing one color per frame is cheaper than ordering the two passes.
-        /// </summary>
-        private static void MaintainTint()
-        {
-            if (_strip == null || _strip.color == _appliedStripColor)
-                return;
-
-            ApplyTint();
-        }
-
-        private static void RestoreTint()
+        private static void RestoreStockColors()
         {
             if (_graphics == null || _originalColors == null)
                 return;
 
             for (int i = 0; i < _graphics.Length; i++)
-                if (_graphics[i] != null)
-                    _graphics[i].color = _originalColors[i];
+                VanillaUiThemePolish.RestoreStockColor(_graphics[i], _originalColors[i]);
         }
 
         private static void ReleaseSuppression()
@@ -280,26 +309,33 @@ namespace Y4NGZUI
                 return;
 
             _targetOverridden = false;
-            if (_element != null)
-                _element.targetAlpha = _originalTargetAlpha;
+            HudIdleMode idle = HudIdleFadeSettings.Compass?.Value ?? HudIdleMode.Follow;
+            if (_element != null && !IdleOwnsCompass(idle))
+                CompassAlwaysTarget.Release(_element, _originalTargetAlpha);
         }
 
         /// <summary>Hands the vanilla element back while staying bound to it.</summary>
         private static void Disengage()
         {
+            // #1523 (H1): the theme lets go first and restores the stock view; the hand-back follows.
+            ThemeSlot.Unbind();
+            ClaimEdge.Reset();
             ReleaseSuppression();
             ReleaseTargetOverride();
             if (!_engaged)
                 return;
 
             _engaged = false;
-            RestoreTint();
+            // #1523 (D2): stock first, then the current Color Theme preset over the strip's own
+            // graphics alone (a Graphic[] is the object[] the hand-back scopes to, no copy).
+            StockHudHandback.HandBack(_graphics, RestoreStockColors);
         }
 
         /// <summary>Hands the vanilla element back and drops every reference to it.</summary>
         private static void Detach()
         {
             Disengage();
+            CompassHidden.ResetForSession();
 
             if (_ticker != null)
                 UnityEngine.Object.Destroy(_ticker.gameObject);
@@ -313,16 +349,23 @@ namespace Y4NGZUI
             _originalColors = null;
         }
 
-        private static void OnThemeChanged(HudColorPreset preset)
-        {
-            if (_engaged)
-                ApplyTint();
-        }
-
         private static void OnSettingsChanged()
         {
             // Coverage and the mode are both re-read here rather than cached, so a config edit
             // that turns coverage off restores vanilla on the spot rather than at the next HUD.
+            Evaluate();
+        }
+
+        // #1523: a HUD theme switch or a re-resolve that moves the Compass owner restores vanilla
+        // (or re-engages) on the spot, the same way a coverage key edit does.
+        private static void OnOwnershipChanged()
+        {
+            Evaluate();
+        }
+
+        // #1523 (H1): a theme registering, leaving or turning available re-resolves the renderer.
+        private static void OnThemePackagesChanged()
+        {
             Evaluate();
         }
     }

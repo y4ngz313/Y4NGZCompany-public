@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- HarmonyX 2.10.2 matches the game runtime and predates .NET 8 detour support. -->
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="HarmonyX" Version="2.10.2" />
+    <!-- #883: the real Ship Systems Moons Plus adapter, its formatter and the vanilla cost text. -->
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/MoonsPlusFuel*.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelPresentation.cs" Link="FuelPresentation.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/Economy/MoonFuelCatalogueTagFormatter.cs" Link="MoonFuelCatalogueTagFormatter.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/Economy/MoonFuelConfigKeys.cs" Link="MoonFuelConfigKeys.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/Economy/MoonFuelPriceResolver.cs" Link="MoonFuelPriceResolver.cs" />
+    <Compile Include="../../src/Shared/MoonCatalogueDetailRow.cs" Link="MoonCatalogueDetailRow.cs" />
+    <Compile Include="../../src/Shared/MoonCatalogueColumns.cs" Link="MoonCatalogueColumns.cs" />
+    <!-- Contracted's real Moons Plus row postfix, so the Harmony order between the two is exercised. -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonsPlusContract*.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractCatalogueFormatter.cs" Link="MoonContractCatalogueFormatter.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Moons/MoonRowText.cs" Link="MoonRowText.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
+    <Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
+  </ItemGroup>
+</Project>

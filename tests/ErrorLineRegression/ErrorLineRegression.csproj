@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The deciding code takes the caller's ManualLogSource; the rows hand it the shared recorder's real one. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The plain seams that decide, gate and word each error line, as shipped. No Unity types are compiled here. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\LogGate.cs" Link="LogGate.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Interior\CctvFixtureAssetMisses.cs" Link="CctvFixtureAssetMisses.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractMessageDrops.cs" Link="ContractMessageDrops.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractConfigWarnings.cs" Link="ContractConfigWarnings.cs" />
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+    <Compile Include="..\_Shared\LogRecorder.cs" Link="_Shared\LogRecorder.cs" />
+  </ItemGroup>
+</Project>

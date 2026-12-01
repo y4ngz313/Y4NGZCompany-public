@@ -11,7 +11,7 @@ $ContractedCoreDependency = "$PackageNamespace-Y4NGZCore-1.1.0"
 
 $PackageDefinitions = [ordered]@{
     "Contracted" = @{
-        Version     = "1.0.0"
+        Version     = "1.0.1"
         Project     = "src\Y4NGZCompany\Y4NGZCompany.csproj"
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",

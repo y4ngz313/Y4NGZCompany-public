@@ -7,6 +7,10 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRewards.cs" Link="QuotaRewards.cs" />
     <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaRewardLedger.cs" Link="QuotaRewardLedger.cs" />
     <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\QuotaRolloverDedup.cs" Link="QuotaRolloverDedup.cs" />
   </ItemGroup>

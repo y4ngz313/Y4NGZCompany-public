@@ -68,7 +68,6 @@ namespace UnityEngine
     {
         public static T CreateInstance<T>() where T : ScriptableObject, new() => new T();
     }
-    public struct Vector3 { public float x, y, z; }
     public struct Rect { public float width, xMin; }
     public class RectTransform
     {
@@ -79,11 +78,6 @@ namespace UnityEngine
             for (int i = 0; i < corners.Length; i++) corners[i] = new Vector3 { x = LeftEdge };
         }
         public Vector3 InverseTransformPoint(Vector3 point) => point;
-    }
-    public static class Mathf
-    {
-        public static float Min(float a, float b) => Math.Min(a, b);
-        public static float Max(float a, float b) => Math.Max(a, b);
     }
 }
 
@@ -132,6 +126,8 @@ namespace Y4NGZCompany.Contracts._Shared
         internal static void RefreshAssignments(string reason) { }
         internal static string GetDisplayNameForLevel(SelectableLevel level) => Assignments[level].Title;
         internal static string GetShortNameForLevel(SelectableLevel level) => Assignments[level].Compact;
+        // #1760 W14-B: production shows "-" exactly when a None assignment meets the no-contract verdict.
+        internal static bool PresentsNoContract(SelectableLevel level) => GetDisplayNameForLevel(level) == "-";
     }
 
     /// <summary>Stands in for the contractlist command, whose own rows (keyword, HELP, page

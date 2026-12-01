@@ -1,5 +1,5 @@
 // #874 S6.4b: the smallest production surface BlacksiteSquadFocusPolicy uses, so the focus rule
-// can be pinned headlessly. Same pattern as tests/BlacksiteTierTwoThreeRegression/UnityEngineStubs.cs.
+// can be pinned headlessly. UnityEngine types come from the shared files linked in the csproj.
 // BlacksiteObjectivePhase itself lives in BlacksiteObjectiveManifest.cs, which pulls in
 // Unity.Netcode and UnityEngine and cannot be compiled here. The values below are copied verbatim
 // from that file; BlacksiteDutyChecks.Run pins them against the REAL enum in the native fixture

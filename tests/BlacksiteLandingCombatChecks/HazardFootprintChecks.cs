@@ -11,6 +11,7 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.AI;
 using Object = UnityEngine.Object;
+using static BlacksiteNativeCheckHelpers;
 
 // #1283 S5 (Blacksite pass 6, option C): a hazard footprint is a hazard only to the member it confronts.
 //
@@ -175,10 +176,6 @@ public static class BlacksiteHazardFootprintChecks
     private static readonly Dictionary<object, object> Orders = new Dictionary<object, object>();
     private static readonly HashSet<object> Seers = new HashSet<object>();
 
-    private static bool Skip() => false;
-    private static bool True(ref bool __result) { __result = true; return false; }
-    private static bool False(ref bool __result) { __result = false; return false; }
-    private static bool ServerTime(ref double __result) { __result = Time.timeAsDouble; return false; }
     private static bool Capture(string area, string message)
     { Lines.Add("[UAT][" + area + "] t=" + Time.time.ToString("0.00", Inv) + " " + message); return false; }
     private static bool World(object[] __args, ref bool __result)
@@ -218,36 +215,17 @@ public static class BlacksiteHazardFootprintChecks
         __result = __args[0] is PlayerControllerB player && player != null && player.isPlayerControlled && !player.isPlayerDead;
         return false;
     }
-    private static bool WriteWeapon(object __instance, object[] __args)
-    {
-        var variable = AccessTools.Field(__instance.GetType(), "_weaponState").GetValue(__instance);
-        AccessTools.Field(variable.GetType(), "m_InternalValue").SetValue(variable, __args[0]);
-        return false;
-    }
-    private static bool ReadyAim<T>(ref T __result) { __result = (T)Enum.Parse(typeof(T), "Ready"); return false; }
 
-    private static void Check(bool ok, string why) { if (!ok) throw new Exception(why); }
     private static FieldInfo FieldOf(Type type, string name)
         => AccessTools.Field(type, name) ?? throw new Exception("#1283 S5: production " + type.Name + "." + name + " is missing");
     private static object Get(object o, string n) => FieldOf(o.GetType(), n).GetValue(o);
     private static void Set(object o, string n, object v) => FieldOf(o.GetType(), n).SetValue(o, v);
-    private static object Prop(object o, string n) => AccessTools.Property(o.GetType(), n).GetValue(o);
-    private static object Call(object o, string n, params object[] a) => AccessTools.Method(o.GetType(), n).Invoke(o, a);
-    private static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
     private static float Horizontal(Vector3 a, Vector3 b) => Flat(a - b).magnitude;
-    private static string F(float v) => v.ToString("0.00", Inv);
-    private static string V(Vector3 v) => "(" + F(v.x) + ", " + F(v.y) + ", " + F(v.z) + ")";
-    private static string Name(object o) => o is Component c && c != null ? c.name : "none";
     private static float Constant(Type type, string name, float contract)
     {
         var field = AccessTools.Field(type, name);
         if (field == null) return contract;
         return Convert.ToSingle(field.IsLiteral ? field.GetRawConstantValue() : field.GetValue(null));
-    }
-    private static async Task NextFrame()
-    {
-        int frame = Time.frameCount;
-        do { await Task.Yield(); } while (Time.frameCount == frame);
     }
     /// <summary>The horizontal point of a path nearest to <paramref name="point"/>.</summary>
     private static Vector3 ClosestOnPath(Vector3[] corners, Vector3 point)
@@ -443,7 +421,8 @@ public static class BlacksiteHazardFootprintChecks
             void Patch(MethodBase method, string prefix)
             {
                 if (method == null) throw new Exception("#1283 S5: fixture boundary " + prefix + " has no production method to stand in for");
-                harmony.Patch(method, prefix: new HarmonyMethod(typeof(BlacksiteHazardFootprintChecks), prefix));
+                harmony.Patch(method, prefix: new HarmonyMethod(AccessTools.Method(typeof(BlacksiteHazardFootprintChecks), prefix)
+                    ?? AccessTools.Method(typeof(BlacksiteNativeCheckHelpers), prefix)));
             }
             void SkipDeclared(Type type, string name)
             { var method = AccessTools.DeclaredMethod(type, name); if (method != null) Patch(method, nameof(Skip)); }
@@ -492,7 +471,7 @@ public static class BlacksiteHazardFootprintChecks
             Patch(AccessTools.Method(targetingType, "SignalSoldierThreat"), nameof(Skip));
             Patch(AccessTools.Method(targetingType, "ForceAggro"), nameof(Skip));
             harmony.Patch(Required(soldierType, "GetCombatAimReadiness"), prefix: new HarmonyMethod(
-                AccessTools.Method(typeof(BlacksiteHazardFootprintChecks), nameof(ReadyAim)).MakeGenericMethod(readinessType)));
+                AccessTools.Method(typeof(BlacksiteNativeCheckHelpers), nameof(ReadyAim)).MakeGenericMethod(readinessType)));
 
             // ---- the world ------------------------------------------------------------------------
             bridgeReset.Invoke(null, null);

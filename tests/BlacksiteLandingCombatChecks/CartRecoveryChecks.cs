@@ -6,9 +6,9 @@ using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 
-// #1219 D3: the mission's one answer to a cart whose stuck verdict has latched, and #1293 R2 A1a:
+// #1219 D3: the mission's one answer to a cart whose stuck memory has latched, and #1293 R2 A1a:
 // a staged cart stays staged whoever pushes it while it is in the ship's magnet field. Both are
-// driven through the production manifest (Drop, Refresh, TickRendezvousLoading), the production
+// driven through the production manifest (Release, Refresh, TickRendezvousLoading), the production
 // ship (its magnet lever, PullMagnetLeverServer) and the cart's one magnet rule in FixedUpdate, on
 // the Transport group's coupling harness. #1305 H1: the one magnet rule on both ships - the
 // Blacksite magnet docks a cart in its field and leaves every other cart alone, and the player
@@ -17,9 +17,12 @@ using UnityEngine.AI;
 // boundaries are stated on RunStrandedNotLoader. #1305 H4 (R24): the planner's cargo orders follow
 // the record - a lost record boards its carrier, the lever is pulled by one elected member, and a
 // pinned pull is written off; driven through the production planner pass (MarkAllDirty, Tick).
+// #1305 K1 (R30): a cart haul is one world-local leg at a time - inside to its door's approach, the
+// paired crossing, outside to the dock - published by the cart and read by the order and the motor.
 //
-// What is production: the verdict object and its latch, the answer and its reach test, the drop,
-// the soldier's staging release (TryStageOrLoad), Refresh's magnet-field measurement, the
+// What is production: the record's stuck memory and its latch (#1305 J2: the manifest's Attempts,
+// a BlacksiteObjectiveAttempts), the answer and its reach test, the release, the soldier's staging
+// release (TryStageOrLoad), Refresh's magnet-field measurement, the
 // staged/loaded/lost record transitions, the lever, the magnet's pull, attach, seat and the Loaded
 // write. What the fixture owns: unspawned identity (Resolve), the unspawned NetworkVariable and
 // NetworkList writes, the stand-in ship registered as the round's active mission, the magnet
@@ -27,8 +30,8 @@ using UnityEngine.AI;
 // crate-layout bytes and station pose (Landed, crate retained, the stand-in pose), the director
 // pass's one step that publishes the cart's Live row (PublishCargoRowsServer, played ahead of each
 // Refresh), a player's hand on the handle (the replicated attach id written directly) and his
-// push (the cart's transform moved), and the verdict's latch itself - seeded through its own
-// NoteBlockedRelease, because the release that latches it on a real haul is
+// push (the cart's transform moved), and the memory's latch itself - seeded through its own
+// NoteBlocked, because the release that latches it on a real haul is
 // C874_IMPASSABLE_LEDGE's row. The hover cable and any client view are not exercised here.
 public static partial class BlacksiteApproachChecks
 {
@@ -94,19 +97,22 @@ public static partial class BlacksiteApproachChecks
     private static bool CountPayloadTip() { payloadTipCalls++; return false; }
 
     /// <summary>
-    /// #1219 D3 / #1293 R2 / #1305 H1 / H4: the focused CartRecovery entry - the verdict latch on a real
+    /// #1219 D3 / #1293 R2 / #1305 H1 / H4 / J2 / K1: the focused CartRecovery entry - the payload release's Info line
+    /// (J2_RELEASE_INFO_LINE, ReleaseInfoLineChecks.cs), the stuck memory's latch on a real
     /// haul (C874_IMPASSABLE_LEDGE), the mission's answer (D1219_STUCK_CART_ANSWER), a player's push
     /// of a staged cart (R2_A1A_PLAYER_STAGING), the one magnet rule on the Blacksite ship
     /// (H1_MAGNET_SIDE_DOCKS, H1_MAGNET_FAR_SIDE_STILL, H1_MAGNET_OUT_OF_REACH_STILL) and on the
     /// player ship (H1_PLAYER_SHIP_SILENT_DOCK), the ground-crate loader skipping a stranded member
     /// (R2_STRANDED_NOT_LOADER), #1305 G4's lease progress replay (G4_R2_HANDLE_REFUSED_LEASE_ENDS) and
     /// #1305 H3's no-plan release (H3_NO_PLAN_RELEASES), #1305 H4's orders following the record
-    /// (H4_LOST_RECORD_BOARDS, H4_LEVER_PULLER_DOCKS, H4_PINNED_PULL_WRITES_OFF), under the same coupling
+    /// (H4_LOST_RECORD_BOARDS, H4_LEVER_PULLER_DOCKS, H4_PINNED_PULL_WRITES_OFF) and #1305 K1's one leg at a time
+    /// (K1_R30_INSIDE_LEG, K1_R30_CROSS_TO_DOCK), under the same coupling
     /// harness as RunPhysicalCoupling, without the Transport rows ahead of them.
     /// </summary>
     public static System.Threading.Tasks.Task RunCartRecovery(Assembly assembly, Harmony parent)
         => WithCouplingHarness(assembly, parent, ".cartRecovery", async (harmony, prefab, verdicts) =>
         {
+            await RunReleaseInfoLine(assembly, harmony, prefab, verdicts);
             await RunCoupledImpassableLedge(assembly, prefab, verdicts);
             await RunCartStuckAnswers(assembly, harmony, prefab, verdicts);
             await RunCartPlayerStaging(assembly, harmony, prefab, verdicts);
@@ -120,17 +126,23 @@ public static partial class BlacksiteApproachChecks
             await RunLostRecordBoards(assembly, harmony, prefab, verdicts);
             await RunLeverPullerDocks(assembly, harmony, prefab, verdicts);
             await RunPinnedPullWritesOff(assembly, harmony, prefab, verdicts);
-            Check(verdicts.Count == 0, "the cart recovery contract (#1219 D3, #1293 R2, #1305 H1, H4) is not met: " + string.Join("  ||  ", verdicts));
-            Debug.Log("PASS CartRecovery (#1219 D3, #1293 R2 A1a, #1305 H1, H4): "
+            await RunK1InsideLeg(assembly, harmony, prefab, verdicts);
+            await RunK1CrossToDock(assembly, harmony, prefab, verdicts);
+            await RunMotorLatch(assembly, harmony, prefab, verdicts);
+            RunCartScanNode(assembly, prefab, verdicts);
+            Check(verdicts.Count == 0, "the cart recovery contract (#1219 D3, #1293 R2, #1305 H1, H4, J1, J2, K1) is not met: " + string.Join("  ||  ", verdicts));
+            Debug.Log("PASS CartRecovery (#1219 D3, #1293 R2 A1a, #1305 H1, H4, J1, J2, K1): "
                 + (prefab != null ? "shipped PayloadCart prefab; " : "authored-dimension proxy cart (no -contractsBundlePath); ")
-                + "two same-pose blocked releases with no cart route latch the verdict and shut the soldiers' handle; "
+                + "one PAYLOAD_RELEASE Info line per cart release with UAT muted; two same-pose NoProgress releases with no cart route "
+                + "latch the record's stuck memory; "
                 + stuckAnswerSummary + " PLAYER STAGING: " + playerStagingSummary
                 + " H1_MAGNET_SIDE_DOCKS: " + magnetSideDocksSummary + " H1_MAGNET_FAR_SIDE_STILL: " + magnetFarSideSummary
                 + " H1_MAGNET_OUT_OF_REACH_STILL: " + magnetOutOfReachSummary + " H1_PLAYER_SHIP_SILENT_DOCK: " + playerShipDockSummary
                 + " STRANDED NOT LOADER: " + strandedLoaderSummary + " LEASE PROGRESS (#1305 G4): " + leaseProgressSummary
                 + " NO PLAN (#1305 H3): " + noPlanSummary
                 + " H4_LOST_RECORD_BOARDS: " + lostRecordSummary + " H4_LEVER_PULLER_DOCKS: " + leverPullerSummary
-                + " H4_PINNED_PULL_WRITES_OFF: " + pinnedPullSummary);
+                + " H4_PINNED_PULL_WRITES_OFF: " + pinnedPullSummary
+                + " K1_R30_INSIDE_LEG: " + k1InsideLegSummary + " K1_R30_CROSS_TO_DOCK: " + k1CrossToDockSummary);
         });
 
     /// <summary>
@@ -144,7 +156,7 @@ public static partial class BlacksiteApproachChecks
         internal object Ship, Mission, Manifest, Records, NativeRecords, World;
         internal Type ShipType, ManifestType, SnapshotType, KindType, PhaseType, ShipPhaseType;
         internal ulong CarrierId;
-        internal MethodInfo DropMethod, RefreshMethod, LoadingMethod, PublishMethod, UnregisterMission;
+        internal MethodInfo ReleaseMethod, RefreshMethod, LoadingMethod, PublishMethod, UnregisterMission, AttemptsMethod, SelectMethod;
         internal PropertyInfo RecordItem;
         /// <summary>#1305 H1: the stand-in's GiantCylinderMagnet/MagnetPoint, forward outward.</summary>
         internal Transform ShipMagnet;
@@ -184,6 +196,9 @@ public static partial class BlacksiteApproachChecks
         }
         internal object Record() => RecordItem.GetValue(Records, new object[] { 0 });
         internal string PhaseOf() => Get(Record(), "Phase").ToString();
+        /// <summary>The record's delivery point, the manifest's own CargoDeliveryPoint.</summary>
+        internal Vector3 Delivery()
+            => (Vector3)AccessTools.Method(ManifestType, "CargoDeliveryPoint", new[] { SnapshotType }).Invoke(Manifest, new[] { Record() });
         // #1305 E2: the write-off is its event=lost line (the manifest's lost latch is gone); every
         // Carried() setup clears the lines, as it used to clear the latch.
         internal bool Lost() => CargoLines.Any(line => line.Contains("event=lost"));
@@ -206,14 +221,33 @@ public static partial class BlacksiteApproachChecks
             CargoLines.Clear();
         }
 
-        /// <summary>Exactly what Refresh's Carried arm hands Drop on "cart released this carrier".</summary>
-        internal void Drop()
+        /// <summary>
+        /// Exactly what Refresh's Carried arm hands Release on "cart released this carrier": the cause the cart
+        /// let its pusher go with (Delivered while this ship's magnet holds it), its route proof (#1305 J2) and what
+        /// refused it (#1305 K2: LastNpcReleaseBlocker).
+        /// </summary>
+        internal void Release()
         {
-            var parameters = DropMethod.GetParameters();
+            object cause = Claimed() ? Enum.Parse(ReleaseMethod.GetParameters()[1].ParameterType, "Delivered")
+                : Prop(Pair.Cart, "LastNpcReleaseCause");
+            var parameters = ReleaseMethod.GetParameters();
             var args = new object[parameters.Length];
             for (int i = 0; i < args.Length; i++) args[i] = parameters[i].HasDefaultValue ? parameters[i].DefaultValue : null;
-            args[0] = 0; args[1] = Pair.CartRoot.position; args[2] = "cart released this carrier";
-            DropMethod.Invoke(Manifest, args);
+            args[0] = 0; args[1] = cause; args[2] = "cart released this carrier"; args[3] = Prop(Pair.Cart, "LastNpcReleaseProven");
+            args[7] = Prop(Pair.Cart, "LastNpcReleaseBlocker");
+            ReleaseMethod.Invoke(Manifest, args);
+        }
+
+        /// <summary>#1305 J2: the record's stuck memory, the manifest's own Attempts(objectId).</summary>
+        internal object Attempts() => AttemptsMethod.Invoke(Manifest, new object[] { StuckCartId });
+        internal string StuckToken() => (string)Prop(Attempts(), "StuckToken");
+
+        /// <summary>#1305 J2: whom the production board (SelectOperator) offers the record to, of the pair's soldier alone.</summary>
+        internal object Offered()
+        {
+            var candidates = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(Pair.Soldier.GetType()));
+            candidates.Add(Pair.Soldier);
+            return SelectMethod.Invoke(Manifest, new[] { Record(), candidates });
         }
 
         /// <summary>
@@ -235,9 +269,11 @@ public static partial class BlacksiteApproachChecks
             new Bounds(new Vector3(100f, 0f, 100f), new Vector3(40f, 12f, 40f)), null);
 
     // #1305 G4: the same world at any cart spawn, rendezvous, plates and operator start; the ship stands
-    // 6 m along -x from the rendezvous, as it does beside CartLiftRendezvous.
+    // 6 m along -x from the rendezvous, as it does beside CartLiftRendezvous. #1305 K1: a row whose cart's goal
+    // must come from production alone seeds none (seedNavigatorGoal false).
     private static void BuildCartLiftWorld(CartLiftWorld w, Assembly assembly, Harmony harmony, GameObject prefab, string name, string label,
-        Vector3 cartSpawn, Vector3 rendezvous, Action<CoupledPair, List<NavMeshBuildSource>> world, Bounds bake, Vector3? operatorStart)
+        Vector3 cartSpawn, Vector3 rendezvous, Action<CoupledPair, List<NavMeshBuildSource>> world, Bounds bake, Vector3? operatorStart,
+        bool seedNavigatorGoal = true)
     {
         const string ns = "Y4NGZCompany.Escalations.BlacksiteRetrieval.";
         var missionType = assembly.GetType(ns + "BlacksiteRetrievalMissionController", true);
@@ -248,7 +284,7 @@ public static partial class BlacksiteApproachChecks
         w.PhaseType = assembly.GetType(ns + "BlacksiteObjectivePhase", true);
         w.ShipPhaseType = assembly.GetType(ns + "BlacksiteShipPhase", true);
 
-        w.Pair = BuildCoupledPair(assembly, prefab, name, cartSpawn, rendezvous, world, bake, operatorStart);
+        w.Pair = BuildCoupledPair(assembly, prefab, name, cartSpawn, rendezvous, world, bake, operatorStart, seedNavigatorGoal);
         CoupledPair pair = w.Pair;
         RegisterIdentity(pair.CartRoot.gameObject, StuckCartId);
         w.CarrierId = pair.Soldier.NetworkObjectId;
@@ -339,14 +375,19 @@ public static partial class BlacksiteApproachChecks
         Patch(AccessTools.PropertySetter(listType, "Item"), nameof(WriteRecord));
         Patch(AccessTools.Method(pair.CartType, "PlayPayloadMagnetEngageClientRpc"), nameof(SkipDestroy));
         Patch(AccessTools.Method(pair.CartType, "PlayPayloadMagnetClangClientRpc"), nameof(SkipDestroy));
+        Patch(AccessTools.Method(pair.CartType, "PlayPayloadMagnetConnectClientRpc"), nameof(SkipDestroy));
         Patch(AccessTools.Method(pair.Soldier.GetType(), "RequestSquadVoice"), nameof(SkipDestroy));
 
         w.RecordItem = AccessTools.Property(w.Records.GetType(), "Item");
-        w.DropMethod = AccessTools.Method(w.ManifestType, "Drop");
+        w.ReleaseMethod = AccessTools.Method(w.ManifestType, "Release", new[] { typeof(int),
+            assembly.GetType(ns + "BlacksiteReleaseCause", true), typeof(string), typeof(bool?), typeof(bool), typeof(Vector3?), w.PhaseType,
+            assembly.GetType("Y4NGZCompany.Contracts.Payload.PayloadCartBlocker", true) });
         w.RefreshMethod = AccessTools.Method(w.ManifestType, "Refresh", new[] { typeof(int) });
         w.LoadingMethod = AccessTools.Method(w.ManifestType, "TickRendezvousLoading");
-        Check(w.DropMethod != null && w.RefreshMethod != null && w.LoadingMethod != null,
-            label + ": the production drop, refresh and loading must all be reachable");
+        w.AttemptsMethod = AccessTools.Method(w.ManifestType, "Attempts", new[] { typeof(ulong) });
+        w.SelectMethod = AccessTools.Method(w.ManifestType, "SelectOperator");
+        Check(w.ReleaseMethod != null && w.RefreshMethod != null && w.LoadingMethod != null && w.AttemptsMethod != null && w.SelectMethod != null,
+            label + ": the production release, refresh, loading, attempts and board election must all be reachable");
         // #1293 R2: the cart's Live row, which Refresh measures the lift reach at. The squad director
         // is the mission's own (server authority is the harness's), and its pass is played here.
         w.PublishMethod = AccessTools.Method(w.ManifestType, "PublishCargoRowsServer");
@@ -371,27 +412,37 @@ public static partial class BlacksiteApproachChecks
             CoupledPair pair = w.Pair;
             List<string> AnswerLines() => CargoLines.Where(line => line.Contains("event=cartStuck")).ToList();
 
-            // ---- no verdict: the drop keeps A4's answer, the record comes back Available ----
+            // ---- no stuck memory: the release keeps A4's answer, the record comes back Available ----
             await SettleCart(pair);
             w.Carried(pair.CartRoot.position, true);
-            w.Drop();
+            w.Release();
             Check(w.PhaseOf() == "Available" && AnswerLines().Count == 0 && !w.Lost(),
-                label + $": a cart without a verdict must be handed back Available with no answer; phase={w.PhaseOf()}, "
+                label + $": a cart without a latched memory must be handed back Available with no answer; phase={w.PhaseOf()}, "
                 + $"lost={w.Lost()}, lines={string.Join(" | ", CargoLines)}");
 
-            // ---- the latch, through the verdict's own production entry ----
-            object verdict = AccessTools.Field(pair.CartType, "_npcStuckVerdict").GetValue(pair.Cart);
-            float samePose = ((Vector3)AccessTools.Field(pair.CartType, "MotionHalfExtents").GetValue(null)).z;
+            // ---- the latch, through the record memory's own production entry (#1305 J2: the manifest's Attempts) ----
+            // The premise first: the board offers the Available, unlatched record to the pair's soldier, so a null
+            // offer after the latch is the latch's answer and not the soldier's eligibility.
+            object unlatchedOffer = w.Offered();
+            Check(unlatchedOffer != null && w.StuckToken() == "none",
+                label + $": the premise: before the latch the board (SelectOperator) must offer the Available record to the pair's "
+                + $"soldier; stuck={w.StuckToken()}, offered={unlatchedOffer ?? "nobody"}");
+            object memory = w.Attempts();
+            float samePose = (float)AccessTools.Property(pair.CartType, "NpcStuckSamePoseMetres").GetValue(null);
             Vector3 at = pair.CartRoot.position;
-            Call(verdict, "NoteBlockedRelease", at.x, at.y, at.z, samePose, false);
-            Call(verdict, "NoteBlockedRelease", at.x, at.y, at.z, samePose, false);
-            Check((bool)Prop(pair.Cart, "HasNpcStuckVerdict") && !(bool)Call(pair.Cart, "CanReserveNpc", pair.Soldier),
-                label + ": two blocked releases from one pose with no route must latch the verdict and refuse the soldiers");
-            proofs.Add("latched cart refuses the board");
+            // #1305 K2: two motor refusals (NoteBlocked is the motor's entry) at one pose on the cart's own leg.
+            bool leg = (bool)Prop(pair.Cart, "IsOutside");
+            Call(memory, "NoteBlocked", at.x, at.y, at.z, samePose, leg);
+            Call(memory, "NoteBlocked", at.x, at.y, at.z, samePose, leg);
+            object offered = w.Offered();
+            Check((bool)Prop(memory, "Stuck") && offered == null,
+                label + $": two blocked releases from one pose with no route must latch the record's stuck memory and the board "
+                + $"(SelectOperator) must offer it to no soldier; stuck={w.StuckToken()}, offered={offered ?? "nobody"}");
+            proofs.Add("latched memory: the board offers the record to nobody");
 
             // ---- INSIDE: written off once, CartImmovable, one line naming the pose ----
             w.Carried(CartLiftFar, false);
-            w.Drop();
+            w.Release();
             var inside = AnswerLines();
             Check(w.PhaseOf() == "Unavailable" && w.Lost() && inside.Count == 1 && inside[0].Contains("answer=writeOff")
                     && inside[0].Contains("outside=False") && inside[0].Contains("pose=")
@@ -406,7 +457,7 @@ public static partial class BlacksiteApproachChecks
 
             // ---- OUTSIDE BEYOND THE LIFT: written off the same ----
             w.Carried(CartLiftFar, true);
-            w.Drop();
+            w.Release();
             var beyond = AnswerLines();
             Check(w.PhaseOf() == "Unavailable" && w.Lost() && beyond.Count == 1 && beyond[0].Contains("answer=writeOff")
                     && beyond[0].Contains("outside=True"),
@@ -423,7 +474,7 @@ public static partial class BlacksiteApproachChecks
             w.Carried(CartLiftReachable, true);
             await SettleCart(pair);
             w.Carried(pair.CartRoot.position, true);
-            w.Drop();
+            w.Release();
             var lift = AnswerLines();
             Check(w.PhaseOf() == "Available" && !w.Lost() && lift.Count == 1 && lift[0].Contains("answer=shipLift"),
                 label + $": a stuck cart outside within the ship's lift must be left owed for it, never written off; "
@@ -454,12 +505,12 @@ public static partial class BlacksiteApproachChecks
 
             // ---- OUTSIDE IN REACH, the ship away: #1293 R2 there is no lift clock, so the record
             // waits Staged and owed (the field is the station's). A player who pushes it out of the
-            // field and lets go is what ends it: unstaged, then the verdict's own answer writes it off
+            // field and lets go is what ends it: unstaged, then the memory's own answer writes it off
             // where it stands.
             Call(pair.Cart, "CancelBlacksiteMagnetServer");
             w.Byte("_phase", (byte)Enum.Parse(w.ShipPhaseType, "Offsite"));
             w.Carried(CartLiftReachable, true);
-            w.Drop();
+            w.Release();
             w.Refresh();
             w.Loading();
             w.Refresh();
@@ -476,9 +527,9 @@ public static partial class BlacksiteApproachChecks
             var moved = AnswerLines();
             Check(unstaged == "Available" && w.PhaseOf() == "Unavailable" && w.Lost()
                     && moved.Count == 1 && moved[0].Contains("answer=writeOff"),
-                label + $": a stuck cart moved out of the magnet field must be unstaged and then written off by its verdict "
+                label + $": a stuck cart moved out of the magnet field must be unstaged and then written off by its stuck memory "
                 + $"where it stands; afterMove={unstaged}, phase={w.PhaseOf()}, lost={w.Lost()}, lines={string.Join(" | ", CargoLines)}");
-            proofs.Add("ship away: Staged and owed with no clock; pushed out of the field, written off by the verdict");
+            proofs.Add("ship away: Staged and owed with no clock; pushed out of the field, written off by the stuck memory");
 
             stuckAnswerSummary = string.Join("; ", proofs) + ".";
             foreach (var line in CargoLines) Debug.Log("[stuck cart fixture] " + line);
@@ -639,7 +690,7 @@ public static partial class BlacksiteApproachChecks
     /// <summary>
     /// #1305 H1: a magnet row's start - the ship Landed with its crate retained, the cart settled
     /// outside with its MagnetPoint placed by <see cref="PlaceCartMagnet"/>, released by its carrier
-    /// where it stands (Drop, then Refresh's measurement), and the lever on (#1305 H4: or left off when
+    /// where it stands (Release, then Refresh's measurement), and the lever on (#1305 H4: or left off when
     /// <paramref name="leverOn"/> is false). Returns whether the build has the lever
     /// (PullMagnetLeverServer); a build without it has its manifest commission the magnet itself
     /// (TickRendezvousLoading on a Staged cart within 8 m of the rendezvous).
@@ -652,7 +703,7 @@ public static partial class BlacksiteApproachChecks
         Set(Get(w.Pair.Cart, "_outside"), "m_InternalValue", true);
         await PlaceCartMagnet(w.Pair, w.ShipMagnet, direction, metres, slant);
         w.Carried(w.Pair.CartRoot.position, true);
-        w.Drop();
+        w.Release();
         w.Refresh();
         return w.Lever(leverOn);
     }
@@ -661,10 +712,11 @@ public static partial class BlacksiteApproachChecks
     /// #1305 H1 H1_MAGNET_SIDE_DOCKS (R20, R21, D20): a cart standing on the ground on the magnet side,
     /// its MagnetPoint 9 m (3-D) from the grounded ship's MagnetPoint, is docked once the lever is on:
     /// pulled along the ground until its MagnetPoint is within 1 m horizontally of the point under the
-    /// dock point, then one straight-up attach onto the magnet face. Each frame is one board tick
-    /// (TickRendezvousLoading, Refresh) and the cart's own fixed step. Asserted: seated within 6.0 s
-    /// (300 steps of 0.02 s); while the MagnetPoint is more than 1.05 m horizontally from the dock
-    /// point the cart root never rises more than 0.5 m over its settled height; after the seat the
+    /// dock point, then the swept dock lifts it by its MagnetPoint, inside that 1 m, onto the magnet
+    /// face. Each frame is one board tick (TickRendezvousLoading, Refresh) and the cart's own fixed
+    /// step. Asserted: seated within 6.0 s (300 steps of 0.02 s); while the MagnetPoint is more than
+    /// 1.05 m horizontally from the dock point the cart root never rises more than 0.5 m over its
+    /// settled height; after the seat the
     /// record is Loaded with the MagnetPoint within 0.1 m of the dock point. The cart stands within the
     /// base board's 8 m of the rendezvous, so on a build without the lever (PullMagnetLeverServer
     /// resolves null) the manifest's own magnet engages it and its flight lifts it where it stands,
@@ -703,7 +755,7 @@ public static partial class BlacksiteApproachChecks
             }
             Check(rose <= .5f,
                 label + $": the cart rose {rose:0.00} m above its settled start height y={startY:0.00} while its MagnetPoint was "
-                + $"{roseFlat:0.00} m horizontally from the dock point (R21: it rolls on the ground and attaches straight up only "
+                + $"{roseFlat:0.00} m horizontally from the dock point (R21: it rolls on the ground and lifts onto the magnet only "
                 + $"within 1 m); {leverFacts}, cart={pair.CartRoot.position}, lines={Lines()}");
             Check(seated,
                 label + $": the cart must be seated on the magnet within 6.0 s; claimed={w.Claimed()}, "
@@ -856,7 +908,7 @@ public static partial class BlacksiteApproachChecks
                 Skip(tip, "HUDManager.DisplayTip", nameof(CountHudTip));
             Skip(AccessTools.Method(pair.CartType, "ShowPayloadTipClientRpc"), "ShowPayloadTipClientRpc", nameof(CountPayloadTip));
             Skip(AccessTools.Method(pair.CartType, "PlayPayloadMagnetEngageClientRpc"), "PlayPayloadMagnetEngageClientRpc");
-            Skip(AccessTools.Method(pair.CartType, "PlayPayloadMagnetClangClientRpc"), "PlayPayloadMagnetClangClientRpc");
+            Skip(AccessTools.Method(pair.CartType, "PlayPayloadMagnetConnectClientRpc"), "PlayPayloadMagnetConnectClientRpc");
             Skip(AccessTools.Method(pair.CartType, "SpawnCargoRewardServer"), "SpawnCargoRewardServer");
             Skip(AccessTools.Method(assembly.GetType("Y4NGZCompany.Contracts.Payload.PayloadContract", true), "NotifyDelivered"), "PayloadContract.NotifyDelivered");
 
@@ -1128,7 +1180,7 @@ public static partial class BlacksiteApproachChecks
     /// #1305 G4 G4_R2_HANDLE_REFUSED_LEASE_ENDS (R2, R17, R19; replay). Source: LogOutput.log,
     /// playtest-2026-10-04-1003, round 2 (March, Payload, ground ship), t=760.31..1326.87. L19109: a
     /// coupled release `reason=blocked ... noCartRoute:link` left the cart outside at
-    /// (-106.76,-1.57,21.28) with its stuck verdict armed. L19321-19332: the board reserved it to member
+    /// (-106.76,-1.57,21.28) with its stuck memory armed. L19321-19332: the board reserved it to member
     /// 2 and every handle ring point was refused (`probe 1/3`, last refusal `outside handle relocation
     /// budget`), so PickupOrder fell back to the cart's own Live row (its origin). L19358: member 2
     /// "arrived" 1.98 m from it and stood. L21988: the lease was still held at t=1153, members 0, 1 and
@@ -1138,21 +1190,23 @@ public static partial class BlacksiteApproachChecks
     /// The fixture: the cart at the log's pose, facing -z on a plate that stops short of its handle, so
     /// every ring candidate samples navmesh past the relocation budget; the loading point (no crate on
     /// the moon: the rendezvous) at (-86.04,-2.11,47.37), 33 m away across the C874_IMPASSABLE_LEDGE
-    /// plank, so the cart's route is refused; the verdict armed once from the cart's pose through the
-    /// cart's own NoteBlockedReleaseServer (the call the L19109 release makes); member 2 reserved and
+    /// plank, so the cart's route is refused by its motor (#1305 K2: blocker Physical, the ledge); the record's
+    /// stuck memory (#1305 J2: the manifest's Attempts) armed once from the cart's pose by its own NoteBlocked on that
+    /// refusal (ProveNpcExitServer, the proof the L19109 release hands Release); member 2 reserved and
     /// standing 1.97 m from the cart; members 0, 1 and 3 alive at the loading point; the recall and the
     /// withdrawal committed. Driven through the production TryCargoOrder and Refresh (ObserveJob,
-    /// the lease's progress fact, AnswerStuckCartAgain, AbandonCargo); the 0.5 s ObserveNow gate is
+    /// the lease's progress fact, EndStalledCartLease, Release); the 0.5 s ObserveNow gate is
     /// opened before each Refresh (its stamp cleared), so each Refresh is one observe. The fixture owns
     /// the record, the squad list, the recall and withdrawal flags, the diagnostics switch (event=closed
     /// is diagnostics-gated) and the CartLiftWorld boundaries. Asserted, each on its own message: (a)
     /// the holder's pickup order goes to the handle answer, not the cart's position (its Live row);
-    /// (b) the lease ends within BlacksiteMotionMonitor.WindowSeconds / 0.5 observes with
-    /// `event=closed ... cause=NoDeliverablePose`; (c) the record ends Unavailable with `cargo abandoned
-    /// ... cause=NoCartRoute` and every member alive; (d) nothing is owed, so the extraction sequence
-    /// steps CargoLift -> PersonnelClimb on the manifest's half of CargoPending (AnyCargoOwed); (e) after the
-    /// withdrawal a coupled cart pusher (the record set Carried by member 2) is ordered to the delivery point
-    /// (Extract to CargoDeliveryPoint), not to Board.
+    /// (b) the lease ends within BlacksiteMotionMonitor.WindowSeconds / 0.5 observes, released ApproachRefused
+    /// on the handle's NoDeliverablePose with no cart proof (#1305 K2, R31: a holder who never reached the handle
+    /// says nothing about the cart) and closed ApproachUnreachable; (c) the stuck memory stays armed, never
+    /// latched, and the record is Available and not written off, with every member alive, and the next Refresh
+    /// leaves it so; (d) the cart is still owed, so the extraction sequence holds at CargoLift on the manifest's
+    /// half of CargoPending (AnyCargoOwed); (e) after the withdrawal a coupled cart pusher (the record set Carried
+    /// by member 2) is ordered to the delivery point (Extract to CargoDeliveryPoint), not to Board.
     /// </summary>
     private static async System.Threading.Tasks.Task RunLeaseProgressReplay(
         Assembly assembly, Harmony parent, GameObject prefab, List<string> verdicts)
@@ -1229,15 +1283,23 @@ public static partial class BlacksiteApproachChecks
             foreach (var member in squad) members.Add(member);
             Physics.SyncTransforms();
 
-            // L19109: the blocked release arms the verdict, through the cart's own entry point, from this pose.
-            var note = AccessTools.Method(cartType, "NoteBlockedReleaseServer");
-            Check(note != null, label + ": the cart's blocked-release verdict entry (NoteBlockedReleaseServer) must be reachable");
-            string armedRoute = (string)note.Invoke(pair.Cart, new object[] { loading });
-            object Verdict() => AccessTools.Field(cartType, "_npcStuckVerdict").GetValue(pair.Cart);
-            Check(armedRoute != "proven" && (bool)Prop(Verdict(), "Armed") && !(bool)Prop(pair.Cart, "HasNpcStuckVerdict"),
-                label + $": the fixture must reproduce L19109 - the cart's route to the loading point refused from its pose, the verdict armed once; "
-                + $"cartRoute={armedRoute}, verdict={Prop(Verdict(), "Token")}");
-            proofs.Add("L19109 armed the verdict (cartRoute=" + armedRoute + ")");
+            // L19109: the coupled release proved the cart's route from this pose; the motor's own refusal (#1305 K2: a
+            // Physical blocker - the plank's ledge is ground) arms the record's stuck memory (#1305 J2: the manifest's
+            // Attempts), fed by its own entry as Release feeds it, on the cart's leg.
+            var prove = AccessTools.Method(cartType, "ProveNpcExitServer", new[] { typeof(Vector3),
+                assembly.GetType("Y4NGZCompany.Contracts.Payload.PayloadCartBlocker", true).MakeByRefType(), typeof(string).MakeByRefType() });
+            Check(prove != null, label + ": the cart's route proof (ProveNpcExitServer) must be reachable");
+            object[] proofArgs = { loading, null, null };
+            bool proven = (bool)prove.Invoke(pair.Cart, proofArgs);
+            string armedBlocker = proofArgs[1]?.ToString() ?? "none", armedRoute = (string)proofArgs[2];
+            Vector3 armedAt = pair.CartRoot.position;
+            if (!proven && Get(proofArgs[1], "Kind").ToString() == "Physical")
+                Call(w.Attempts(), "NoteBlocked", armedAt.x, armedAt.y, armedAt.z,
+                    (float)AccessTools.Property(cartType, "NpcStuckSamePoseMetres").GetValue(null), (bool)Prop(pair.Cart, "IsOutside"));
+            Check(!proven && w.StuckToken() == "armed",
+                label + $": the fixture must reproduce L19109 - the cart's route to the loading point refused from its pose by the motor "
+                + $"(blocker Physical), the stuck memory armed once; blocker={armedBlocker}, cartRoute={armedRoute}, stuck={w.StuckToken()}");
+            proofs.Add($"L19109 armed the stuck memory (blocker={armedBlocker}, cartRoute={armedRoute})");
 
             // L19321: member 2 holds the reservation; L22060: the recall and the withdrawal are committed.
             ulong holderId = pair.Soldier.NetworkObjectId;
@@ -1280,27 +1342,33 @@ public static partial class BlacksiteApproachChecks
             Check(w.PhaseOf() != "Reserved" && observes <= n,
                 label + $": (b) the Reserved lease must end on its own progress fact within {n} observes without progress "
                 + $"(not on member 2's death, L26939); phase={w.PhaseOf()}, carrier={Get(w.Record(), "CarrierId")}, observes={observes}, lines={Lines()}");
-            string closed = CargoLines.FirstOrDefault(line => line.Contains("event=closed") && line.Contains("object=" + StuckCartId));
-            Check(closed != null && closed.Contains("cause=NoDeliverablePose"),
-                label + $": (b) the lease's close must say cause=NoDeliverablePose (every ring candidate failed a pose gate); "
-                + $"closed={closed ?? "none"}, lines={Lines()}");
+            // #1305 K2 (R31): a holder who never reached the handle says nothing about the cart, so the lease end runs no
+            // cart proof: every ring candidate failing a pose gate (NoDeliverablePose) is an ApproachRefused release.
             string released = CargoLines.FirstOrDefault(line => line.Contains("[UAT][Job] object=" + StuckCartId) && line.Contains("no lease progress"));
-            Check(released != null && released.Contains($"in {observes} observes") && released.Contains("last refusal="),
-                label + $": (b) the release reason must carry the observe count and the last refusal; released={released ?? "none"}");
-            proofs.Add($"(b) lease ended after {observes}/{n} observes: {closed}");
+            Check(released != null && released.Contains($"in {observes} observes") && released.Contains("last refusal=")
+                    && released.Contains("handle=NoDeliverablePose") && released.Contains("cause=ApproachRefused") && !released.Contains("cartRoute="),
+                label + $": (b) the release must carry the observe count and the last refusal, every ring candidate failing a pose "
+                + $"gate (handle=NoDeliverablePose) is an ApproachRefused release, and it carries no cart proof (no cartRoute=); "
+                + $"released={released ?? "none"}");
+            string closed = CargoLines.FirstOrDefault(line => line.Contains("event=closed") && line.Contains("object=" + StuckCartId));
+            Check(closed != null && closed.Contains("cause=ApproachUnreachable"),
+                label + $": (b) the lease's close must be the holder's (cause=ApproachUnreachable), not a stuck cart's answer; "
+                + $"closed={closed ?? "none"}, lines={Lines()}");
+            proofs.Add($"(b) lease ended after {observes}/{n} observes: {released}");
 
-            // (c) The next Refresh answers the latched verdict where the cart stands.
+            // (c) #1305 K2 (R31): only the motor feeds the stuck memory, so the reserved release leaves it as the motor left
+            // it - armed, never latched - and the cart is not written off: Available and still owed.
+            Check(w.PhaseOf() == "Available" && w.StuckToken() == "armed" && !w.Lost() && released.Contains("withdrawal=none"),
+                label + $": (c) a reserved lease end must leave the armed stuck memory unlatched and the record Available, not "
+                + $"written off; phase={w.PhaseOf()}, stuck={w.StuckToken()}, lost={w.Lost()}, released={released}, lines={Lines()}");
             w.Refresh();
-            string abandoned = CargoLines.FirstOrDefault(line => line.Contains("cargo abandoned") && line.Contains("object=" + StuckCartId));
-            Check(w.PhaseOf() == "Unavailable" && (bool)Prop(pair.Cart, "HasNpcStuckVerdict")
-                    && abandoned != null && abandoned.Contains("cause=NoCartRoute"),
-                label + $": (c) the record must end Unavailable, written off by the latched verdict with cause=NoCartRoute; "
-                + $"phase={w.PhaseOf()}, latched={Prop(pair.Cart, "HasNpcStuckVerdict")}, abandoned={abandoned ?? "none"}, lines={Lines()}");
-            Check(squad.All(member => !member.isEnemyDead), label + ": (c) nobody died: the write-off is the cart's verdict, not member 2's death (L26939)");
-            proofs.Add("(c) " + abandoned);
+            Check(w.PhaseOf() == "Available" && !w.Lost(),
+                label + $": (c) the next Refresh must not write the unlatched record off either; phase={w.PhaseOf()}, lines={Lines()}");
+            Check(squad.All(member => !member.isEnemyDead), label + ": (c) nobody died: the lease ended on its own progress fact, not member 2's death (L26939)");
+            proofs.Add("(c) stuck memory still armed, record Available and not written off");
 
             // (d) The manifest's half of CargoPending (AnyCargoOwed; the fixture ship has no crate and no hook,
-            // the other two terms) through the one extraction sequence.
+            // the other two terms) through the one extraction sequence: the waited-out cart is still owed.
             bool owed = (bool)Prop(w.Manifest, "AnyCargoOwed");
             var stepType = assembly.GetType(ns + "BlacksiteExtractionStep", true);
             object facts = Activator.CreateInstance(assembly.GetType(ns + "BlacksiteExtractionFacts", true),
@@ -1308,9 +1376,9 @@ public static partial class BlacksiteApproachChecks
                 new object[] { true, false, true, true, owed, false, false }, null);
             object next = AccessTools.Method(assembly.GetType(ns + "BlacksiteExtractionSequence", true), "Next")
                 .Invoke(null, new object[] { Enum.Parse(stepType, "CargoLift"), facts });
-            Check(!owed && next.ToString() == "PersonnelClimb",
-                label + $": (d) nothing may stay owed, so CargoLift steps to PersonnelClimb; AnyCargoOwed={owed}, next={next}");
-            proofs.Add("(d) AnyCargoOwed=False, CargoLift -> " + next);
+            Check(owed && next.ToString() == "CargoLift",
+                label + $": (d) the cart nobody declared immovable stays owed, so CargoLift holds for it; AnyCargoOwed={owed}, next={next}");
+            proofs.Add("(d) AnyCargoOwed=True, CargoLift -> " + next);
 
             // (e) The same holder pushing the cart (Carried) after the withdrawal: LoadCarriedByBoardCrossingServer
             // skips a Payload, so the ladder would never load it; his order is the delivery walk.
@@ -1353,23 +1421,29 @@ public static partial class BlacksiteApproachChecks
     }
 
     /// <summary>
-    /// #1305 H3 (R23, R18): a device that reports no plan is no progress, and the cart's goal is the
-    /// destination the navigator holds for the agent - none is no plan. The Payload cart's plan
+    /// #1305 H3 (R23, R18): a device that reports no plan is no progress, and the cart's goal is its
+    /// leg (#1305 K1 R30), which every Carried Refresh publishes to the record's delivery point - none is no plan. The Payload cart's plan
     /// verdict - its haul state Blocked, the refusal on the release line - is the carry lease's
     /// progress fact: the manifest's Carried arm lets the coupled holder go in the one Refresh that
     /// first sees it, closes the attempt with cause=NoCartRoute and frees his hands, so no push pose
-    /// plays without a plan. Part 1: a pair hauling toward a goal it can reach on the near plate
-    /// yields the body to a door dwell (PauseForDoorInteraction), whose EndPayloadCoupling drops the
-    /// last destination; once the dwell ends (EndDwell) the issued destination is still the goal, so
-    /// the pair pushes on, Carried and unreleased (base: IntendedGoal was the holder's own position,
-    /// the pair "arrived" and stood). Part 1b: that goal is withdrawn (InvalidateDestination) and the
-    /// cart reports noGoal within one Refresh. Part 2: the goal lies across a 3 m pit the operator's
+    /// plays without a plan. Part 1: a pair hauling toward a goal it can reach on the near plate (the
+    /// delivery point, with the stand-in's station pose moved over that plate) yields the body to a door dwell
+    /// (PauseForDoorInteraction), whose EndPayloadCoupling drops the last destination; once the dwell ends
+    /// (EndDwell) the cart's leg is still the goal, so the pair pushes on, Carried and unreleased (base: IntendedGoal
+    /// was the holder's own position, the pair "arrived" and stood). Part 1b: the pair stands inside with no entrance
+    /// in the round, so the Refresh that publishes its leg to the outside delivery point finds no door, the cart has
+    /// no leg and reports noGoal within one Refresh. Part 2: the seeded goal lies across a 3 m pit the operator's
     /// agent crosses by ONE walkable-area link (CartRoutes/WalkableLink's shape), which the cart route
-    /// refuses; the release arms the stuck verdict. Part 3: the same pose refused again latches it and
-    /// the record is written off (withdrawal=cartImmovable). Parts 2 and 3 couple through the
+    /// refuses; the one Refresh first republishes the cart's leg to the record's delivery point (the dock approach, which with the
+    /// station pose back in place stands on the far plate, across the same pit), so the release (#1305 J2: PlanRefused, with the
+    /// cart's route proof) proves the cart's route to that dock, not to the seeded pit goal; its link refusal names no motor
+    /// blocker (#1305 K2, R31: blocker None), so it never arms the record's stuck memory and is charged Failed.
+    /// Part 3: the same pose refused again still arms nothing; the record is handed back Available (Failed, no
+    /// withdrawal) and the board still offers it. Parts 2 and 3 couple through the
     /// production attach (TryAttachNpcServer), step the cart until its private haul state reads
     /// Blocked (at most 10 fixed steps), then run exactly ONE Refresh with the 0.5 s observe gate
-    /// cleared. The fixture owns the record and its attempt's opening, the navigator's goal fields,
+    /// cleared. The fixture owns the record and its attempt's opening, the navigator's goal fields, the
+    /// cart's leg to the goal of parts 1-3 until a Refresh republishes it (PublishNpcLegServer), the station pose of part 1, the worlds of part 1b,
     /// the link, the diagnostics switch (event=closed is diagnostics-gated) and the CartLiftWorld
     /// boundaries.
     /// </summary>
@@ -1419,8 +1493,7 @@ public static partial class BlacksiteApproachChecks
             string HaulState() => AccessTools.Field(pair.CartType, "_npcHaulState").GetValue(pair.Cart).ToString();
             float Speed() => pair.Field("_driveTargetSpeed");
             bool NavFlag(string field) => (bool)Get(pair.Navigator, field);
-            object Verdict() => AccessTools.Field(pair.CartType, "_npcStuckVerdict").GetValue(pair.Cart);
-            string Released() => CargoLines.FirstOrDefault(line => line.Contains("cart released") && line.Contains("reason=blocked"));
+            string Released() => CargoLines.FirstOrDefault(line => line.Contains("cart released") && line.Contains("reason=PlanRefused"));
             string Token(string line, string key)
             {
                 int at = line != null ? line.IndexOf(key, StringComparison.Ordinal) : -1;
@@ -1428,7 +1501,7 @@ public static partial class BlacksiteApproachChecks
                 int end = line.IndexOf(',', at);
                 return end < 0 ? line.Substring(at + key.Length) : line.Substring(at + key.Length, end - at - key.Length);
             }
-            void SeedGoal() { Set(pair.Navigator, "_lastDestination", goal); Set(pair.Navigator, "_hasLastDestination", true); }
+            void SeedGoal() => pair.SeedGoal(goal);
             // The record Carried by the coupled holder with its attempt opened, as Refresh finds a hauling pair.
             void CarryRecord()
             {
@@ -1471,7 +1544,7 @@ public static partial class BlacksiteApproachChecks
                     + $"first sees it; attached=True, state={HaulState()}, phase={w.PhaseOf()}, lines={Lines()}");
                 string released = Released();
                 Check(released != null && released.Contains("planRefusal=" + refusal),
-                    label + $": (b) {part}: the release must be `cart released, reason=blocked` with planRefusal={refusal}; "
+                    label + $": (b) {part}: the release must be `cart released, reason=PlanRefused` with planRefusal={refusal}; "
                     + $"released={released ?? "none"}, lines={Lines()}");
                 string closed = CargoLines.FirstOrDefault(line => line.Contains("event=closed") && line.Contains("object=" + StuckCartId));
                 Check(closed != null && closed.Contains("cause=NoCartRoute"),
@@ -1481,13 +1554,19 @@ public static partial class BlacksiteApproachChecks
                     label + $": (e) {part}: the holder must no longer occupy his hands with the cart (no push pose without a plan)");
             }
 
-            // Part 1: a dwell yields the coupling and drops the last destination; the issued one is still the goal.
-            Check(NavMesh.SamplePosition(new Vector3(140f, 0f, 105f), out NavMeshHit reach, 1.5f, NavMesh.AllAreas),
-                label + ": part 1: setup: the near plate must carry the reachable goal");
-            Vector3 reachable = reach.position;
-            // As the production Ladder records an issue whose path reached the agent: the issued destination and the last one.
+            // Part 1: a dwell yields the coupling and drops the last destination; the cart's leg is still the goal. #1305 K1 (R30):
+            // every Carried Refresh publishes the leg to the delivery point (the magnet's dock approach), so for this part the
+            // stand-in's station pose stands over the near plate and that point is the reachable goal.
+            Vector3 station = (Vector3)Get(w.Ship, "_landingPosition");
+            Set(w.Ship, "_landingPosition", station + new Vector3(0f, 0f, 17f));
+            Vector3 reachable = (Vector3)Prop(w.Ship, "MagnetDockApproach");
+            Check(reachable.z > 99.5f && reachable.z < 115f && Mathf.Abs(reachable.x - 140f) < 6f && Mathf.Abs(reachable.y) < .5f,
+                label + ": part 1: setup: the delivery point must stand on the near plate; saw " + reachable);
+            // As the production Ladder records an issue whose path reached the agent: the issued destination and the last one,
+            // and the cart's leg to it in its world (outside, as CarryRecord sets it).
+            Set(Get(pair.Cart, "_outside"), "m_InternalValue", true);
             Set(pair.Navigator, "_issuedDestination", reachable); Set(pair.Navigator, "_hasIssuedDestination", true);
-            Set(pair.Navigator, "_lastDestination", reachable); Set(pair.Navigator, "_hasLastDestination", true);
+            pair.SeedGoal(reachable);
             Check(await SettleAndAttach(pair, label + " part 1", verdicts), label + ": part 1: setup: the production attach gate refused the holder");
             CarryRecord();
             bool hauling = false;
@@ -1532,10 +1611,15 @@ public static partial class BlacksiteApproachChecks
                 + $"state={HaulState()}, slowest={slowest:0.00}, travelled={travelled:0.00} m, lines={Lines()}");
             proofs.Add($"part 1 dwell yield: hauling after {setupSteps} steps, coupling yielded and the last destination dropped, then drove "
                 + $"on with its plan toward the issued goal (speed never below {slowest:0.00}, handle {travelled:0.00} m), Carried, no release");
+            Set(w.Ship, "_landingPosition", station);
 
-            // Part 1b: the goal is withdrawn; the cart has none and lets the holder go.
+            // Part 1b: the pair stands inside and the round has no entrance, so the Refresh that publishes the cart's leg to the
+            // outside delivery point finds no door (#1305 K1 R30: no entrance, no leg); the cart has no goal and lets the holder go.
             CargoLines.Clear();
-            Call(pair.Navigator, "InvalidateDestination", false);
+            ResetEntranceCache(assembly);
+            Set(Get(pair.Cart, "_outside"), "m_InternalValue", false);
+            pair.Soldier.isOutside = false;
+            w.Refresh();
             bool withdrawn = false;
             for (int steps = 0; steps < 10 && !withdrawn; steps++)
             {
@@ -1543,36 +1627,47 @@ public static partial class BlacksiteApproachChecks
                 withdrawn = HaulState() == "Blocked";
                 await System.Threading.Tasks.Task.Yield();
             }
-            Check(withdrawn, label + $": part 1b: the cart never refused the withdrawn goal within 10 fixed steps; state={HaulState()}, lines={Lines()}");
+            Check(withdrawn, label + $": part 1b: an inside cart whose leg to the outside delivery point has no entrance must have no leg and "
+                + $"refuse noGoal within 10 fixed steps; state={HaulState()}, leg={LegFacts(pair.Cart)}, lines={Lines()}");
             observeGate.Clear();
             w.Refresh();
-            AssertReleased("part 1b (withdrawn goal)", "noGoal");
+            AssertReleased("part 1b (no leg)", "noGoal");
             string first = Released();
-            Check(first.Contains("cartRoute=none") && !(bool)Prop(Verdict(), "Armed") && !(bool)Prop(pair.Cart, "HasNpcStuckVerdict"),
-                label + ": (b) part 1b: no goal has no route to prove, so the release says cartRoute=none and the stuck verdict stays unarmed; " + first);
-            proofs.Add("part 1b withdrawn goal: released in the one Refresh after the first Blocked step, planRefusal=noGoal, cause=NoCartRoute, Available");
+            Check(first.Contains("cartRoute=none") && w.StuckToken() == "none",
+                label + $": (b) part 1b: no goal has no route to prove, so the release says cartRoute=none and the record's stuck "
+                + $"memory stays unarmed; stuck={w.StuckToken()}, {first}");
+            proofs.Add("part 1b no leg (inside, no entrance): released in the one Refresh after the first Blocked step, planRefusal=noGoal, "
+                + "cause=NoCartRoute, Available");
+            // Parts 2 and 3 are outside again.
+            Set(Get(pair.Cart, "_outside"), "m_InternalValue", true);
+            pair.Soldier.isOutside = true;
 
-            // Part 2: the cart's route to the goal is refused; the release arms the verdict.
+            // Part 2: the cart's route to the seeded goal across the pit is refused; the Refresh republishes the leg to the dock
+            // (across the same pit), and the release's refusal of that route at the link names no motor blocker (#1305 K2, R31:
+            // None), so it never arms the record's stuck memory; it is the squad's failure (Failed).
             await Couple("part 2 (goal across the pit)");
             AssertReleased("part 2 (noCartRoute)", "noCartRoute:");
             string second = Released();
-            Check(second.Contains("cartRoute=noCartRoute:") && second.Contains("stuckVerdict=armed"),
-                label + ": (b) part 2: the refused cart route must arm the stuck verdict; " + second);
+            string secondJob = CargoLines.FirstOrDefault(line => line.Contains("[UAT][Job] object=" + StuckCartId));
+            Check(second.Contains("cartRoute=noCartRoute:") && second.Contains("blocker=None:none") && w.StuckToken() == "none"
+                    && secondJob != null && secondJob.Contains("outcome=Failed"),
+                label + $": (b) part 2: a refused cart route that names no motor blocker (blocker=None) must leave the record's stuck "
+                + $"memory unarmed and be charged Failed; stuck={w.StuckToken()}, {second}, job={secondJob ?? "none"}");
             proofs.Add($"part 2: released in the one Refresh after the first Blocked step, planRefusal={Token(second, "planRefusal=")}, "
-                + $"cartRoute={Token(second, "cartRoute=")}, verdict armed, Available");
+                + $"cartRoute={Token(second, "cartRoute=")}, blocker={Token(second, "blocker=")}, stuck memory unarmed, Failed, Available");
 
-            // Part 3: the same refusal at the same pose latches the verdict; the record is written off.
+            // Part 3: the same refusal at the same pose still arms nothing; the record is charged again, never written off.
             await Couple("part 3 (same pose again)");
             string third = Released();
-            string dropped = CargoLines.FirstOrDefault(line => line.Contains("dropped:") && line.Contains("object=" + StuckCartId));
-            Check(!pair.Attached && third != null && third.Contains("stuckVerdict=latched"),
-                label + $": part 3: the same-pose second refusal must let go as blocked and latch the stuck verdict; attached={pair.Attached}, "
-                + $"released={third ?? "none"}, lines={Lines()}");
-            Check(w.PhaseOf() == "Unavailable" && (bool)Prop(pair.Cart, "HasNpcStuckVerdict") && dropped != null
-                    && dropped.Contains("withdrawal=cartImmovable") && !(bool)Call(pair.Cart, "CanReserveNpc", pair.Soldier),
-                label + $": part 3: the latched cart must be written off as cartImmovable and refuse the soldiers; phase={w.PhaseOf()}, "
-                + $"latched={Prop(pair.Cart, "HasNpcStuckVerdict")}, dropped={dropped ?? "none"}");
-            proofs.Add("part 3: same pose latched, Unavailable, withdrawal=cartImmovable, handle refused");
+            string job = CargoLines.FirstOrDefault(line => line.Contains("[UAT][Job] object=" + StuckCartId));
+            Check(!pair.Attached && third != null && w.StuckToken() == "none",
+                label + $": part 3: the same-pose second link refusal must let go as PlanRefused and still leave the record's stuck "
+                + $"memory unarmed; attached={pair.Attached}, stuck={w.StuckToken()}, released={third ?? "none"}, lines={Lines()}");
+            object offered = w.Offered();
+            Check(w.PhaseOf() == "Available" && job != null && job.Contains("outcome=Failed") && job.Contains("withdrawal=none") && offered != null,
+                label + $": part 3: the cart nobody declared immovable must be handed back Available (charged Failed, no withdrawal) and "
+                + $"the board must still offer it; phase={w.PhaseOf()}, stuck={w.StuckToken()}, job={job ?? "none"}, offered={offered ?? "nobody"}");
+            proofs.Add($"part 3: same pose, stuck memory still unarmed, Failed ({Token(job, "objectiveFailures=")}), Available, offered again");
 
             noPlanSummary = string.Join("; ", proofs) + ".";
             foreach (var line in CargoLines) Debug.Log("[no plan fixture] " + line);
@@ -1655,13 +1750,19 @@ public static partial class BlacksiteApproachChecks
         return member;
     }
 
-    /// <summary>#1305 H4: the squad given to the manifest (its director's member list) and the recall (Returning).</summary>
+    /// <summary>#1305 H4: the squad given to the manifest (Enlist) and the recall (Returning).</summary>
     private static void Recall(CartLiftWorld w, List<EnemyAI> squad)
+    {
+        Enlist(w, squad);
+        AccessTools.Property(w.ManifestType, "Returning").SetValue(w.Manifest, true);
+    }
+
+    /// <summary>#1305 K1: the squad given to the manifest (its director's member list), with no recall.</summary>
+    private static void Enlist(CartLiftWorld w, List<EnemyAI> squad)
     {
         var members = (System.Collections.IList)Get(w.Manifest, "_members");
         members.Clear();
         foreach (var member in squad) members.Add(member);
-        AccessTools.Property(w.ManifestType, "Returning").SetValue(w.Manifest, true);
     }
 
     private static void EndH4Row(CartLiftWorld w, Harmony harmony, List<EnemyAI> squad)
@@ -1928,5 +2029,451 @@ public static partial class BlacksiteApproachChecks
             pinnedPullSummary = "FAILED after: " + string.Join("; ", proofs) + ".";
         }
         finally { EndH4Row(w, harmony, squad); }
+    }
+
+    // ---- #1305 K1 (R30): one leg at a time ----
+
+    private static string k1InsideLegSummary = "the inside leg row did not run.";
+    private static string k1CrossToDockSummary = "the cross to dock row did not run.";
+    // The K1 world: the outside plate the ship stands on (its dock approach on it) and, 30 m below and north of it, the
+    // inside plate the cart starts on. One bake, no navigation between the two: only the paired main door joins them.
+    private static readonly Vector3 K1Rendezvous = new Vector3(300f, 0f, 296f);
+    private static readonly Vector3 K1CartSpawn = new Vector3(300f, -29.4f, 340f);
+    private const float K1InsideFloorY = -30f;
+    private const int K1EntranceId = 0;
+    private sealed class K1Doors { internal EntranceTeleport Inside, Outside; }
+
+    /// <summary>#1305 K1: the cart's published leg (NpcLeg), or null on a build without one.</summary>
+    private static object NpcLegOf(object cart) => AccessTools.Property(cart.GetType(), "NpcLeg")?.GetValue(cart);
+    private static string LegFacts(object cart)
+    {
+        object leg = NpcLegOf(cart);
+        return leg == null ? "none (no NpcLeg on this build)"
+            : $"exists={Get(leg, "Exists")}, outside={Get(leg, "Outside")}, entrance={Get(leg, "EntranceId")}, goal={Get(leg, "Goal")}";
+    }
+    private static bool OnK1InsidePlate(Vector3 point)
+        => Mathf.Abs(point.y - K1InsideFloorY) < .5f && Mathf.Abs(point.x - 300f) <= 5f && point.z >= 320f && point.z <= 352f;
+
+    /// <summary>
+    /// #1305 K1: the K1 world on the cart-lift harness. The inside plate (x 295..305, z 320..352, top y -30) carries the cart, its
+    /// pusher and the inside main door at z 327 facing into the plate; the outside plate (x 285..315, z 285..315, top y 0) carries
+    /// the ship (its dock approach) and the outside main door at z 306 facing the dock; the doors are paired through exitScript
+    /// and the round's entrance cache is rebuilt (ResetRoundCache; its next read finds every EntranceTeleport in the scene), so
+    /// the route service sees them. The ship Landed, the pusher coupled through the production attach, the record Carried
+    /// inside with its attempt opened and the pusher the squad (Enlist), as the H4 rows drive the planner; no recall (each row
+    /// makes its own).
+    /// Nothing seeds the cart's goal or the navigator's: the planner and Refresh give both. Fixture boundaries beyond
+    /// CartLiftWorld's: the vanilla EntranceTeleport lifecycle (skipped, as CoupledPortalChecks skips it) and the
+    /// diagnostics switch (the blocked and closed lines are diagnostics-gated).
+    /// </summary>
+    private static async System.Threading.Tasks.Task<K1Doors> BuildK1World(CartLiftWorld w, Assembly assembly, Harmony harmony,
+        GameObject prefab, string name, string label, List<string> verdicts, List<EnemyAI> squad)
+    {
+        const string ns = "Y4NGZCompany.Escalations.BlacksiteRetrieval.";
+        foreach (string method in new[] { "Awake", "Start", "Update", "LateUpdate", "OnTriggerEnter", "StartOpeningEntrance" })
+        {
+            var lifecycle = AccessTools.Method(typeof(EntranceTeleport), method);
+            if (lifecycle != null) harmony.Patch(lifecycle, prefix: new HarmonyMethod(typeof(BlacksiteApproachChecks), nameof(SkipDestroy)));
+        }
+        harmony.Patch(AccessTools.PropertyGetter(assembly.GetType(ns + "BlacksiteDiagnostics", true), "Enabled"),
+            prefix: new HarmonyMethod(typeof(BlacksiteApproachChecks), nameof(TrueResult)));
+        BuildCartLiftWorld(w, assembly, harmony, prefab, name, label, K1CartSpawn, K1Rendezvous,
+            (p, sources) =>
+            {
+                Floor(p, sources, name + "OutsideFloor", new Vector3(300f, -.1f, 300f), 30f, 30f);
+                Floor(p, sources, name + "InsideFloor", new Vector3(300f, K1InsideFloorY - .1f, 336f), 10f, 32f);
+            },
+            new Bounds(new Vector3(300f, -12f, 315f), new Vector3(40f, 50f, 80f)),
+            new Vector3(K1CartSpawn.x, K1InsideFloorY, K1CartSpawn.z + 2f), seedNavigatorGoal: false);
+        CoupledPair pair = w.Pair;
+        pair.Soldier.isOutside = false;
+        Set(Get(pair.Cart, "_outside"), "m_InternalValue", false);
+        Vector3 OnMesh(Vector3 wanted)
+        {
+            Check(NavMesh.SamplePosition(wanted, out NavMeshHit hit, 2f, NavMesh.AllAreas), label + ": fixture - the plate must accept " + wanted);
+            return hit.position;
+        }
+        var doors = new K1Doors
+        {
+            Inside = MakeEntrance(name + "InsideDoor", OnMesh(new Vector3(300f, K1InsideFloorY, 327f)), K1EntranceId, false, pair.Owned),
+            Outside = MakeEntrance(name + "OutsideDoor", OnMesh(new Vector3(300f, 0f, 306f)), K1EntranceId, true, pair.Owned)
+        };
+        doors.Inside.entrancePoint.rotation = Quaternion.LookRotation(Vector3.forward, Vector3.up);
+        doors.Outside.entrancePoint.rotation = Quaternion.LookRotation(Vector3.back, Vector3.up);
+        doors.Inside.exitScript = doors.Outside; doors.Outside.exitScript = doors.Inside;
+        ResetEntranceCache(assembly);
+        var interaction = assembly.GetType(ns + "BlacksiteEntranceInteraction", true);
+        int cachedCount = (int)AccessTools.PropertyGetter(interaction, "RouteEntranceCount").Invoke(null, null);
+        var cached = (System.Collections.IList)AccessTools.Field(interaction, "CachedEntrances").GetValue(null);
+        Check(cached.Contains(doors.Inside) && cached.Contains(doors.Outside),
+            label + $": fixture - the round's entrance cache must hold both fixture doors; {cachedCount} cached");
+
+        w.Byte("_phase", (byte)Enum.Parse(w.ShipPhaseType, "Landed"));
+        w.Byte("_cargoLayout", 2);
+        Check(await SettleAndAttach(pair, label, verdicts), label + ": fixture - the production attach gate refused the pusher");
+        w.Carried(pair.CartRoot.position, false);
+        AccessTools.Method(w.ManifestType, "BeginAttempt", new[] { w.SnapshotType, typeof(ulong) })
+            .Invoke(w.Manifest, new object[] { w.Record(), w.CarrierId });
+        Vector3 dock = w.Delivery();
+        Check(Mathf.Abs(dock.y) < .5f && Flat(dock, K1Rendezvous) < 3f,
+            label + $": fixture - the ship's delivery point (its dock approach) must stand on the outside plate; saw {dock}");
+        squad.Add(pair.Soldier);
+        Enlist(w, squad);
+        return doors;
+    }
+
+    /// <summary>#1305 K1: <paramref name="steps"/> of the cart's fixed steps with a Refresh (one observe) every 25 (0.5 s).</summary>
+    private static async System.Threading.Tasks.Task K1Haul(CartLiftWorld w, int steps, Func<bool> until = null)
+    {
+        var observeGate = (System.Collections.IDictionary)Get(w.Manifest, "_jobObserveAt");
+        for (int step = 1; step <= steps && (until == null || !until()); step++)
+        {
+            w.Pair.Step();
+            if (step % 25 == 0) { observeGate.Clear(); w.Refresh(); }
+            await System.Threading.Tasks.Task.Yield();
+        }
+    }
+
+    /// <summary>
+    /// #1305 K1 K1_R30_INSIDE_LEG (R30; replay of the playtest log the slice was cut from): the planner ordered the carrier of an
+    /// INSIDE cart straight to CargoDeliveryPoint (outside); the cart motor read that order off his navigator (IntendedGoal) and
+    /// proved it with the inside-only cart traveller (`planRefusal=noCartRoute:path`); the manifest released him PlanRefused (R23)
+    /// and the next holder repeated it. Here (BuildK1World) one planner pass (MarkAllDirty, Tick) before the recall gives the carrier
+    /// his order from PlanDutyOrder's own Carried branch (TryCargoOrder derives no cargo role before the recall); then the recall
+    /// (Returning), the planner's release of his plan state (Release: his intent, Objective on the same record, is unchanged,
+    /// which a pass would refresh in place) and one more pass give it from TryCargoOrder. The fixture seeds his navigator's last
+    /// destination with the first (him executing it), and the cart takes 3 s of its own fixed steps with a Refresh every 0.5 s.
+    /// Asserted in this order, so the base fails on the first: (1) no `noCartRoute:path` line, no PlanRefused release and no plan
+    /// refusal (NpcPlanRefusal) on the cart; (2a) the planner Carried branch's order goal and (2b) TryCargoOrder's are each the
+    /// inside door's far side (within 0.75 m of the outside door's exit endpoint, 0.35 m ahead of it), not the dock; (3) the
+    /// cart's leg (NpcLeg) exists, is inside, crosses at the fixture door and ends within 1 m of its entrancePoint on the inside
+    /// plate; (4) the handle travelled 1 m or more toward that goal; (5) a PlanRefused release of the still-coupled pair
+    /// (ReleaseNpcPusherServer) returns true and its `cart released` line says cartRoute=proven: the release proved the cart's
+    /// route to its own leg (the inside approach), never to the outside dock.
+    /// </summary>
+    private static async System.Threading.Tasks.Task RunK1InsideLeg(Assembly assembly, Harmony parent, GameObject prefab, List<string> verdicts)
+    {
+        const string label = "K1_R30_INSIDE_LEG";
+        ResetCartSamplerCaches(assembly);
+        var harmony = new Harmony(parent.Id + ".k1InsideLeg");
+        var w = new CartLiftWorld();
+        var proofs = new List<string>();
+        var squad = new List<EnemyAI>();
+        try
+        {
+            K1Doors doors = await BuildK1World(w, assembly, harmony, prefab, "K1InsideLeg", label, verdicts, squad);
+            CoupledPair pair = w.Pair;
+            string Lines() => string.Join(" | ", CargoLines);
+            Vector3 dock = w.Delivery();
+            // (2a)'s order: one pass before the recall, the record Carried. CargoRole is the recall's, so TryCargoOrder derives
+            // nothing and PlanDutyOrder's own Carried branch answers.
+            TickPlanner(w);
+            string plannerKind = OrderOf(w, pair.Soldier, out Vector3 plannerOrder);
+            Check(plannerKind != "none", label + ": fixture - one planner pass before the recall must give the carrier an order; orders=" + Orders(w, squad));
+            // (2b)'s order: the recall (Returning), so TryCargoOrder answers. His intent (Objective on the same record) is
+            // unchanged, which a pass refreshes in place, so the planner's own release path drops his plan state first and the
+            // pass plans him afresh.
+            Recall(w, squad);
+            object planner = Prop(w.Manifest, "Planner");
+            AccessTools.Method(planner.GetType(), "Release", new[] { typeof(ulong), typeof(string) })
+                .Invoke(planner, new object[] { w.CarrierId, "fixture K1 recall" });
+            TickPlanner(w);
+            string kind = OrderOf(w, pair.Soldier, out Vector3 order);
+            Check(kind != "none", label + ": fixture - one planner pass after the recall must give the carrier an order; orders=" + Orders(w, squad));
+            Set(pair.Navigator, "_lastDestination", plannerOrder); Set(pair.Navigator, "_hasLastDestination", true);
+            Vector3 handleStart = pair.Handle;
+            await K1Haul(w, 150);
+
+            // (1) The base bug first: the inside cart proved a goal in the other world.
+            string refused = CargoLines.FirstOrDefault(line => line.Contains("planRefusal=noCartRoute:path") || line.Contains("reason=PlanRefused"));
+            object planRefusal = AccessTools.Property(pair.CartType, "NpcPlanRefusal")?.GetValue(pair.Cart);
+            Check(refused == null && planRefusal == null,
+                label + $": (1) inside cart proved a goal in the other world - its haul was refused and its pusher let go PlanRefused; "
+                + $"planRefusal={planRefusal ?? "none"}, attached={pair.Attached}, order={plannerKind} to {plannerOrder} (after the recall "
+                + $"{kind} to {order}), dock={dock}, "
+                + $"leg={LegFacts(pair.Cart)}, first={refused ?? "none"}, lines={Lines()}");
+            proofs.Add("(1) no noCartRoute:path, no PlanRefused, the cart not Blocked");
+
+            // (2) The carrier's order from each producer: the inside door's far side, which his own route reaches through that
+            // door (R16).
+            Vector3 farSide = doors.Outside.entrancePoint.position + doors.Outside.entrancePoint.forward * .35f;
+            Check(Vector3.Distance(plannerOrder, farSide) <= .75f && Flat(plannerOrder, dock) > 1f,
+                label + $": (2a) planner Carried branch: the carrier of an inside cart must be ordered to the inside door's far side, "
+                + $"never straight to the dock; order={plannerKind} to {plannerOrder}, farSide={farSide}, dock={dock}");
+            proofs.Add($"(2a) planner Carried branch: {plannerKind} to the door's far side {plannerOrder}, {Flat(plannerOrder, dock):0.00} m from the dock");
+            Check(Vector3.Distance(order, farSide) <= .75f && Flat(order, dock) > 1f,
+                label + $": (2b) TryCargoOrder: the carrier of an inside cart must be ordered to the inside door's far side, "
+                + $"never straight to the dock; order={kind} to {order}, farSide={farSide}, dock={dock}");
+            proofs.Add($"(2b) TryCargoOrder: {kind} to the door's far side {order}, {Flat(order, dock):0.00} m from the dock");
+
+            // (3) The cart's one leg in its own world: to the inside door's approach, crossing there.
+            object leg = NpcLegOf(pair.Cart);
+            Check(leg != null, label + ": (3) the cart must publish its leg (NpcLeg); this build has none");
+            Vector3 legGoal = (Vector3)Get(leg, "Goal");
+            Vector3 doorPoint = doors.Inside.entrancePoint.position;
+            Check((bool)Get(leg, "Exists") && !(bool)Get(leg, "Outside") && (int)Get(leg, "EntranceId") == doors.Inside.entranceId
+                    && Vector3.Distance(legGoal, doorPoint) <= 1f && OnK1InsidePlate(legGoal),
+                label + $": (3) the inside cart's leg must end at the inside door's approach on the inside plate and cross there; "
+                + $"leg={LegFacts(pair.Cart)}, door={doorPoint} (entrance {doors.Inside.entranceId})");
+            proofs.Add($"(3) leg {LegFacts(pair.Cart)}");
+
+            // (4) And the pair hauls it.
+            float toward = Flat(handleStart, legGoal) - Flat(pair.Handle, legGoal);
+            Check(toward >= 1f,
+                label + $": (4) the pair must haul its handle 1 m or more toward its leg's goal in 3 s; toward={toward:0.00} m, "
+                + $"handle={handleStart}->{pair.Handle}, state={AccessTools.Field(pair.CartType, "_npcHaulState").GetValue(pair.Cart)}, lines={Lines()}");
+            proofs.Add($"(4) handle {toward:0.00} m closer to the door");
+
+            // (5) The release proves the cart's route to its own leg (the inside approach), never to the outside dock. The leg is
+            // read first: the release clears it.
+            Check(pair.Attached, label + $": (5) setup: the pair must still be coupled after its haul for the release to prove its leg; "
+                + $"released={CargoLines.FirstOrDefault(line => line.Contains("cart released")) ?? "none"}, lines={Lines()}");
+            string releasedLeg = LegFacts(pair.Cart);
+            int linesBefore = CargoLines.Count;
+            object proof = ReleasePusher(pair.CartType, pair.Cart, "PlanRefused");
+            string released = CargoLines.Skip(linesBefore).FirstOrDefault(line => line.Contains("cart released") && line.Contains("reason=PlanRefused"));
+            int routeAt = released?.IndexOf("cartRoute=", StringComparison.Ordinal) ?? -1;
+            int routeEnd = routeAt < 0 ? -1 : released.IndexOf(", blocker=", routeAt, StringComparison.Ordinal);
+            string cartRoute = routeAt < 0 ? "none"
+                : released.Substring(routeAt + "cartRoute=".Length, (routeEnd < 0 ? released.Length : routeEnd) - routeAt - "cartRoute=".Length);
+            Check(proof is true && cartRoute == "proven",
+                label + $": (5) release proof: a PlanRefused release must prove the cart's route to its own leg (the inside approach), "
+                + $"never to the outside dock; returned={proof ?? "null"}, cartRoute={cartRoute}, leg={releasedLeg}, dock={dock}, "
+                + $"released={released ?? "none"}");
+            proofs.Add($"(5) release proof: returned {proof}, cartRoute={cartRoute}, leg {releasedLeg}");
+
+            k1InsideLegSummary = string.Join("; ", proofs) + ".";
+            Debug.Log("PASS " + label + " (#1305 K1): " + k1InsideLegSummary);
+        }
+        catch (Exception error)
+        {
+            verdicts.Add(label + ": " + Describe(error));
+            k1InsideLegSummary = "FAILED after: " + string.Join("; ", proofs) + ".";
+        }
+        finally
+        {
+            EndH4Row(w, harmony, squad);
+            ResetEntranceCache(assembly);
+        }
+    }
+
+    /// <summary>
+    /// #1305 K1 K1_R30_CROSS_TO_DOCK (R30; the whole run): on BuildK1World and the recall (Returning) the pair hauls its inside
+    /// leg (one planner pass's order seeded on his navigator, a Refresh every 0.5 s) until the pusher is inside the entrance hand-off band
+    /// (BlacksiteArrivalPolicy.EntranceHandoffDistance) of the inside door, at most 8 s, then crosses through the production entry
+    /// the entrance interaction calls (TransferThroughEntranceServer, as CoupledPortalChecks drives it). Asserted: the pair's own
+    /// haul brought the pusher inside the band; the pair crossed, the cart is outside and its leg is the outside one to the dock (no crossing, its goal within 0.5 m of
+    /// CargoDeliveryPoint); one planner pass orders the carrier to the dock; with that order seeded, 3 s more of the cart's
+    /// steps haul the handle 1 m or more toward the dock; (detour) still outside, coupled and on the dock leg, a live hazard detour
+    /// seeded for that order the way the motion ladder records one (BlacksiteMotionOwner.Request: RecordIssuedDestination with the
+    /// order issuer, NoteIssuedGoal of the order with BlacksiteMotionOwner.DetourLeg, and the last destination the agent took) at a
+    /// navigable point 5 m beside the handle-to-dock line is, within 1 s of the cart's steps, the motor's plan goal (_npcPlanGoal, which
+    /// the plan search writes from the goal it is asked for), not the raw dock; and no line of the whole run is a PlanRefused release or a
+    /// `noCartRoute:path` refusal. The (detour) assertion is green on the base by construction (the base motor steered to the
+    /// navigator's IntendedGoal, the detour point itself); its proof is the mutant that removes the motor's HazardDetour goal (#1305 K1
+    /// C5) and steers to the raw leg goal. Fixture boundaries beyond BuildK1World's: unspawned server authority for the member
+    /// (IsServerAuthority), PayloadContract.ActiveCart, the transfer's own cart lookup, and the detour itself (no hazard disc is
+    /// built; the navigator's own record of the ladder's detour issue is seeded through its own methods).
+    /// </summary>
+    private static async System.Threading.Tasks.Task RunK1CrossToDock(Assembly assembly, Harmony parent, GameObject prefab, List<string> verdicts)
+    {
+        const string label = "K1_R30_CROSS_TO_DOCK";
+        ResetCartSamplerCaches(assembly);
+        var harmony = new Harmony(parent.Id + ".k1CrossToDock");
+        var w = new CartLiftWorld();
+        var proofs = new List<string>();
+        var squad = new List<EnemyAI>();
+        var activeCart = AccessTools.Field(assembly.GetType("Y4NGZCompany.Contracts.Payload.PayloadContract", true), "<ActiveCart>k__BackingField");
+        object savedActiveCart = activeCart?.GetValue(null);
+        try
+        {
+            Check(activeCart != null, label + ": the fixture must reach PayloadContract.ActiveCart, the transfer's own cart lookup");
+            K1Doors doors = await BuildK1World(w, assembly, harmony, prefab, "K1CrossToDock", label, verdicts, squad);
+            Recall(w, squad);
+            CoupledPair pair = w.Pair;
+            string Lines() => string.Join(" | ", CargoLines);
+            var soldierType = pair.Soldier.GetType();
+            harmony.Patch(AccessTools.Method(soldierType, "IsServerAuthority"), prefix: new HarmonyMethod(typeof(BlacksiteApproachChecks), nameof(TrueResult)));
+            activeCart.SetValue(null, pair.Cart);
+            Vector3 dock = w.Delivery();
+
+            // The inside leg, to the hand-off band.
+            TickPlanner(w);
+            OrderOf(w, pair.Soldier, out Vector3 order);
+            Set(pair.Navigator, "_lastDestination", order); Set(pair.Navigator, "_hasLastDestination", true);
+            float band = ConstantOf(assembly.GetType("Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteArrivalPolicy", true), "EntranceHandoffDistance");
+            if (float.IsNaN(band)) band = 3f;
+            Vector3 doorPoint = doors.Inside.entrancePoint.position;
+            bool InBand() => Flat(pair.Soldier.transform.position, doorPoint) <= band;
+            await K1Haul(w, 400, InBand);
+            float atDoor = Flat(pair.Soldier.transform.position, doorPoint);
+            Check(atDoor <= band,
+                label + $": the pair's own haul must bring the pusher inside the entrance hand-off band of the inside door within 8 s; "
+                + $"{atDoor:0.00} m from the door (band {band:0.00} m), attached={pair.Attached}, handle={pair.Handle}, "
+                + $"leg={LegFacts(pair.Cart)}, lines={Lines()}");
+            proofs.Add($"inside leg hauled to {atDoor:0.00} m of the door (band {band:0.00} m)");
+
+            // The paired crossing, the production entry the entrance interaction calls.
+            var arguments = new object[] { doors.Inside, "fixture K1 crossing", null };
+            bool crossed = (bool)AccessTools.Method(soldierType, "TransferThroughEntranceServer").Invoke(pair.Soldier, arguments);
+            object leg = NpcLegOf(pair.Cart);
+            bool cartOutside = (bool)Prop(pair.Cart, "IsOutside");
+            Check(crossed && cartOutside && pair.Attached && leg != null && (bool)Get(leg, "Exists") && (bool)Get(leg, "Outside")
+                    && !(bool)Prop(leg, "Crosses") && Vector3.Distance((Vector3)Get(leg, "Goal"), dock) <= .5f,
+                label + $": the pair must cross with the cart, and the cart's leg turn to the outside one to the dock; crossed={crossed}, "
+                + $"refusal={arguments[2] ?? "none"}, cartOutside={cartOutside}, attached={pair.Attached}, {atDoor:0.00} m from the door, "
+                + $"leg={LegFacts(pair.Cart)}, dock={dock}, lines={Lines()}");
+            proofs.Add($"crossed, leg {LegFacts(pair.Cart)}");
+
+            // The outside leg: the order is the dock, and the pair hauls toward it.
+            TickPlanner(w);
+            string kind = OrderOf(w, pair.Soldier, out order);
+            Check(Vector3.Distance(order, dock) <= .5f,
+                label + $": once outside the carrier must be ordered to the dock; order={kind} to {order}, dock={dock}, orders={Orders(w, squad)}");
+            Set(pair.Navigator, "_lastDestination", order); Set(pair.Navigator, "_hasLastDestination", true);
+            Vector3 handleStart = pair.Handle;
+            await K1Haul(w, 150);
+            float toward = Flat(handleStart, dock) - Flat(pair.Handle, dock);
+            Check(toward >= 1f,
+                label + $": the pair must haul its handle 1 m or more toward the dock in 3 s; toward={toward:0.00} m, "
+                + $"handle={handleStart}->{pair.Handle}, attached={pair.Attached}, leg={LegFacts(pair.Cart)}, lines={Lines()}");
+            proofs.Add($"{kind} to the dock, handle {toward:0.00} m closer");
+
+            // (detour) #1305 H C3: a live hazard disc on the straight line is walked by the motion ladder's detour leg, and the
+            // goal stays the goal. Seeded as BlacksiteMotionOwner.Request records one: the waypoint issued (RecordIssuedDestination),
+            // the goal it is a leg of named with DetourLeg (NoteIssuedGoal), and the destination the agent took (_lastDestination).
+            leg = NpcLegOf(pair.Cart);
+            Check((bool)Prop(pair.Cart, "IsOutside") && pair.Attached && leg != null && (bool)Get(leg, "Exists") && !(bool)Prop(leg, "Crosses")
+                    && Vector3.Distance((Vector3)Get(leg, "Goal"), dock) <= .5f,
+                label + $": (detour) fixture - the pair must still be outside and coupled on the dock leg before the detour; "
+                + $"attached={pair.Attached}, leg={LegFacts(pair.Cart)}, dock={dock}");
+            float minChange = ConstantOf(assembly.GetType("Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteArrivalPolicy", true), "MinDestinationChange");
+            Vector3 detourFrom = pair.Handle;
+            Vector3 straight = dock - detourFrom; straight.y = 0f;
+            if (straight.magnitude < 1f) { straight = dock - handleStart; straight.y = 0f; }
+            Vector3 side = Vector3.Cross(Vector3.up, straight.normalized);
+            Vector3 wanted = Vector3.Lerp(detourFrom, dock, .5f) + side * 5f;
+            Check(NavMesh.SamplePosition(wanted, out NavMeshHit detourHit, 1f, NavMesh.AllAreas),
+                label + $": (detour) fixture - the outside plate must accept the detour point {wanted}");
+            Vector3 detour = detourHit.position;
+            float offLine = Mathf.Abs(Vector3.Dot(detour - detourFrom, side));
+            var detourPath = new NavMeshPath();
+            bool detourReached = NavMesh.SamplePosition(pair.Soldier.transform.position, out NavMeshHit fromHit, 1f, NavMesh.AllAreas)
+                && NavMesh.CalculatePath(fromHit.position, detour, NavMesh.AllAreas, detourPath) && detourPath.status == NavMeshPathStatus.PathComplete;
+            Check(detourReached && offLine >= 4f && Flat(detour, dock) > minChange,
+                label + $": (detour) fixture - the detour must be reachable on the outside plate, 4 m or more beside the handle-to-dock line "
+                + $"and more than {minChange:0.00} m from the dock; reached={detourReached}, offLine={offLine:0.00} m, "
+                + $"fromDock={Flat(detour, dock):0.00} m, detour={detour}, dock={dock}");
+            var navigatorType = pair.Navigator.GetType();
+            var motionOwnerType = navigatorType.GetNestedType("BlacksiteMotionOwner", BindingFlags.NonPublic | BindingFlags.Public);
+            string detourLeg = (string)AccessTools.Field(motionOwnerType, "DetourLeg").GetRawConstantValue();
+            AccessTools.Method(navigatorType, "RecordIssuedDestination", new[] { typeof(Vector3), typeof(string) })
+                .Invoke(pair.Navigator, new object[] { detour, "order" });
+            AccessTools.Method(navigatorType, "NoteIssuedGoal", new[] { typeof(Vector3), typeof(string) })
+                .Invoke(pair.Navigator, new object[] { order, detourLeg });
+            Set(pair.Navigator, "_lastDestination", detour); Set(pair.Navigator, "_hasLastDestination", true);
+            bool PlanGoalIsDetour() => Flat((Vector3)Get(pair.Cart, "_npcPlanGoal"), detour) <= .1f;
+            await K1Haul(w, 50, PlanGoalIsDetour);
+            Vector3 planGoal = (Vector3)Get(pair.Cart, "_npcPlanGoal");
+            Check(PlanGoalIsDetour(),
+                label + $": (detour) outside, a hazard detour issued for the leg's order is the pair's goal (the motion ladder's waypoint, "
+                + $"#1305 H C3), not the raw dock; planGoal={planGoal}, detour={detour}, dock={dock}, leg={LegFacts(pair.Cart)}");
+            proofs.Add($"detour {offLine:0.00} m beside the line is the plan goal {planGoal}");
+
+            string refused = CargoLines.FirstOrDefault(line => line.Contains("planRefusal=noCartRoute:path") || line.Contains("reason=PlanRefused"));
+            Check(refused == null, label + $": no line of the whole run may be a PlanRefused release or a noCartRoute:path refusal; first={refused}, lines={Lines()}");
+
+            k1CrossToDockSummary = string.Join("; ", proofs) + ".";
+            Debug.Log("PASS " + label + " (#1305 K1): " + k1CrossToDockSummary);
+        }
+        catch (Exception error)
+        {
+            verdicts.Add(label + ": " + Describe(error));
+            k1CrossToDockSummary = "FAILED after: " + string.Join("; ", proofs) + ".";
+        }
+        finally
+        {
+            activeCart?.SetValue(null, savedActiveCart);
+            EndH4Row(w, harmony, squad);
+            ResetEntranceCache(assembly);
+        }
+    }
+
+    /// <summary>
+    /// #1305 J1 CartRecovery/CartScanNode: the production runtime prefab setup gives the cart the
+    /// Blacksite crate's scan node - a child named ScanNode on the ScanNode layer (22 when the
+    /// project names none) carrying an enabled trigger SphereCollider of radius 0.42 centred at local
+    /// (0, 0.95, 0), and a ScanNodeProperties reading "PAYLOAD CART" / "sealed cargo", nodeType 0,
+    /// maxRange 20, minRange 1, line of sight required, creatureScanID -1, scrapValue 0: the Fixture row
+    /// of the #1702 S18 scan policy, written by ScanNodePolicy.Apply.
+    /// ContractAssetLoader.PreparePayloadCartPrefab runs on a copy of the shipped prefab (an empty
+    /// stand-in without -contractsBundlePath), never on the bundle asset, parked under an inactive
+    /// holder so nothing it adds wakes: production runs it on the prefab asset, which never wakes either.
+    /// What the fixture owns: this editor cannot AddComponent the installed ScanNodeProperties, so when
+    /// production throws at that one AddComponent the fixture subclass goes on the ScanNode production
+    /// built, seeded with sentinels (ranges -1, no line of sight, nodeType -1, creatureScanID 0,
+    /// scrapValue -1), and production runs again, finds it and writes every field. Each value asserted
+    /// is production's write; none is the fixture's.
+    /// </summary>
+    private static void RunCartScanNode(Assembly assembly, GameObject prefab, List<string> verdicts)
+    {
+        const string label = "CartRecovery/CartScanNode";
+        var holder = new GameObject("CartScanNodeHolder");
+        holder.SetActive(false);
+        try
+        {
+            var loader = assembly.GetType("Y4NGZCompany.Contracts._Shared.ContractAssetLoader", true);
+            var prepare = AccessTools.Method(loader, "PreparePayloadCartPrefab", new[] { typeof(GameObject) });
+            Check(prepare != null, label + ": the candidate has no ContractAssetLoader.PreparePayloadCartPrefab(GameObject)");
+            GameObject copy = prefab != null ? UnityEngine.Object.Instantiate(prefab, holder.transform) : new GameObject();
+            copy.transform.SetParent(holder.transform, false);
+            // Production's node lookup includes "<prefab name>ScanNode"; the copy answers to the asset's name.
+            copy.name = prefab != null ? prefab.name : "PayloadCart";
+
+            string boundary = null;
+            try { prepare.Invoke(null, new object[] { copy }); }
+            catch (TargetInvocationException error) { boundary = Describe(error); }
+            Transform node = copy.transform.Find("ScanNode");
+            if (boundary != null)
+            {
+                Check(node != null && node.GetComponent<ScanNodeProperties>() == null,
+                    label + ": PreparePayloadCartPrefab threw before it built the cart's ScanNode, so it cannot run in this fixture: " + boundary);
+                var seeded = node.gameObject.AddComponent<FixtureScanNode>();
+                seeded.headerText = "fixture sentinel"; seeded.subText = "fixture sentinel";
+                seeded.maxRange = -1; seeded.minRange = -1; seeded.nodeType = -1; seeded.creatureScanID = 0; seeded.scrapValue = -1;
+                seeded.requiresLineOfSight = false;
+                prepare.Invoke(null, new object[] { copy });
+                node = copy.transform.Find("ScanNode");
+            }
+
+            ScanNodeProperties scan = node != null ? node.GetComponent<ScanNodeProperties>() : null;
+            string header = scan != null ? scan.headerText : null;
+            Check(header == "PAYLOAD CART",
+                label + ": the prepared PayloadCart has no scan header 'PAYLOAD CART' (header=" + (header == null ? "missing" : "'" + header + "'") + "): "
+                + (node == null ? "PreparePayloadCartPrefab gave the cart no ScanNode child"
+                    : scan == null ? "its ScanNode child carries no ScanNodeProperties" : "production wrote another header"));
+            Check(scan.subText == "sealed cargo" && scan.nodeType == 0 && scan.maxRange == 20 && scan.minRange == 1
+                    && scan.requiresLineOfSight && scan.creatureScanID == -1 && scan.scrapValue == 0,
+                label + $": the cart's scan node must read sealed cargo, nodeType 0, range 1-20, line of sight, creatureScanID -1, "
+                + $"scrapValue 0; subText='{scan.subText}', nodeType={scan.nodeType}, range={scan.minRange}-{scan.maxRange}, "
+                + $"lineOfSight={scan.requiresLineOfSight}, creatureScanID={scan.creatureScanID}, scrapValue={scan.scrapValue}");
+            int scanLayer = LayerMask.NameToLayer("ScanNode");
+            if (scanLayer < 0) scanLayer = 22;
+            Check(node.parent == copy.transform && node.gameObject.layer == scanLayer
+                    && (node.localPosition - new Vector3(0f, .95f, 0f)).sqrMagnitude < 1e-8f,
+                label + $": the ScanNode must be the cart root's child on layer {scanLayer} at local (0, 0.95, 0); "
+                + $"parent={(node.parent != null ? node.parent.name : "none")}, layer={node.gameObject.layer}, local={node.localPosition:F3}");
+            var sphere = node.GetComponent<SphereCollider>();
+            Check(sphere != null && sphere.enabled && sphere.isTrigger && Mathf.Abs(sphere.radius - .42f) < 1e-5f && sphere.center == Vector3.zero,
+                label + ": the ScanNode must carry an enabled trigger SphereCollider of radius 0.42 at its centre; "
+                + (sphere == null ? "none" : $"enabled={sphere.enabled}, trigger={sphere.isTrigger}, radius={sphere.radius:0.000}, centre={sphere.center:F3}"));
+
+            Debug.Log("PASS " + label + $": header='{scan.headerText}' nodeType={scan.nodeType} maxRange={scan.maxRange} radius={sphere.radius:0.00}");
+        }
+        catch (Exception error)
+        {
+            verdicts.Add(label + ": " + Describe(error));
+        }
+        finally { UnityEngine.Object.DestroyImmediate(holder); }
     }
 }

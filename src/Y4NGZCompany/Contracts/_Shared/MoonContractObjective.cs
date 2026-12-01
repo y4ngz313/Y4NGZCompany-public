@@ -10,6 +10,13 @@ namespace Y4NGZCompany.Contracts._Shared
 
     internal readonly struct MoonContractObjective
     {
+        /// <summary>
+        /// #1684. <see cref="Key"/> of the shared closing row every contract ends on
+        /// (MoonContractState.GetObjectives). It lives here, on the engine-free row type, so the card's step-sound
+        /// rule (ContractHudRowFeedback.IsReturnRow) and its headless fixture read the same value.
+        /// </summary>
+        internal const string ReturnObjectiveKey = "contract.return";
+
         internal readonly string Text;
         internal readonly int Complete;
         internal readonly int Total;

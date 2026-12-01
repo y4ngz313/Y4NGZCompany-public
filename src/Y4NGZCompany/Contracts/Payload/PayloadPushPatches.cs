@@ -6,17 +6,13 @@ using GameNetcodeStuff;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering.HighDefinition;
 
 using Y4NGZCompany.Bootstrap;
 namespace Y4NGZCompany.Contracts.Payload
 {
     internal static class PayloadPushPatches
     {
-        internal const float SteeringMoveDegreesPerSecond = 55f;
-        internal const float SteeringPivotDegreesPerSecond = 30f;
-        private const float SteeringInputDeadzone = 0.08f;
-        private const float SteeringMovingInputThreshold = 0.05f;
-
         private static Harmony _harmony;
         private static bool _applied;
         private static PlayerControllerB _steerPlayer;
@@ -26,11 +22,13 @@ namespace Y4NGZCompany.Contracts.Payload
         internal static float LastPayloadSteerInput { get; private set; }
 
         /// <summary>
-        /// Applies the payload control patches. Called once from <see cref="ContractsBootstrap"/> at
-        /// plugin init so the PlayerControllerB.Update transpiler is never paid on the Payload
-        /// activation frame (#299); the cart-side calls remain as idempotent safety nets.
-        /// Each patch body early-outs unless the local player is pushing a cart (the damage prefix
-        /// only records health), so applying them unconditionally is behaviour-neutral.
+        /// Applies the payload control patches and the First Person View stand-down. Called once from
+        /// <see cref="ContractsBootstrap"/> at plugin init so the PlayerControllerB.Update transpiler is
+        /// never paid on the Payload activation frame, and so the stand-down lands before Mono can inline
+        /// FPV's IsCouch; the cart-side calls remain as idempotent safety nets.
+        /// Each patch body early-outs unless the local player is pushing a cart or has a two-handed item
+        /// in a cart pocket (the damage prefix only records health), so applying them unconditionally is
+        /// behaviour-neutral.
         /// </summary>
         internal static void EnsureApplied()
         {
@@ -43,7 +41,17 @@ namespace Y4NGZCompany.Contracts.Payload
             TryPatch(typeof(PayloadMoveInputPatch), "PlayerControllerB.Update moveInputVector cart-owned movement transpiler");
             TryPatch(typeof(PayloadLookInputPatch), "PlayerControllerB.PlayerLookInput payload look suppression prefix");
             TryPatch(typeof(PayloadSecondaryUsePatch), "PlayerControllerB.ItemSecondaryUse_performed payload view prefix");
+            TryPatch(typeof(PayloadScrollSlotPatch), "PlayerControllerB.ScrollMouse_performed payload slot scroll prefix");
+            TryPatch(typeof(PayloadUtilitySlotPatch), "PlayerControllerB.UseUtilitySlot_performed payload slot switch prefix");
+            TryPatch(typeof(PayloadGrabObjectPatch), "PlayerControllerB.BeginGrabObject payload item pickup prefix");
+            TryPatch(typeof(PayloadPocketTriggerPatch), "InteractTrigger.Interact payload two-handed pocket prefix");
+            TryPatch(typeof(PayloadActivateItemPatch), "PlayerControllerB.ActivateItem_performed payload item use prefix");
+            TryPatch(typeof(PayloadTertiaryUsePatch), "PlayerControllerB.ItemTertiaryUse_performed payload item use prefix");
+            TryPatch(typeof(PayloadQEInteractPatch), "PlayerControllerB.QEItemInteract_performed payload item use prefix");
+            TryPatch(typeof(PayloadInspectItemPatch), "PlayerControllerB.InspectItem_performed payload item inspect prefix");
             TryPatch(typeof(PayloadDamageDropPatch), "PlayerControllerB.DamagePlayer payload damage drop postfix");
+            TryPatch(typeof(PayloadThirdPersonCullPatch), "HDRenderPipeline.TryCull payload third-person body cull bracket");
+            PayloadFirstPersonViewCompat.Install();
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.Timing] Payload push patches applied in {ToMilliseconds(System.Diagnostics.Stopwatch.GetTimestamp() - patchStart):0.00}ms.");
         }
@@ -304,6 +312,111 @@ namespace Y4NGZCompany.Contracts.Payload
                     && (__instance.quickMenuManager == null || !__instance.quickMenuManager.isMenuOpen))
                     PayloadCartController.LocalAttachedCart.ToggleLocalView();
                 return false;
+            }
+        }
+
+        // The handle owns the hands: no slot scroll (the terminal keeps its own scroll), no utility slot
+        // switch, no item pickup, no item use, no Q/E item interaction and no item inspect. Releasing a
+        // hold-to-use item (ActivateItem_canceled) stays vanilla.
+        [HarmonyPatch(typeof(PlayerControllerB), "ScrollMouse_performed")]
+        private static class PayloadScrollSlotPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(PlayerControllerB __instance)
+            {
+                return __instance.inTerminalMenu || !PayloadCartController.IsLocalPlayerPushingPayload(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerControllerB), "UseUtilitySlot_performed")]
+        private static class PayloadUtilitySlotPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(PlayerControllerB __instance)
+            {
+                return !PayloadCartController.IsLocalPlayerPushingPayload(__instance);
+            }
+        }
+
+        // Interact_performed reaches the hovered trigger (the handle) after this, and the release key is
+        // polled by the cart, so both keep working. Also refused while a two-handed item is in a cart pocket.
+        [HarmonyPatch(typeof(PlayerControllerB), "BeginGrabObject")]
+        private static class PayloadGrabObjectPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(PlayerControllerB __instance)
+            {
+                return !PayloadCartController.BlocksItemGrab(__instance);
+            }
+        }
+
+        // Vanilla refuses some triggers with two hands full; the empty pocket slot clears its twoHanded,
+        // so they stay refused here while a two-handed item is in a cart pocket. The press and the hold
+        // path both end in Interact.
+        [HarmonyPatch(typeof(InteractTrigger), "Interact", typeof(Transform))]
+        private static class PayloadPocketTriggerPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(InteractTrigger __instance, Transform __0)
+            {
+                return !PayloadCartController.RefusesTrigger(__instance, __0);
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerControllerB), "ActivateItem_performed")]
+        private static class PayloadActivateItemPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(PlayerControllerB __instance)
+            {
+                return !PayloadCartController.IsLocalPlayerPushingPayload(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerControllerB), "ItemTertiaryUse_performed")]
+        private static class PayloadTertiaryUsePatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(PlayerControllerB __instance)
+            {
+                return !PayloadCartController.IsLocalPlayerPushingPayload(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerControllerB), "QEItemInteract_performed")]
+        private static class PayloadQEInteractPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(PlayerControllerB __instance)
+            {
+                return !PayloadCartController.IsLocalPlayerPushingPayload(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerControllerB), "InspectItem_performed")]
+        private static class PayloadInspectItemPatch
+        {
+            [HarmonyPrefix]
+            private static bool Prefix(PlayerControllerB __instance)
+            {
+                return !PayloadCartController.IsLocalPlayerPushingPayload(__instance);
+            }
+        }
+
+        [HarmonyPatch(typeof(HDRenderPipeline), "TryCull")]
+        private static class PayloadThirdPersonCullPatch
+        {
+            [HarmonyPrefix]
+            private static void Prefix(Camera camera, out PayloadThirdPersonView.CullSwapState __state)
+            {
+                PayloadThirdPersonView.BeforeCameraCull(camera, out __state);
+            }
+
+            [HarmonyFinalizer]
+            private static Exception Finalizer(Exception __exception, PayloadThirdPersonView.CullSwapState __state)
+            {
+                PayloadThirdPersonView.AfterCameraCull(__state);
+                return __exception;
             }
         }
     }

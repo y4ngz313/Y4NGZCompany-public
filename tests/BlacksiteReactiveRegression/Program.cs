@@ -1,6 +1,5 @@
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
-int checks=0;
-void Check(bool value,string why){checks++;if(!value)throw new Exception(why);}
+using static Checks;
 foreach(int swing in new[]{0,1,2}) foreach(int fps in new[]{15,30,60,120})
 {
     bool touched=false;float previous=0;
@@ -58,25 +57,25 @@ Check(!BlacksiteCombatPolicy.BatonSettlesInsideGate(.6f,meleeStop),"a stand-off 
 Check(BlacksiteCombatPolicy.LaneSeparation(BlacksiteCombatPolicy.BatonLaneSpacingDegrees)>=BlacksiteCombatPolicy.BatonBodySeparation,"adjacent lanes are at least the lane clearance apart");
 Check(BlacksiteCombatPolicy.LaneSeparation(22f)<BlacksiteCombatPolicy.BatonBodySeparation,"the v11 22-degree lane spacing was not");
 foreach(float bearing in new[]{60f,120f,180f})Check(BlacksiteCombatPolicy.LaneSeparation(bearing)>=BlacksiteCombatPolicy.BatonBodySeparation,$"lane bearing {bearing} clears the lane clearance");
-Check(BlacksiteCombatPolicy.BatonCanAttack(meleeGate,0,0)&&!BlacksiteCombatPolicy.BatonCanAttack(meleeGate+.01f,0,0),"the attack gate is closed at its own range");
-Check(BlacksiteCombatPolicy.BatonCanAttack(meleeMin,0,0)&&!BlacksiteCombatPolicy.BatonCanAttack(meleeMin-.01f,0,0),"the minimum attack range is closed at its own range");
-Check(BlacksiteCombatPolicy.BatonInsideMinimumReach(meleeMin-.01f,0)&&!BlacksiteCombatPolicy.BatonInsideMinimumReach(meleeMin,0),"inside the minimum reach is the complement of the annulus, not an overlap");
+Check(BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid,meleeGate,0,0)&&!BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid,meleeGate+.01f,0,0),"the attack gate is closed at its own range");
+Check(BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid,meleeMin,0,0)&&!BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid,meleeMin-.01f,0,0),"the minimum attack range is closed at its own range");
+Check(BlacksiteEngagementGeometry.InsideMinimumReach(BlacksiteBodyProfile.Humanoid,meleeMin-.01f,0)&&!BlacksiteEngagementGeometry.InsideMinimumReach(BlacksiteBodyProfile.Humanoid,meleeMin,0),"inside the minimum reach is the complement of the annulus, not an overlap");
 // #1063 WP2: the gap is SIGNED and the gate is ASYMMETRIC, so this case is a contact a storey
 // ABOVE - which is what the positive number it has always been given describes. A contact a storey
 // BELOW is out of reach too, by the other wall, and BlacksiteTierOneRegression pins both walls.
-Check(!BlacksiteCombatPolicy.BatonInsideMinimumReach(1f,BlacksiteCombatPolicy.BatonAttackVerticalRange),"a contact a storey above is out of reach entirely, not too close");
-Check(!BlacksiteCombatPolicy.BatonInsideMinimumReach(1f,-BlacksiteCombatPolicy.BatonAttackVerticalRange),"and so is one a storey below, because no strike capsule reaches under the member's own floor plane by a storey");
-Check(BlacksiteCombatPolicy.BatonInsideMinimumReach(1f,-(BlacksiteEngagementGeometry.VerticalDepthTolerance-.01f)),"but one just under his feet is too close, which is a back-out rather than a refusal");
-Check(!BlacksiteCombatPolicy.BatonCanAttack(meleeStandOff,BlacksiteCombatPolicy.BatonAttackVerticalRange,0),"a contact a full storey up is not in melee reach");
-Check(BlacksiteCombatPolicy.BatonInReach(meleeStandOff,0)&&!BlacksiteCombatPolicy.BatonCanAttack(meleeStandOff,0,BlacksiteCombatPolicy.BatonFacingDegrees),"in reach but off the cone is reach without an attack, which is why it turns");
-Check(BlacksiteCombatPolicy.BatonCanAttack(meleeStandOff,0,BlacksiteCombatPolicy.BatonFacingDegrees-.01f),"the last degree inside the cone still attacks");
+Check(!BlacksiteEngagementGeometry.InsideMinimumReach(BlacksiteBodyProfile.Humanoid,1f,BlacksiteCombatPolicy.BatonAttackVerticalRange),"a contact a storey above is out of reach entirely, not too close");
+Check(!BlacksiteEngagementGeometry.InsideMinimumReach(BlacksiteBodyProfile.Humanoid,1f,-BlacksiteCombatPolicy.BatonAttackVerticalRange),"and so is one a storey below, because no strike capsule reaches under the member's own floor plane by a storey");
+Check(BlacksiteEngagementGeometry.InsideMinimumReach(BlacksiteBodyProfile.Humanoid,1f,-(BlacksiteEngagementGeometry.VerticalDepthTolerance-.01f)),"but one just under his feet is too close, which is a back-out rather than a refusal");
+Check(!BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid,meleeStandOff,BlacksiteCombatPolicy.BatonAttackVerticalRange,0),"a contact a full storey up is not in melee reach");
+Check(BlacksiteCombatPolicy.BatonInReach(meleeStandOff,0)&&!BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid,meleeStandOff,0,BlacksiteCombatPolicy.BatonFacingDegrees),"in reach but off the cone is reach without an attack, which is why it turns");
+Check(BlacksiteEngagementGeometry.CanAttack(BlacksiteBodyProfile.Humanoid,meleeStandOff,0,BlacksiteCombatPolicy.BatonFacingDegrees-.01f),"the last degree inside the cone still attacks");
 // A contact inside the arc is backed out to a point the agent can actually walk to, capped by the
 // settle band, and a contact out of reach is closed on at the stand-off itself.
-Check(Math.Abs(BlacksiteCombatPolicy.BatonLaneRadius(meleeMin)-meleeStandOff)<.0001f
-    &&Math.Abs(BlacksiteCombatPolicy.BatonLaneRadius(8f)-meleeStandOff)<.0001f,"an ordinary close-in is placed on the stand-off circle");
+Check(Math.Abs(BlacksiteEngagementGeometry.LaneRadius(BlacksiteBodyProfile.Humanoid,meleeMin)-meleeStandOff)<.0001f
+    &&Math.Abs(BlacksiteEngagementGeometry.LaneRadius(BlacksiteBodyProfile.Humanoid,8f)-meleeStandOff)<.0001f,"an ordinary close-in is placed on the stand-off circle");
 foreach(float range in new[]{.78f,1.2f,meleeMin-.2f,meleeMin-.01f})
 {
-    float radius=BlacksiteCombatPolicy.BatonLaneRadius(range);
+    float radius=BlacksiteEngagementGeometry.LaneRadius(BlacksiteBodyProfile.Humanoid,range);
     Check(radius>=meleeStandOff-.0001f&&radius<=meleeSettled+.0001f,$"a back-out from {range} m lands in the settle band");
     Check(radius-range>=meleeStop+BlacksiteCombatPolicy.BatonSettleSlack-.0001f,$"a back-out from {range} m is longer than the agent's own arrival tolerance");
 }
@@ -90,7 +89,7 @@ foreach(float bearing in new[]{0f,60f,120f,180f})
     Check(worstRange<=meleeGate-meleeMargin+.0005,$"a settled stop on the {bearing}-degree lane is still a margin inside the gate");
     Check(Math.Sqrt(laneX*laneX+laneZ*laneZ)>=meleeMin+meleeMargin-.0005,$"a settled stop on the {bearing}-degree lane is still a margin outside the minimum reach");
 }
-Console.WriteLine($"PASS {checks} authored melee timing, melee close-in geometry, cargo hand transitions, lighting and concurrent cable checks.");
+Console.WriteLine($"PASS {Checks.Passed} authored melee timing, melee close-in geometry, cargo hand transitions, lighting and concurrent cable checks.");
 
 
 Check(!BlacksiteBatonPolicy.DamageRequiresStow(false,false),"ordinary damage does not put away an available weapon");
@@ -203,6 +202,27 @@ Check(!BlacksiteCombatPolicy.RefusesTargetSwap(false,false,false,2.9f,3f,ClosePr
     "nor is one taken with nothing valid to hold on to");
 Check(Math.Abs(BlacksiteCombatPolicy.NextTargetStickyDeadline(false,4.02f,deadline,StickSeconds)-(4.02f+StickSeconds))<1e-4f,
     "and a genuine change of choice arms a fresh commitment from the moment it was taken");
+// #1840: the Y4NGZ Upgrades courier drone is ranked by the monster rule (BlacksiteCombatController.
+// GetTargetPriority's drone branch) and, while its attack mark is on the squad, as an immediate
+// attacker. The sticky window and the +80 margin are the same rule for it as for any contact.
+const int DroneNear=340, DroneFar=190, DroneAttacker=420, CarrierPriority=500;
+Check(BlacksiteCombatPolicy.DroneTargetPriority(5f,false)==DroneNear&&BlacksiteCombatPolicy.MonsterNearPriority==DroneNear,
+    $"#1840: a drone 5 m away ranks as a near monster, {DroneNear}; was {BlacksiteCombatPolicy.DroneTargetPriority(5f,false)}");
+Check(BlacksiteCombatPolicy.DroneTargetPriority(BlacksiteCombatPolicy.MonsterPriorityRange,false)==DroneNear,
+    "#1840: the near band includes its own edge, as the monster rule's <= does");
+Check(BlacksiteCombatPolicy.DroneTargetPriority(10f,false)==DroneFar&&BlacksiteCombatPolicy.MonsterFarPriority==DroneFar,
+    $"#1840: a drone 10 m away ranks as a far monster, {DroneFar}; was {BlacksiteCombatPolicy.DroneTargetPriority(10f,false)}");
+Check(BlacksiteCombatPolicy.DroneTargetPriority(10f,true)==DroneAttacker&&BlacksiteCombatPolicy.DroneTargetPriority(2f,true)==DroneAttacker
+        &&BlacksiteCombatPolicy.ImmediateAttackerPriority==DroneAttacker,
+    $"#1840: a drone whose attack mark is on the squad ranks as an immediate attacker, {DroneAttacker}, at any distance");
+Check(BlacksiteCombatPolicy.RefusesTargetSwap(false,true,false,2.9f,3f,BlacksiteCombatPolicy.DroneTargetPriority(10f,false),HeldPriority),
+    $"#1840: a 10 m drone ({DroneFar}) does not displace a held player ({HeldPriority}) inside the {StickSeconds:0.0} s commitment");
+Check(!BlacksiteCombatPolicy.RefusesTargetSwap(false,true,false,2.9f,3f,BlacksiteCombatPolicy.DroneTargetPriority(5f,false),HeldPriority),
+    $"#1840: a 5 m drone ({DroneNear}) clears the +{BlacksiteCombatPolicy.TargetSwapMargin} margin over a held player ({HeldPriority}) and takes the selection at once");
+Check(BlacksiteCombatPolicy.RefusesTargetSwap(false,true,false,2.9f,3f,HeldPriority,BlacksiteCombatPolicy.DroneTargetPriority(5f,false)),
+    $"#1840: and a held near drone ({DroneNear}) keeps its commitment against an ordinary player ({HeldPriority}), so a drone is never dropped unweighed");
+Check(!BlacksiteCombatPolicy.RefusesTargetSwap(false,true,true,2.9f,3f,BlacksiteCombatPolicy.DroneTargetPriority(10f,true),CarrierPriority),
+    $"#1840: a drone that has just attacked this member is a forced selection, taken even inside the commitment to a drive carrier ({CarrierPriority})");
 
 // #944 S11 U6: the diagnostic volume rules. Against the unchanged tree BlacksiteDiagnosticGates.cs
 // does not exist, so this block does not compile and the reproduction is the build failure; against
@@ -328,19 +348,19 @@ Check(BlacksiteHazardPolicy.MaxProposalRange == 40f,
 
 // #988 B2. The hole the reach gate leaves at its inner wall, and the abort rule that has to stop
 // closing it again. DEGRADING REFLECTION, deliberately, for the same reason the behaviour
-// regression uses it: against the unchanged tree BatonCloseQuartersSwing and the four-argument
-// ShouldAbortSwing do not exist, and this file must then fail as a wrong DECISION - "the contact
-// was inside the minimum reach and no swing was taken" - rather than as a compile error.
+// regression uses it: against a tree without BatonCloseQuartersSwingFor this file must then fail
+// as a wrong DECISION - "the contact was inside the minimum reach and no swing was taken" -
+// rather than as a compile error.
 var combatPolicy = typeof(BlacksiteCombatPolicy);
-var closeQuartersMethod = combatPolicy.GetMethod("BatonCloseQuartersSwing",
+var closeQuartersMethod = combatPolicy.GetMethod("BatonCloseQuartersSwingFor",
     System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
 bool CloseQuarters(int nextSwing, float range, float vertical, float angle, out int swing)
 {
     swing = -1;
     if (closeQuartersMethod == null) return false;   // the unchanged tree: the gate simply refuses
-    object[] arguments = { nextSwing, range, vertical, angle, 0 };
+    object[] arguments = { BlacksiteBodyProfile.Humanoid, nextSwing, range, vertical, angle, 0 };
     bool taken = (bool)closeQuartersMethod.Invoke(null, arguments);
-    swing = (int)arguments[4];
+    swing = (int)arguments[5];
     return taken;
 }
 
@@ -385,23 +405,22 @@ Check(!CloseQuarters(0, BlacksiteCombatPolicy.BatonAttackMinRange, 0f, 0f, out _
 // contact sprinting out of the band, which BlacksiteMeleeApproachChecks measures as the S10.1
 // homing attack (its 6.6 m/s sprint break moved from 3.34 m to 2.41 m). Both walls stand for every
 // swing, so "keep the abort rule for targets moving away" is satisfied by not touching it.
-float insideWall = BlacksiteCombatPolicy.BatonConnectInner(1) - BlacksiteCombatPolicy.SwingAbortMargin - .2f;
-float outsideWall = BlacksiteCombatPolicy.BatonConnectOuter(1) + BlacksiteCombatPolicy.SwingAbortMargin + .2f;
+float insideWall = BlacksiteEngagementGeometry.ConnectInner(BlacksiteBodyProfile.Humanoid, 1) - BlacksiteCombatPolicy.SwingAbortMargin - .2f;
+float outsideWall = BlacksiteEngagementGeometry.ConnectOuter(BlacksiteBodyProfile.Humanoid, 1) + BlacksiteCombatPolicy.SwingAbortMargin + .2f;
 float atImpact = BlacksiteCombatPolicy.ImpactLeadSeconds(1);
-Check(BlacksiteCombatPolicy.ShouldAbortSwing(1, atImpact, insideWall)
-      && BlacksiteCombatPolicy.ShouldAbortSwing(1, atImpact, outsideWall),
+Check(BlacksiteCombatPolicy.ShouldAbortSwingFor(BlacksiteBodyProfile.Humanoid, 1, atImpact, insideWall)
+      && BlacksiteCombatPolicy.ShouldAbortSwingFor(BlacksiteBodyProfile.Humanoid, 1, atImpact, outsideWall),
     "#988 B2: a swing is still called off at both walls, whichever side of the gate it was committed from.");
-Check(combatPolicy.GetMethod("ShouldAbortSwing",
+Check(combatPolicy.GetMethod("ShouldAbortSwingFor",
         System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public,
-        null, new[] { typeof(int), typeof(float), typeof(float), typeof(bool) }, null) == null,
+        null, new[] { typeof(BlacksiteBodyProfile), typeof(int), typeof(float), typeof(float), typeof(bool) }, null) == null,
     "#988 B2: no swing is exempt from an abort wall; the withdrawn close-quarters overload must not come back unmeasured.");
 foreach (int swing in new[] { 0, 1, 2 })
-    Check(!BlacksiteCombatPolicy.ShouldAbortSwing(swing,
+    Check(!BlacksiteCombatPolicy.ShouldAbortSwingFor(BlacksiteBodyProfile.Humanoid, swing,
             BlacksiteCombatPolicy.ImpactLeadSeconds(swing) - BlacksiteCombatPolicy.SwingAbortLeadSeconds - .01f, 0f),
         "#988 B2: the abort WINDOW is unchanged; outside it nothing aborts.");
 
-// #1064 WP3: committed motion no longer stows the weapon, and an armed weapon cannot be flipped by
-// a transient claim. The 2026-09-15 capture is the fixture:
+// #1064 WP3: committed motion no longer stows the weapon. The 2026-09-15 capture is the fixture:
 //   D1 - riflemen 4 and 5 logged reason=Disabled, weaponState=Disabled unbroken from t=112.56 to
 //        t=125.10 while a MouthDog was 3 to 14 m away and the squad had already sighted and
 //        alerted at t=111.95. First round on target t=129.13, 17.2 s after the first sighting.
@@ -409,13 +428,6 @@ foreach (int swing in new[] { 0, 1, 2 })
 //        member on a roughly one-second round robin, for every member walking the guard ring.
 // Both are replayed against the OLD rule and answered under the new one, so neither check is
 // vacuous: the old rule is restated here rather than deleted from history.
-//
-// The D3 fixture's alternating traversal claim is a SYNTHETIC MODEL of a claim raised and dropped
-// between thinks, not a trace of the recovery or passage path. In production the narrowing alone
-// closes the flip - after it, every claim the arbitration sees is immediate, and the replicated
-// _climbingPose only ever trails a leg that has already stowed the weapon - so the dwell and the
-// Engage override have no live producer. They are pinned here as the rules a future non-immediate
-// claim is answered by, which is why the fixture has to drive that claim itself.
 {
     const float Think = .14f;   // the simulation's own decision step
 
@@ -425,97 +437,43 @@ foreach (int swing in new[] { 0, 1, 2 })
     // `climbPose` is the replicated _climbingPose the presentation reads: it trails this host's own
     // leg by a frame because it is published through the pose flags, so it is the one traversal
     // source that can be transient with no leg behind it at all.
-    (bool Disabled, float ArmedAt) Arbitrate(bool oldRule, bool motionClaim, bool legNeedsBothHands,
-        bool bodyUnavailable, BlacksiteThreatIntent intent, bool exactContact, float now, float armedAt,
-        bool climbPose = false)
-    {
-        bool traversal = climbPose || (oldRule ? motionClaim : legNeedsBothHands);
-        bool handsPhysicallyTaken = oldRule ? traversal : legNeedsBothHands;
-        bool engagementWins = !oldRule && BlacksiteCombatPolicy.EngagementWinsHands(
-            intent, exactContact, handsPhysicallyTaken, !bodyUnavailable);
-        bool disabled = bodyUnavailable || (traversal && !engagementWins);
-        bool armed = !float.IsNegativeInfinity(armedAt);
-        bool immediate = bodyUnavailable || handsPhysicallyTaken;
-        if (!oldRule && disabled && !immediate && armed
-            && BlacksiteCombatPolicy.HoldsArmedDwell(now, armedAt))
-        {
-            disabled = false;
-        }
-        if (!disabled && !armed) armedAt = now;
-        else if (disabled) armedAt = float.NegativeInfinity;
-        return (disabled, armedAt);
-    }
+    bool Arbitrate(bool oldRule, bool motionClaim, bool legNeedsBothHands, bool bodyUnavailable, bool climbPose = false)
+        => bodyUnavailable || climbPose || (oldRule ? motionClaim : legNeedsBothHands);
 
     // D3's flip: a member walking the guard ring whose recovery/passage legs claim and release
     // motion on alternate thinks. No leg ever needs both hands and nothing owns the body.
     int Flips(bool oldRule, bool throughClimbPose)
     {
-        float armedAt = float.NegativeInfinity;
         bool wasDisabled = true;
         int transitions = 0;
         for (int think = 0; think * Think < .5f; think++)
         {
-            float now = think * Think;
             bool claim = think % 2 == 0;
-            var step = Arbitrate(oldRule, motionClaim: !throughClimbPose && claim, legNeedsBothHands: false,
-                bodyUnavailable: false, BlacksiteThreatIntent.Engage, exactContact: false, now, armedAt,
-                climbPose: throughClimbPose && claim);
-            armedAt = step.ArmedAt;
-            if (step.Disabled != wasDisabled) transitions++;
-            wasDisabled = step.Disabled;
+            bool disabled = Arbitrate(oldRule, motionClaim: !throughClimbPose && claim, legNeedsBothHands: false,
+                bodyUnavailable: false, climbPose: throughClimbPose && claim);
+            if (disabled != wasDisabled) transitions++;
+            wasDisabled = disabled;
         }
         return transitions;
     }
     foreach (bool throughClimbPose in new[] { false, true })
-    {
         Check(Flips(oldRule: true, throughClimbPose) >= 2,
             "#1064 WP3: the OLD rule must still reproduce D3 - an alternating traversal claim flips the weapon at least twice inside 0.5 s.");
-        Check(Flips(oldRule: false, throughClimbPose) <= 1,
-            "#1064 WP3: under the new rule a walking member arms once inside 0.5 s and does not flip back; the 20 ms Disabled->Ready->Disabled twitch is closed.");
-    }
-    // The two halves answer D3 independently: the NARROWING closes an ordinary motion claim on its
-    // own, and the DWELL closes a claim the narrowing cannot see through - a replicated climbing
-    // flag with no live leg behind it - on its own. Neither is carried by the other.
-    Check(Flips(oldRule: false, throughClimbPose: true) <= 1
-          && BlacksiteCombatPolicy.HoldsArmedDwell(Think, 0f),
-        "#1064 WP3: the dwell alone must bridge a transient climbing-pose claim between two combat thinks.");
+    Check(Flips(oldRule: false, throughClimbPose: false) <= 1,
+        "#1064 WP3: under the new rule a walking member arms once inside 0.5 s and does not flip back; the 20 ms Disabled->Ready->Disabled twitch is closed.");
 
     // D1: a member walking a ship-passage Walk leg sights a contact at
     // 10 m. It must be armed on the FIRST think, not 12.5 s later.
-    var first = Arbitrate(oldRule: false, motionClaim: true, legNeedsBothHands: false,
-        bodyUnavailable: false, BlacksiteThreatIntent.Engage, exactContact: true, 0f, float.NegativeInfinity);
-    Check(!first.Disabled,
+    Check(!Arbitrate(oldRule: false, motionClaim: true, legNeedsBothHands: false, bodyUnavailable: false),
         "#1064 WP3: a walking soldier that sights a contact at 10 m is armed within one think.");
-    Check(Arbitrate(oldRule: true, motionClaim: true, legNeedsBothHands: false,
-            bodyUnavailable: false, BlacksiteThreatIntent.Engage, exactContact: true, 0f, float.NegativeInfinity).Disabled,
+    Check(Arbitrate(oldRule: true, motionClaim: true, legNeedsBothHands: false, bodyUnavailable: false),
         "#1064 WP3: the OLD rule must still reproduce D1 - ordinary committed motion disabled the weapon outright.");
 
-    // A leg that genuinely needs both hands stows on the frame it starts, dwell or no dwell, and
-    // no intent argues with it.
-    Check(Arbitrate(oldRule: false, motionClaim: true, legNeedsBothHands: true,
-            bodyUnavailable: false, BlacksiteThreatIntent.Engage, exactContact: true, .01f, 0f).Disabled,
+    // A leg that genuinely needs both hands stows on the frame it starts.
+    Check(Arbitrate(oldRule: false, motionClaim: true, legNeedsBothHands: true, bodyUnavailable: false),
         "#1064 WP3: a world ladder, a jump arc or a passage climb/rappel/drop still takes the hands immediately.");
-    Check(Arbitrate(oldRule: false, motionClaim: false, legNeedsBothHands: false,
-            bodyUnavailable: true, BlacksiteThreatIntent.Engage, exactContact: true, .01f, 0f).Disabled,
+    Check(Arbitrate(oldRule: false, motionClaim: false, legNeedsBothHands: false, bodyUnavailable: true),
         "#1064 WP3: an elevator ride, an entrance teleport, stun or a non-combat lifecycle still disables immediately.");
-
-    // The dwell is a floor, not a latch: it expires.
-    Check(!BlacksiteCombatPolicy.HoldsArmedDwell(BlacksiteCombatPolicy.ArmedDwellSeconds, 0f)
-          && BlacksiteCombatPolicy.HoldsArmedDwell(BlacksiteCombatPolicy.ArmedDwellSeconds - .01f, 0f)
-          && !BlacksiteCombatPolicy.HoldsArmedDwell(0f, float.NegativeInfinity),
-        "#1064 WP3: the armed dwell is exactly ArmedDwellSeconds long and a weapon that never armed has none.");
-    Check(BlacksiteCombatPolicy.ArmedDwellSeconds >= 10f * Think,
-        "#1064 WP3: the dwell must outlast several combat thinks, or it cannot bridge a claim released and retaken between them.");
-
-    // Change 3's table, value by value. Only Engage over a LIVE EXACT contact wins, and only
-    // against a claim the member could drop.
-    foreach (BlacksiteThreatIntent intent in Enum.GetValues(typeof(BlacksiteThreatIntent)))
-    foreach (bool exact in new[] { false, true })
-    foreach (bool taken in new[] { false, true })
-    foreach (bool body in new[] { false, true })
-        Check(BlacksiteCombatPolicy.EngagementWinsHands(intent, exact, taken, body)
-                == (intent == BlacksiteThreatIntent.Engage && exact && !taken && body),
-            "#1064 WP3: only an Engage decision over a live exact contact, with the hands free and the body its own, wins the arbitration.");
 
     // Change 4: walk and shoot. The band WIDENS while moving and is unchanged standing.
     Check(!BlacksiteCombatPolicy.IsMovingShot(BlacksiteCombatPolicy.MovingShotSpeedThreshold)
@@ -576,6 +534,6 @@ foreach (int swing in new[] { 0, 1, 2 })
 }
 FloodWaterRows.Run(Check);
 
-Console.WriteLine($"PASS {checks} pure policy checks including the #874 S7.4 slime geometry ({BlacksiteHazardPolicy.SlimeFootprintRadius:0.00} m slime disc) and the #874 S10.2 sight budget ({BlacksiteSightPolicy.VisionRange:0.0}/{BlacksiteSightPolicy.VisionKeepRange:0.0} m at a {BlacksiteSightPolicy.EyeHeight(BodyCenterY,BodyHeight):0.00} m eye, {BlacksiteSightPolicy.VisualGraceSeconds:0.00} s grace, {BlacksiteSightPolicy.PredictionHorizonSeconds:0.0} s horizon).");
+Console.WriteLine($"PASS {Checks.Passed} pure policy checks including the #874 S7.4 slime geometry ({BlacksiteHazardPolicy.SlimeFootprintRadius:0.00} m slime disc) and the #874 S10.2 sight budget ({BlacksiteSightPolicy.VisionRange:0.0}/{BlacksiteSightPolicy.VisionKeepRange:0.0} m at a {BlacksiteSightPolicy.EyeHeight(BodyCenterY,BodyHeight):0.00} m eye, {BlacksiteSightPolicy.VisualGraceSeconds:0.00} s grace, {BlacksiteSightPolicy.PredictionHorizonSeconds:0.0} s horizon).");
 
 namespace Y4NGZCompany.Escalations.BlacksiteRetrieval { internal enum BlacksiteSoldierTacticalRole { Leader, Pointman, Support, RearGuard } }

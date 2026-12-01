@@ -91,6 +91,26 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 interactionHeight);
         }
 
+        /// <summary>
+        /// A prop with no wall to back onto (<see cref="InteriorPlacementRole.FreeStandingFloorProp"/>):
+        /// local +Z is its front, +Y up, base on the floor, no back plane. The front clearance is the
+        /// depth plus 0.5 m so the interaction point, which the placement service puts 0.55 of it
+        /// ahead of the centre, lands just past the front rim (0.05 × depth + 0.275 m beyond it)
+        /// rather than inside the body; the interaction height is 0.6 m, about rim height.
+        /// </summary>
+        public static FixtureFootprint FreeStanding(float width, float height, float depth)
+        {
+            return new FixtureFootprint(
+                Vector3.forward,
+                Vector3.back,
+                Vector3.up,
+                new Vector3(width, height, depth),
+                0f,
+                0f,
+                Mathf.Abs(depth) + 0.5f,
+                0.6f);
+        }
+
         private static Vector3 SafeAxis(Vector3 value, Vector3 fallback)
         {
             if (value.sqrMagnitude < 1e-6f) return fallback;

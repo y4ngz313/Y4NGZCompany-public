@@ -1,21 +1,20 @@
+using System;
 using GameNetcodeStuff;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Y4NGZCore.Bindings;
 
 namespace Y4NGZCompany.Facility.Stash
 {
     /// <summary>
-    /// Lightweight in-world interaction hook for the placeholder mini-vault. The
-    /// user-provided animated vault prefab will replace this with a real
-    /// <c>InteractTrigger</c> bound to <see cref="OnLocalInteract"/>; this default
-    /// version detects the local player by overlap and listens for the E key so
-    /// the placeholder is testable before the real assets exist.
+    /// Lightweight in-world interaction hook for the placeholder mini-vault. It detects the
+    /// local player by overlap and opens the keypad on the player's Interact action.
     /// </summary>
     public sealed class VaultInteractor : MonoBehaviour
     {
         public MiniVault Vault;
-        // #716 E10: player-facing label. "Company Stash" is the one name this fixture goes by.
+        // Player-facing label. "Company Stash" is the one name this fixture goes by.
         public string DisplayName = "COMPANY STASH";
         public float InteractRadius = 2.4f;
 
@@ -23,6 +22,10 @@ namespace Y4NGZCompany.Facility.Stash
         private bool _isPlayerInRange;
         private bool _promptApplied;
         private string _capturedControlTip = string.Empty;
+        // The vanilla Interact action, kept once found, and the prompt composed from its last token.
+        private InputAction _interactAction;
+        private string _promptToken;
+        private string _prompt;
 
         private void Update()
         {
@@ -52,15 +55,10 @@ namespace Y4NGZCompany.Facility.Stash
                 SetControlPromptVisible(!Vault.IsUnlocked);
             }
 
-            if (_isPlayerInRange && Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
+            if (_isPlayerInRange && Interact() is InputAction interact && interact.WasPressedThisFrame())
             {
                 OpenKeypadForLocalPlayer();
             }
-        }
-
-        public void OnLocalInteract()
-        {
-            OpenKeypadForLocalPlayer();
         }
 
         private void OnDisable()
@@ -83,12 +81,18 @@ namespace Y4NGZCompany.Facility.Stash
                     _promptApplied = true;
                 }
 
-                // #716 E10: the fixture is called the Company Stash everywhere a player can see
-                // it (scan node, terminal codes, config), so the prompt names it too rather than
-                // naming its keypad. The "[E]" is literal and correct: this is a HUD control tip,
-                // which the game does not key-substitute, and the interaction below polls the E
-                // key directly rather than riding an InteractTrigger.
-                hud.controlTipLines[0].text = "Open Company Stash : [E]";
+                // The fixture is called the Company Stash everywhere a player can see it (scan node,
+                // terminal codes, config), so the prompt names it too rather than naming its keypad.
+                // The game does not key-substitute a HUD control tip, so the prompt carries the
+                // bound Interact key itself and is written straight to the line.
+                string token = BindingLabel.Token(Interact());
+                if (!ReferenceEquals(token, _promptToken))
+                {
+                    _promptToken = token;
+                    _prompt = "Open Company Stash : " + token;
+                }
+                if (!string.Equals(hud.controlTipLines[0].text, _prompt, StringComparison.Ordinal))
+                    hud.controlTipLines[0].text = _prompt;
                 return;
             }
 
@@ -98,6 +102,12 @@ namespace Y4NGZCompany.Facility.Stash
             hud.controlTipLines[0].text = _capturedControlTip;
             _capturedControlTip = string.Empty;
             _promptApplied = false;
+        }
+
+        // InputSystem.actions is the one asset for the whole session, so the action is kept once found.
+        private InputAction Interact()
+        {
+            return _interactAction ??= BindingLabel.Vanilla("Interact");
         }
 
         private void OpenKeypadForLocalPlayer()

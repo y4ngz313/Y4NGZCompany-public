@@ -5,19 +5,61 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
+    <!-- ContractPerformanceReportData is filled by MoonContractRoundEndState, which is not linked
+         here, so the fields the cell rows do not use read as "never assigned" in this project alone. -->
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\UnityVector2.cs" Link="_Shared\UnityVector2.cs" />
+    <Compile Include="..\_Shared\UnityMathf.cs" Link="_Shared\UnityMathf.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\HazardPayRule.cs" Link="HazardPayRule.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\WeatherNameMatch.cs" Link="WeatherNameMatch.cs" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpLedger.cs" Link="PerformanceReportXpLedger.cs" />
-    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpPanelPlan.cs" Link="PerformanceReportXpPanelPlan.cs" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportMotion.cs" Link="PerformanceReportMotion.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportNoteSlots.cs" Link="PerformanceReportNoteSlots.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportNoteContributions.cs" Link="PerformanceReportNoteContributions.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportXpAmounts.cs" Link="PerformanceReportXpAmounts.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportPreviewSample.cs" Link="PerformanceReportPreviewSample.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportGrade.cs" Link="PerformanceReportGrade.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportCells.cs" Link="PerformanceReportCells.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractPerformanceReportData.cs" Link="ContractPerformanceReportData.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\QuotaRoundEndReportCodec.cs" Link="QuotaRoundEndReportCodec.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractProgressionEventIds.cs" Link="ContractProgressionEventIds.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportCellLayout.cs" Link="PerformanceReportCellLayout.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractProgressionEventKind.cs" Link="ContractProgressionEventKind.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportWording.cs" Link="PerformanceReportWording.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Runtime\Sales\TerminalSalesMath.cs" Link="TerminalSalesMath.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractPerformanceReportLayout.cs" Link="ContractPerformanceReportLayout.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ReportXpHandoff.cs" Link="ReportXpHandoff.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportAssemblyTiming.cs" Link="PerformanceReportAssemblyTiming.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportSpriteWarmup.cs" Link="PerformanceReportSpriteWarmup.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\PerformanceReportWindow.cs" Link="PerformanceReportWindow.cs" />
+    <!-- The round-end report carries Core's effect receipts (QuotaRoundEndReport.Receipts), and the preview
+         sample prints its receipts through ContractEffectText; ContractEffects.cs needs the broker and capability files. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\ContractEffects.cs" Link="ContractEffects.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRewards.cs" Link="QuotaRewards.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <!-- The round-end receipt lines and the Quota-off render rule. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectDisplay.cs" Link="ContractEffectDisplay.cs" />
+    <!-- Who runs the quota: Contracted's rules or the QuotaOverhaul mod, and whether the report stays. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\QuotaMathOwnership.cs" Link="QuotaMathOwnership.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\LogGate.cs" Link="LogGate.cs" />
+    <!-- The days-left popup's replay gate and the monitor arbiter it reads. The arbiter closure is plain BCL, so the
+         rows hold real leases; its ModuleDiagnostics.cs is linked above. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\DaysLeftPopupReplayGate.cs" Link="DaysLeftPopupReplayGate.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutNotifications.cs" Link="ShipLayoutNotifications.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutOrders.cs" Link="ShipLayoutOrders.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorSurfaces.cs" Link="MonitorSurfaces.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorPriority.cs" Link="MonitorPriority.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorLeases.cs" Link="MonitorLeases.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorArbiter.cs" Link="MonitorArbiter.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorClaimProbes.cs" Link="MonitorClaimProbes.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Hud\RefCountedSuppression.cs" Link="RefCountedSuppression.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\RoundEvents.cs" Link="RoundEvents.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleTickRegistry.cs" Link="ModuleTickRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleHarmonyIds.cs" Link="ModuleHarmonyIds.cs" />
   </ItemGroup>
 </Project>

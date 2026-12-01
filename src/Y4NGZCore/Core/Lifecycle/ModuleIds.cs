@@ -28,16 +28,8 @@ namespace Y4NGZCore.Lifecycle
         /// <summary>Contracted — contracts, escalations, quota progression.</summary>
         public const string Contracted = "contracted";
 
-        /// <summary>Ship Systems — fuel and ship power/battery (post-#666 scope).</summary>
+        /// <summary>Ship Systems — fuel, power/battery, the custom terminal and ship refits.</summary>
         public const string ShipSystems = "shipsystems";
-
-        /// <summary>
-        /// Y4NGZTerminalUpgrades (#666) — custom terminal, store and purchase networking,
-        /// ship layout/refits/upgrades and requisition votes, monitor row. Its wire surface
-        /// is the eight <c>LGUShipSystems.*</c> vote/upgrade/refit named messages that moved
-        /// out of Ship Systems plus the two <c>Y4NGZCompany.StorePurchase*</c> names.
-        /// </summary>
-        public const string TerminalUpgrades = "terminalupgrades";
 
         /// <summary>LethalCCTV — cameras, security, mainframe, stashes, ship turret.</summary>
         public const string Cctv = "cctv";
@@ -68,8 +60,6 @@ namespace Y4NGZCore.Lifecycle
             {
                 case ShipSystems:
                     return "Y4NGZ Ship Systems";
-                case TerminalUpgrades:
-                    return "Y4NGZ Terminal + Upgrades";
                 case Contracted:
                     return "Y4NGZ Contracted";
                 case Cctv:

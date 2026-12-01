@@ -63,6 +63,13 @@ namespace Y4NGZCore.Modules.Hud
         public int SuppressedCount => _entries.Count;
 
         /// <summary>
+        /// The snapshot of the <paramref name="index"/>th suppressed target (0 to
+        /// <see cref="SuppressedCount"/> - 1, in suppression order), for an adapter that keeps a
+        /// held snapshot current in place without allocating. Indices shift on every release.
+        /// </summary>
+        public object SnapshotAt(int index) => _entries[index].Snapshot;
+
+        /// <summary>
         /// Suppresses <paramref name="target"/> on behalf of <paramref name="holder"/>.
         ///
         /// <para><paramref name="capture"/> runs only on the first observation of this target and
@@ -212,6 +219,41 @@ namespace Y4NGZCore.Modules.Hud
                 restore?.Invoke(_entries[i].Target, _entries[i].Snapshot);
 
             _entries.Clear();
+            return restored;
+        }
+
+        /// <summary>
+        /// #1789: <see cref="ForceRestoreAll"/> except for the targets <paramref name="keptHolder"/> holds: such an entry
+        /// loses every other holder but keeps <paramref name="keptHolder"/> and its first observer's snapshot, so the
+        /// snapshot is still written back exactly once, by the last holder to release. Every other entry is restored
+        /// and dropped. Returns how many were restored; <paramref name="kept"/> is how many were kept. A null or empty
+        /// <paramref name="keptHolder"/> keeps none.
+        /// </summary>
+        public int ForceRestoreAllExcept(string keptHolder, Action<TTarget, object> restore, out int kept)
+        {
+            kept = 0;
+            int restored = 0;
+            bool keeps = !string.IsNullOrEmpty(keptHolder);
+
+            for (int i = _entries.Count - 1; i >= 0; i--)
+            {
+                Entry entry = _entries[i];
+                if (keeps && entry.Holders.Contains(keptHolder))
+                {
+                    if (entry.Holders.Count > 1)
+                    {
+                        entry.Holders.Clear();
+                        entry.Holders.Add(keptHolder);
+                    }
+                    kept++;
+                    continue;
+                }
+
+                restore?.Invoke(entry.Target, entry.Snapshot);
+                _entries.RemoveAt(i);
+                restored++;
+            }
+
             return restored;
         }
 

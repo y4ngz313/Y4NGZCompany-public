@@ -1,11 +1,10 @@
 using System;
 using Y4NGZCompany.Escalations.Congregation;
+using static Checks;
 
 // #1336: the host's Phase 3 Seraphim pre-warm stages and the per-frame rise-effect schedule.
 internal static class SeraphimSummonPrewarmChecks
 {
-    static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
-
     internal static void Run()
     {
         // One stage per call, in order, stopping at Ready.

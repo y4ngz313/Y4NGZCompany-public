@@ -1,0 +1,363 @@
+{
+  "issue": 1525,
+  "package": "Y4NGZShipSystems",
+  "bundle": "y4ngz-ship-cameras.bundle",
+  "runtimePath": "Assets/ShipCameras/y4ngz-ship-cameras.bundle",
+  "prefab": "assets/y4ngz/shipsystems/cameras/shipcamera.prefab",
+  "builder": "asset-pipeline/ShipCamerasBuild.cs",
+  "promotionStatus": "Copied to the worktree's runtime-assets/y4ngz-ship-cameras.bundle (SHA-256 d48a93bd623a5184a156f7d58513c881a505b4323b4b4856726cb22c7c5bdc94, checked after the copy) and listed in runtime-bundles.txt. Promotion to the canonical checkout's runtime-assets is pending; the coordinator does it at landing.",
+  "shippedBundle": {
+    "bytes": 606823,
+    "sha256": "d48a93bd623a5184a156f7d58513c881a505b4323b4b4856726cb22c7c5bdc94",
+    "unityVersion": "2022.3.9f1",
+    "candidatePath": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\candidate\\y4ngz-ship-cameras.bundle",
+    "buildLog": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\unity-build-r2.log",
+    "passBanner": "SHIP_CAMERAS_BUILD_PASS",
+    "nativeReview": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\native-review-r2.json",
+    "offlineProof": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\offline-proof.json",
+    "footprintProof": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\footprint-proof.json",
+    "builderSha256": "5b83daa41a001ab2a69b6b2e51c26870ba4c437da94cbd6a1f62a73d41d099e1",
+    "builderVerification": {
+      "status": "Current worktree builder compiled and exercised successfully in the r2 build.",
+      "candidateImpact": "candidate-r2/y4ngz-ship-cameras.bundle is byte-identical to the preserved original candidate; bytes, sha256 and candidatePath remain unchanged.",
+      "builderSha256Meaning": "Hash of the exact current builder copied into the isolated project and exercised by unity-build-r2.log; no subsequent builder edits.",
+      "comparison": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\candidate-r2-comparison.json"
+    }
+  },
+  "authoring": {
+    "tool": "Blender 5.1.1",
+    "recipe": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\author_camera.py",
+    "atlasRecipe": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\make_atlas.py",
+    "sourceDirectory": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\source",
+    "sources": [
+      {
+        "file": "ShipCamera.blend",
+        "sha256": "92c78d813cb168f73a9311e8ca9c537612615e060ab7884ec90fcd7d663f9b8a"
+      },
+      {
+        "file": "ShipCamera.fbx",
+        "sha256": "5c8e351f7be60971aade716def6dd16993ff07f2af8db8c3645ce87835406e4c"
+      },
+      {
+        "file": "ShipCamera_BaseColor.png",
+        "sha256": "1ac81520a331751ab4a8ad51acae01453b85a21732f2d455dd0a67165a356a87"
+      },
+      {
+        "file": "ShipCamera_Mask.png",
+        "sha256": "79fcd347cbc2af47e6f506ba5b8f6abe5725d69985f5194427eeabe2700532fb"
+      },
+      {
+        "file": "ShipCamera_Emission.png",
+        "sha256": "9d6438910a1f9d5563037b9f03695a36e9d7aebb03794614525420ac88b230df"
+      }
+    ]
+  },
+  "geometry": {
+    "dimensionsMetres": [
+      0.2,
+      0.3015,
+      0.45
+    ],
+    "rootOrigin": "Wall plate back centre; +Y up, +Z outward; root and every child scale (1,1,1)",
+    "triangles": 2424,
+    "renderers": 2,
+    "sharedMaterials": 1,
+    "colliders": 0,
+    "scripts": 0,
+    "audioSources": 0,
+    "lights": 0,
+    "cameras": 0,
+    "lodGroups": 0,
+    "layer": 0,
+    "swivel": {
+      "directChild": "Swivel",
+      "localPosition": [
+        0,
+        0.06,
+        0.18
+      ],
+      "localRotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "authoredScale": [
+        1,
+        1,
+        1
+      ],
+      "meshChild": "Housing"
+    },
+    "lens": {
+      "path": "Swivel/Lens",
+      "localPosition": [
+        -0.009,
+        0.07,
+        0.2795
+      ],
+      "localRotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "forward": "+Z",
+      "glassForwardOffsetMetres": 0.01,
+      "components": [
+        "Transform"
+      ]
+    },
+    "hierarchy": [
+      {
+        "path": "ShipCamera",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "layer": 0
+      },
+      {
+        "path": "ShipCamera/PlateArm",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "layer": 0
+      },
+      {
+        "path": "ShipCamera/Swivel",
+        "position": [
+          0.0,
+          0.05999999865889549,
+          0.18000000715255737
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "layer": 0
+      },
+      {
+        "path": "ShipCamera/Swivel/Housing",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "layer": 0
+      },
+      {
+        "path": "ShipCamera/Swivel/Lens",
+        "position": [
+          -0.008999999612569809,
+          0.07000000029802322,
+          0.27950000762939453
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "layer": 0
+      }
+    ]
+  },
+  "material": {
+    "name": "ShipCamera_Atlas",
+    "shader": "HDRP/Lit",
+    "atlasResolution": [
+      512,
+      512
+    ],
+    "maps": [
+      "BaseColor",
+      "Mask (metallic/AO/detail/smoothness)",
+      "Emission"
+    ],
+    "format": "BC7",
+    "mipCount": 10,
+    "readable": false,
+    "emissionMapping": "Dedicated UV1 constant samples; small red tally LED only, all other geometry samples black"
+  },
+  "mounts": [
+    {
+      "label": "DOOR",
+      "parent": "StartOfRound.elevatorTransform",
+      "localPosition": [
+        -7.551876193024603,
+        3.0000000001294165,
+        -9.099232348755192
+      ],
+      "localEulerDegrees": [
+        -4.943339489359695e-07,
+        -87.0665067851632,
+        0.0
+      ],
+      "swivelLocalEulerDegrees": [
+        30.00000049433395,
+        20,
+        0
+      ],
+      "localScale": [
+        1,
+        1,
+        1
+      ],
+      "hullStandoffMetres": 0.015,
+      "protectedGeometrySeparationLowerBoundMetres": 0.4267585172837416,
+      "nearestProtectedGeometry": "Door sliding sweep (deliberately enlarged)",
+      "axisConvention": "Front/door end, -X"
+    },
+    {
+      "label": "REAR",
+      "parent": "StartOfRound.elevatorTransform",
+      "localPosition": [
+        11.296872321288609,
+        3.3,
+        -5.5
+      ],
+      "localEulerDegrees": [
+        -0.0,
+        90.0,
+        0.0
+      ],
+      "swivelLocalEulerDegrees": [
+        30.0,
+        0,
+        0
+      ],
+      "localScale": [
+        1,
+        1,
+        1
+      ],
+      "hullStandoffMetres": 0.015,
+      "protectedGeometrySeparationLowerBoundMetres": 2.184438618702772,
+      "nearestProtectedGeometry": "Environment/HangarShip/ShipRails",
+      "axisConvention": "Opposite end, +X"
+    },
+    {
+      "label": "LEFT",
+      "parent": "StartOfRound.elevatorTransform",
+      "localPosition": [
+        4.395189141164405,
+        3.3028517237091988,
+        -2.8390027735709893
+      ],
+      "localEulerDegrees": [
+        -10.959490519351926,
+        -19.067509599455725,
+        0.0
+      ],
+      "swivelLocalEulerDegrees": [
+        40.959490519351924,
+        -30,
+        0
+      ],
+      "localScale": [
+        1,
+        1,
+        1
+      ],
+      "hullStandoffMetres": 0.015,
+      "protectedGeometrySeparationLowerBoundMetres": 0.8662003195489993,
+      "nearestProtectedGeometry": "S7e aux tank",
+      "axisConvention": "Viewer left (+Z) when standing at -X door end and looking +X toward the ship"
+    },
+    {
+      "label": "RIGHT",
+      "parent": "StartOfRound.elevatorTransform",
+      "localPosition": [
+        -3.5,
+        3.30229473098869,
+        -9.701332116379923
+      ],
+      "localEulerDegrees": [
+        -8.79978140042628,
+        180.0,
+        0.0
+      ],
+      "swivelLocalEulerDegrees": [
+        38.79978140042628,
+        -30,
+        0
+      ],
+      "localScale": [
+        1,
+        1,
+        1
+      ],
+      "hullStandoffMetres": 0.015,
+      "protectedGeometrySeparationLowerBoundMetres": 0.9877408440934143,
+      "nearestProtectedGeometry": "Environment/HangarShip/ShipModels2b/Light (1)",
+      "axisConvention": "Viewer right (-Z) when standing at -X door end and looking +X toward the ship"
+    }
+  ],
+  "mountProof": {
+    "reference": "Installed vanilla level3 HangarShip/ShipHull triangles; not a proxy hull",
+    "measurement": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\mount-clearance-proof.json",
+    "feedCoverage": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\feed-coverage-proof.json",
+    "nativeBoard": "C:\\Lethal Company Modding\\artifacts\\Y4NGZCompany\\1525-s7b-cameras\\visual\\native-mount-feed-board-r2.png",
+    "feedFovDegrees": 60,
+    "feedNearClipMetres": 0.05,
+    "scope": "Vanilla hull and fixed exterior geometry, shield/battery and aux tank envelopes, fuel chute default location. Wider/Two-Story layouts and arbitrary furniture moves not certified. Native reference renders use disclosed synthetic ground at ship-local y=-4; no moon/live game or network acceptance claimed.",
+    "nativeRenderCaveat": "The r2 native context/feed images use vanilla MainCamera mask 591075327 and exclude non-ship orbit presentation. Prior minimap overlays and blue MapExitLine are gone. Ground remains a synthetic review plane; live LethalCCTV station and moon rendering still require Pilot acceptance."
+  },
+  "humanInGameRemaining": [
+    "Live station feed view and layer filtering via Pilot; clean native Lens views passed in r2",
+    "Runtime refit purchase/persistence and station camera registration",
+    "Moon lighting and terrain/approach usefulness",
+    "Moving doors and player ladder/catwalk traversal",
+    "Host/client and late-join lifecycle",
+    "Modded ship layouts and movable furniture"
+  ]
+}

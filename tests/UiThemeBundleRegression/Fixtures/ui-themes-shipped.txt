@@ -1,0 +1,1178 @@
+# UI themes shipped-bundle fixture (#1523): capture of the shipped theme bundle, extracted offline; do not edit by hand.
+# Regenerate on promote: py -3.12 tests/UiThemeBundleRegression/extract-shipped-fixture.py
+# source: runtime-assets/y4ngz-ui-themes.bundle
+# sha256: 0D254FEDF52738AB7921ACC25989489C31EB6335547CFE792DD5E1770B8D51EB
+# unitypy: 1.25.0
+# extracted: 2026-11-24
+# The prefab sections mirror src/Y4NGZUI/Theme/UiThemePrefabCapture.cs: depth-first, root first, children in
+# transform order; components in GameObject component order by namespace-qualified runtime type name.
+#
+# Format: UTF-8, LF, one record per line; blank lines and lines starting with '#' are ignored.
+# A line starting with '[' opens a section; every other line belongs to the open section. Fields are TAB separated.
+#   [manifest]                the manifest TextAsset (assets/y4ngzui/themes/shared/manifest.txt) verbatim,
+#                             one '<theme>\t<kind>\t<address>' line per entry; join the lines with '\n'.
+#   [prefab <address>]        one per manifest entry of kind 'prefab' (address as listed in the manifest),
+#                             followed by node lines and animator lines, in capture order.
+#   node     <path> <components> <font> <fillMethod> <fillOrigin> <ignoreLayout> <ignoreParentGroups> <active>
+#   animator <path> <hasController> <params>
+# node fields:
+#   path                  child names joined by '/'; the root is the empty string (an empty first field).
+#   components            comma-joined namespace-qualified runtime type names (Type.FullName) in component order
+#                         (UnityEngine.RectTransform, UnityEngine.CanvasRenderer, UnityEngine.CanvasGroup, ...;
+#                         MonoBehaviours by script namespace and class, e.g. UnityEngine.UI.Image,
+#                         TMPro.TextMeshProUGUI); a missing script is the literal '<null>'.
+#   font                  name of the TextMeshProUGUI's TMP_FontAsset, or '-' (no font).
+#   fillMethod/fillOrigin Image fill method name and fillOrigin int when the Image type is Filled, else '-'.
+#   ignoreLayout          'true'/'false' from LayoutElement.ignoreLayout, '-' without a LayoutElement.
+#   ignoreParentGroups    'true'/'false' from CanvasGroup.ignoreParentGroups, '-' without a CanvasGroup.
+#   active                'true'/'false', the GameObject's activeSelf (informational).
+# animator fields (one line per node whose first Animator is found, the root included):
+#   path                  as for node.
+#   hasController         'true'/'false'.
+#   params                '-' when hasController is false; otherwise comma-joined 'name:type' pairs in controller
+#                         order, type = Unity AnimatorControllerParameterType int (Float=1, Int=3, Bool=4, Trigger=9);
+#                         '()' when the controller declares no parameters.
+[manifest]
+Shared	font-fallback	assets/y4ngzui/themes/shared/fonts/notosansmono-regular sdf.asset
+Shared	font-fallback	assets/y4ngzui/themes/shared/fonts/notosanssymbols2-regular sdf.asset
+Hairline	font-static	assets/y4ngzui/themes/hairline/fonts/ibmplexmono-light sdf.asset
+Hairline	font-source	assets/y4ngzui/themes/hairline/fonts/ibmplexmono-light.ttf
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/battery-meter-frame.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/bracket-corner.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/card-bracket.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/card-corner.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/card-done.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/card-failed.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/card-warning.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/compass-caret.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-blackoutaudit.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-containmentbreach.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-defuse.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-lgudataretrieval.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-lgudefusal.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-lguexorcism.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-lguextermination.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-lguextraction.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-payload.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-pestcontrol.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-salvage.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-shadowraid.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-survey.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-wastedisposal.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/contract-whistleblower.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/cursor-hold.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/cursor-ring.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/frame-panel.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/frame-slot-selected.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/frame-slot.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/frame-strip.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/meter-fill.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/meter-track.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-barcode-0.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-barcode-1.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-barcode-2.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-barcode-3.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-barcode-4.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-barcode-5.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-barcode-6.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-barcode-7.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-blocks-16.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-blocks-4.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-blocks-8.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-mask-16.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-mask-4.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/pickup-mask-8.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/scan-line.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/ship-leaving.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/slot-frame-selected.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/slot-frame.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/solid.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/utility-frame.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/vitals-mic.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/vitals-ring.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/vitals-silhouette-fill.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/vitals-silhouette.png
+Hairline	sprite	assets/y4ngzui/themes/hairline/sprites/warning-badge.png
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/chat.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/clock.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/contractcard.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/controltips.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/deathscreen.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/desksale.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/hotbar.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/loading.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/notifications.global.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/notifications.status.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/notifications.tip.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/notifications.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/pickuprows.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/planetcard.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/quotabanners.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/roundend.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/scan.controller
+Hairline	animator	assets/y4ngzui/themes/hairline/animators/vitals.controller
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/chat.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/clock.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/contractcard.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/controltips.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/deathscreen.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/desksale.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/hotbar.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/loading.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/notifications.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/pickuprows.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/planetcard.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/quotabanners.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/roundend.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/scan.prefab
+Hairline	prefab	assets/y4ngzui/themes/hairline/prefabs/vitals.prefab
+Hairline	texture	assets/y4ngzui/themes/hairline/textures/compass-tape.png
+Immersive	sprite	assets/y4ngzui/themes/immersive/sprites/hud-sprites.png
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/ammo-bar-filled-0.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/ammo-bar-filled-1.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/ammo-bar-open-0.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/ammo-bar-open-1.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-0.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-1.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-2.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-3.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-4.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-5.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-6.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-7.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-8.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/charge-bar-tick-9.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/chat-caret.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/chat-marker.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/chat-spine.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/chat-typing-line.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/contract-box-done.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/contract-box-failed.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/contract-box-open.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/contract-caret-goal.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/contract-caret-title.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/contract-end-tick.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/contract-line.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/contract-start-tick.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/moon-card-caret.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/moon-card-globe.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/moon-card-globe-rim.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/moon-card-leader.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/moon-card-weather-bolt.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/scan-diamond.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/scan-ring.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/utility-outline.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/utility-outline-selected.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/vitals-health-fill.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/vitals-health-rest.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/vitals-stamina-fill.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/vitals-stamina-rest.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/vitals-static.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/warning-small-triangle.asset
+Immersive	mesh	assets/y4ngzui/themes/immersive/mesh/warning-triangle.asset
+[prefab assets/y4ngzui/themes/hairline/prefabs/chat.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter,UnityEngine.Animator	-	-	-	-	false	true
+node	Plate	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Rule	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Log	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Hint	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Input	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+animator		true	Show:9,Hide:9
+[prefab assets/y4ngzui/themes/hairline/prefabs/clock.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.Animator	-	-	-	-	false	true
+node	Container	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	true
+node	Container/Compass	UnityEngine.RectTransform,UnityEngine.UI.RectMask2D,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Container/Compass/Tape	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.RawImage	-	-	-	-	-	true
+node	Container/Compass/Caret	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Container/StripGap	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Container/Time	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Container/RuleGap	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Container/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Container/ShipLeaving	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	true	false	true
+animator		true	visible:4
+[prefab assets/y4ngzui/themes/hairline/prefabs/contractcard.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.Animator	-	-	-	-	true	true
+node	Plate	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Frame/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	Horizontal	0	-	-	true
+node	Frame/Rule/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	HeaderDock	UnityEngine.RectTransform	-	-	-	-	-	true
+node	HeaderDock/Header	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.HorizontalLayoutGroup,UnityEngine.UI.ContentSizeFitter	-	-	-	-	-	true
+node	HeaderDock/Header/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	HeaderDock/Header/Title	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Rows/Objective0	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	true
+node	Rows/Objective0/Box	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	true	-	true
+node	Rows/Objective0/Done	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Objective0/Failed	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Objective0/Failed/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Objective0/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Objective1	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Rows/Objective1/Box	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	true	-	true
+node	Rows/Objective1/Done	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Objective1/Failed	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Objective1/Failed/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Objective1/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Objective2	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Rows/Objective2/Box	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	true	-	true
+node	Rows/Objective2/Done	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Objective2/Failed	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Objective2/Failed/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Objective2/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Objective3	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Rows/Objective3/Box	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	true	-	true
+node	Rows/Objective3/Done	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Objective3/Failed	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Objective3/Failed/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Objective3/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Side	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Rows/Side/Box	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	true	-	true
+node	Rows/Side/Done	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Side/Failed	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	true	false	true
+node	Rows/Side/Failed/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Side/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Side/Label	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Rows/Fault	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Rows/Fault/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Fault/Tick	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Rows/Result	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Rows/Result/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	BeltDock	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	BeltDock/Glyph	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	BeltDock/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+animator		true	Intro:9,Hide:9,Warning:9
+[prefab assets/y4ngzui/themes/hairline/prefabs/controltips.prefab]
+node		UnityEngine.RectTransform,UnityEngine.Animator	-	-	-	-	-	true
+node	Lines	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter	-	-	-	-	-	true
+node	Lines/Line0	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line0/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line1	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line1/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line2	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line2/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line3	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line3/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line4	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line4/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line5	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line5/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line6	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line6/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line7	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line7/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line8	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line8/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line9	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line9/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line10	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line10/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Lines/Line11	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	false
+node	Lines/Line11/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Cursor	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Cursor/Ring	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Cursor/Hold	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	Radial360	2	-	-	true
+node	Cursor/Text	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.ContentSizeFitter	IBMPlexMono-Light SDF	-	-	-	-	true
+animator		true	()
+[prefab assets/y4ngzui/themes/hairline/prefabs/deathscreen.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.Animator	-	-	-	-	false	true
+node	Field	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Log	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Prompt	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Cursor	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line0	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line0/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line0/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line1	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line1/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line1/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line2	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line2/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line2/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line3	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line3/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line3/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line4	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line4/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line4/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line5	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line5/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line5/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line6	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line6/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line6/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line7	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line7/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line7/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line8	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line8/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line8/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line9	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line9/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line9/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line10	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line10/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line10/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line11	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line11/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line11/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line12	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line12/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line12/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line13	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Log/Line13/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line13/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line14	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Log/Line14/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line14/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line15	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Log/Line15/Key	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Line15/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Log/Rule0	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Log/Rule1	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Cause	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Cause/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Cause/Word	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Cause/Where	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Figure	UnityEngine.RectTransform,UnityEngine.UI.RectMask2D	-	-	-	-	-	true
+node	Figure/Art	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Figure/ScanLine	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Tag	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Tag/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Band	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Headline	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Sprites	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Sprites/Barcode0	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode1	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode2	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode3	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode4	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode5	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode6	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode7	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+animator		true	()
+[prefab assets/y4ngzui/themes/hairline/prefabs/desksale.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.Animator	-	-	-	-	false	true
+node	Plate	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Heading	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	ScrollHint	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	HeadRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows	UnityEngine.RectTransform,UnityEngine.UI.RectMask2D	-	-	-	-	-	true
+node	Rows/List	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter	-	-	-	-	-	true
+node	Rows/List/Row0	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row0/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row0/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row1	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row1/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row1/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row2	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row2/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row2/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row3	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row3/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row3/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row4	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row4/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row4/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row5	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row5/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row5/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row6	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row6/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row6/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row7	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row7/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row7/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row8	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row8/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row8/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row9	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row9/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row9/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row10	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row10/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row10/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row11	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row11/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row11/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row12	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row12/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row12/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row13	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row13/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row13/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row14	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row14/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row14/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row15	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Rows/List/Row15/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/List/Row15/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	TotalRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Total	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Total/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Total/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Underline0	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Underline1	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+animator		true	Show:9,Hide:9
+[prefab assets/y4ngzui/themes/hairline/prefabs/hotbar.prefab]
+node		UnityEngine.RectTransform,UnityEngine.UI.HorizontalLayoutGroup,UnityEngine.UI.ContentSizeFitter,UnityEngine.Animator	-	-	-	-	-	true
+node	Slot0	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot0/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot0/Selected	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot0/Selected/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot0/Selected/IndexOn	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Slot0/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot0/Index	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Slot1	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot1/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot1/Selected	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot1/Selected/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot1/Selected/IndexOn	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Slot1/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot1/Index	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Slot2	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot2/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot2/Selected	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot2/Selected/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot2/Selected/IndexOn	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Slot2/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot2/Index	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Slot3	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot3/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot3/Selected	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot3/Selected/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot3/Selected/IndexOn	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Slot3/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot3/Index	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Slot4	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Slot4/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot4/Selected	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot4/Selected/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot4/Selected/IndexOn	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Slot4/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot4/Index	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Slot5	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Slot5/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot5/Selected	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot5/Selected/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot5/Selected/IndexOn	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Slot5/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot5/Index	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Slot6	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Slot6/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot6/Selected	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot6/Selected/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot6/Selected/IndexOn	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Slot6/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot6/Index	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Slot7	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Slot7/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot7/Selected	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Slot7/Selected/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot7/Selected/IndexOn	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Slot7/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Slot7/Index	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	HandsFull	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	false	true
+node	HandsFull/Overline	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	HandsFull/Underline	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	HandsFull/RuleLeft	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	HandsFull/RuleRight	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+animator		true	()
+[prefab assets/y4ngzui/themes/hairline/prefabs/loading.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.Animator	-	-	-	-	false	true
+node	TopBand	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.HorizontalLayoutGroup	-	-	-	-	-	true
+node	TopBand/Moon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	-	true
+node	TopBand/Weather	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	-	true
+node	TopBand/Weather/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	TopBand/Contract	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	BottomBand	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Hint	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Status	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Ticker	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Ticker/Bar	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+animator		true	Show:9,Hide:9
+[prefab assets/y4ngzui/themes/hairline/prefabs/notifications.prefab]
+node		UnityEngine.RectTransform,UnityEngine.Animator	-	-	-	-	-	true
+node	Tips	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter	-	-	-	-	-	true
+node	Tips/Tip0	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Tips/Tip0/Badge	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup,UnityEngine.UI.LayoutElement	-	-	-	true	false	true
+node	Tips/Tip0/Header	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Tips/Tip0/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Tips/Tip0/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Tips/Tip1	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Tips/Tip1/Badge	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup,UnityEngine.UI.LayoutElement	-	-	-	true	false	true
+node	Tips/Tip1/Header	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Tips/Tip1/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Tips/Tip1/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Tips/Tip2	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Tips/Tip2/Badge	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup,UnityEngine.UI.LayoutElement	-	-	-	true	false	true
+node	Tips/Tip2/Header	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Tips/Tip2/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Tips/Tip2/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Globals	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter	-	-	-	-	-	true
+node	Globals/Global0	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.HorizontalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Globals/Global0/RuleL	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Globals/Global0/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Globals/Global0/RuleR	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Globals/Global1	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.HorizontalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Globals/Global1/RuleL	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Globals/Global1/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Globals/Global1/RuleR	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Globals/Global2	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.HorizontalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Globals/Global2/RuleL	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Globals/Global2/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Globals/Global2/RuleR	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Statuses	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter	-	-	-	-	-	true
+node	Statuses/Status0	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Statuses/Status0/Header	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Statuses/Status0/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Statuses/Status0/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Statuses/Status1	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Statuses/Status1/Header	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Statuses/Status1/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Statuses/Status1/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Statuses/Status2	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement,UnityEngine.Animator	-	-	-	false	false	false
+node	Statuses/Status2/Header	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Statuses/Status2/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Statuses/Status2/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+animator		true	()
+animator	Tips/Tip0	true	Show:9,Hide:9,Warning:9
+animator	Tips/Tip1	true	Show:9,Hide:9,Warning:9
+animator	Tips/Tip2	true	Show:9,Hide:9,Warning:9
+animator	Globals/Global0	true	Show:9,Hide:9,Warning:9
+animator	Globals/Global1	true	Show:9,Hide:9,Warning:9
+animator	Globals/Global2	true	Show:9,Hide:9,Warning:9
+animator	Statuses/Status0	true	Show:9,Hide:9,Warning:9
+animator	Statuses/Status1	true	Show:9,Hide:9,Warning:9
+animator	Statuses/Status2	true	Show:9,Hide:9,Warning:9
+[prefab assets/y4ngzui/themes/hairline/prefabs/pickuprows.prefab]
+node		UnityEngine.RectTransform,UnityEngine.Animator	-	-	-	-	-	true
+node	Rows	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Rows/Row0	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Rows/Row0/Reveal	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Mask	-	-	-	-	-	true
+node	Rows/Row0/Reveal/Head	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row0/Reveal/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row0/Reveal/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Rows/Row0/Reveal/Number	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row0/Blocks	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Row1	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Rows/Row1/Reveal	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Mask	-	-	-	-	-	true
+node	Rows/Row1/Reveal/Head	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row1/Reveal/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row1/Reveal/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Rows/Row1/Reveal/Number	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row1/Blocks	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Row2	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Rows/Row2/Reveal	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Mask	-	-	-	-	-	true
+node	Rows/Row2/Reveal/Head	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row2/Reveal/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row2/Reveal/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Rows/Row2/Reveal/Number	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row2/Blocks	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Row3	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Rows/Row3/Reveal	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Mask	-	-	-	-	-	true
+node	Rows/Row3/Reveal/Head	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row3/Reveal/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row3/Reveal/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Rows/Row3/Reveal/Number	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row3/Blocks	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Rows/Row4	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Rows/Row4/Reveal	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Mask	-	-	-	-	-	true
+node	Rows/Row4/Reveal/Head	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row4/Reveal/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row4/Reveal/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Rows/Row4/Reveal/Number	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Rows/Row4/Blocks	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Sprites/Barcode0	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode1	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode2	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode3	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode4	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode5	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode6	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode7	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Mask0	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Mask1	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Mask2	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Blocks0	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Blocks1	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Blocks2	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+animator		true	()
+[prefab assets/y4ngzui/themes/hairline/prefabs/planetcard.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter,UnityEngine.Animator	-	-	-	-	false	true
+node	Plate	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Plate/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Plate/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Plate/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Plate/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Header	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.HorizontalLayoutGroup	-	-	-	-	false	true
+node	Header/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Header/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	-	true
+node	HeaderRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Summary	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	false	true
+node	Security	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Risk	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter	-	-	-	true	false	true
+node	Risk/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Risk/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	-	true
+animator		true	Show:9,Hide:9
+[prefab assets/y4ngzui/themes/hairline/prefabs/quotabanners.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.Animator	-	-	-	-	false	true
+node	Plate	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	DaysLeft	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	true
+node	DaysLeft/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	DaysLeft/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	DaysLeft/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	NewQuota	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	true
+node	NewQuota/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	NewQuota/Met	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	NewQuota/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	NewQuota/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	NewQuota/Overtime	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+animator		true	Show:9,Advance:9,Hide:9,Urgent:4
+[prefab assets/y4ngzui/themes/hairline/prefabs/roundend.prefab]
+node		UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.ContentSizeFitter,UnityEngine.Animator	-	-	-	-	false	true
+node	Report	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	-	false	true
+node	Report/Plate	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Plate/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Report/Title	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Report/Outcome	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	true	-	true
+node	Report/TitleRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Rows	UnityEngine.RectTransform,UnityEngine.UI.HorizontalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row0	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row0/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Rows/Row0/State	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Rows/Row0/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/Row0/NameRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row0/Notes	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	-	true
+node	Report/Rows/Row0/Total	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/Row1	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row1/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Rows/Row1/State	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Rows/Row1/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/Row1/NameRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row1/Notes	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	-	true
+node	Report/Rows/Row1/Total	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/Row2	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row2/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Rows/Row2/State	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Rows/Row2/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/Row2/NameRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row2/Notes	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	-	true
+node	Report/Rows/Row2/Total	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/Row3	UnityEngine.RectTransform,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row3/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Rows/Row3/State	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Rows/Row3/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/Row3/NameRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Rows/Row3/Notes	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.UI.LayoutElement	IBMPlexMono-Light SDF	-	-	false	-	true
+node	Report/Rows/Row3/Total	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/AllDead	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup	-	-	-	true	false	true
+node	Report/Rows/AllDead/Plate	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Rows/AllDead/Survivors	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Rows/AllDead/Scrap	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/MetersRule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Meters	UnityEngine.RectTransform,UnityEngine.UI.HorizontalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Report/Meters/Cell0	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	false	true
+node	Report/Meters/Cell0/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Meters/Cell0/Flash	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Meters/Cell0/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell0/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell0/Qualifier	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell1	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	false	true
+node	Report/Meters/Cell1/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Meters/Cell1/Flash	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Meters/Cell1/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell1/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell1/Qualifier	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell2	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	false	true
+node	Report/Meters/Cell2/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Meters/Cell2/Flash	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Meters/Cell2/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell2/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell2/Qualifier	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell3	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	false	true
+node	Report/Meters/Cell3/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Meters/Cell3/Flash	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Meters/Cell3/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell3/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell3/Qualifier	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell4	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	false	false	true
+node	Report/Meters/Cell4/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Meters/Cell4/Flash	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Meters/Cell4/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell4/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell4/Qualifier	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell5	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.VerticalLayoutGroup,UnityEngine.UI.LayoutElement	-	-	-	true	false	true
+node	Report/Meters/Cell5/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	true	-	true
+node	Report/Meters/Cell5/Flash	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Report/Meters/Cell5/Label	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell5/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Report/Meters/Cell5/Qualifier	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Fines	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.LayoutElement,UnityEngine.UI.VerticalLayoutGroup	-	-	-	true	false	true
+node	Fines/Plate	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Fines/Plate/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Fines/Title	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Fines/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Fines/Line	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Fines/Total	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	XpRank	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.LayoutElement	-	-	-	true	false	true
+node	XpRank/Plate	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	XpRank/Plate/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Flash	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Track	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Fill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	Horizontal	0	-	-	true
+node	XpRank/Segments	UnityEngine.RectTransform	-	-	-	-	-	true
+node	XpRank/Segments/Gap1	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Segments/Gap2	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Segments/Gap3	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Segments/Gap4	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Segments/Gap5	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Segments/Gap6	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Segments/Gap7	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Segments/Gap8	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Segments/Gap9	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	XpRank/Rank	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	XpRank/Gain	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup	IBMPlexMono-Light SDF	-	-	-	false	false
+node	XpRank/Value	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	XpRank/Next	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	false
+node	Fired	UnityEngine.RectTransform,UnityEngine.CanvasGroup,UnityEngine.UI.LayoutElement,UnityEngine.UI.VerticalLayoutGroup	-	-	-	true	false	true
+node	Fired/Plate	UnityEngine.RectTransform,UnityEngine.UI.LayoutElement,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	true	-	true
+node	Fired/Plate/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Fired/Title	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Fired/Rule	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.LayoutElement	-	-	-	false	-	true
+node	Fired/Body	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+animator		true	Show:9,Advance:9,Hide:9,Revealing:4,Reveal0:9,Confirm0:9,Reveal1:9,Confirm1:9,Reveal2:9,Confirm2:9,Reveal3:9,Confirm3:9,Reveal4:9,Confirm4:9,Reveal5:9,Confirm5:9,XpShow:9,Promote:9
+[prefab assets/y4ngzui/themes/hairline/prefabs/scan.prefab]
+node		UnityEngine.RectTransform,UnityEngine.Animator	-	-	-	-	-	true
+node	Node0	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node0/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node0/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node0/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node0/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node0/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node0/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node0/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node1/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node1/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node1/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node1/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node1/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node1/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node1/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node2/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node2/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node2/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node2/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node2/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node2/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node2/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node3/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node3/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node3/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node3/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node3/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node3/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node3/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node4/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node4/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node4/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node4/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node4/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node4/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node4/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node5/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node5/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node5/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node5/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node5/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node5/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node5/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node6/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node6/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node6/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node6/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node6/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node6/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node6/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node7/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node7/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node7/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node7/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node7/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node7/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node7/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node8/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node8/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node8/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node8/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node8/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node8/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node8/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node9/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node9/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node9/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node9/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node9/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node9/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node9/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node10/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node10/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node10/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node10/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node10/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node10/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node10/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node11/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node11/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node11/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node11/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node11/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node11/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node11/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node12/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node12/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node12/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node12/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node12/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node12/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node12/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node13/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node13/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node13/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node13/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node13/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node13/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node13/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node14/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node14/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node14/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node14/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node14/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node14/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node14/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Node15/Box	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node15/Box/Top	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Bottom	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Left	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Right	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Threat	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Node15/Box/Threat/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Threat/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Threat/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Threat/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Threat/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Threat/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Threat/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Box/Threat/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Node15/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node15/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Node15/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Node15/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Pins/Pin0	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Pins/Pin0/Corners	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Pins/Pin0/Corners/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Corners/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Corners/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Corners/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Corners/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Corners/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Corners/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Corners/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin0/Chevron	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Pins/Pin0/Chevron/ArmUp	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin0/Chevron/ArmDown	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin0/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Pins/Pin0/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Pins/Pin0/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Pins/Pin0/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin0/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Pins/Pin1/Corners	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Pins/Pin1/Corners/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Corners/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Corners/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Corners/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Corners/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Corners/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Corners/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Corners/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin1/Chevron	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Pins/Pin1/Chevron/ArmUp	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin1/Chevron/ArmDown	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin1/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Pins/Pin1/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Pins/Pin1/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Pins/Pin1/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin1/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Pins/Pin2/Corners	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Pins/Pin2/Corners/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Corners/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Corners/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Corners/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Corners/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Corners/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Corners/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Corners/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin2/Chevron	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Pins/Pin2/Chevron/ArmUp	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin2/Chevron/ArmDown	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin2/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Pins/Pin2/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Pins/Pin2/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Pins/Pin2/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin2/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	false
+node	Pins/Pin3/Corners	UnityEngine.RectTransform	-	-	-	-	-	true
+node	Pins/Pin3/Corners/BottomLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Corners/BottomLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Corners/TopLeftX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Corners/TopLeftY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Corners/TopRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Corners/TopRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Corners/BottomRightX	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Corners/BottomRightY	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Dot	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin3/Chevron	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Pins/Pin3/Chevron/ArmUp	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin3/Chevron/ArmDown	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Pins/Pin3/Tag	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Pins/Pin3/Tag/Name	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Pins/Pin3/Tag/Sub	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Pins/Pin3/Tag/Tick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Pins/Pin3/Barcode	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.UI.Shadow	-	-	-	-	-	true
+node	Sprites	UnityEngine.RectTransform	-	-	-	-	-	false
+node	Sprites/Barcode0	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode1	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode2	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode3	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode4	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode5	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode6	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Sprites/Barcode7	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Total	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI,UnityEngine.CanvasGroup,UnityEngine.UI.ContentSizeFitter	IBMPlexMono-Light SDF	-	-	-	false	true
+node	Total/RuleUpper	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Total/RuleLower	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+animator		true	()
+[prefab assets/y4ngzui/themes/hairline/prefabs/vitals.prefab]
+node		UnityEngine.RectTransform,UnityEngine.Animator	-	-	-	-	-	true
+node	Ring	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	Radial360	2	-	-	true
+node	SilhouetteFill	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	Vertical	0	-	-	true
+node	HitFlash	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Silhouette	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Mic	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	HpTick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	HpText	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	WeightText	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Battery	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Battery/MeterFrame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Battery/Meter	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	Horizontal	0	-	-	true
+node	Battery/LowTick	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Battery/Pct	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,TMPro.TextMeshProUGUI	IBMPlexMono-Light SDF	-	-	-	-	true
+node	Utility	UnityEngine.RectTransform,UnityEngine.CanvasGroup	-	-	-	-	false	true
+node	Utility/Frame	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+node	Utility/Icon	UnityEngine.RectTransform,UnityEngine.CanvasRenderer,UnityEngine.UI.Image	-	-	-	-	-	true
+animator		true	SmallHit:9,CriticalHit:9,HealFromCritical:9,blink:4,GetItem:9

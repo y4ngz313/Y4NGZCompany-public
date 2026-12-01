@@ -22,6 +22,43 @@ namespace Y4NGZCompany.Facility.Interior
     }
 
     /// <summary>
+    /// One reachability answer: whether a complete path reached the target, and the entrance
+    /// estimate that stays its distance whichever origin reached it.
+    /// </summary>
+    internal readonly struct ReachabilityVerdict
+    {
+        internal readonly bool Reachable;
+        internal readonly float Distance;
+
+        internal ReachabilityVerdict(bool reachable, float distance)
+        {
+            Reachable = reachable;
+            Distance = distance;
+        }
+    }
+
+    /// <summary>
+    /// What one mineshaft lift-origin decision was made from: the instance ids of the lift
+    /// controller and of its top and bottom points, 0 for one that is absent or destroyed.
+    /// </summary>
+    internal readonly struct LiftOriginInputs
+    {
+        internal readonly int ControllerId;
+        internal readonly int TopPointId;
+        internal readonly int BottomPointId;
+
+        internal LiftOriginInputs(int controllerId, int topPointId, int bottomPointId)
+        {
+            ControllerId = controllerId;
+            TopPointId = topPointId;
+            BottomPointId = bottomPointId;
+        }
+
+        /// <summary>Whether the lift has both its top and its bottom point.</summary>
+        internal bool HasBothPoints => TopPointId != 0 && BottomPointId != 0;
+    }
+
+    /// <summary>
     /// Pure decision logic behind entrance-anchor validation and the reachability fail-open.
     /// Deliberately free of UnityEngine types so the thresholds can be exercised headlessly;
     /// the caller performs the raycasts, the NavMesh samples and the tile-bounds walk and
@@ -195,6 +232,47 @@ namespace Y4NGZCompany.Facility.Interior
             return tilesEvaluated > 0 && tilesReachable > 0;
         }
 
+        /// <summary>What the provisional -> validated anchor transition does with the fail-open state.</summary>
+        internal enum ValidatedRecomputeOutcome
+        {
+            /// <summary>Adopt the verdicts pathed from the validated anchors and end any fail-open.</summary>
+            AcceptValidated,
+
+            /// <summary>
+            /// Keep the validated verdicts and the provisional state: a latched fail-open stays on,
+            /// or, in a round that was not failed open, the provisional reachable verdicts are laid
+            /// back on top of them.
+            /// </summary>
+            KeepProvisional,
+        }
+
+        /// <summary>
+        /// Whether the verdicts re-pathed from a freshly validated anchor set may replace
+        /// what the provisional set left behind. Validation proves an anchor sits on the NavMesh
+        /// inside the dungeon's elevation band, not that a route leaves it, so the validated set
+        /// has to earn its authority the same way the gate does: by reaching a tile. It is accepted
+        /// when there is nothing provisional to keep (no latch and no reachable verdict), when it
+        /// reached any tile, or when it was asked about fewer than
+        /// <paramref name="minTilesForFailOpen"/> tiles, a sample too small to count against it
+        /// (<see cref="ShouldFailOpen"/>). Otherwise it reached nothing on a sample that would
+        /// itself fail open, and restoring the veto on its word would exclude every tile in the
+        /// dungeon, which is what the Calist round did.
+        /// </summary>
+        internal static ValidatedRecomputeOutcome DecideValidatedRecompute(
+            bool provisionalSuppressed,
+            int provisionalReachable,
+            int validatedEvaluated,
+            int validatedReachable,
+            int minTilesForFailOpen)
+        {
+            if (!provisionalSuppressed && provisionalReachable <= 0)
+                return ValidatedRecomputeOutcome.AcceptValidated;
+
+            return ShouldFailOpen(validatedEvaluated, validatedReachable, minTilesForFailOpen)
+                ? ValidatedRecomputeOutcome.KeepProvisional
+                : ValidatedRecomputeOutcome.AcceptValidated;
+        }
+
         internal static EntranceAnchorVerdict Evaluate(
             float anchorY,
             bool hasNavMeshNearby,
@@ -246,6 +324,33 @@ namespace Y4NGZCompany.Facility.Interior
         }
 
         /// <summary>
+        /// Whether a tile is the mineshaft lift landing's own tile, which the landing never counts
+        /// as another tile it reaches: the landing lies inside the tile's bounds grown by
+        /// <see cref="EntranceTileInsetMeters"/> on every XZ face and
+        /// <see cref="EntranceTileVerticalToleranceMeters"/> past the bottom and top faces. Looser
+        /// than <see cref="HoldsEntranceAnchor"/> on purpose: a landing near a tile's edge, or on
+        /// the seam two tiles share, is held by every tile it stands in.
+        /// </summary>
+        internal static bool HoldsLiftLanding(
+            float landingX,
+            float landingY,
+            float landingZ,
+            float tileMinX,
+            float tileMinY,
+            float tileMinZ,
+            float tileMaxX,
+            float tileMaxY,
+            float tileMaxZ)
+        {
+            return landingX >= tileMinX - EntranceTileInsetMeters
+                && landingX <= tileMaxX + EntranceTileInsetMeters
+                && landingZ >= tileMinZ - EntranceTileInsetMeters
+                && landingZ <= tileMaxZ + EntranceTileInsetMeters
+                && landingY >= tileMinY - EntranceTileVerticalToleranceMeters
+                && landingY <= tileMaxY + EntranceTileVerticalToleranceMeters;
+        }
+
+        /// <summary>
         /// Whether the placement scan should run without the entrance-reachability veto.
         /// Only a dungeon in which the gate rejected <em>every</em> tile it looked at qualifies:
         /// the gate is a sealed-room filter, and a dungeon with no reachable room at all is not
@@ -256,6 +361,27 @@ namespace Y4NGZCompany.Facility.Interior
         internal static bool ShouldFailOpen(int tilesEvaluated, int tilesReachable, int minTilesEvaluated)
         {
             return tilesEvaluated >= minTilesEvaluated && tilesReachable <= 0;
+        }
+
+        /// <summary>
+        /// Adds one cached tile verdict to the tally. This is the evidence the recovery ladder, the
+        /// fail-open latch, provisional promotion and the Blacksite tally decide on: entrance
+        /// verdicts only. The lift answer is never an input, so a tile only the lift reaches counts
+        /// as evaluated and unreached, as before the lift was an origin. A tile an entrance anchor
+        /// stands in adds nothing: a definition is not evidence about the gate.
+        /// </summary>
+        internal static void AddToReachabilityTally(
+            bool anchorTile,
+            bool entranceReachable,
+            ref int tilesEvaluated,
+            ref int tilesReachable)
+        {
+            if (anchorTile)
+                return;
+
+            tilesEvaluated++;
+            if (entranceReachable)
+                tilesReachable++;
         }
 
         /// <summary>
@@ -293,6 +419,162 @@ namespace Y4NGZCompany.Facility.Interior
             bandMinY = min;
             bandMaxY = max;
             return true;
+        }
+
+        /// <summary>
+        /// What the three conditions on a mineshaft lift's bottom landing decided. Only
+        /// <see cref="Accepted"/> makes the landing a reachability origin.
+        /// </summary>
+        internal enum LiftOriginOutcome
+        {
+            /// <summary>No lift, or a lift without a top or bottom point.</summary>
+            NoLift,
+
+            /// <summary>The floor-resolved bottom point fails entrance-anchor validation.</summary>
+            BottomRejected,
+
+            /// <summary>No validated entrance anchor has a complete path to the floor-resolved top point.</summary>
+            TopUnreached,
+
+            /// <summary>No complete path leaves the landing for a tile other than the one holding it.</summary>
+            Island,
+
+            /// <summary>The landing is a reachability origin.</summary>
+            Accepted,
+        }
+
+        /// <summary>Which origins one reachability answer may path from.</summary>
+        internal enum ReachabilityOrigins
+        {
+            /// <summary>The facility entrance anchors, or the caller's own list, only.</summary>
+            EntrancesOnly,
+
+            /// <summary>The facility entrance anchors, then a usable mineshaft lift landing.</summary>
+            EntrancesAndLift,
+        }
+
+        /// <summary>
+        /// How many tiles other than its own the lift landing tries to reach, nearest first, before
+        /// it is an <see cref="LiftOriginOutcome.Island"/>.
+        /// </summary>
+        internal const int LiftOtherTileProbeLimit = 4;
+
+        /// <summary>
+        /// Whether a mineshaft lift's bottom landing is one more origin of the reachability answers.
+        /// The ride between the top and bottom points is taken as given, as vanilla enemies take it;
+        /// the walks on either side of it are proved: the landing validates like an entrance anchor,
+        /// a validated entrance anchor reaches the top point, and the landing reaches a tile other
+        /// than its own. The first condition that fails names the outcome. The landing gives
+        /// reachability only, never a distance. <paramref name="hasLift"/> is
+        /// <see cref="LiftOriginInputs.HasBothPoints"/>.
+        /// </summary>
+        internal static LiftOriginOutcome DecideLiftOrigin(
+            bool hasLift,
+            bool bottomValidated,
+            bool topReachedFromEntrance,
+            bool reachesOtherTile)
+        {
+            if (!hasLift)
+                return LiftOriginOutcome.NoLift;
+            if (!bottomValidated)
+                return LiftOriginOutcome.BottomRejected;
+            if (!topReachedFromEntrance)
+                return LiftOriginOutcome.TopUnreached;
+
+            return reachesOtherTile ? LiftOriginOutcome.Accepted : LiftOriginOutcome.Island;
+        }
+
+        /// <summary>
+        /// Whether the lift origin must be decided again: the lift controller or its top or bottom
+        /// point appeared, went, was destroyed or was replaced since <paramref name="decided"/>.
+        /// </summary>
+        internal static bool ShouldRedecideLiftOrigin(LiftOriginInputs decided, LiftOriginInputs current)
+        {
+            return decided.ControllerId != current.ControllerId
+                || decided.TopPointId != current.TopPointId
+                || decided.BottomPointId != current.BottomPointId;
+        }
+
+        /// <summary>
+        /// Whether an answer should path from the lift landing: its scope admits the lift, the
+        /// landing is usable, and no entrance already reached the target.
+        /// </summary>
+        internal static bool ShouldTryLiftOrigin(ReachabilityOrigins origins, bool liftOriginUsable, bool entranceComplete)
+        {
+            return origins == ReachabilityOrigins.EntrancesAndLift && liftOriginUsable && !entranceComplete;
+        }
+
+        /// <summary>
+        /// The origins a placement request's reachability answers may path from. A request whose
+        /// fixture is later walked from an entrance asks for <see cref="ReachabilityOrigins.EntrancesOnly"/>.
+        /// </summary>
+        internal static ReachabilityOrigins OriginsFor(bool entranceReachabilityOnly)
+        {
+            return entranceReachabilityOnly ? ReachabilityOrigins.EntrancesOnly : ReachabilityOrigins.EntrancesAndLift;
+        }
+
+        /// <summary>
+        /// One reachability answer from the entrance result and the lift result. The lift counts
+        /// only for <see cref="ReachabilityOrigins.EntrancesAndLift"/>. The distance is the entrance
+        /// estimate whichever origin reached the target, so a target only the lift reaches keeps
+        /// the distance it has without the lift.
+        /// </summary>
+        internal static ReachabilityVerdict DecideReachability(
+            ReachabilityOrigins origins,
+            bool entranceComplete,
+            float entranceDistance,
+            bool liftComplete)
+        {
+            bool liftCounts = origins == ReachabilityOrigins.EntrancesAndLift && liftComplete;
+            return new ReachabilityVerdict(entranceComplete || liftCounts, entranceDistance);
+        }
+
+        /// <summary>What a placement pose must prove about its route before it is placed.</summary>
+        internal enum RouteProof
+        {
+            /// <summary>Nothing beyond the request's own interaction-point check.</summary>
+            None,
+
+            /// <summary>A complete path from an entrance anchor or a usable lift landing.</summary>
+            EntranceRoute,
+
+            /// <summary>A link-free walk from a validated origin to the fixture's front.</summary>
+            PlayerRoute,
+        }
+
+        /// <summary>
+        /// The route a pose must prove. A request that requires a player route proves one at every
+        /// elevation: standing near an entrance's height does not make a pose walkable. Any other
+        /// request proves an entrance route only outside the entrance elevation band.
+        /// </summary>
+        internal static RouteProof DecideRouteProof(bool requirePlayerRoute, bool withinEntranceBand)
+        {
+            if (requirePlayerRoute)
+                return RouteProof.PlayerRoute;
+
+            return withinEntranceBand ? RouteProof.None : RouteProof.EntranceRoute;
+        }
+
+        /// <summary>
+        /// The origins a player route may start from. Only validated entrance anchors count, and
+        /// none while the reachability veto is suppressed: the fail-open answers that a suppressed
+        /// or unvalidated set gives other fixtures prove no walk. The lift landing joins them only
+        /// when its decision was <see cref="LiftOriginOutcome.Accepted"/> and a link-free walk from a
+        /// validated anchor reaches the lift's top point (<paramref name="liftTopWalked"/>): the ride
+        /// is taken as given, the walks on either side of it are proved like the player's own. False
+        /// when no origin may.
+        /// </summary>
+        internal static bool TryDecidePlayerRouteOrigins(
+            bool anchorsValidated,
+            bool vetoSuppressed,
+            bool liftAccepted,
+            bool liftTopWalked,
+            out ReachabilityOrigins origins)
+        {
+            origins = liftAccepted && liftTopWalked
+                ? ReachabilityOrigins.EntrancesAndLift
+                : ReachabilityOrigins.EntrancesOnly;
+            return anchorsValidated && !vetoSuppressed;
         }
     }
 }

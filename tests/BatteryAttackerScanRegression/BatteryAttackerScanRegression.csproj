@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+    <!-- #1433: the battery station's attacker rule and its scan cadence, linked from the
+         shipped sources. All three are engine-free so they run here against fake enemies. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Power\BatteryAttackerNames.cs" Link="BatteryAttackerNames.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Power\BatteryAttackerEligibility.cs" Link="BatteryAttackerEligibility.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Power\BatteryAttackerScan.cs" Link="BatteryAttackerScan.cs" />
+  </ItemGroup>
+</Project>

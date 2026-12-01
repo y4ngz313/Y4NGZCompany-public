@@ -8,6 +8,8 @@ using UnityEngine.Rendering;
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
 using Y4NGZCompany.Contracts._Shared;
+using Y4NGZCore.Diagnostics;
+using Y4NGZCompany.Escalations._Shared;
 namespace Y4NGZCompany.Contracts.ShadowRaid
 {
     internal sealed class BreachContainerController : NetworkBehaviour
@@ -15,13 +17,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private const string RuntimePrefabKey = "BreachContainerVault";
         private const string RuntimeVisualName = "ShippingContainerVisual";
         private const float BaseWidth = 2.6f;
-        // #1143: the shell, collider, lock-anchor and interior-test height. Raised from the
-        // authored 2.58 m because the roof clipped the top of player and Blacksite soldier heads
+        // The shell, collider, lock-anchor and interior-test height. Taller than the
+        // authored 2.58 m so the roof clears the heads of players and Blacksite soldiers
         // (agent height 2.65 m); every consumer reads it through ResolveContainerDimensions.
         private const float BaseHeight = 2.84f;
-        // #1142: how far each wall carve extends below the container origin. See ApplyShellCarve.
+        // How far each wall carve extends below the container origin. See ApplyShellCarve.
         private const float CarveSink = 0.5f;
-        // #1143: the height the bundled container meshes were authored at. The visual root is its
+        // The height the bundled container meshes were authored at. The visual root is its
         // only consumer — it is scaled on Y by BaseHeight / AuthoredVisualHeight so the mesh matches
         // the shell. No other height literal exists: colliders, lock anchor, interior test, the
         // generated fallback visual and the cache diagnostics all follow BaseHeight.
@@ -39,11 +41,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private const float EmbeddedCacheSideWallClearance = 0.18f;
         private const float EmbeddedCacheSideSign = -1f;
         private const float DrillLockAnchorHorizontalOffset = 0f;
-        private const string EmbeddedCacheDiagnosticsRootName = "EmbeddedCacheDiagnostics";
-        private const float EmbeddedCacheDiagnosticWidth = 1.2f;
-        private const float EmbeddedCacheDiagnosticHeight = 0.566f;
-        private const float EmbeddedCacheDiagnosticLength = 0.788f;
-        private const float EmbeddedCacheDiagnosticEdgeThickness = 0.035f;
 
         private static readonly List<BreachContainerController> ActiveContainers = new List<BreachContainerController>();
         private static GameObject _runtimePrefab;
@@ -51,11 +48,27 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private static bool _loggedContainerChoice;
         private static Material _generatedContainerMaterial;
         private static Material _generatedContainerDoorMaterial;
-        private static Material _embeddedCacheDiagnosticMaterial;
-        private static Material _embeddedCacheDiagnosticDoorMaterial;
-        private static Material _embeddedCacheDiagnosticDepthMaterial;
-        private static Material _embeddedCacheDiagnosticBackMaterial;
         private static readonly Dictionary<Material, Material> RuntimeContainerMaterials = new Dictionary<Material, Material>();
+        // Host-prepared visuals, at most one per size, built off the spawn pass by
+        // WarmPooledVisual (the placer's scan, then the spawn batch's pass before a spawn) and
+        // adopted by the next EnsureVisualForCurrentSize of that size. They sit under an inactive
+        // DontDestroyOnLoad holder, so they are never enabled before the strip and never carry a
+        // controller (no ActiveContainers entry, no Start). Adoption takes the entry out; a
+        // destroyed entry reads as empty through Unity's null; kept across rounds like the
+        // prepared materials above. A size whose warm threw is not warmed again.
+        private static readonly Dictionary<string, GameObject> PooledVisuals = new Dictionary<string, GameObject>(System.StringComparer.Ordinal);
+        private static readonly HashSet<string> UnpoolableVisualSizes = new HashSet<string>(System.StringComparer.Ordinal);
+        private static Transform _visualPoolHolder;
+        // Set only between BeginHostSpawn and EndHostSpawn, around the host's own spawn.
+        private static string _hostSpawnSizeName;
+        private static bool _hostSpawnDefersRuntimeParts;
+        // The host spawn's walls, floor, roof, door blocker and pivots are built with the
+        // spawn; only the carving obstacles of the boxes below wait for the batch's next pass
+        // (CompleteDeferredRuntimeParts). Cleared by every rebuild, which re-collects them.
+        private bool _runtimePartsDeferred;
+        private int _runtimePartsDeferredFrame;
+        private bool _collectDeferredCarves;
+        private readonly List<BoxCollider> _deferredCarveBoxes = new List<BoxCollider>(4);
 
         private readonly NetworkVariable<bool> _openState = new NetworkVariable<bool>(false);
         private readonly NetworkVariable<int> _sizeIndexState = new NetworkVariable<int>(1);
@@ -110,7 +123,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private bool _playedOpenSound;
         private string _sizeName = "medium";
         private string _visualSizeName = string.Empty;
-        // #949 S11H U1: the round this container was built in. Stamped in Awake, which runs on
+        // The round this container was built in. Stamped in Awake, which runs on
         // every peer, and every peer resets run state at least once per round transition
         // (MoonContractEndOfRoundPatch on EndOfGameClientRpc and
         // MoonContractStartOfRoundPatches on SetShipReadyToLand both run everywhere), so a
@@ -133,7 +146,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         {
             cache = _embeddedCache;
             drive = null;
-            // #949 S11H U1: a crate answers the same liveness question its container does, so a
+            // A crate answers the same liveness question its container does, so a
             // cache left over from an earlier round is never offered as a retrieval target.
             return cache != null && cache.IsLiveThisRound && (
                 cache.TryGetContainedHardDrive(out drive)
@@ -155,7 +168,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         private void Awake()
         {
-            // #949 S11H U1: stamp the round before joining the registry, so no reader can ever
+            // Stamp the round before joining the registry, so no reader can ever
             // see this container with the default token of 0.
             _roundToken = ShadowRaidRoundRegistry.CurrentRound;
             ResolveRuntimeReferences();
@@ -165,6 +178,10 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         private void Start()
         {
+            // A host spawn's shell and carve belong to the spawn batch's next pass
+            // (Update completes them if that pass never comes); Start must not pull them forward.
+            if (_runtimePartsDeferred)
+                return;
             EnsureRuntimeParts();
         }
 
@@ -175,7 +192,13 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _sizeIndexState.OnValueChanged += OnSizeStateChanged;
             _attachedDrillNetworkId.OnValueChanged += OnAttachedDrillStateChanged;
             _completedDrillSequence.OnValueChanged += OnCompletedDrillStateChanged;
-            ApplyContainerSize(IndexToSizeName(_sizeIndexState.Value), updateNetwork: false);
+            // The host's own spawn applies the size it is about to configure, so it builds
+            // one visual instead of the default size's and then the configured one. ConfigureRuntime
+            // still writes the replicated index after the spawn, which clients apply as before.
+            string spawnSize = IsServer && _hostSpawnSizeName != null
+                ? _hostSpawnSizeName
+                : IndexToSizeName(_sizeIndexState.Value);
+            ApplyContainerSize(spawnSize, updateNetwork: false);
             if (_openState.Value)
                 StartOpenAnimationLocal();
 
@@ -201,6 +224,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         private void Update()
         {
+            // The spawn batch completes a deferred carve on its next pass; this is the
+            // safety net for a batch that ended or was dropped before it got there.
+            if (_runtimePartsDeferred && !_hostSpawnDefersRuntimeParts && Time.frameCount - _runtimePartsDeferredFrame >= 2)
+                CompleteDeferredRuntimeParts();
+
             if (!_opening)
                 return;
 
@@ -233,7 +261,10 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         internal void OpenContainerLocal()
         {
             if (IsServer && !_openState.Value)
+            {
                 _openState.Value = true;
+                ShadowRaidContract.NotifyContainerOpenedServer(this);
+            }
 
             StartOpenAnimationLocal();
         }
@@ -302,7 +333,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     collider.enabled = false;
             }
 
-            // #1142: the doorway carve follows the collider it belongs to, off the same replicated
+            // The doorway carve follows the collider it belongs to, off the same replicated
             // open state, so the host, a client that saw _openState change and a late joiner whose
             // OnNetworkSpawn replays the open animation all stop carving the doorway together. The
             // interior floor cells are only reachable through the door once this obstacle is off.
@@ -348,7 +379,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         /// Builds the container's runtime parts. Callers hit this three to four times per container on
         /// the spawn frame (Start, OnNetworkSpawn size apply, ConfigureRuntime, the open animation, the
         /// cache embed), and the tail — collider rebuild, embedded-cache search, per-slot materials and
-        /// door pivots — is the expensive half. It now runs once per container per size; pass
+        /// door pivots — is the expensive half. It runs once per container per size; pass
         /// <paramref name="force"/> when a newly spawned child (the embedded cache) has to be picked up.
         /// </summary>
         private void EnsureRuntimeParts(bool force = false)
@@ -374,16 +405,174 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (!force && !sizeChanged && _runtimePartsBuiltForSize != null && _shellRoot != null)
                 return;
 
+            // The host's own procedural spawn builds the whole shell now (a live container
+            // is never without its walls) and leaves only the carving obstacles to the next pass;
+            // clients and every later caller carve here. A carve only cuts 0.5 s after the box
+            // settles anyway (carveOnlyStationary), so a pass later changes no navmesh.
+            _collectDeferredCarves = !force && _hostSpawnDefersRuntimeParts && IsServer;
+            _deferredCarveBoxes.Clear();
             _runtimePartsBuiltForSize = _sizeName;
-            RebuildAnchorsAndColliders();
-            CaptureDoorPivots();
+            try
+            {
+                using (new MoonContractTimingScope("ShadowRaid.Container.Visual.Shell"))
+                {
+                    RebuildAnchorsAndColliders();
+                    CaptureDoorPivots();
+                }
+            }
+            finally
+            {
+                _collectDeferredCarves = false;
+            }
+
+            _runtimePartsDeferred = _deferredCarveBoxes.Count > 0;
+            if (_runtimePartsDeferred)
+                _runtimePartsDeferredFrame = Time.frameCount;
+        }
+
+        /// <summary>True while a host spawn's carving obstacles wait for the next pass.</summary>
+        internal bool HasDeferredRuntimeParts => _runtimePartsDeferred;
+
+        /// <summary>The spawn batch's next pass adds the shell's carving obstacles.</summary>
+        internal void CompleteDeferredRuntimeParts()
+        {
+            if (!_runtimePartsDeferred)
+                return;
+            _runtimePartsDeferred = false;
+            for (int i = 0; i < _deferredCarveBoxes.Count; i++)
+            {
+                BoxCollider box = _deferredCarveBoxes[i];
+                if (box == null)
+                    continue;
+                using (new MoonContractTimingScope("ShadowRaid.Container.Visual.Carve"))
+                    ApplyShellCarve(box.gameObject, box.size, carve: true);
+            }
+            _deferredCarveBoxes.Clear();
+            // The door blocker's obstacle exists only now; it starts from the replicated open
+            // state exactly as RebuildShellColliders would have started it.
+            if (_doorBlocker != null)
+            {
+                _doorBlockerObstacle = _doorBlocker.GetComponent<NavMeshObstacle>();
+                if (_doorBlockerObstacle != null)
+                    _doorBlockerObstacle.enabled = !IsOpen;
+            }
+        }
+
+        /// <summary>
+        /// Brackets the host's own container spawn and configure. The spawn applies
+        /// <paramref name="sizeName"/> from OnNetworkSpawn on, and with
+        /// <paramref name="deferRuntimeParts"/> its shell and carve wait for the caller's next pass.
+        /// Always paired with <see cref="EndHostSpawn"/> in a finally.
+        /// </summary>
+        internal static void BeginHostSpawn(string sizeName, bool deferRuntimeParts)
+        {
+            _hostSpawnSizeName = NormalizeContainerSizeName(sizeName);
+            _hostSpawnDefersRuntimeParts = deferRuntimeParts;
+        }
+
+        internal static void EndHostSpawn()
+        {
+            _hostSpawnSizeName = null;
+            _hostSpawnDefersRuntimeParts = false;
+        }
+
+        /// <summary>
+        /// Host, off the spawn pass. Prepares one inactive visual of
+        /// <paramref name="sizeName"/> into the pool - instantiate, strip, materials - so the
+        /// spawn adopts it and the shared runtime materials are built before any spawn needs them.
+        /// Returns true only when it did that work (false: already pooled, no bundled visual, or
+        /// this size failed before).
+        /// </summary>
+        internal static bool WarmPooledVisual(string sizeName)
+        {
+            string size = NormalizeContainerSizeName(sizeName);
+            if (PooledVisuals.TryGetValue(size, out GameObject pooled) && pooled != null)
+                return false;
+            if (UnpoolableVisualSizes.Contains(size))
+                return false;
+            GameObject source = ResolveVisualSource(size);
+            if (source == null)
+                return false;
+
+            GameObject visual = null;
+            try
+            {
+                if (_visualPoolHolder == null)
+                {
+                    var holder = new GameObject("ShadowRaidContainerVisualPool");
+                    holder.SetActive(false);
+                    DontDestroyOnLoad(holder);
+                    _visualPoolHolder = holder.transform;
+                }
+
+                visual = InstantiateVisual(source, size, _visualPoolHolder);
+                // Surfaces measure renderer bounds, which an inactive renderer does not have; the
+                // adoption applies them once the visual is live.
+                PrepareInstantiatedVisual(visual, applySurfaces: false);
+                PooledVisuals[size] = visual;
+                return true;
+            }
+            catch (System.Exception e)
+            {
+                if (visual != null)
+                    DestroyUnityObject(visual);
+                PooledVisuals.Remove(size);
+                UnpoolableVisualSizes.Add(size);
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.ShadowRaid] Could not prepare a pooled '{size}' container visual; spawns of that size build their own: {e.Message}");
+                return false;
+            }
+        }
+
+        private static GameObject TakePooledVisual(string sizeName)
+        {
+            if (!PooledVisuals.TryGetValue(sizeName, out GameObject pooled))
+                return null;
+            PooledVisuals.Remove(sizeName);
+            return pooled;
+        }
+
+        private static GameObject ResolveVisualSource(string sizeName)
+        {
+            GameObject source = ContractAssetLoader.GetBreachContainerVisualPrefab(sizeName);
+            return source != null ? source : ContractAssetLoader.BreachContainerVisualPrefab;
+        }
+
+        private static GameObject InstantiateVisual(GameObject source, string sizeName, Transform parent)
+        {
+            using (new MoonContractTimingScope("ShadowRaid.Container.Visual.Instantiate"))
+            {
+                GameObject visual = Instantiate(source, parent, false);
+                visual.name = RuntimeVisualName;
+                PoseVisual(visual, sizeName);
+                return visual;
+            }
+        }
+
+        private static void PoseVisual(GameObject visual, string sizeName)
+        {
+            visual.transform.localPosition = Vector3.zero;
+            visual.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+            // The bundled meshes are authored at AuthoredVisualHeight, so the taller shell
+            // would leave the mesh short. The scale is Y only, which is the axis the door leaves
+            // rotate about (identity closed, the authored open pose or Euler(0, +/-105, 0) open):
+            // a scale along the rotation axis keeps the uniformly scaled XZ plane the leaves sweep
+            // through unsheared, so the swing is safe.
+            ResolveContainerDimensions(sizeName, out _, out float visualHeight, out _);
+            visual.transform.localScale = new Vector3(1f, visualHeight / AuthoredVisualHeight, 1f);
+        }
+
+        private static void PrepareInstantiatedVisual(GameObject visual, bool applySurfaces)
+        {
+            using (new MoonContractTimingScope("ShadowRaid.Container.Visual.Strip"))
+                StripNestedRuntimeComponents(visual);
+            using (new MoonContractTimingScope("ShadowRaid.Container.Visual.Materials"))
+                PrepareVisualForRuntime(visual, applySurfaces);
         }
 
         private void EnsureVisualForCurrentSize()
         {
-            GameObject source = ContractAssetLoader.GetBreachContainerVisualPrefab(_sizeName);
-            if (source == null)
-                source = ContractAssetLoader.BreachContainerVisualPrefab;
+            GameObject source = ResolveVisualSource(_sizeName);
 
             if (source == null)
             {
@@ -405,22 +594,27 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (_visualRoot != null)
                 return;
 
-            GameObject visual = Instantiate(source, transform, false);
-            visual.name = RuntimeVisualName;
-            visual.transform.localPosition = Vector3.zero;
-            visual.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-            // #1143: the bundled meshes are authored at AuthoredVisualHeight, so the taller shell
-            // would leave the mesh short. The scale is Y only, which is the axis the door leaves
-            // rotate about (identity closed, the authored open pose or Euler(0, +/-105, 0) open):
-            // a scale along the rotation axis keeps the uniformly scaled XZ plane the leaves sweep
-            // through unsheared, so the swing is safe.
-            ResolveContainerDimensions(_sizeName, out _, out float visualHeight, out _);
-            visual.transform.localScale = new Vector3(1f, visualHeight / AuthoredVisualHeight, 1f);
-            StripNestedRuntimeComponents(visual);
-            PrepareVisualForRuntime(visual);
+            // A visual the host prepared off the spawn pass is adopted as it stands.
+            GameObject visual = TakePooledVisual(_sizeName);
+            bool adopted = visual != null;
+            if (adopted)
+            {
+                using (new MoonContractTimingScope("ShadowRaid.Container.Visual.Adopt"))
+                {
+                    visual.transform.SetParent(transform, false);
+                    PoseVisual(visual, _sizeName);
+                }
+                using (new MoonContractTimingScope("ShadowRaid.Container.Visual.Materials"))
+                    ShadowRaidSurfaceAssets.ApplyContainer(visual);
+            }
+            else
+            {
+                visual = InstantiateVisual(source, _sizeName, transform);
+                PrepareInstantiatedVisual(visual, applySurfaces: true);
+            }
             _visualRoot = visual.transform;
             _visualSizeName = _sizeName;
-            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.ShadowRaid] Shadow Raid container visual instantiated: size={_sizeName}, prefab='{source.name}'.");
+            ContractsBootstrap.Log?.LogInfo($"[MoonContracts.ShadowRaid] Shadow Raid container visual {(adopted ? "adopted from the warm pool" : "instantiated")}: size={_sizeName}, prefab='{source.name}'.");
         }
 
         private void CreateGeneratedContainerVisual()
@@ -516,7 +710,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                                ?? transform.Find("DoorBlocker")?.GetComponent<BoxCollider>();
             }
 
-            // #1142: the carve rides the same GameObject as the blocker collider, so a rebound
+            // The carve rides the same GameObject as the blocker collider, so a rebound
             // blocker brings its obstacle back with it and the open-state toggle can never no-op.
             if (_doorBlockerObstacle == null && _doorBlocker != null)
                 _doorBlockerObstacle = _doorBlocker.GetComponent<NavMeshObstacle>();
@@ -557,7 +751,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             ResolveEmbeddedCacheByPosition(width, length);
             PositionEmbeddedCache(width, length);
             RebuildShellColliders(width, height, length, centerZ, backZ, frontZ);
-            RefreshEmbeddedCacheDiagnostics(width, height, length);
+            LogEmbeddedCacheDiagnostics(width, height, length);
         }
 
         internal ShadowRaidCargoCrate EnsureEmbeddedCacheServer(out NetworkObject cacheNetworkObject)
@@ -615,7 +809,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             SetEmbeddedCacheNetworkVisualVisible(true);
 
             ResolveContainerDimensions(_sizeName, out _, out float height, out _);
-            RefreshEmbeddedCacheDiagnostics(width, height, length);
+            LogEmbeddedCacheDiagnostics(width, height, length);
         }
 
         private Quaternion GetEmbeddedCacheWorldRotation()
@@ -671,19 +865,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
         }
 
-        private void RefreshEmbeddedCacheDiagnostics(float width, float height, float length)
+        private void LogEmbeddedCacheDiagnostics(float width, float height, float length)
         {
-            Transform root = transform.Find(EmbeddedCacheDiagnosticsRootName);
-            if (root != null)
-                DestroyUnityObject(root.gameObject);
+            if (!BlacksiteDiagnostics.Enabled)
+                return;
 
-            Vector3 cacheRootLocal = GetEmbeddedCacheLocalPosition(width, length);
-            if (BlacksiteDebugDiagnosticsEnabled())
-                LogEmbeddedCacheDiagnostics(width, height, length, cacheRootLocal);
-        }
-
-        private void LogEmbeddedCacheDiagnostics(float width, float height, float length, Vector3 cacheRootLocal)
-        {
             bool hasCache = _embeddedCache != null;
             if (hasCache)
             {
@@ -726,6 +912,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 }
             }
 
+            Vector3 cacheRootLocal = GetEmbeddedCacheLocalPosition(width, length);
             Vector3 targetWorld = transform.TransformPoint(cacheRootLocal);
             Vector3 actualWorld = _embeddedCache != null ? _embeddedCache.transform.position : Vector3.zero;
             Vector3 actualLocal = _embeddedCache != null ? transform.InverseTransformPoint(actualWorld) : Vector3.zero;
@@ -746,61 +933,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 $"renderers={visibleRendererCount}/{rendererCount}, {boundsText}.");
         }
 
-        private static void UpdateDiagnosticBox(Transform parent, string prefix, Vector3 center, Vector3 size, Material material)
-        {
-            float t = EmbeddedCacheDiagnosticEdgeThickness;
-            Vector3 half = size * 0.5f;
-
-            UpdateDiagnosticCube(parent, prefix + "_BottomFrontX", center + new Vector3(0f, -half.y, half.z), new Vector3(size.x, t, t), material);
-            UpdateDiagnosticCube(parent, prefix + "_BottomBackX", center + new Vector3(0f, -half.y, -half.z), new Vector3(size.x, t, t), material);
-            UpdateDiagnosticCube(parent, prefix + "_TopFrontX", center + new Vector3(0f, half.y, half.z), new Vector3(size.x, t, t), material);
-            UpdateDiagnosticCube(parent, prefix + "_TopBackX", center + new Vector3(0f, half.y, -half.z), new Vector3(size.x, t, t), material);
-
-            UpdateDiagnosticCube(parent, prefix + "_BottomLeftZ", center + new Vector3(-half.x, -half.y, 0f), new Vector3(t, t, size.z), material);
-            UpdateDiagnosticCube(parent, prefix + "_BottomRightZ", center + new Vector3(half.x, -half.y, 0f), new Vector3(t, t, size.z), material);
-            UpdateDiagnosticCube(parent, prefix + "_TopLeftZ", center + new Vector3(-half.x, half.y, 0f), new Vector3(t, t, size.z), material);
-            UpdateDiagnosticCube(parent, prefix + "_TopRightZ", center + new Vector3(half.x, half.y, 0f), new Vector3(t, t, size.z), material);
-
-            UpdateDiagnosticCube(parent, prefix + "_FrontLeftY", center + new Vector3(-half.x, 0f, half.z), new Vector3(t, size.y, t), material);
-            UpdateDiagnosticCube(parent, prefix + "_FrontRightY", center + new Vector3(half.x, 0f, half.z), new Vector3(t, size.y, t), material);
-            UpdateDiagnosticCube(parent, prefix + "_BackLeftY", center + new Vector3(-half.x, 0f, -half.z), new Vector3(t, size.y, t), material);
-            UpdateDiagnosticCube(parent, prefix + "_BackRightY", center + new Vector3(half.x, 0f, -half.z), new Vector3(t, size.y, t), material);
-        }
-
-        private static void UpdateDiagnosticCube(Transform parent, string name, Vector3 localPosition, Vector3 localScale, Material material)
-        {
-            Transform existing = parent.Find(name);
-            GameObject obj = existing != null ? existing.gameObject : GameObject.CreatePrimitive(PrimitiveType.Cube);
-            obj.name = name;
-            obj.transform.SetParent(parent, false);
-            obj.transform.localPosition = localPosition;
-            obj.transform.localRotation = Quaternion.identity;
-            obj.transform.localScale = localScale;
-
-            Collider collider = obj.GetComponent<Collider>();
-            if (collider != null)
-            {
-                collider.enabled = false;
-                DestroyUnityObject(collider);
-            }
-
-            Renderer renderer = obj.GetComponent<Renderer>();
-            if (renderer != null)
-            {
-                renderer.sharedMaterial = material;
-                renderer.enabled = true;
-                renderer.forceRenderingOff = false;
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.receiveShadows = false;
-                renderer.allowOcclusionWhenDynamic = false;
-            }
-        }
-
-        private static bool BlacksiteDebugDiagnosticsEnabled()
-        {
-            return ContractsBootstrap.ShadowRaidDebugEnabled != null && ContractsBootstrap.ShadowRaidDebugEnabled.Value;
-        }
-
         private void RebuildShellColliders(float width, float height, float length, float centerZ, float backZ, float frontZ)
         {
             if (_shellRoot == null)
@@ -817,7 +949,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             float wallHeight = Mathf.Max(0.2f, height);
             float wallY = halfHeight;
 
-            // #1142: the three walls and the closed door carve the navmesh, so a route past a
+            // The three walls and the closed door carve the navmesh, so a route past a
             // container goes around it instead of reporting PathComplete straight through the back
             // wall. Floor and Roof never carve: each wall box is only ShellThickness (0.18 m) thick
             // and sits centred on the shell line, so it eats 0.09 m of the footprint and the
@@ -830,7 +962,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             CreateShellBox("Roof", new Vector3(0f, height, centerZ), new Vector3(width, ShellThickness, length), carve: false);
             _doorBlocker = CreateShellBox("DoorBlocker", new Vector3(0f, wallY, frontZ), new Vector3(width, wallHeight, ShellThickness), carve: true);
             _doorBlocker.enabled = !IsOpen;
-            // #1142: the obstacle starts from the same replicated open state as its collider above,
+            // The obstacle starts from the same replicated open state as its collider above,
             // so a client, a late joiner and a container rebuilt for a new size all agree, and a
             // round reset (a fresh container with the default closed _openState) carves again.
             _doorBlockerObstacle = _doorBlocker.GetComponent<NavMeshObstacle>();
@@ -858,12 +990,18 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             collider.isTrigger = false;
             collider.center = Vector3.zero;
             collider.size = size;
-            ApplyShellCarve(child.gameObject, size, carve);
+            if (carve && _collectDeferredCarves)
+            {
+                _deferredCarveBoxes.Add(collider);
+                return collider;
+            }
+            using (new MoonContractTimingScope("ShadowRaid.Container.Visual.Carve"))
+                ApplyShellCarve(child.gameObject, size, carve);
             return collider;
         }
 
         /// <summary>
-        /// #1142: keeps a shell box's carving obstacle in step with its collider. Every rebuild comes
+        /// Keeps a shell box's carving obstacle in step with its collider. Every rebuild comes
         /// through here, so a resize re-sizes the obstacle rather than leaving a stale hole in the
         /// mesh, and a box that stops carving loses its obstacle outright. The shell boxes are never
         /// scaled (<see cref="CreateShellBox"/> writes position and rotation only) and the container
@@ -885,10 +1023,9 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     obstacle = box.AddComponent<NavMeshObstacle>();
                 obstacle.shape = NavMeshObstacleShape.Box;
                 // The container origin is TileClearanceGrid.DominantFloorY, a 0.25 m bucket, so the
-                // shell can stand up to 0.125 m above the surface the navmesh was baked on (the
-                // 2026-09-19 placements sat 0.05 m above it). A carve that does not reach the mesh
-                // carves nothing, silently, so the volume is sunk 0.5 m into the floor slab: the
-                // Floor box never carves, and nothing walks under a container.
+                // shell can stand up to 0.125 m above the surface the navmesh was baked on. A carve
+                // that does not reach the mesh carves nothing, silently, so the volume is sunk 0.5 m
+                // into the floor slab: the Floor box never carves, and nothing walks under a container.
                 obstacle.center = new Vector3(0f, -CarveSink * 0.5f, 0f);
                 obstacle.size = new Vector3(size.x, size.y + CarveSink, size.z);
                 obstacle.carving = true;
@@ -901,8 +1038,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
             catch (System.Exception e)
             {
-                ContractsBootstrap.Log?.LogWarning(
-                    $"[MoonContracts.ShadowRaid] Container shell '{box.name}' could not carry a NavMeshObstacle: {e.Message}");
+                if (LogGate.Once("Contracted.ShadowRaid.carveObstacle"))
+                {
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts.ShadowRaid] Container shell '{box.name}' could not carry a NavMeshObstacle: {e.Message}; the navmesh is not cut around that wall this round and enemies may path into it; check the container prefab.");
+                }
             }
         }
 
@@ -1045,8 +1185,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         }
 
         /// <summary>
-        /// Plugin init, every peer. The container template used to be built and registered lazily inside the
-        /// host-gated spawn path, so clients never registered the prefab before NetworkManager started (#454).
+        /// Plugin init, every peer. The container template is built and registered here rather than lazily inside the
+        /// host-gated spawn path, so clients register the prefab before NetworkManager starts.
         /// Idempotent: <see cref="GetOrCreateRuntimeContainerPrefab"/> latches on <c>_runtimePrefab</c>.
         /// </summary>
         internal static bool PrepareNetworkPrefab()
@@ -1279,9 +1419,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (container == null || !container.gameObject.activeInHierarchy)
                 return false;
 
-            // #949 S11H U1: active and spawned used to be the whole test, which is why an
-            // Assurance container was still a valid Shadow Raid container on March. A
-            // container belongs to the round it was built in and to no other.
+            // Active and spawned are not enough: a container belongs to the round it was
+            // built in and to no other.
             if (container._roundToken != ShadowRaidRoundRegistry.CurrentRound)
                 return false;
 
@@ -1290,7 +1429,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         }
 
         /// <summary>
-        /// #949 S11H U1: drops the round's containers from the static registry at run reset.
+        /// Drops the round's containers from the static registry at run reset.
         /// Called from ShadowRaidContract.ResetRunState, where the objects themselves are being
         /// despawned, and on every peer so a client's list does not keep a destroyed instance
         /// alive until its OnDestroy runs. The filter is the token rather than the whole list,
@@ -1336,11 +1475,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 default:
                     return "medium";
             }
-        }
-
-        internal static float ResolveContainerScale(string sizeName)
-        {
-            return 1f;
         }
 
         internal static void ResolveContainerDimensions(string sizeName, out float width, out float height, out float length)
@@ -1412,7 +1546,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 renderer.sharedMaterial = material;
         }
 
-        private static void PrepareVisualForRuntime(GameObject root)
+        private static void PrepareVisualForRuntime(GameObject root, bool applySurfaces)
         {
             if (root == null)
                 return;
@@ -1449,7 +1583,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 renderer.sharedMaterials = materials;
             }
 
-            ShadowRaidSurfaceAssets.ApplyContainer(root);
+            if (applySurfaces)
+                ShadowRaidSurfaceAssets.ApplyContainer(root);
 
             ContractsBootstrap.Log?.LogInfo(
                 $"[MoonContracts.ShadowRaid] Prepared shipping container runtime visual with {renderers.Length} renderer(s) and {materialSlots} material slot(s).");
@@ -1488,46 +1623,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
         }
 
-        private static Material EmbeddedCacheDiagnosticMaterial
-        {
-            get
-            {
-                if (_embeddedCacheDiagnosticMaterial == null)
-                    _embeddedCacheDiagnosticMaterial = CreateDiagnosticMaterial("LGU_EmbeddedCacheDiagnostic_Cache", new Color(0f, 0.85f, 1f, 1f));
-                return _embeddedCacheDiagnosticMaterial;
-            }
-        }
-
-        private static Material EmbeddedCacheDiagnosticDoorMaterial
-        {
-            get
-            {
-                if (_embeddedCacheDiagnosticDoorMaterial == null)
-                    _embeddedCacheDiagnosticDoorMaterial = CreateDiagnosticMaterial("LGU_EmbeddedCacheDiagnostic_Door", new Color(1f, 0.95f, 0.08f, 1f));
-                return _embeddedCacheDiagnosticDoorMaterial;
-            }
-        }
-
-        private static Material EmbeddedCacheDiagnosticDepthMaterial
-        {
-            get
-            {
-                if (_embeddedCacheDiagnosticDepthMaterial == null)
-                    _embeddedCacheDiagnosticDepthMaterial = CreateDiagnosticMaterial("LGU_EmbeddedCacheDiagnostic_Depth", new Color(0.1f, 1f, 0.15f, 1f));
-                return _embeddedCacheDiagnosticDepthMaterial;
-            }
-        }
-
-        private static Material EmbeddedCacheDiagnosticBackMaterial
-        {
-            get
-            {
-                if (_embeddedCacheDiagnosticBackMaterial == null)
-                    _embeddedCacheDiagnosticBackMaterial = CreateDiagnosticMaterial("LGU_EmbeddedCacheDiagnostic_Back", new Color(1f, 0.1f, 0.1f, 1f));
-                return _embeddedCacheDiagnosticBackMaterial;
-            }
-        }
-
         private static Material CreateGeneratedMaterial(string name, Color color)
         {
             Shader shader = ResolveRuntimeVisualShader();
@@ -1537,17 +1632,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (material.HasProperty("_Color"))
                 material.SetColor("_Color", color);
             ForceOpaque(material);
-            return material;
-        }
-
-        private static Material CreateDiagnosticMaterial(string name, Color color)
-        {
-            Material material = CreateGeneratedMaterial(name, color);
-            Color emissive = new Color(color.r * 1.75f, color.g * 1.75f, color.b * 1.75f, 1f);
-            SetColorIfPresent(material, "_EmissionColor", emissive);
-            SetColorIfPresent(material, "_EmissiveColor", emissive);
-            material.EnableKeyword("_EMISSION");
-            material.EnableKeyword("_MATERIAL_FEATURE_EMISSION");
             return material;
         }
 

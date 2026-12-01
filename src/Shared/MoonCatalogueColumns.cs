@@ -64,6 +64,14 @@ namespace Y4NGZCompany.TerminalCompatibility
             });
         }
 
+        // Fixed-width custom terminal cells cannot use RenderFuel's whole-page <pos=100%>.
+        // The caller trims the digits with TerminalText.Trim; a sprite occupies one cell.
+        internal static string FixedFuelCell(string digits, string icon, int width)
+        {
+            int contentWidth = digits.Length + (icon.Length > 0 ? 1 : 0);
+            return new string(' ', Math.Max(0, width - contentWidth)) + icon + digits;
+        }
+
         internal static string Arrange(string text, float availableWidth, Func<string, float> measure)
         {
             if (string.IsNullOrEmpty(text) || measure == null || !Finite(availableWidth) || availableWidth <= 0f)

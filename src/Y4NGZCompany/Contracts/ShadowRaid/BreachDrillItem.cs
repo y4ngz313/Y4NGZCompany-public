@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using BepInEx;
 using GameNetcodeStuff;
 using TMPro;
@@ -14,6 +13,8 @@ using UnityEngine.UI;
 
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
+using Y4NGZCompany.Experience.Scan;
+using Y4NGZCore.Diagnostics;
 namespace Y4NGZCompany.Contracts.ShadowRaid
 {
     // NOTE: This is intentionally a plain MonoBehaviour, NOT a NetworkBehaviour. Adding a second custom
@@ -30,7 +31,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
     {
         private const int ItemFloorRaycastMask = 268437761;
 
-        // --- Carried representation (#455) -------------------------------------------------------
+        // --- Carried representation -------------------------------------------------------------
         // Both views follow their own animated wrists instead of a single rolled hand socket.
         // This is the largest axis the carried drill is scaled to while a player holds it, so the
         // body sits between the two-handed carry animation's hands like a crate rather than
@@ -41,7 +42,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private const string ProvidedDrillLoopFileName = "dbsound-mechanical-noise-loop-2-250783.mp3";
         private const string ProvidedDoorOpenFileName = "universfield-opening-metal-door-199581.mp3";
         private const string AuthoredRotatingDrillBitName = "RotatingDrillBitVisual";
-        private const float BundledSparkEffectScale = 1f;
         private const float SparkContactOutwardOffset = 0.015f;
         // Must not be a multiple of 180° per frame at common framerates: 10800°/s was exactly
         // 180°/frame at 60fps, which makes a two-fluted (180°-symmetric) bit look frozen.
@@ -80,8 +80,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private AudioSource _audio;
         private Light _tipLight;
         private ParticleSystem _sparks;
-        private GameObject _bundledSparkEffect;
-        private ParticleSystem[] _bundledSparkSystems;
         private BreachDrillScreenDisplay _screen;
         private Renderer _screenRenderer;
         private Transform _attachPoint;
@@ -111,12 +109,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private string _displayName = "SHADOW RAID DRILL";
         private bool _initialized;
         private bool _wasHeldLastFrame;
-        // #455 diagnostic: a pickup schedules one held-state log half a second later, once vanilla
-        // has finished parenting the item. Bounded per item so a drill changing hands all round
-        // does not flood the log.
-        private float _heldStateLogAt;
-        private int _heldStateLogsEmitted;
-        private const int MaxHeldStateLogs = 3;
         private bool _wasGroundedLastFrame;
         private float _nextLooseFloorCheckAt;
         private float _lastReleasedAt;
@@ -222,6 +214,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         internal static int RemoveAllRuntimeDrills(string reason)
         {
             if (!CanServerRemoveReturnedDrills())
+                return 0;
+            // Every drill instance joins ActiveDrills in Awake (instantiation, before NGO
+            // spawns it, on host and client alike) and leaves it in OnDestroy, so an empty registry
+            // is authoritative: there is nothing to remove, and the scene-wide scan below (52 ms on
+            // the ship-phase cancel with no drill alive) only runs to also catch an inactive one.
+            if (FindActive() == null)
                 return 0;
 
             BreachDrillItem[] drills = Resources.FindObjectsOfTypeAll<BreachDrillItem>();
@@ -344,7 +342,12 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
             catch (Exception e)
             {
-                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.ShadowRaid] Failed removing returned drill via {reason}: {e.Message}");
+                if (LogGate.Once("Contracted.ShadowRaid.drillRemoveFailed"))
+                {
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts.ShadowRaid] Failed removing returned drill '{drill.name}' via {reason}: {e.GetType().Name}: {e.Message}; " +
+                        "the drill stays in the world after the contract ends; check the log for the despawn error.");
+                }
             }
         }
 
@@ -375,6 +378,14 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             UpdateScreenLocal();
             UpdateScanNode();
             _initialized = true;
+        }
+
+        // Registered from instantiation, so a drill not yet started (or deactivated
+        // before its Start) still holds RemoveAllRuntimeDrills to its scene-wide scan.
+        private void Awake()
+        {
+            if (!ActiveDrills.Contains(this))
+                ActiveDrills.Add(this);
         }
 
         private void Start()
@@ -938,94 +949,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return null;
         }
 
-        private void EnsureBundledSparkEffect()
-        {
-            if (_bundledSparkEffect != null)
-                return;
-
-            GameObject prefab = ContractAssetLoader.BreachDrillSparkEffectPrefab;
-            if (prefab == null)
-                return;
-
-            try
-            {
-                _bundledSparkEffect = Instantiate(prefab, transform, false);
-                _bundledSparkEffect.name = "DrillBundledSparks";
-                _bundledSparkEffect.transform.localPosition = Vector3.zero;
-                _bundledSparkEffect.transform.localRotation = Quaternion.identity;
-                _bundledSparkEffect.transform.localScale = Vector3.one * BundledSparkEffectScale;
-
-                _bundledSparkSystems = _bundledSparkEffect.GetComponentsInChildren<ParticleSystem>(true);
-                for (int i = 0; i < _bundledSparkSystems.Length; i++)
-                {
-                    ParticleSystem system = _bundledSparkSystems[i];
-                    if (system == null)
-                        continue;
-
-                    var main = system.main;
-                    main.playOnAwake = false;
-                    main.loop = true;
-                    main.scalingMode = ParticleSystemScalingMode.Hierarchy;
-                    main.simulationSpace = ParticleSystemSimulationSpace.World;
-                    main.startLifetime = new ParticleSystem.MinMaxCurve(0.06f, 0.16f);
-                    main.startSpeed = new ParticleSystem.MinMaxCurve(0.28f, 0.85f);
-                    main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.075f);
-                    main.gravityModifier = new ParticleSystem.MinMaxCurve(0.45f);
-                    main.maxParticles = 120;
-                    main.startColor = new ParticleSystem.MinMaxGradient(
-                        new Color(1f, 0.96f, 0.72f, 1f),
-                        new Color(1f, 0.52f, 0.08f, 1f));
-                    var emission = system.emission;
-                    emission.enabled = true;
-                    emission.rateOverTime = new ParticleSystem.MinMaxCurve(95f);
-
-                    var shape = system.shape;
-                    if (shape.enabled)
-                    {
-                        shape.angle = 18f;
-                        shape.radius = 0.004f;
-                    }
-
-                    var noise = system.noise;
-                    noise.enabled = false;
-                    var velocity = system.velocityOverLifetime;
-                    velocity.enabled = false;
-                    var force = system.forceOverLifetime;
-                    force.enabled = false;
-
-                    system.transform.localPosition = Vector3.zero;
-                    system.transform.localRotation = Quaternion.identity;
-                    system.transform.localScale = Vector3.one;
-
-                    ParticleSystemRenderer renderer = system.GetComponent<ParticleSystemRenderer>();
-                    PrepareMechanicalSparkRenderer(renderer, replaceMaterial: true);
-                    system.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-                }
-
-                Light[] lights = _bundledSparkEffect.GetComponentsInChildren<Light>(true);
-                for (int i = 0; i < lights.Length; i++)
-                {
-                    Light light = lights[i];
-                    if (light == null)
-                        continue;
-
-                    light.color = new Color(1f, 0.72f, 0.24f, 1f);
-                    light.range = Mathf.Max(Mathf.Min(light.range, 2.6f), 1.6f);
-                    light.intensity = Mathf.Max(Mathf.Min(light.intensity, 2.4f), 1.6f);
-                }
-
-                ContractsBootstrap.Log?.LogInfo($"[MoonContracts.ShadowRaid] Attached bundled drill spark effect '{prefab.name}' with {_bundledSparkSystems.Length} particle system(s).");
-            }
-            catch (Exception e)
-            {
-                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.ShadowRaid] Failed attaching bundled drill spark effect: {e.Message}");
-                if (_bundledSparkEffect != null)
-                    Destroy(_bundledSparkEffect);
-                _bundledSparkEffect = null;
-                _bundledSparkSystems = null;
-            }
-        }
-
         private static void PrepareMechanicalSparkRenderer(ParticleSystemRenderer renderer, bool replaceMaterial, bool preserveMotion = false)
         {
             if (renderer == null)
@@ -1149,25 +1072,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
 
             return null;
-        }
-
-        private static Material TryGetInGameParticleMaterial()
-        {
-            try
-            {
-                PlayerControllerB player = StartOfRound.Instance != null
-                    ? StartOfRound.Instance.localPlayerController
-                    : null;
-                ParticleSystem blood = player != null ? player.bloodParticle : null;
-                ParticleSystemRenderer renderer = blood != null
-                    ? blood.GetComponent<ParticleSystemRenderer>()
-                    : null;
-                return renderer != null ? renderer.sharedMaterial : null;
-            }
-            catch
-            {
-                return null;
-            }
         }
 
         private static void SetMaterialColorIfPresent(Material material, string property, Color color)
@@ -1597,36 +1501,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 }
             }
 
-            if (_bundledSparkSystems != null && _bundledSparkSystems.Length > 0)
-            {
-                if (_bundledSparkEffect != null && _bundledSparkEffect.activeSelf != running)
-                    _bundledSparkEffect.SetActive(running);
-
-                if (running && _bundledSparkEffect != null)
-                {
-                    BreachContainerController container = ResolveAttachedContainer();
-                    if (container != null)
-                        PositionSparkEmitterAtContact(_bundledSparkEffect.transform, container);
-                }
-
-                for (int i = 0; i < _bundledSparkSystems.Length; i++)
-                {
-                    ParticleSystem system = _bundledSparkSystems[i];
-                    if (system == null)
-                        continue;
-
-                    if (running && !system.isPlaying)
-                    {
-                        system.Clear(true);
-                        system.Play(true);
-                        system.Emit(18);
-                    }
-                    else if (!running && system.isPlaying)
-                    {
-                        system.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-                    }
-                }
-            }
             if (_sparks != null)
             {
                 var emission = _sparks.emission;
@@ -1816,7 +1690,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         private void MaybeLogDebugHierarchy()
         {
-            if (_loggedDebugHierarchy || !BlacksiteDebugLogsEnabled())
+            if (_loggedDebugHierarchy || !Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteDiagnostics.Enabled)
                 return;
 
             _loggedDebugHierarchy = true;
@@ -1995,31 +1869,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 $"rotatingBit='{(_rotatingBit != null ? GetTransformPath(_rotatingBit) : "null")}'.");
         }
 
-        private Transform FindRendererClosestToTip()
-        {
-            if (_drillTip == null)
-                return null;
-
-            Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
-            Transform best = null;
-            float bestSqr = 0.18f * 0.18f;
-            for (int i = 0; i < renderers.Length; i++)
-            {
-                Renderer renderer = renderers[i];
-                if (renderer == null || renderer.transform == transform)
-                    continue;
-
-                float sqr = (renderer.bounds.center - _drillTip.position).sqrMagnitude;
-                if (sqr >= bestSqr)
-                    continue;
-
-                bestSqr = sqr;
-                best = renderer.transform;
-            }
-
-            return best;
-        }
-
         private static Transform FindChildByNameToken(Transform root, string token)
         {
             if (root == null || string.IsNullOrWhiteSpace(token))
@@ -2096,11 +1945,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
 
             return false;
-        }
-
-        private static bool BlacksiteDebugLogsEnabled()
-        {
-            return ContractsBootstrap.ShadowRaidDebugEnabled != null && ContractsBootstrap.ShadowRaidDebugEnabled.Value;
         }
 
         private void PositionSparkEmitterAtContact(Transform emitter, BreachContainerController container)
@@ -2213,16 +2057,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         private void ClearSparkParticles()
         {
-            if (_bundledSparkSystems != null)
-            {
-                for (int i = 0; i < _bundledSparkSystems.Length; i++)
-                {
-                    ParticleSystem system = _bundledSparkSystems[i];
-                    if (system != null)
-                        system.Clear(true);
-                }
-            }
-
             if (_sparks != null)
                 _sparks.Clear(true);
         }
@@ -2283,8 +2117,8 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             PublishDrillProgression(container != null ? container.NetworkId : _containerNetworkId.Value, completed: true);
             StopDrillLoopAudio();
             // The container plays its own door-open one-shot on every peer from StartOpenAnimationLocal
-            // (via _openState / OpenContainerLocal). Playing this one as well only doubled the sound on
-            // the host, so it now covers the no-container fallback alone.
+            // (via _openState / OpenContainerLocal). Playing this one as well would double the sound on
+            // the host, so it covers the no-container fallback alone.
             if (container == null)
                 PlayDoorOpeningSound(null);
 
@@ -2664,11 +2498,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (!_scanNodeStaticsApplied)
             {
                 _scanNodeStaticsApplied = true;
-                _scanNode.headerText = _displayName;
-                _scanNode.maxRange = 30;
-                _scanNode.minRange = 1;
-                _scanNode.requiresLineOfSight = false;
-                _scanNode.nodeType = 0;
+                ScanNodePolicy.Apply(_scanNode, ScanNodeRole.Pickup, ScanNodePolicy.PointOfInterest, _displayName, _scanNode.subText);
                 _scanNode.scrapValue = 0;
             }
 
@@ -2760,17 +2590,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private void HandleDropTransition()
         {
             bool held = HeldByPlayer();
-            if (held && !_wasHeldLastFrame)
-                _heldStateLogAt = Time.time + 0.5f;
-            else if (!held)
-                _heldStateLogAt = 0f;
-
-            if (held && _heldStateLogAt > 0f && Time.time >= _heldStateLogAt)
-            {
-                _heldStateLogAt = 0f;
-                LogHeldState();
-            }
-
             if (_wasHeldLastFrame && !held && !_attached.Value && !_completed.Value)
             {
                 _lastReleasedAt = Time.time;
@@ -2970,86 +2789,6 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return false;
         }
 
-        /// <summary>
-        /// #455 diagnostic. One Info line shortly after the drill is picked up, capturing everything
-        /// that decides whether the carried mesh can be seen: what vanilla parented it to, where that
-        /// anchor sits relative to the holder's camera, and each renderer's state. The carried drill
-        /// has been reported invisible in first person while vanilla reports the item as held (input
-        /// watchdog: <c>held='Shadow Raid Drill' twoHandedItem=True</c>); this is the evidence the fix
-        /// is built on. Reads renderer bounds, so it must stay a one-shot rather than a poll.
-        /// </summary>
-        private void LogHeldState()
-        {
-            if (_prop == null || _heldStateLogsEmitted >= MaxHeldStateLogs)
-                return;
-
-            _heldStateLogsEmitted++;
-            PlayerControllerB holder = _prop.playerHeldBy;
-            Transform anchor = _prop.parentObject;
-            string anchorKind = "none";
-            if (anchor != null)
-            {
-                if (holder != null && anchor == holder.localItemHolder)
-                    anchorKind = "localItemHolder";
-                else if (holder != null && anchor == holder.serverItemHolder)
-                    anchorKind = "serverItemHolder";
-                else
-                    anchorKind = anchor.name;
-            }
-
-            Camera cam = holder != null ? holder.gameplayCamera : null;
-            string cameraRelation = "n/a";
-            if (cam != null)
-            {
-                Vector3 toItem = transform.position - cam.transform.position;
-                float forwardDot = toItem.sqrMagnitude > 0.0001f ? Vector3.Dot(cam.transform.forward, toItem.normalized) : 0f;
-                cameraRelation = $"dist={toItem.magnitude:0.00}, forwardDot={forwardDot:0.00}, viewport={FormatVector(cam.WorldToViewportPoint(transform.position))}, nearClip={cam.nearClipPlane:0.000}";
-            }
-
-            var sb = new StringBuilder(768);
-            sb.Append("[MoonContracts.ShadowRaid] Drill held state: holder=")
-              .Append(holder != null ? holder.playerUsername : "null")
-              .Append(holder != null && holder.IsOwner ? " (local)" : string.Empty)
-              .Append(", isHeld=").Append(_prop.isHeld)
-              .Append(", isPocketed=").Append(_prop.isPocketed)
-              .Append(", heldServer=").Append(_prop.heldByPlayerOnServer)
-              .Append(", anchor=").Append(anchorKind)
-              .Append(", anchorPos=").Append(anchor != null ? FormatVector(anchor.position) : "null")
-              .Append(", itemPos=").Append(FormatVector(transform.position))
-              .Append(", parent=").Append(transform.parent != null ? transform.parent.name : "null")
-              .Append(", lossyScale=").Append(FormatVector(transform.lossyScale))
-              .Append(", layer=").Append(gameObject.layer)
-              .Append(", activeInHierarchy=").Append(gameObject.activeInHierarchy)
-              .Append(", positionOffset=").Append(_prop.itemProperties != null ? FormatVector(_prop.itemProperties.positionOffset) : "null")
-              .Append(", rotationOffset=").Append(_prop.itemProperties != null ? FormatVector(_prop.itemProperties.rotationOffset) : "null")
-              .Append(", bodyVisualActive=").Append(_bodyVisual != null && _bodyVisual.gameObject.activeInHierarchy)
-              .Append(", camera: ").Append(cameraRelation);
-
-            Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
-            sb.Append(", renderers=").Append(renderers.Length);
-            for (int i = 0; i < renderers.Length; i++)
-            {
-                Renderer renderer = renderers[i];
-                if (renderer == null || renderer is ParticleSystemRenderer)
-                    continue;
-
-                Material material = renderer.sharedMaterial;
-                sb.Append(" | ").Append(renderer.name)
-                  .Append(": enabled=").Append(renderer.enabled)
-                  .Append(", active=").Append(renderer.gameObject.activeInHierarchy)
-                  .Append(", forceOff=").Append(renderer.forceRenderingOff)
-                  .Append(", isVisible=").Append(renderer.isVisible)
-                  .Append(", layer=").Append(renderer.gameObject.layer)
-                  .Append(", boundsCenter=").Append(FormatVector(renderer.bounds.center))
-                  .Append(", boundsSize=").Append(FormatVector(renderer.bounds.size))
-                  .Append(", material=").Append(material != null ? material.name : "null")
-                  .Append(", shader=").Append(material != null && material.shader != null ? material.shader.name : "null");
-            }
-
-            ContractsBootstrap.Log?.LogInfo(sb.ToString());
-            HeldItemFrameDiagnostics.Log("[MoonContracts.ShadowRaid] Drill", _prop, ResolveVisualRoot(), "drill");
-        }
-
         private void LogLoosePickupState(string reason)
         {
             if (_prop == null)
@@ -3094,9 +2833,14 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             {
                 obj.tag = tag;
             }
-            catch
+            catch (Exception e)
             {
-                // The tag is created by the base game; leave the current tag if another runtime strips it.
+                if (LogGate.Once("Contracted.ShadowRaid.drillTagMissing." + tag))
+                {
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts.ShadowRaid] Could not set tag '{tag}' on drill part '{obj.name}': {e.GetType().Name}: {e.Message}; " +
+                        "the part keeps its tag, so the drill may not be grabbable; check that this game version defines the tag.");
+                }
             }
         }
     }

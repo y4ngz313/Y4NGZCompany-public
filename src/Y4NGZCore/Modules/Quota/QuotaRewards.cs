@@ -13,8 +13,11 @@ namespace Y4NGZCore.Modules.Quota
     /// new kind instead.
     ///
     /// The set is open. A feature assembly may define and provide its own kind without any
-    /// Y4NGZCore change; the three below are the ones that already exist in the shipped quota
-    /// milestone configuration.
+    /// Y4NGZCore change. Five are defined here: <see cref="Credits"/>, <see cref="Tokens"/> and
+    /// <see cref="ShipFuel"/> are the kinds the shipped quota milestone configuration pays, and
+    /// <see cref="ShipUpgrade"/> and <see cref="NextLandingItem"/> are the two broker-delivered
+    /// contract-effect kinds (#1702). Those two name <em>which</em> upgrade or item through
+    /// <see cref="QuotaRewardGrant.TargetId"/>; the first three carry no target.
     /// </summary>
     public static class QuotaRewardKinds
     {
@@ -35,6 +38,20 @@ namespace Y4NGZCore.Modules.Quota
         /// than <c>fuel</c> so a future facility-generator fuel never collides with it.
         /// </summary>
         public const string ShipFuel = "ship_fuel";
+
+        /// <summary>
+        /// One ship upgrade, granted through the ship's own refit path without charging credits.
+        /// Amount is the number of levels to grant (normally 1).
+        /// <see cref="QuotaRewardGrant.TargetId"/> is the upgrade's stable enum name, matched
+        /// case-insensitively by the provider; a blank target cannot be paid.
+        /// </summary>
+        public const string ShipUpgrade = "ship_upgrade";
+
+        /// <summary>
+        /// Items delivered with the next landing. Amount is the quantity.
+        /// <see cref="QuotaRewardGrant.TargetId"/> is the item id; a blank target cannot be paid.
+        /// </summary>
+        public const string NextLandingItem = "next_landing_item";
     }
 
     /// <summary>
@@ -90,12 +107,15 @@ namespace Y4NGZCore.Modules.Quota
 
     /// <summary>
     /// One reward offered to a provider. Neutral by construction: no milestone type, no config
-    /// entry, no feature enum — a stable kind ID, a stable action ID, and a number.
+    /// entry, no feature enum — a stable kind ID, a stable action ID, a number, and for the
+    /// targeted kinds (<see cref="QuotaRewardKinds.ShipUpgrade"/>,
+    /// <see cref="QuotaRewardKinds.NextLandingItem"/>) a target ID string.
     /// </summary>
     public readonly struct QuotaRewardGrant
     {
         private readonly string _rewardKind;
         private readonly string _actionId;
+        private readonly string _targetId;
 
         /// <summary>
         /// Stable reward kind, e.g. <see cref="QuotaRewardKinds.Credits"/>. Normalized on
@@ -107,9 +127,22 @@ namespace Y4NGZCore.Modules.Quota
         /// Stable, save-persisted identity of this exact payout, unique per save. The shipped
         /// shape is <c>q{quota}:{kind}</c> — for example <c>q3:tokens</c>. Providers must treat
         /// a repeated action ID as idempotent: the offering ledger re-offers deferred actions,
-        /// and replays them for late joiners.
+        /// and replays them for late joiners. The action ID alone is the identity:
+        /// <see cref="TargetId"/> and <see cref="Amount"/> describe what it pays, never which
+        /// payout it is.
         /// </summary>
         public string ActionId => _actionId ?? string.Empty;
+
+        /// <summary>
+        /// What a targeted kind pays: the upgrade's enum name for
+        /// <see cref="QuotaRewardKinds.ShipUpgrade"/>, the item id for
+        /// <see cref="QuotaRewardKinds.NextLandingItem"/>. Never null; trimmed on construction,
+        /// original case kept (the provider decides how to match it). Empty for the untargeted
+        /// kinds and for every grant built with the four- or five-argument constructor.
+        /// <see cref="IsPayable"/> does not inspect it: a provider for a targeted kind answers a
+        /// blank or unknown target itself.
+        /// </summary>
+        public string TargetId => _targetId ?? string.Empty;
 
         /// <summary>The completed-quota count that earned this reward. Informational.</summary>
         public readonly int Quota;
@@ -136,9 +169,21 @@ namespace Y4NGZCore.Modules.Quota
         }
 
         public QuotaRewardGrant(string rewardKind, string actionId, int quota, double amount, bool isReplay)
+            : this(rewardKind, actionId, quota, amount, isReplay, string.Empty)
+        {
+        }
+
+        public QuotaRewardGrant(
+            string rewardKind,
+            string actionId,
+            int quota,
+            double amount,
+            bool isReplay,
+            string targetId)
         {
             _rewardKind = ModuleCapabilityRegistry.Normalize(rewardKind);
             _actionId = (actionId ?? string.Empty).Trim();
+            _targetId = (targetId ?? string.Empty).Trim();
             Quota = quota;
             Amount = amount;
             IsReplay = isReplay;
@@ -152,9 +197,12 @@ namespace Y4NGZCore.Modules.Quota
         public bool IsPayable =>
             RewardKind.Length > 0 && ActionId.Length > 0 && Amount > 0d && !double.IsNaN(Amount);
 
-        /// <summary>This offer with <see cref="IsReplay"/> set, for a deferred retry.</summary>
+        /// <summary>
+        /// This offer with <see cref="IsReplay"/> set, for a deferred retry. Every other field,
+        /// <see cref="TargetId"/> included, is kept.
+        /// </summary>
         public QuotaRewardGrant AsReplay() =>
-            new QuotaRewardGrant(RewardKind, ActionId, Quota, Amount, true);
+            new QuotaRewardGrant(RewardKind, ActionId, Quota, Amount, true, TargetId);
     }
 
     /// <summary>
@@ -218,7 +266,12 @@ namespace Y4NGZCore.Modules.Quota
         ///
         /// <para>Implementations must be idempotent per
         /// <see cref="QuotaRewardGrant.ActionId"/>. Retries are the normal path, not the
-        /// exceptional one.</para>
+        /// exceptional one. The key is the action ID alone; a re-offer of a paid action with a
+        /// different <see cref="QuotaRewardGrant.TargetId"/> or amount is still the same payout.
+        /// A provider with no save of its own (credits, ship upgrades) de-duplicates per host
+        /// session — it remembers the action IDs it answered Granted, and forgets them on a new
+        /// host session and on a run reset — because the offering feature's persisted ledger is
+        /// what stops a consumed action being offered again in a later session.</para>
         ///
         /// <para>A throwing provider is treated as <see cref="QuotaRewardResult.Deferred"/> by
         /// <see cref="QuotaRewardBroker.Offer"/>, so an exception can never silently burn a

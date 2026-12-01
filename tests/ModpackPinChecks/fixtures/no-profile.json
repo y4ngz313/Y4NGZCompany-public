@@ -1,0 +1,6 @@
+{
+  "packages": {
+    "TeamXiaolan-DawnLib": { "is_deprecated": false, "latest": { "version_number": "0.9.27" }, "versions": { "0.9.26": { "is_active": true }, "0.9.27": { "is_active": true } } },
+    "Y4NGZ313-Y4NGZCore": { "is_deprecated": false, "latest": { "version_number": "1.2.0" }, "versions": { "1.2.0": { "is_active": true } } }
+  }
+}

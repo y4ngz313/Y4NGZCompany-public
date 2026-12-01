@@ -63,11 +63,6 @@ namespace Y4NGZCompany.Contracts.Whistleblower
 
             if (_combatTarget == null)
                 return;
-            if (!_corneredTipShown)
-            {
-                _corneredTipShown = true;
-                ShowTipClientRpc(TipTitle, "His escape is blocked. Keep your distance.", true);
-            }
             if (distance <= PunchRange && Time.time >= _nextPunchAt && HasClearPunchLine(_combatTarget))
             {
                 BeginPunchServer(_combatTarget);

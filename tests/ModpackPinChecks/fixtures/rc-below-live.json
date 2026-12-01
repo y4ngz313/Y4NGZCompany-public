@@ -1,0 +1,10 @@
+{
+  "packages": {
+    "BepInEx-BepInExPack": { "is_deprecated": false, "latest": { "version_number": "5.4.2100" }, "versions": { "5.4.2100": { "is_active": true } } },
+    "TeamXiaolan-DawnLib": { "is_deprecated": false, "latest": { "version_number": "0.9.27" }, "versions": { "0.9.27": { "is_active": true } } },
+    "Y4NGZ313-Y4NGZCore": { "is_deprecated": false, "latest": { "version_number": "1.3.0" }, "versions": { "1.3.0": { "is_active": true } } },
+    "Y4NGZ313-Y4NGZInteractions": { "is_deprecated": false, "latest": { "version_number": "1.0.7" }, "versions": { "1.0.7": { "is_active": true } } },
+    "Y4NGZ313-Y4NGZUI": { "is_deprecated": false, "latest": { "version_number": "2.0.0" }, "versions": { "2.0.0": { "is_active": true } } }
+  },
+  "profile": { "name": "Y4NGZCompany", "mods": [ { "fullName": "ShaosilGaming-GeneralImprovements-1.5.5", "enabled": false }, { "fullName": "TeamXiaolan-DawnLib-0.9.27", "enabled": true } ] }
+}

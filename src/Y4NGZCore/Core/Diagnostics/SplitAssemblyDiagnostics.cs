@@ -56,11 +56,6 @@ namespace Y4NGZCore.Diagnostics
 
         private static readonly string[] LegacyAssemblyNames =
         {
-            "LGUContractHUD",
-            "LGUShipSystems",
-            "LGUTerminal",
-            "LGUShop",
-            "LGUMonitorTakeover",
             "Bundy"
         };
 

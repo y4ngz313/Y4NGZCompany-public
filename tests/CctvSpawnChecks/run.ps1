@@ -35,14 +35,24 @@ param(
     [switch]$NoSupport,
     [switch]$DisableMainframe,
     [switch]$DisableCompanyStashes,
+    # Every mainframe player route is refused for the round: no physical mainframe, the hidden alarm owner carries it.
+    [switch]$NoMainframeRoute,
     # Equivalence runs: spawn the synced props in the frame before the dungeon event (every other gate unchanged).
     [switch]$SyncedPropsBeforeEvent,
+    # #1433: the CCTV terminal counts as purchased, so the support camera injector runs its search (SUPPORT_SEARCH_SLICE).
+    [switch]$Purchased,
+    # Fixture-only LethalCCTV config values, each 'Section|Key=Value' (e.g. 'Camera Placement|Aim Diversity Weight=0').
+    # Applied to the fresh cfg before binding; an unknown key or unparseable value fails the run.
+    [string[]]$ConfigOverride,
     [string[]]$Compare,
     [string]$RippedAssets = 'C:\Unity\Projects\LethalModAssets_v2\AssetRipperOutput\ExportedProject\Assets',
     [string]$GameManagedDirectory = "${env:ProgramFiles(x86)}/Steam/steamapps/common/Lethal Company/Lethal Company_Data/Managed",
     [string]$BepInExRoot = "$env:APPDATA/com.kesomannen.gale/lethal-company/profiles/Current/BepInEx"
 )
 $ErrorActionPreference = 'Stop'
+foreach ($item in $ConfigOverride) {
+    if ($item -notmatch '^[^|=]+\|[^|=]+=') { throw "-ConfigOverride item '$item' must be Section|Key=Value (e.g. 'Camera Placement|Aim Diversity Weight=0')." }
+}
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 function Resolve-FullPath([string]$path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path) }
 function Get-ArtifactsPath([string[]]$extra) {
@@ -225,9 +235,12 @@ try {
     $runtimeSources = @('CctvSpawnFixture.cs', 'StashEvidence.cs', 'SpawnInstrumentation.cs', 'CctvSpawnFramePacer.cs', 'FixtureRoundManager.cs', 'FixtureStartOfRound.cs',
         'FixtureEntranceTeleport.cs', 'FixtureKillLocalPlayer.cs', 'FixtureLungProp.cs', 'FixtureScanNode.cs', 'FixtureInteractTrigger.cs',
         'FixtureSpawnSyncedObject.cs')
-    $runtimeSources += @('MainframePlacementChecks.cs', 'FeatureOverrides.cs')
-    Get-ChildItem -LiteralPath $runtimeFolder -Filter '*.cs' | Where-Object { $runtimeSources -notcontains $_.Name } | Remove-Item -Force
+    $runtimeSources += @('MainframePlacementChecks.cs', 'ExteriorEntranceCameraChecks.cs', 'FeatureOverrides.cs', 'FixtureEnemyAICollisionDetect.cs')
+    # Native rows that live with the Unity-free regression rows (excluded from that build) and run here.
+    $nativeSources = @('CameraDamageNativeChecks.cs', 'SecurityDroneHitNativeChecks.cs')
+    Get-ChildItem -LiteralPath $runtimeFolder -Filter '*.cs' | Where-Object { $runtimeSources -notcontains $_.Name -and $nativeSources -notcontains $_.Name } | Remove-Item -Force
     foreach ($source in $runtimeSources) { Copy-IfChanged (Join-Path $PSScriptRoot $source) (Join-Path $runtimeFolder $source) }
+    foreach ($source in $nativeSources) { Copy-IfChanged (Join-Path $PSScriptRoot "../CctvGameplayRegression/$source") (Join-Path $runtimeFolder $source) }
     Copy-IfChanged (Join-Path $PSScriptRoot 'CctvSpawnLaunch.cs') (Join-Path $editorFolder 'CctvSpawnLaunch.cs')
     # TMP's default face in the game (LiberationSans SDF); the fixture builds its font asset from the source .ttf.
     $fontFolder = Join-Path $ProjectDirectory 'Assets/CctvFonts'
@@ -255,13 +268,14 @@ try {
         "cctv $cctvHash  <=  $CctvAssembly"
         "core $coreHash  <=  $CoreAssembly"
         "assets  <=  $CctvAssetDirectory ; $CoreAssetDirectory"
-        "interior $Flow (scene settings $Scene) seed=$Seed lengthMultiplier=$LengthMultiplier frameRate=$FrameRate tailFrames=$TailFrames support=$(-not $NoSupport) syncedPropsBeforeEvent=$([bool]$SyncedPropsBeforeEvent)  <=  $RippedAssets"
+        "interior $Flow (scene settings $Scene) seed=$Seed lengthMultiplier=$LengthMultiplier frameRate=$FrameRate tailFrames=$TailFrames support=$(-not $NoSupport) syncedPropsBeforeEvent=$([bool]$SyncedPropsBeforeEvent) purchased=$(([bool]$Purchased).ToString().ToLowerInvariant())  <=  $RippedAssets"
         "editor $UnityEditor"
         "git $((& git -C $repoRoot rev-parse --short HEAD).Trim()) dirty=$([bool](& git -C $repoRoot status --porcelain))"
     )
     if ($DisableMainframe -or $DisableCompanyStashes) {
         $manifest += "featureOverrides mainframeEnabled=$(-not $DisableMainframe) companyStashesEnabled=$(-not $DisableCompanyStashes) (requested; fixture reports bound values)"
     }
+    foreach ($item in $ConfigOverride) { $manifest += "config-override=$item" }
     if ($StashCaptureDirectory) { $manifest += "stashCapture $StashCaptureDirectory (timing pass only; graphics enabled)" }
     Get-ChildItem -LiteralPath $candidate -File | Where-Object { $_.Name -match '\.(bundle|meshbundle|json)$' } | Sort-Object Name | ForEach-Object {
         $manifest += "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
@@ -294,7 +308,10 @@ try {
         if ($NoSupport) { $arguments += '-noSupport' }
         if ($DisableMainframe) { $arguments += '-disableMainframe' }
         if ($DisableCompanyStashes) { $arguments += '-disableCompanyStashes' }
+        if ($NoMainframeRoute) { $arguments += '-noMainframeRoute' }
         if ($SyncedPropsBeforeEvent) { $arguments += '-syncedPropsBeforeEvent' }
+        if ($Purchased) { $arguments += '-purchased' }
+        foreach ($item in $ConfigOverride) { $arguments += @('-configOverride', ('"' + $item + '"')) }
         if ($StashCaptureDirectory -and $name -eq 'timing') {
             $arguments += @('-stashCaptureDirectory', ('"' + $StashCaptureDirectory + '"'))
         } else {
@@ -316,7 +333,7 @@ try {
             Add-PassFailure $name $(if ($timedOut) { 'timed out' } else { "failed (exit $($process.ExitCode))" })
         }
         if ($hasResults) {
-            foreach ($line in (Get-Content -LiteralPath $results | Where-Object { $_ -match '^(SPAWN_\w+|MOUNT_(COUNTS|PROBE|VETO)|ALARM_(SOCKET_SIZES|EVIDENCE)|FIXTURE_(WORLD|SYNCED_MARKERS|EVENT|LOAD_WINDOW|APPARATUS|BOOT|TMP|NAVMESH|INSTRUMENTATION|LOG|NOTE|EXCEPTION|PATCH_FAILURE|FEATURE_OVERRIDES|MAINFRAME_OWNER)|FAIL) ' })) {
+            foreach ($line in (Get-Content -LiteralPath $results | Where-Object { $_ -match '^(SPAWN_\w+|SUPPORT_SEARCH_SLICE|CONFIG_OVERRIDE|CAMERA_DAMAGE(?:_NOTE|_DETAIL)?|DRONE_HIT(?:_NOTE|_DETAIL)?|MOUNT_(COUNTS|PROBE|VETO)|ALARM_(SOCKET_SIZES|EVIDENCE)|FIXTURE_(WORLD|SYNCED_MARKERS|EVENT|LOAD_WINDOW|APPARATUS|BOOT|TMP|NAVMESH|INSTRUMENTATION|LOG|NOTE|EXCEPTION|PATCH_FAILURE|FEATURE_OVERRIDES|MAINFRAME_OWNER)|FAIL) ' })) {
                 Write-Host $line
                 $summary.Add("[$name] $line")
             }
@@ -332,7 +349,7 @@ try {
         if (Test-Path -LiteralPath $mainframes) { Get-Content -LiteralPath $mainframes | ForEach-Object { Write-Host $_; $summary.Add("[$name] $_") } }
         else { Add-PassFailure $name 'omitted mainframe placement evidence' }
         if ($hasResults) {
-            Get-Content -LiteralPath $results | Where-Object { $_ -match '^MAINFRAME_(NATIVE|LAST_RESORT) ' } |
+            Get-Content -LiteralPath $results | Where-Object { $_ -match '^(MAINFRAME_(NATIVE|LAST_RESORT)|PLACEMENT_NATIVE|EXTERIOR_CAMERA_NATIVE) ' } |
                 ForEach-Object { Write-Host $_; $summary.Add("[$name] $_") }
         }
         # A hung editor would hang the next pass too.

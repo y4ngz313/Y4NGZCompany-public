@@ -12,7 +12,7 @@ foreach ($clip in $manifest.clips) {
     if (!(Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $clip.sourceSha256) { throw "Audio master changed; rebuild compressed audio: $($clip.source)" }
     $expected[[IO.Path]::GetFullPath($path)] = $true
 }
-$actual = @('bundy', 'contracts\WasteDisposal', 'contracts\Payload') | ForEach-Object {
+$actual = @('bundy', 'contracts\WasteDisposal', 'contracts\Payload', 'contracts\Survey', 'contracts\PestControl') | ForEach-Object {
     Get-ChildItem -LiteralPath (Join-Path $RepoRoot "src\Y4NGZCompany\assets\audio\$_") -Filter '*.wav' -File
 }
 if (@($actual).Count -ne $expected.Count) { throw 'Audio master inventory changed; regenerate the compressed audio manifest.' }

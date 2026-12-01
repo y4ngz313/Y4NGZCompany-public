@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
+using Y4NGZCore;
+using Y4NGZCore.Interop;
 
 namespace Y4NGZCompany.Core.Compat
 {
@@ -143,27 +145,24 @@ namespace Y4NGZCompany.Core.Compat
         internal readonly struct ResolvedSurface
         {
             internal ResolvedSurface(
-                int apiIndex,
                 MeshRenderer renderer,
                 int materialIndex,
                 GeneralImprovementsMonitorDescriptor descriptor)
             {
-                ApiIndex = apiIndex;
                 Renderer = renderer;
                 MaterialIndex = materialIndex;
                 Descriptor = descriptor;
             }
 
-            internal int ApiIndex { get; }
             internal MeshRenderer Renderer { get; }
             internal int MaterialIndex { get; }
             internal GeneralImprovementsMonitorDescriptor Descriptor { get; }
         }
 
         /// <summary>
-        /// GI's API wall power. The separate map screen is intentionally not
-        /// represented by this value; callers use it only for API small-screen
-        /// ribbons which should disappear with GI's own wall content.
+        /// GI's API wall power: true when GI reports its monitors on, or when the state
+        /// cannot be read. The separate map screen is intentionally not represented by this
+        /// value.
         /// </summary>
         internal static bool MonitorsPoweredOn()
         {
@@ -256,54 +255,6 @@ namespace Y4NGZCompany.Core.Compat
         }
 
         /// <summary>
-        /// Resolves ONE GI screen by its mesh name (#676) — "Screen9", "9" and
-        /// "screen 9" all select <c>Monitors/TopGroupM/Screen9</c>.
-        ///
-        /// <para>Additive: the existing enumerators deal in whole sets (the wall, the
-        /// announcement row), and neither can express "just this one slot", which is what
-        /// a configurable single-slot consumer needs. Matching is on the LAST path segment
-        /// of <see cref="GeneralImprovementsMonitorDescriptor.Name"/> because that name is
-        /// a path relative to the MonitorGroup root, and the group nesting
-        /// (<c>Monitors/TopGroupM/</c>) is a GI layout detail a config value should not
-        /// have to spell out.</para>
-        /// </summary>
-        internal static bool TryResolveScreenByName(
-            string screenName,
-            out MeshRenderer renderer,
-            out int materialIndex)
-        {
-            renderer = null;
-            materialIndex = 0;
-            string wanted = NormalizeScreenName(screenName);
-            if (wanted.Length == 0) return false;
-
-            List<ResolvedSurface> api = EnumerateResolvedApiSurfaces();
-            for (int i = 0; i < api.Count; i++)
-            {
-                if (api[i].Renderer == null) continue;
-                if (!string.Equals(LastPathSegment(api[i].Descriptor.Name), wanted, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                renderer = api[i].Renderer;
-                materialIndex = api[i].MaterialIndex;
-                return true;
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// The single-surface target list for <see cref="TryResolveScreenByName"/>, shaped
-        /// to match the other enumerators so a property-block lease can consume it
-        /// unchanged (#676). Empty when the slot is absent or the wall is rebuilding.
-        /// </summary>
-        internal static List<(MeshRenderer renderer, int materialIndex)> EnumerateNamedScreenSurface(string screenName)
-        {
-            var result = new List<(MeshRenderer, int)>(1);
-            if (TryResolveScreenByName(screenName, out MeshRenderer renderer, out int materialIndex))
-                result.Add((renderer, materialIndex));
-            return result;
-        }
-
-        /// <summary>
         /// Every resolvable GI screen mesh name, in API order — diagnostics for #676, so a
         /// mis-set config slot can log what WAS available instead of failing silently.
         /// </summary>
@@ -324,74 +275,6 @@ namespace Y4NGZCompany.Core.Compat
             if (string.IsNullOrEmpty(path)) return string.Empty;
             int slash = path.LastIndexOf('/');
             return slash >= 0 && slash + 1 < path.Length ? path.Substring(slash + 1) : path;
-        }
-
-        /// <summary>Accepts "Screen9", "screen 9" and a bare "9" alike.</summary>
-        private static string NormalizeScreenName(string screenName)
-        {
-            if (string.IsNullOrWhiteSpace(screenName)) return string.Empty;
-            string compact = screenName.Trim().Replace(" ", string.Empty).Replace("_", string.Empty);
-            if (compact.Length == 0) return string.Empty;
-
-            bool allDigits = true;
-            for (int i = 0; i < compact.Length; i++)
-            {
-                if (compact[i] >= '0' && compact[i] <= '9') continue;
-                allDigits = false;
-                break;
-            }
-            return allDigits ? "Screen" + compact : compact;
-        }
-
-        /// <summary>
-        /// The upper row of GI small screens in left-to-right order. The pure
-        /// topology helper knows both stock layouts and falls back to geometry.
-        /// </summary>
-        internal static List<ResolvedSurface> EnumerateRibbonRow()
-        {
-            List<ResolvedSurface> api = EnumerateResolvedApiSurfaces();
-            var descriptors = new List<GeneralImprovementsMonitorDescriptor>(api.Count);
-            for (int i = 0; i < api.Count; i++) descriptors.Add(api[i].Descriptor);
-
-            int[] selected = GeneralImprovementsMonitorTopology.SelectRibbonRow(descriptors);
-            var result = new List<ResolvedSurface>(selected.Length);
-            for (int selectedIndex = 0; selectedIndex < selected.Length; selectedIndex++)
-            {
-                for (int i = 0; i < api.Count; i++)
-                {
-                    if (api[i].ApiIndex != selected[selectedIndex]) continue;
-                    result.Add(api[i]);
-                    break;
-                }
-            }
-            return result;
-        }
-
-        /// <summary>
-        /// Bounds for the GI row before MonitorRowSurface has bound it. This
-        /// keeps the director's observability gate cheap without requiring the
-        /// hidden vanilla face map to validate first.
-        /// </summary>
-        internal static bool TryGetRibbonRowBounds(out Bounds bounds)
-        {
-            bounds = new Bounds();
-            List<ResolvedSurface> row = EnumerateRibbonRow();
-            bool initialized = false;
-            for (int i = 0; i < row.Count; i++)
-            {
-                MeshRenderer renderer = row[i].Renderer;
-                if (renderer == null) continue;
-                if (!initialized)
-                {
-                    bounds = renderer.bounds;
-                    initialized = true;
-                }
-                else
-                {
-                    bounds.Encapsulate(renderer.bounds);
-                }
-            }
-            return initialized;
         }
 
         /// <summary>True when <paramref name="renderer"/> is one of GI's screens.</summary>
@@ -485,7 +368,11 @@ namespace Y4NGZCompany.Core.Compat
             try
             {
                 Type api = Type.GetType(MonitorsApiTypeName, throwOnError: false);
-                if (api == null) return;
+                if (api == null)
+                {
+                    WarnApiUnresolved("GeneralImprovements.API.MonitorsAPI");
+                    return;
+                }
 
                 _getMonitorAtIndex = api.GetMethod(
                     "GetMonitorAtIndex",
@@ -493,29 +380,51 @@ namespace Y4NGZCompany.Core.Compat
                     binder: null,
                     types: new[] { typeof(int) },
                     modifiers: null);
-                if (_getMonitorAtIndex == null) return;
+                if (_getMonitorAtIndex == null)
+                {
+                    WarnApiUnresolved("MonitorsAPI.GetMonitorAtIndex(int)");
+                    return;
+                }
 
                 Type info = _getMonitorAtIndex.ReturnType;
                 _meshRendererMember = FindMember(info, "MeshRenderer");
+                if (_meshRendererMember == null)
+                    WarnApiUnresolved("MonitorInfo.MeshRenderer");
                 _screenMaterialIndexMember = FindMember(info, "ScreenMaterialIndex");
                 _poweredOnMember = FindStaticMember(api, "PoweredOn");
             }
-            catch
+            catch (Exception ex)
             {
                 _getMonitorAtIndex = null;
                 _meshRendererMember = null;
                 _screenMaterialIndexMember = null;
                 _poweredOnMember = null;
+                WarnApiUnresolved($"MonitorsAPI binding ({ex.GetType().Name}: {ex.Message})");
             }
+        }
+
+        // One Warning per session, shared with Ship Systems' fuel monitor bridge through the same
+        // tag and bridge name, so one unresolved API is reported once.
+        private static void WarnApiUnresolved(string member)
+        {
+            PluginPresence.WarnShapeChanged(
+                CoreDiagnostics.Log,
+                "GeneralImprovements",
+                "monitor API",
+                PluginGuid,
+                member,
+                "ship monitor takeovers and readouts ignore GeneralImprovements' replacement monitors",
+                CorePlugin.PluginName,
+                CorePlugin.PluginVersion);
         }
 
         private static List<ResolvedSurface> EnumerateResolvedApiSurfaces()
         {
-            var raw = new List<(int index, MeshRenderer renderer, int materialIndex)>();
+            var raw = new List<(MeshRenderer renderer, int materialIndex)>();
             for (int i = 0; i < MaxMonitorProbeCount; i++)
             {
                 if (!TryGetScreen(i, out MeshRenderer renderer, out int materialIndex)) break;
-                raw.Add((i, renderer, materialIndex));
+                raw.Add((renderer, materialIndex));
             }
 
             Transform group = raw.Count > 0 ? FindMonitorGroupRoot(raw[0].renderer.transform) : null;
@@ -523,49 +432,14 @@ namespace Y4NGZCompany.Core.Compat
             for (int i = 0; i < raw.Count; i++)
             {
                 var item = raw[i];
-                ResolveHorizontalBounds(item.renderer, group, out float minX, out float maxX, out float centerY);
-                float centerX = (minX + maxX) * 0.5f;
-                string path = GetRelativePath(item.renderer.transform, group);
                 var descriptor = new GeneralImprovementsMonitorDescriptor(
-                    item.index,
-                    path,
-                    centerX,
-                    centerY,
-                    minX,
-                    maxX);
+                    GetRelativePath(item.renderer.transform, group));
                 result.Add(new ResolvedSurface(
-                    item.index,
                     item.renderer,
                     item.materialIndex,
                     descriptor));
             }
             return result;
-        }
-
-        private static void ResolveHorizontalBounds(
-            MeshRenderer renderer,
-            Transform group,
-            out float minX,
-            out float maxX,
-            out float centerY)
-        {
-            Bounds bounds = renderer.bounds;
-            minX = float.PositiveInfinity;
-            maxX = float.NegativeInfinity;
-            float minY = float.PositiveInfinity;
-            float maxY = float.NegativeInfinity;
-            for (int x = -1; x <= 1; x += 2)
-            for (int y = -1; y <= 1; y += 2)
-            for (int z = -1; z <= 1; z += 2)
-            {
-                Vector3 world = bounds.center + Vector3.Scale(bounds.extents, new Vector3(x, y, z));
-                Vector3 local = group != null ? group.InverseTransformPoint(world) : world;
-                minX = Mathf.Min(minX, local.x);
-                maxX = Mathf.Max(maxX, local.x);
-                minY = Mathf.Min(minY, local.y);
-                maxY = Mathf.Max(maxY, local.y);
-            }
-            centerY = (minY + maxY) * 0.5f;
         }
 
         private static Transform FindMonitorGroupRoot(Transform transform)

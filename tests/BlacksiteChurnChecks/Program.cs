@@ -7,10 +7,9 @@
 // edit that stops matching the fixture fails here. Python is not needed to run this suite.
 // Each section is a local function; a later wave appends its own after the last call below.
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
+using static Checks;
 
-void Check(bool value, string label) { if (!value) throw new Exception(label); }
-
-string root = FindRepoRoot();
+string root = RepoRoot.Find();
 var script = ChurnScript.Load(Path.Combine(root, ChurnScript.RelativePath));
 string fixturePath = Path.Combine(root, "tests/BlacksiteChurnChecks/fixtures/round3-89750-128470.txt");
 var fixture = ChurnPort.Load(fixturePath);
@@ -416,14 +415,4 @@ static string? AfterClock(string line, string marker)
     if (i < 0) return null;
     int space = line.IndexOf(' ', i + marker.Length);
     return space < 0 ? null : line.Substring(space + 1);
-}
-
-static string FindRepoRoot()
-{
-    foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
-    {
-        for (var dir = new DirectoryInfo(start); dir != null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "Y4NGZCompany.slnx"))) return dir.FullName;
-    }
-    throw new Exception("repo root not found: no Y4NGZCompany.slnx above " + AppContext.BaseDirectory);
 }

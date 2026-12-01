@@ -19,40 +19,17 @@ namespace Y4NGZCore.Modules
     public static class ModuleCapabilities
     {
         /// <summary>
-        /// Objective tracking for whatever is currently running on this moon (Contracted /
-        /// <c>Y4NGZCompany.dll</c>). Vends <see cref="Objectives.IObjectiveDirectory"/>.
-        /// <b>Absent:</b> no objectives exist — consumers render an empty list, not an error.
-        ///
-        /// <para><b>One slot, last writer wins.</b> Like every capability, this ID holds exactly
-        /// one registration. When both a contract and an escalation can produce objective lines,
-        /// the second feature to register does not "join" the first — it <em>replaces</em> it,
-        /// and the first feature's objectives vanish. Precedence between the two therefore has
-        /// to live inside a single registered adapter that knows both sources and decides which
-        /// wins, not in the registry.</para>
-        ///
-        /// <para>This is deliberate. Composition and priority in the registry would put the
-        /// arbitration rule in Y4NGZCore, which is exactly the feature logic this layer must not
-        /// hold, and would make the winning objective set depend on plugin load order.</para>
+        /// Replicated facility security (LethalCCTV). Vends <see cref="Security.IFacilitySecurityStatus"/>.
+        /// <b>Absent:</b> unknown; no security line is shown.
         /// </summary>
-        public const string Objectives = "y4ngz.objectives";
+        public const string FacilitySecurity = "y4ngz.facility.security";
 
         /// <summary>
-        /// Moon escalation tracking (Contracted / <c>Y4NGZCompany.dll</c>). Vends
-        /// <see cref="Objectives.IEscalationDirectory"/>.
-        /// <b>Absent:</b> no escalation is active and none is scheduled.
+        /// Per-moon facility security from the publisher's local settings (LethalCCTV).
+        /// Vends <see cref="Security.IMoonSecurityDirectory"/>.
+        /// <b>Absent:</b> nothing is known; no MOONS security line is shown, never read as NONE.
         /// </summary>
-        public const string Escalations = "y4ngz.escalations";
-
-        /// <summary>
-        /// Neutral round-state numbers that sit beside the objective list — ship scrap value and
-        /// the objective-assignment revision (Contracted / <c>Y4NGZCompany.dll</c>). Vends
-        /// <see cref="Objectives.IObjectiveMetricsProvider"/>.
-        /// <b>Absent:</b> every metric reads zero.
-        ///
-        /// <para>Separate from <see cref="Objectives"/> because neither value is an objective
-        /// and a consumer may want one without the other; see the interface.</para>
-        /// </summary>
-        public const string ObjectiveMetrics = "y4ngz.objectives.metrics";
+        public const string MoonSecurityDirectory = "y4ngz.facility.security_directory";
 
         /// <summary>
         /// Per-moon objective assignments as the terminal presents them (Contracted /
@@ -62,15 +39,6 @@ namespace Y4NGZCore.Modules
         /// presentation.
         /// </summary>
         public const string MoonAssignments = "y4ngz.objectives.assignments";
-
-        /// <summary>
-        /// The terminal's field-support desk — manual, diagnostic and status copy supplied by
-        /// the contract that answers it (Contracted / <c>Y4NGZCompany.dll</c>). Vends
-        /// <see cref="Objectives.IFieldSupportDesk"/>.
-        /// <b>Absent:</b> every read is an empty string and the terminal uses its own fallback
-        /// copy.
-        /// </summary>
-        public const string FieldSupport = "y4ngz.objectives.field_support";
 
         /// <summary>
         /// Quota-milestone unlock gating (Monitor Takeover / <c>Y4NGZMonitorTakeover.dll</c>).
@@ -113,9 +81,9 @@ namespace Y4NGZCore.Modules
         public const string BatterySabotage = "y4ngz.shipsystems.battery_sabotage";
 
         /// <summary>
-        /// The receiving end of a full-wall monitor takeover. Since #666 the implementation is
-        /// Core's own scope holder (<see cref="ShipSystems.ShipPresentationScopes"/>) so the
-        /// handoff coordinates whichever subset of the split ship plugins is installed. Vends
+        /// The receiving end of a full-wall monitor takeover. Core's own scope holder
+        /// (<see cref="ShipSystems.ShipPresentationScopes"/>) coordinates shared presentation
+        /// state independently of Ship Systems' optional visuals. Vends
         /// <see cref="ShipSystems.IExternalMonitorTakeoverSink"/>.
         /// <b>Absent:</b> every call is a silent no-op; the takeover paints the vanilla screens
         /// directly.
@@ -123,22 +91,13 @@ namespace Y4NGZCore.Modules
         public const string ExternalMonitorTakeover = "y4ngz.shipsystems.monitor_takeover";
 
         /// <summary>
-        /// Ship upgrade levels and the computed layout name (#666: Terminal + Upgrades /
-        /// <c>Y4NGZTerminalUpgrades.dll</c>). Vends
+        /// Ship upgrade levels and the computed layout name (Ship Systems /
+        /// <c>Y4NGZShipSystems.dll</c>). Vends
         /// <see cref="ShipSystems.IShipUpgradeStateProvider"/>.
         /// <b>Absent:</b> every level reads 0 and the layout is <c>"Vanilla"</c> — nothing was
         /// ever purchased.
         /// </summary>
         public const string ShipUpgradeState = "y4ngz.shipsystems.upgrade_state";
-
-        /// <summary>
-        /// Route-fuel pricing and reservation (#666: Ship Systems /
-        /// <c>Y4NGZShipSystems.dll</c>). Vends
-        /// <see cref="ShipSystems.IShipFuelRoutingService"/>.
-        /// <b>Absent:</b> fuel does not gate routing — quotes report the system unavailable
-        /// and affordable, reservations succeed as no-ops.
-        /// </summary>
-        public const string ShipFuelRouting = "y4ngz.shipsystems.fuel_routing";
 
         /// <summary>
         /// What the ship's own monitor content is doing, and the flags a partial presentation
@@ -160,8 +119,8 @@ namespace Y4NGZCore.Modules
         public const string ShipLayout = "y4ngz.shipsystems.layout";
 
         /// <summary>
-        /// Sizing of the terminal's per-item sale-percentage table (Ship Systems /
-        /// <c>Y4NGZShipSystems.dll</c>). Vends <see cref="Sales.ISalesCapacityService"/>.
+        /// Sizing of the terminal's per-item sale-percentage table (Core /
+        /// <c>Y4NGZCore.dll</c>). Vends <see cref="Sales.ISalesCapacityService"/>.
         /// <b>Absent:</b> every call is a no-op returning false; callers that appended a shop
         /// item log degraded delivery and carry on. See
         /// <see cref="Sales.ISalesCapacityService"/> for why absence does not forbid the append.
@@ -169,25 +128,8 @@ namespace Y4NGZCore.Modules
         public const string SalesCapacity = "y4ngz.sales.capacity";
 
         /// <summary>
-        /// On-screen presentation surfaces — monitors, HUD banners, ceremonies (Monitor Takeover
-        /// / <c>Y4NGZMonitorTakeover.dll</c>). Vends
-        /// <see cref="Presentation.IPresentationProvider"/>.
-        /// <b>Absent:</b> nothing is shown and every request reports
-        /// <see cref="Presentation.PresentationOutcome.NoSurface"/>.
-        /// </summary>
-        public const string Presentation = "y4ngz.presentation";
-
-        /// <summary>
-        /// Liveness and re-render of the terminal's own session UI (Ship Systems owns the
-        /// terminal). Vends <see cref="Presentation.ITerminalSessionCoordinator"/>.
-        /// <b>Absent:</b> no session is on screen, so the liveness read is false and the
-        /// re-render is a no-op.
-        /// </summary>
-        public const string TerminalSession = "y4ngz.terminal.session";
-
-        /// <summary>
         /// The shared "something audible happened here" bus that escalation AI listens to
-        /// (Contracted owns the listener today; LethalCCTV is already a publisher). Vends
+        /// (Contracted owns the listener; LethalCCTV publishes). Vends
         /// <see cref="Environment.IEnvironmentalNoiseService"/>.
         /// <b>Absent:</b> emitting a noise is a silent no-op — nothing observes it and no
         /// caller has to guard the call.
@@ -202,13 +144,6 @@ namespace Y4NGZCore.Modules
         /// merely the safe one.
         /// </summary>
         public const string FinaleRoutePolicy = "y4ngz.quota.finale_routes";
-
-        /// <summary>
-        /// Enumeration of the custom terminal's moon/constellation catalogue (Ship Systems owns
-        /// the terminal). Vends <see cref="Y4NGZCompany.Core.IRouteCatalogProvider"/>.
-        /// <b>Absent:</b> the catalogue is empty — there is no custom terminal to enumerate.
-        /// </summary>
-        public const string RouteCatalog = "y4ngz.terminal.route_catalog";
 
         /// <summary>
         /// Prefix for the per-reward-kind capabilities a

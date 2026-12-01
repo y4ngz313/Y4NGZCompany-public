@@ -1,7 +1,8 @@
 using System;
-using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using BepInEx.Bootstrap;
+using Dissonance;
 using GameNetcodeStuff;
 using HarmonyLib;
 using TMPro;
@@ -9,162 +10,162 @@ using UnityEngine;
 using UnityEngine.UI;
 
 using Y4NGZCompany.Experience.UITheme;
+using Y4NGZUI.Themes.Hairline;
+using Y4NGZUI.Themes.Immersive;
 
 namespace Y4NGZUI
 {
     /// <summary>
-    /// Original, asset-free player HUD. The controller samples cheap local state
-    /// every frame but only dirties Unity graphics at a bounded 30 Hz and only
-    /// when the displayed value actually changes.
+    /// The Vitals driver. It exists only while Y4NGZUI owns Vitals and draws nothing itself.
+    /// <para>#1523 (S3): a Vitals prefab draws the vitals on the theme canvas and claims the stock player-info group
+    /// itself. The controller binds that group to the Vitals slot (<see cref="VitalsLookState"/>), reads vanilla
+    /// every frame and replays it through <see cref="IHudVitalsView"/>; vanilla's own triggers reach the prefab
+    /// from <see cref="VitalsHealthCuePatch"/> and <see cref="VitalsGetItemCuePatch"/>.</para>
+    /// <para>Y4NGZUI owns Vitals under Hairline, and under Immersive while the theme hands out the frame's vitals; never
+    /// under Vanilla or while a HUD mod owns the vitals. The controller holds the planet info card
+    /// (<see cref="PlanetCardMount"/>) when <see cref="PlanetCardPresenter.Holds"/> says so: always under Hairline, under
+    /// Immersive only while the theme hands out the frame's moon card. While it holds the card it ticks its
+    /// <see cref="PlanetCardPresenter"/>. Under Hairline <c>[Elements] Show Planet Information</c> turns the card off;
+    /// under Immersive the card always shows (<see cref="PlanetCardPresenter.Shows"/>). Under the Immersive frame it also
+    /// feeds the frame's vitals and utility slot.</para>
     /// </summary>
-    internal sealed class NativePlayerHudController : MonoBehaviour
+    internal sealed class NativePlayerHudController : MonoBehaviour, IVitalsLookSink
     {
-        private const float BaseScale = 0.9f;
-        private const float WidgetInterval = 1f / 30f;
-        private const float InventoryStateInterval = 0.1f;
-        private const float AncillaryFadeSeconds = 0.35f;
-        private const float HealthFadeSeconds = 1f;
-
-        // #675 layout. The carry-weight readout now sits ABOVE the topmost bar instead of between
-        // the health and battery rows, so it reads as a caption on the stack rather than a third
-        // meter. WeightBlockHeight is added back to the root's Y so the health bar lands on the
-        // exact pixel it occupied before the weight row existed - the anchor of the whole design.
-        private const float WeightBlockHeight = 16f;
-        private const float HealthRowTop = WeightBlockHeight;
-        private const float StaminaRowTop = HealthRowTop + 28f;
-        private const float BatteryRowTop = StaminaRowTop + 28f;
-        private const float FlashlightRowTop = BatteryRowTop + 28f;
-
-        // Health is the tall, framed, tick-marked, fully saturated meter; stamina is the thin,
-        // unframed, desaturated one with a bright leading edge. Two different silhouettes plus
-        // two different saturations is what makes them separable without the "STM" label.
-        private const float SecondarySaturationScale = 0.42f;
-        private const float SecondaryValueScale = 0.94f;
-        private const float LeadingEdgeWidth = 2f;
-
-        private const float WeightFadeSeconds = 0.3f;
-        private const float BarResponse = 16f;
-        private const float BarTailSpeed = 0.08f;
-        private const float PushToTalkSlotGap = 12f;
-        private const float PushToTalkSlotTop = 28f;
         private const string EladsGuid = "me.eladnlg.customhud";
+        // #1523 (S3): HUDManager.Update's HUDElement lerp rate and where the mirrored fade lands; vanilla's
+        // battery meter scale (fill = charge / 1.3) and the fill it blinks below.
+        private const float VanillaFadeRate = 10f;
+        private const float FadeSnapEpsilon = 0.001f;
+        private const float VanillaBatteryScale = 1.3f;
+        private const float VanillaBlinkFill = 0.2f;
 
         private static NativePlayerHudController _instance;
         private static bool _conflictWarningShown;
-        private static bool? _kilogramsCompatLoaded;
-
-        private readonly List<Image> _tracks = new List<Image>();
-        private readonly List<Image> _frames = new List<Image>();
-        private readonly List<Image> _plateFills = new List<Image>();
-        private readonly List<Image> _ticks = new List<Image>();
-        private readonly List<TMP_Text> _labels = new List<TMP_Text>();
+        private static bool _ownershipSubscribed;
 
         private HUDManager _hud;
+        // #1882 (C4): the host this controller was built under (it sits in that host's PlayerInfoLayer); Ensure rebinds the
+        // Vitals driver once the current host is another one (VitalsHostRebind).
+        private GameplayHudHost _host;
         private PlayerControllerB _player;
-        private RectTransform _root;
-        private CanvasGroup _rootGroup;
-        private CanvasGroup _healthGroup;
-        private RectTransform _healthReference;
-        private GameObject _staminaRow;
-        private GameObject _batteryRow;
-        private GameObject _flashlightRow;
-        private CanvasGroup _weightGroup;
-        private Image _healthFill;
-        private Image _staminaFill;
-        private Image _staminaLeadingEdge;
-        private Image[] _batteryFills;
-        private Image[] _flashlightFills;
-        private TMP_Text _healthValue;
-        private TMP_Text _staminaValue;
-        private TMP_Text _weightValue;
-        private TMP_Text _batteryValue;
-        private TMP_Text _flashlightValue;
-        private RectTransform _pushToTalkSlot;
-        private RectTransform _pushToTalkRect;
-        private Transform _pushToTalkOriginalParent;
-        private int _pushToTalkOriginalSibling;
-        private Vector2 _pushToTalkOriginalAnchorMin;
-        private Vector2 _pushToTalkOriginalAnchorMax;
-        private Vector2 _pushToTalkOriginalPivot;
-        private Vector2 _pushToTalkOriginalSizeDelta;
-        private Vector3 _pushToTalkOriginalAnchoredPosition;
-        private Quaternion _pushToTalkOriginalLocalRotation;
-        private Vector3 _pushToTalkOriginalLocalScale;
-        private bool _pushToTalkOriginalPreserveAspect;
-        private bool _pushToTalkCaptured;
 
         private CanvasGroup _originalPlayerInfoGroup;
-        private float _originalPlayerInfoAlpha;
-        private bool _originalSprintEnabled;
-        private bool _originalWeightEnabled;
-        private bool _originalBatteryIconEnabled;
-        private bool _originalBatteryMeterEnabled;
-        private bool _originalBatteryTextEnabled;
         private Transform _cinematicGraphics;
-        private Transform _cinematicOriginalParent;
-        private int _cinematicOriginalSibling;
-        private Transform _utilityRoot;
-        private Transform _utilityOriginalParent;
-        private int _utilityOriginalSibling;
-        private CanvasGroup _utilityGroup;
-        private float _utilityVisibleAlpha = 1f;
-        private Transform _hotbarRoot;
-        private CanvasGroup _hotbarGroup;
-        private HUDElement _hotbarElement;
-        private float _hotbarElementTargetAlpha = 1f;
-        private bool _hotbarShownApplied = true;
-        private float _hotbarVisibleAlpha = 1f;
-        private bool _replacementActive;
-        private bool _replacementStateInitialized;
+        private PlanetCardMount _planetCard;
+        // The theme's PlanetCard view over the held card; null while the mount holds none.
+        private PlanetCardPresenter _planetCardPresenter;
+        private bool _presentationRestored;
 
-        private float _nextWidgetUpdate;
-        private float _nextInventoryStateUpdate;
-        private float _lastHealthChangeAt;
-        private float _lastStaminaSampleAt;
-        private float _lastStaminaSample;
-        private float _staminaRate;
-        private int _lastHealth = int.MinValue;
-        private int _lastStaminaPercent = int.MinValue;
-        private int _lastWeight = int.MinValue;
-        private int _lastBatteryPercent = int.MinValue;
-        private int _lastFlashlightPercent = int.MinValue;
-        private bool _lastHealthVisible = true;
-        private bool _showHotbar;
-        private bool _showUtility;
-        private bool _carryingWeight;
-        private float _healthFillTarget;
-        private float _healthFillDisplay;
-        private float _staminaFillTarget;
-        private float _staminaFillDisplay;
-        private bool _snapBars = true;
+        // #1523 (S3): the Vitals slot, bound to the stock player-info group a Vitals prefab claims.
+        private VitalsLookState _lookState;
+        // #1882 (C4): Oxygen's and InsanityDisplay's bars on this host's Vitals prefab instance; built in Initialize.
+        private HairlineModMeters _modMeters;
+
+        // #1523 (S3): the Vitals prefab, while one draws the vitals, and the last vanilla reading it mirrors,
+        // so a replay needs no vanilla event. Strings change only with their source.
+        private IHudVitalsView _prefabView;
+        private int _prefabHealth;
+        private float _prefabSprint;
+        private float _prefabDamage;
+        private bool _prefabMic;
+        private string _prefabWeight;
+        private bool _prefabBatteryShown;
+        private float _prefabBatteryCharge;
+        private int _prefabBatteryPercent = int.MinValue;
+        private string _prefabBatteryText;
+        private bool _prefabBlink;
+        private int _prefabBlinkPlayed = -1;
+        private bool _prefabUtilityShown;
+        private Sprite _prefabUtilityIcon;
+        private float _prefabAlpha = float.NaN;
+        // #1882 (R2b): the HUD opacity _prefabAlpha carries (HudOpacity.Carry).
+        private float _prefabFactor = HudOpacity.Max;
+        // The frame's vitals' own reading (IVisorVitalsView), read and replayed with the rest while a frame view draws.
+        private bool _visorUtilitySelected;
+        private VisorHotbarGauge _visorUtilityGauge;
+        private int _visorPounds;
+        private VisorHotbarGauge _visorOxygen;
+        private readonly HotbarGaugeReader _utilityGauge = new HotbarGaugeReader(HotbarAmmoProvider.UtilityFeed);
+        // A reading exists, so a view a theme change attaches can take it at once.
+        private bool _hasReading;
+
+        /// <summary>
+        /// #1523: subscribes the hot switch. Called once from the plugin's Awake; subscribing
+        /// resolves nothing, so ownership is still first queried at HUDManager.Start.
+        /// </summary>
+        internal static void Initialize()
+        {
+            if (_ownershipSubscribed)
+                return;
+            _ownershipSubscribed = true;
+            HudSurfaceOwnership.OwnershipChanged += OnOwnershipChanged;
+        }
+
+        internal static void Shutdown()
+        {
+            if (!_ownershipSubscribed)
+                return;
+            _ownershipSubscribed = false;
+            HudSurfaceOwnership.OwnershipChanged -= OnOwnershipChanged;
+        }
+
+        /// <summary>
+        /// #1523: the hot switch, driven by events and never by LateUpdate. Vitals lost: the live
+        /// controller restores the stock presentation at once and destroys itself. Vitals gained:
+        /// the ordinary <see cref="Ensure"/> path builds a fresh controller, which captures the
+        /// (by then restored) stock presentation exactly as it does at HUDManager.Start.
+        /// </summary>
+        private static void OnOwnershipChanged()
+        {
+            if (!HudSurfaceOwnership.IsOwnedByY4ngzUi(HudSurface.Vitals))
+            {
+                if (_instance != null)
+                    _instance.StandDown();
+                return;
+            }
+
+            HUDManager hud = HUDManager.Instance;
+            if (hud != null)
+                Ensure(hud);
+        }
 
         internal static void Ensure(HUDManager hud)
         {
             // #615 task 4.1: the shared coordination layer is built FIRST, unconditionally, and
-            // the master switch gates only the first-party HUD replacement below it.
+            // Vitals ownership (#1523; the HUD theme is one of its inputs) gates only the
+            // Vitals driver below it.
             //
             // The order matters and it is not the obvious one. GameplayHudHost paints nothing of
-            // its own: Ensure builds a RectTransform + CanvasGroup root and BuildLayers adds five
-            // bare RectTransform layers (GameplayHudHost.cs:44-51, :122-138) - there is no Graphic,
+            // its own: Ensure builds a RectTransform + CanvasGroup root and BuildLayers adds
+            // bare RectTransform layers - there is no Graphic,
             // Image or Text anywhere in that type. What it provides is the shared anchor space and
             // the GameplayUiVisibility-driven fade that other systems parent into, INCLUDING one
             // outside this assembly: LethalCCTV's spotting-alert arcs resolve
             // GameplayHudHostBridge.SourceCanvas / EdgeAlertLayer by name
             // (LethalCCTV/Facility/Cameras/CctvSpottingAlertHud.cs:105,132). Gating the host would
             // silently push those arcs onto vanilla's canvas root - a cross-mod presentation change
-            // this switch never promised, on a mod that has no way to know why.
+            // the HUD theme never promised, on a mod that has no way to know why.
             //
-            // So: host first, gate second. Nothing of the first-party HUD is constructed when the
-            // switch is off - no controller object, and CaptureVanillaPresentation never runs,
-            // which is what leaves the vanilla player-info presentation untouched rather than
-            // captured-and-restored.
+            // So: host first, gate second. Nothing of the Vitals driver is constructed while
+            // Vitals is not Y4NGZUI's - no controller object, and CaptureVanillaPresentation never
+            // runs, which is what leaves the vanilla player-info presentation untouched rather
+            // than captured-and-restored.
             GameplayHudHost host = GameplayHudHost.Ensure(hud);
 
-            if (!UiTheme.GlobalUiOverhaulEnabled)
+            if (!HudSurfaceOwnership.IsOwnedByY4ngzUi(HudSurface.Vitals))
                 return;
 
-            if (host == null || _instance != null)
+            // #1882 (C4): a duplicate HUDManager's Awake only defers the old manager's Destroy, so this Start may have just
+            // built a new host while the controller under the old one lives on: it stands down now (its slot, listeners and
+            // the stock presentation go back at once) and a new one is built under the new host. Only HUDManager.Instance
+            // stands it down or builds one; a stale manager's call stops here, after the host Ensure above.
+            NativePlayerHudController current = _instance;
+            VitalsHostRebind.Step step = VitalsHostRebind.Decide(
+                hud, HUDManager.Instance, host, current, current != null ? current._host : null);
+            if (step == VitalsHostRebind.Step.Skip || step == VitalsHostRebind.Step.Keep)
                 return;
+            if (step == VitalsHostRebind.Step.Replace)
+                current.StandDown();
 
             if (HasExternalEladsHud())
             {
@@ -175,102 +176,79 @@ namespace Y4NGZUI
             var go = new GameObject("Y4NGZ_NativePlayerHudController");
             go.transform.SetParent(host.PlayerInfoLayer, false);
             _instance = go.AddComponent<NativePlayerHudController>();
-            _instance.Initialize(hud);
+            _instance.Initialize(hud, host);
         }
 
-        private void Initialize(HUDManager hud)
+        private void Initialize(HUDManager hud, GameplayHudHost host)
         {
             _hud = hud;
-            BuildUi();
+            _host = host;
+            _lookState = new VitalsLookState(this);
+            // #1882 (C4): the mod meters' bars, and InsanityDisplay's "Meter enabled" read once for this HUD session.
+            _modMeters = new HairlineModMeters(OxygenMeterReader.Shared, InsanityMeterReader.Shared);
+            InsanityMeterReader.Shared?.Refresh();
             CaptureVanillaPresentation();
-            UiTheme.ThemeChanged += OnThemeChanged;
+            // The planet card leaves PlayerInfo before a Vitals prefab claims that group.
+            SyncPlanetCard();
+            HudThemePackages.Changed += OnThemePackagesChanged;
             PlayerHudSettings.SettingsChanged += OnSettingsChanged;
-            GameplayHudHost.LayoutChanged += OnLayoutChanged;
-            ApplySettings();
-            ApplyTheme();
-            ResolvePlayer();
-            RefreshWidgets(force: true);
+            // #1523 (S3): bound once the stock player-info group is captured; a Vitals prefab attaches here.
+            _lookState.Bind();
+            // A Vitals prefab may have just attached: what docks beside it (the perk status row) re-lays out now.
+            GameplayHudHost.RequestLayout();
         }
 
         private void OnDestroy()
         {
-            UiTheme.ThemeChanged -= OnThemeChanged;
-            PlayerHudSettings.SettingsChanged -= OnSettingsChanged;
-            GameplayHudHost.LayoutChanged -= OnLayoutChanged;
+            _lookState.ReleaseTheme();
+            ReleaseModMeters();
+            Unsubscribe();
             RestoreVanillaPresentation();
-            GameplayHudHost.ClearPlayerInfoReference(_healthReference);
             if (_instance == this)
                 _instance = null;
         }
 
+        private void Unsubscribe()
+        {
+            HudThemePackages.Changed -= OnThemePackagesChanged;
+            PlayerHudSettings.SettingsChanged -= OnSettingsChanged;
+        }
+
+        /// <summary>
+        /// #1523: Vitals was lost. Everything happens now, not at the deferred Destroy: the theme
+        /// lets go of the stock group first; the slot is released so a Vitals-gained in the same frame
+        /// builds a fresh controller; the listeners go before the restore so no theme or settings
+        /// event can re-apply anything to the stock HUD this object is handing back; and the
+        /// component is disabled so its LateUpdate cannot run again before Unity destroys it.
+        /// </summary>
+        private void StandDown()
+        {
+            _lookState.ReleaseTheme();
+            ReleaseModMeters();
+            if (_instance == this)
+                _instance = null;
+            Unsubscribe();
+            RestoreVanillaPresentation();
+            enabled = false;
+            UnityEngine.Object.Destroy(gameObject);
+        }
+
+        // #1882 (C4): the bars' references and the insanity reader's player go with the driver; the bars stay on their
+        // instance and go with it.
+        private void ReleaseModMeters()
+        {
+            _modMeters.Release();
+            InsanityMeterReader.Shared?.SetPlayer(null);
+        }
+
         private void LateUpdate()
         {
+            // #1523 G3d: before any player gate, so the landing intro card follows vanilla's animator on every frame.
+            _planetCardPresenter?.Tick(PlanetInformationShown);
             if (!ResolvePlayer())
                 return;
 
-            bool shouldReplace = PlayerHudSettings.EffectiveEnabled;
-            SetReplacementActive(shouldReplace);
-            if (!shouldReplace)
-                return;
-            UpdateAncillaryVisibility();
-
-            int health = Mathf.Clamp(_player.health, 0, 100);
-            if (health != _lastHealth)
-            {
-                _lastHealthChangeAt = Time.unscaledTime;
-                _lastHealthVisible = true;
-                RefreshHealth(health, force: true);
-            }
-
-            UpdateHealthFade();
-            UpdateWeightFade();
-            AnimateBars();
-            if (Time.unscaledTime < _nextWidgetUpdate)
-                return;
-
-            _nextWidgetUpdate = Time.unscaledTime + WidgetInterval;
-            RefreshWidgets(force: false);
-        }
-
-        // #675 request 5. Sampling stays at 30 Hz; only the two continuous meters glide, and only
-        // while they are actually off their target, so a settled HUD writes no graphics at all.
-        private void AnimateBars()
-        {
-            if (_snapBars)
-            {
-                _snapBars = false;
-                _healthFillDisplay = _healthFillTarget;
-                _staminaFillDisplay = _staminaFillTarget;
-            }
-            else
-            {
-                float delta = Time.unscaledDeltaTime;
-                _healthFillDisplay = Approach(_healthFillDisplay, _healthFillTarget, delta);
-                _staminaFillDisplay = Approach(_staminaFillDisplay, _staminaFillTarget, delta);
-            }
-
-            SetBarFill(_healthFill, _healthFillDisplay);
-            SetBarFill(_staminaFill, _staminaFillDisplay);
-            // An empty meter must not leave a lit pip parked at the origin reading as residual
-            // stamina, so the leading edge only exists while there is a fill for it to ride.
-            if (_staminaLeadingEdge != null)
-                SetActiveIfChanged(_staminaLeadingEdge.gameObject, _staminaFillDisplay > 0.01f);
-        }
-
-        private static float Approach(float current, float target, float delta)
-        {
-            if (Mathf.Approximately(current, target) || delta <= 0f)
-                return target;
-            float blended = Mathf.Lerp(current, target, 1f - Mathf.Exp(-BarResponse * delta));
-            return Mathf.MoveTowards(blended, target, BarTailSpeed * delta);
-        }
-
-        private void UpdateWeightFade()
-        {
-            if (_weightGroup == null)
-                return;
-            float step = WeightFadeSeconds <= 0f ? 1f : Time.unscaledDeltaTime / WeightFadeSeconds;
-            MoveGroupAlpha(_weightGroup, _carryingWeight ? 1f : 0f, step);
+            DrivePrefab();
         }
 
         private bool ResolvePlayer()
@@ -283,896 +261,340 @@ namespace Y4NGZUI
             return true;
         }
 
-        private void BuildUi()
-        {
-            _root = gameObject.AddComponent<RectTransform>();
-            _root.anchorMin = new Vector2(0f, 1f);
-            _root.anchorMax = new Vector2(0f, 1f);
-            _root.pivot = new Vector2(0f, 1f);
-            _root.sizeDelta = new Vector2(286f, FlashlightRowTop + 24f);
-
-            _rootGroup = gameObject.AddComponent<CanvasGroup>();
-            _rootGroup.interactable = false;
-            _rootGroup.blocksRaycasts = false;
-
-            // #675 request 2: weight first, so it captions the stack from above the top bar.
-            CreateWeightRow(0f);
-            CreateBarRow("Health", HealthRowTop, "HP", primary: true, out _healthGroup, out _healthFill, out _, out _healthValue, out _healthReference);
-            // #675 request 3: no "STM" label - the thin desaturated silhouette carries the meaning.
-            _staminaRow = CreateBarRow("Stamina", StaminaRowTop, null, primary: false, out _, out _staminaFill, out _staminaLeadingEdge, out _staminaValue, out _);
-            _batteryRow = CreateSegmentedBarRow("Battery", BatteryRowTop, "BAT", out _batteryFills, out _batteryValue);
-            _flashlightRow = CreateSegmentedBarRow("Flashlight", FlashlightRowTop, "LGT", out _flashlightFills, out _flashlightValue);
-            CreatePushToTalkSlot();
-        }
-
-        private void CreatePushToTalkSlot()
-        {
-            var slot = new GameObject("PushToTalkSlot", typeof(RectTransform));
-            slot.transform.SetParent(_root, false);
-            _pushToTalkSlot = slot.GetComponent<RectTransform>();
-            _pushToTalkSlot.anchorMin = new Vector2(1f, 1f);
-            _pushToTalkSlot.anchorMax = new Vector2(1f, 1f);
-            _pushToTalkSlot.pivot = new Vector2(0f, 1f);
-            _pushToTalkSlot.anchoredPosition = new Vector2(PushToTalkSlotGap, -PushToTalkSlotTop);
-            _pushToTalkSlot.sizeDelta = new Vector2(42f, 24f);
-        }
-
-        /// <summary>
-        /// #700 (revising #675 request 1): one builder, one anatomy, two weights. Both meters sit
-        /// on the same bordered backplate, carry the same quarter notches, and put their value
-        /// immediately after the track so the reading never floats detached. They stay separable
-        /// without labels through ordered differences inside that shared anatomy:
-        /// <list type="bullet">
-        /// <item>primary (health): taller track, full-saturation palette accent.</item>
-        /// <item>secondary (stamina): slimmer track, desaturated accent with a bright 2px leading
-        /// edge that rides the fill.</item>
-        /// </list>
-        /// Both keep a vertical value ramp so neither reads as a flat rectangle.
-        /// </summary>
-        private GameObject CreateBarRow(
-            string name,
-            float top,
-            string labelText,
-            bool primary,
-            out CanvasGroup group,
-            out Image fill,
-            out Image leadingEdge,
-            out TMP_Text value,
-            out RectTransform reference)
-        {
-            GameObject row = CreateRow(name, top, out RectTransform rect);
-            group = row.AddComponent<CanvasGroup>();
-            group.interactable = false;
-            group.blocksRaycasts = false;
-            reference = rect;
-
-            if (!string.IsNullOrEmpty(labelText))
-            {
-                TMP_Text label = CreateText(rect, "Label", labelText, Y4ngzUiStyle.CaptionTextSize, TextAlignmentOptions.MidlineLeft);
-                label.characterSpacing = 8f;
-                SetRect(label.rectTransform, Vector2.zero, new Vector2(Y4ngzUiStyle.LabelColumnRightAnchor, 1f), new Vector2(Y4ngzUiStyle.RowInset, 0f), Vector2.zero);
-            }
-
-            float barHeight = primary ? Y4ngzUiStyle.PrimaryBarHeight : Y4ngzUiStyle.SecondaryBarHeight;
-
-            // The shared backplate: a Border ring one padding step larger than the track, with a
-            // Backplate fill inset back to the track's own rect. Built for both rows - the plate,
-            // not extra chrome on one of them, is what makes the two meters read as one system.
-            GameObject plate = new GameObject("Plate", typeof(RectTransform), typeof(Image));
-            plate.transform.SetParent(rect, false);
-            RectTransform plateRect = plate.GetComponent<RectTransform>();
-            plateRect.anchorMin = new Vector2(Y4ngzUiStyle.LabelColumnRightAnchor, 0.5f);
-            plateRect.anchorMax = new Vector2(Y4ngzUiStyle.BarTrackRightAnchor, 0.5f);
-            plateRect.pivot = new Vector2(0.5f, 0.5f);
-            plateRect.anchoredPosition = Vector2.zero;
-            plateRect.sizeDelta = new Vector2(
-                -Y4ngzUiStyle.RowInset + Y4ngzUiStyle.BackplatePadding * 2f,
-                barHeight + Y4ngzUiStyle.BackplatePadding * 2f);
-            Image plateImage = plate.GetComponent<Image>();
-            plateImage.raycastTarget = false;
-            _frames.Add(plateImage);
-
-            GameObject plateFillObject = new GameObject("PlateFill", typeof(RectTransform), typeof(Image));
-            plateFillObject.transform.SetParent(plateRect, false);
-            RectTransform plateFillRect = plateFillObject.GetComponent<RectTransform>();
-            SetRect(plateFillRect, Vector2.zero, Vector2.one,
-                new Vector2(Y4ngzUiStyle.BackplatePadding, Y4ngzUiStyle.BackplatePadding),
-                new Vector2(-Y4ngzUiStyle.BackplatePadding, -Y4ngzUiStyle.BackplatePadding));
-            Image plateFillImage = plateFillObject.GetComponent<Image>();
-            plateFillImage.raycastTarget = false;
-            _plateFills.Add(plateFillImage);
-
-            GameObject bar = new GameObject("Bar", typeof(RectTransform), typeof(Image));
-            bar.transform.SetParent(rect, false);
-            RectTransform barRect = bar.GetComponent<RectTransform>();
-            barRect.anchorMin = new Vector2(Y4ngzUiStyle.LabelColumnRightAnchor, 0.5f);
-            barRect.anchorMax = new Vector2(Y4ngzUiStyle.BarTrackRightAnchor, 0.5f);
-            barRect.pivot = new Vector2(0.5f, 0.5f);
-            barRect.anchoredPosition = new Vector2(0f, 0f);
-            barRect.sizeDelta = new Vector2(-Y4ngzUiStyle.RowInset, barHeight);
-            Image back = bar.GetComponent<Image>();
-            back.raycastTarget = false;
-            _tracks.Add(back);
-
-            GameObject fillObject = new GameObject("Fill", typeof(RectTransform), typeof(Image));
-            fillObject.transform.SetParent(barRect, false);
-            RectTransform fillRect = fillObject.GetComponent<RectTransform>();
-            SetRect(fillRect, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            fill = fillObject.GetComponent<Image>();
-            fill.type = Image.Type.Simple;
-            fill.raycastTarget = false;
-            HudBarGradientEffect.Apply(fill, primary ? 0.58f : 0.78f, 1f);
-
-            leadingEdge = null;
-            if (!primary)
-            {
-                GameObject edge = new GameObject("LeadingEdge", typeof(RectTransform), typeof(Image));
-                edge.transform.SetParent(fillRect, false);
-                RectTransform edgeRect = edge.GetComponent<RectTransform>();
-                edgeRect.anchorMin = new Vector2(1f, 0f);
-                edgeRect.anchorMax = new Vector2(1f, 1f);
-                edgeRect.pivot = new Vector2(1f, 0.5f);
-                edgeRect.sizeDelta = new Vector2(LeadingEdgeWidth, 0f);
-                edgeRect.anchoredPosition = Vector2.zero;
-                leadingEdge = edge.GetComponent<Image>();
-                leadingEdge.raycastTarget = false;
-            }
-
-            CreateBarTicks(barRect);
-
-            value = CreateText(rect, "Value", "--", Y4ngzUiStyle.ValueTextSize, TextAlignmentOptions.MidlineLeft);
-            SetRect(value.rectTransform, new Vector2(Y4ngzUiStyle.BarTrackRightAnchor, 0f), Vector2.one, new Vector2(Y4ngzUiStyle.RowInset, 0f), Vector2.zero);
-            return row;
-        }
-
-        // Quarter-point notches. Created after the fill so they read as divisions cut into the
-        // meter rather than marks lying under it.
-        private void CreateBarTicks(RectTransform barRect)
-        {
-            for (int i = 1; i < 4; i++)
-            {
-                float position = i * 0.25f;
-                GameObject tick = new GameObject("Tick" + i, typeof(RectTransform), typeof(Image));
-                tick.transform.SetParent(barRect, false);
-                RectTransform tickRect = tick.GetComponent<RectTransform>();
-                tickRect.anchorMin = new Vector2(position, 0f);
-                tickRect.anchorMax = new Vector2(position, 1f);
-                tickRect.pivot = new Vector2(0.5f, 0.5f);
-                tickRect.sizeDelta = new Vector2(1f, 0f);
-                tickRect.anchoredPosition = Vector2.zero;
-                Image tickImage = tick.GetComponent<Image>();
-                tickImage.raycastTarget = false;
-                _ticks.Add(tickImage);
-            }
-        }
-
-        // A charge gauge reads as discrete cells rather than a continuous meter so the
-        // battery rows cannot be mistaken for health/stamina, and the shorter bar span
-        // leaves the "73% · 287s" value column clear of the cells.
-        private const int BatterySegmentCount = 5;
-        private const float BatterySegmentGap = 3f;
-        private const float BatteryBarRightAnchor = 0.62f;
-
-        private GameObject CreateSegmentedBarRow(
-            string name,
-            float top,
-            string labelText,
-            out Image[] fills,
-            out TMP_Text value)
-        {
-            GameObject row = CreateRow(name, top, out RectTransform rect);
-
-            TMP_Text label = CreateText(rect, "Label", labelText, Y4ngzUiStyle.CaptionTextSize, TextAlignmentOptions.MidlineLeft);
-            SetRect(label.rectTransform, Vector2.zero, new Vector2(Y4ngzUiStyle.LabelColumnRightAnchor, 1f), new Vector2(Y4ngzUiStyle.RowInset, 0f), Vector2.zero);
-
-            GameObject cells = new GameObject("Cells", typeof(RectTransform));
-            cells.transform.SetParent(rect, false);
-            RectTransform cellsRect = cells.GetComponent<RectTransform>();
-            cellsRect.anchorMin = new Vector2(Y4ngzUiStyle.LabelColumnRightAnchor, 0.5f);
-            cellsRect.anchorMax = new Vector2(BatteryBarRightAnchor, 0.5f);
-            cellsRect.pivot = new Vector2(0.5f, 0.5f);
-            cellsRect.anchoredPosition = Vector2.zero;
-            cellsRect.sizeDelta = new Vector2(-Y4ngzUiStyle.RowInset, Y4ngzUiStyle.PrimaryBarHeight);
-
-            fills = new Image[BatterySegmentCount];
-            float step = 1f / BatterySegmentCount;
-            for (int i = 0; i < BatterySegmentCount; i++)
-            {
-                GameObject cell = new GameObject("Cell" + i, typeof(RectTransform), typeof(Image));
-                cell.transform.SetParent(cellsRect, false);
-                RectTransform cellRect = cell.GetComponent<RectTransform>();
-                cellRect.anchorMin = new Vector2(i * step, 0f);
-                cellRect.anchorMax = new Vector2((i + 1) * step, 1f);
-                cellRect.offsetMin = new Vector2(i == 0 ? 0f : BatterySegmentGap * 0.5f, 0f);
-                cellRect.offsetMax = new Vector2(i == BatterySegmentCount - 1 ? 0f : -BatterySegmentGap * 0.5f, 0f);
-                Image track = cell.GetComponent<Image>();
-                track.raycastTarget = false;
-                _tracks.Add(track);
-
-                GameObject fillObject = new GameObject("Fill", typeof(RectTransform), typeof(Image));
-                fillObject.transform.SetParent(cellRect, false);
-                SetRect(fillObject.GetComponent<RectTransform>(), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-                Image fill = fillObject.GetComponent<Image>();
-                fill.type = Image.Type.Simple;
-                fill.raycastTarget = false;
-                fills[i] = fill;
-            }
-
-            value = CreateText(rect, "Value", "--", Y4ngzUiStyle.ValueTextSize, TextAlignmentOptions.MidlineLeft);
-            SetRect(value.rectTransform, new Vector2(BatteryBarRightAnchor, 0f), Vector2.one, new Vector2(Y4ngzUiStyle.RowInset, 0f), Vector2.zero);
-            return row;
-        }
-
-        private static void SetSegmentedFill(Image[] fills, float normalized)
-        {
-            if (fills == null)
-                return;
-            float scaled = Mathf.Clamp01(normalized) * fills.Length;
-            for (int i = 0; i < fills.Length; i++)
-                SetBarFill(fills[i], Mathf.Clamp01(scaled - i));
-        }
-
-        private void CreateWeightRow(float top)
-        {
-            GameObject row = CreateRow("Weight", top, out RectTransform rect);
-            rect.sizeDelta = new Vector2(0f, WeightBlockHeight);
-            _weightGroup = row.AddComponent<CanvasGroup>();
-            _weightGroup.interactable = false;
-            _weightGroup.blocksRaycasts = false;
-            _weightValue = CreateText(rect, "Value", "0 LB", Y4ngzUiStyle.CaptionTextSize, TextAlignmentOptions.MidlineLeft);
-            _weightValue.characterSpacing = 4f;
-            SetRect(_weightValue.rectTransform, Vector2.zero, Vector2.one, new Vector2(6f, 0f), Vector2.zero);
-        }
-
-        private GameObject CreateRow(string name, float top, out RectTransform rect)
-        {
-            var row = new GameObject(name, typeof(RectTransform));
-            row.transform.SetParent(_root, false);
-            rect = row.GetComponent<RectTransform>();
-            rect.anchorMin = new Vector2(0f, 1f);
-            rect.anchorMax = new Vector2(1f, 1f);
-            rect.pivot = new Vector2(0.5f, 1f);
-            rect.anchoredPosition = new Vector2(0f, -top);
-            rect.sizeDelta = new Vector2(0f, 24f);
-            return row;
-        }
-
-        private TMP_Text CreateText(RectTransform parent, string name, string text, float size, TextAlignmentOptions alignment)
-        {
-            var go = new GameObject(name, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
-            var tmp = go.AddComponent<TextMeshProUGUI>();
-            tmp.text = text;
-            tmp.fontSize = size;
-            tmp.alignment = alignment;
-            tmp.enableWordWrapping = false;
-            tmp.overflowMode = TextOverflowModes.Overflow;
-            tmp.raycastTarget = false;
-            tmp.font = _hud?.clockNumber?.font ?? _hud?.weightCounter?.font;
-            _labels.Add(tmp);
-            return tmp;
-        }
-
         private void CaptureVanillaPresentation()
         {
             _originalPlayerInfoGroup = _hud?.PlayerInfo?.canvasGroup;
-            if (_originalPlayerInfoGroup != null)
+        }
+
+        // The planet info card is held, and drawn through the theme's PlanetCard view, unless the Immersive frame draws the
+        // vitals without its moon card; then the card stays vanilla's. A package change that keeps the card held (Hairline
+        // and the frame with its moon card) re-applies Show Planet Information, which counts under Hairline only.
+        private void SyncPlanetCard()
+        {
+            bool hold = PlanetCardPresenter.Holds(
+                HudThemePackages.RendererFor(HudSurface.Vitals), HudThemePackages.RendererFor(HudSurface.PlanetCard));
+            if (hold == (_planetCard != null))
             {
-                _originalPlayerInfoAlpha = _originalPlayerInfoGroup.alpha;
-                _cinematicGraphics = FindDescendant(_originalPlayerInfoGroup.transform, "CinematicGraphics");
-                if (_cinematicGraphics != null)
-                {
-                    _cinematicOriginalParent = _cinematicGraphics.parent;
-                    _cinematicOriginalSibling = _cinematicGraphics.GetSiblingIndex();
-                    _cinematicGraphics.SetParent(GameplayHudHost.Instance.PlayerInfoLayer, true);
-                }
+                ApplyPlanetInformation();
+                return;
+            }
+            if (!hold)
+            {
+                ReleasePlanetCard();
+                return;
             }
 
-            if (_hud?.itemOnlySlotIcon != null && _hud.itemOnlySlotIcon.transform.parent != null)
-            {
-                _utilityRoot = _hud.itemOnlySlotIcon.transform.parent;
-                _utilityOriginalParent = _utilityRoot.parent;
-                _utilityOriginalSibling = _utilityRoot.GetSiblingIndex();
-                _utilityRoot.SetParent(GameplayHudHost.Instance.PlayerInfoLayer, true);
-                _utilityRoot.SetAsLastSibling();
-                _utilityGroup = GetOrAddCanvasGroup(_utilityRoot);
-                _utilityVisibleAlpha = ResolveVisibleAlpha(_utilityGroup);
-            }
-
-            _hotbarRoot = FindHotbarRoot(_hud);
-            _hotbarGroup = GetOrAddCanvasGroup(_hotbarRoot);
-            _hotbarVisibleAlpha = ResolveVisibleAlpha(_hotbarGroup);
-            _hotbarElement = _hud?.Inventory;
-            if (_hotbarElement != null && _hotbarElement.targetAlpha > 0.01f)
-                _hotbarElementTargetAlpha = _hotbarElement.targetAlpha;
-
-            if (_player == null)
-                ResolvePlayer();
-            if (_player?.sprintMeterUI != null)
-                _originalSprintEnabled = _player.sprintMeterUI.enabled;
-            if (_hud?.weightCounter != null)
-                _originalWeightEnabled = _hud.weightCounter.enabled;
-            if (_hud?.batteryIcon != null)
-                _originalBatteryIconEnabled = _hud.batteryIcon.enabled;
-            if (_hud?.batteryMeter != null)
-                _originalBatteryMeterEnabled = _hud.batteryMeter.enabled;
-            if (_hud?.batteryInventoryNumber != null)
-                _originalBatteryTextEnabled = _hud.batteryInventoryNumber.enabled;
-
-            CapturePushToTalkIcon();
-        }
-
-        private void CapturePushToTalkIcon()
-        {
-            Image icon = _hud?.PTTIcon;
-            RectTransform rect = icon?.rectTransform;
-            if (rect == null || rect.parent == null)
+            Transform card = _originalPlayerInfoGroup != null
+                ? FindDescendant(_originalPlayerInfoGroup.transform, "CinematicGraphics")
+                : null;
+            GameplayHudHost host = GameplayHudHost.Instance;
+            PlanetCardMount mount = host?.PlanetCard;
+            if (card == null || mount == null || !mount.Capture(card))
                 return;
-
-            _pushToTalkRect = rect;
-            _pushToTalkOriginalParent = rect.parent;
-            _pushToTalkOriginalSibling = rect.GetSiblingIndex();
-            _pushToTalkOriginalAnchorMin = rect.anchorMin;
-            _pushToTalkOriginalAnchorMax = rect.anchorMax;
-            _pushToTalkOriginalPivot = rect.pivot;
-            _pushToTalkOriginalSizeDelta = rect.sizeDelta;
-            _pushToTalkOriginalAnchoredPosition = rect.anchoredPosition3D;
-            _pushToTalkOriginalLocalRotation = rect.localRotation;
-            _pushToTalkOriginalLocalScale = rect.localScale;
-            _pushToTalkOriginalPreserveAspect = icon.preserveAspect;
-            _pushToTalkCaptured = true;
+            _cinematicGraphics = card;
+            _planetCard = mount;
+            _planetCardPresenter = new PlanetCardPresenter(mount, _hud, host.PlanetCardLayer.GetComponent<CanvasGroup>());
+            ApplyPlanetInformation();
         }
 
-        private void AttachPushToTalkIcon()
+        // The planet info card back to PlayerInfo, exactly: parent, sibling, pose and active state. The theme's PlanetCard
+        // view goes first and unparks the card.
+        private void ReleasePlanetCard()
         {
-            if (!_pushToTalkCaptured || _pushToTalkRect == null || _pushToTalkSlot == null)
-                return;
-
-            if (_pushToTalkRect.parent != _pushToTalkSlot)
-                _pushToTalkRect.SetParent(_pushToTalkSlot, false);
-
-            _pushToTalkRect.anchorMin = Vector2.zero;
-            _pushToTalkRect.anchorMax = Vector2.one;
-            _pushToTalkRect.pivot = new Vector2(0.5f, 0.5f);
-            _pushToTalkRect.sizeDelta = Vector2.zero;
-            _pushToTalkRect.anchoredPosition3D = Vector3.zero;
-            _pushToTalkRect.localRotation = Quaternion.identity;
-            _pushToTalkRect.localScale = Vector3.one;
-            _pushToTalkRect.SetAsLastSibling();
-            if (_hud?.PTTIcon != null)
-                _hud.PTTIcon.preserveAspect = true;
+            _planetCardPresenter?.Release();
+            _planetCardPresenter = null;
+            _planetCard?.Restore();
+            _planetCard = null;
+            _cinematicGraphics = null;
         }
 
-        private void RestorePushToTalkIcon()
-        {
-            if (!_pushToTalkCaptured || _pushToTalkRect == null || _pushToTalkOriginalParent == null)
-                return;
-
-            if (_pushToTalkRect.parent != _pushToTalkOriginalParent)
-                _pushToTalkRect.SetParent(_pushToTalkOriginalParent, false);
-
-            _pushToTalkRect.anchorMin = _pushToTalkOriginalAnchorMin;
-            _pushToTalkRect.anchorMax = _pushToTalkOriginalAnchorMax;
-            _pushToTalkRect.pivot = _pushToTalkOriginalPivot;
-            _pushToTalkRect.sizeDelta = _pushToTalkOriginalSizeDelta;
-            _pushToTalkRect.anchoredPosition3D = _pushToTalkOriginalAnchoredPosition;
-            _pushToTalkRect.localRotation = _pushToTalkOriginalLocalRotation;
-            _pushToTalkRect.localScale = _pushToTalkOriginalLocalScale;
-            _pushToTalkRect.SetSiblingIndex(_pushToTalkOriginalSibling);
-            if (_hud?.PTTIcon != null)
-                _hud.PTTIcon.preserveAspect = _pushToTalkOriginalPreserveAspect;
-        }
-
+        // Idempotent (#1523): a stand-down restores immediately, and the OnDestroy that follows it
+        // must not restore a second time over a controller that may already have replaced this one.
         private void RestoreVanillaPresentation()
         {
-            SetReplacementActive(false);
-            RestorePushToTalkIcon();
-            RestoreParent(_cinematicGraphics, _cinematicOriginalParent, _cinematicOriginalSibling);
-            RestoreParent(_utilityRoot, _utilityOriginalParent, _utilityOriginalSibling);
+            if (_presentationRestored)
+                return;
+            _presentationRestored = true;
+
+            // The planet info card goes back on every path (stand-down, theme release, OnDestroy). "Show Planet
+            // Information" toggles its active state only while this controller holds it.
+            ReleasePlanetCard();
+            ResetPrefabFade();
         }
 
-        private void SetReplacementActive(bool active)
+        // [Elements] Show Planet Information under Hairline: off deactivates the held card, so neither it nor the theme's
+        // PlanetCard view draws. Under Immersive the held card stays active whatever the key holds.
+        private void ApplyPlanetInformation()
         {
-            if (_replacementStateInitialized && _replacementActive == active)
-                return;
-            _replacementStateInitialized = true;
-            _replacementActive = active;
-
-            if (active)
-                AttachPushToTalkIcon();
-            else
-                RestorePushToTalkIcon();
-
-            if (_root != null && _root.gameObject.activeSelf != active)
-                _root.gameObject.SetActive(active);
-            if (_originalPlayerInfoGroup != null)
-                _originalPlayerInfoGroup.alpha = active ? 0f : _originalPlayerInfoAlpha;
-            if (_hud?.PlayerInfo != null)
-                _hud.PlayerInfo.canvasGroup = active ? _rootGroup : _originalPlayerInfoGroup;
-            if (_player?.sprintMeterUI != null)
-                _player.sprintMeterUI.enabled = active ? false : _originalSprintEnabled;
-            if (_hud?.weightCounter != null)
-                _hud.weightCounter.enabled = active ? false : _originalWeightEnabled;
-            if (_hud?.batteryIcon != null)
-                _hud.batteryIcon.enabled = active ? false : _originalBatteryIconEnabled;
-            if (_hud?.batteryMeter != null)
-                _hud.batteryMeter.enabled = active ? false : _originalBatteryMeterEnabled;
-            if (_hud?.batteryInventoryNumber != null)
-                _hud.batteryInventoryNumber.enabled = active ? false : _originalBatteryTextEnabled;
-
-            if (active)
-            {
-                GameplayHudHost.SetPlayerInfoReference(_healthReference);
-                _nextInventoryStateUpdate = 0f;
-                RefreshAncillaryTargets(force: true);
-            }
-            else
-            {
-                GameplayHudHost.ClearPlayerInfoReference(_healthReference);
-                RestoreAncillaryVisibility();
-            }
-        }
-
-        private void ApplySettings()
-        {
-            if (_root == null)
-                return;
-
-            float scale = BaseScale * PlayerHudSettings.EffectiveScale;
-            _root.localScale = Vector3.one * scale;
-            // #675 request 2: the weight caption is new headroom at the top of the stack. Adding it
-            // back here (in scaled pixels, because the rows are inside the scaled root) keeps the
-            // health bar on exactly the coordinate it had before the caption moved above it, so no
-            // configured offset silently changes meaning.
-            // #700: the authored baseline moved from 32 to 12 canvas units (Lawson's 2026-08-31
-            // verdict: the cluster sat too far from the left edge). Changing the literal rather
-            // than asking users to dial a negative offset keeps every saved Offset X meaning what
-            // it always meant, the same precedent as the weight-caption Y compensation below.
-            _root.anchoredPosition = new Vector2(
-                12f + (PlayerHudSettings.OffsetX?.Value ?? 0f),
-                -25f + (WeightBlockHeight * scale) + (PlayerHudSettings.OffsetY?.Value ?? 0f));
-            _rootGroup.alpha = PlayerHudSettings.EffectiveOpacity;
             if (_cinematicGraphics != null)
-                _cinematicGraphics.gameObject.SetActive(PlayerHudSettings.ShowPlanetInformation?.Value ?? true);
-            SetReplacementActive(PlayerHudSettings.EffectiveEnabled);
-            GameplayHudHost.RequestLayout();
-            _snapBars = true;
-            RefreshWidgets(force: true);
-            SetGroupAlpha(_weightGroup, _carryingWeight ? 1f : 0f);
+                _cinematicGraphics.gameObject.SetActive(PlanetInformationShown);
         }
 
-        private void ApplyTheme()
+        private static bool PlanetInformationShown =>
+            PlanetCardPresenter.Shows(PlayerHudSettings.ShowPlanetInformation?.Value ?? true);
+
+        // #1523 (S3): a prefab renderer, or the Immersive frame's, draws the vitals elsewhere and claims the stock
+        // player-info group (TopLeftCorner) itself, so the slot binds that group.
+        Transform IVitalsLookSink.OutsideRoot(HudSurfaceRenderer renderer) =>
+            (renderer is HudPrefabRenderer || renderer is VisorFrameRenderer) && _originalPlayerInfoGroup != null
+                ? _originalPlayerInfoGroup.transform
+                : null;
+
+        /// <summary>
+        /// #1523 (S3): a vanilla vitals trigger as it fires (<see cref="VitalsHealthCuePatch"/>,
+        /// <see cref="VitalsGetItemCuePatch"/>), played on the Vitals prefab while one draws the vitals.
+        /// </summary>
+        internal static void ForwardVanillaCue(HudMotionCue cue)
         {
-            Color track = UiTheme.Dim;
-            track.a = 0.28f;
-            for (int i = 0; i < _tracks.Count; i++)
-                if (_tracks[i] != null)
-                    _tracks[i].color = track;
-
-            // #700: the shared plate under both meters - a Border ring over a Backplate fill -
-            // and dark quarter notches over both fills. All palette-derived, so the theme
-            // dropdown still owns them.
-            Color border = Y4ngzUiStyle.Border;
-            for (int i = 0; i < _frames.Count; i++)
-                if (_frames[i] != null)
-                    _frames[i].color = border;
-
-            Color backplate = Y4ngzUiStyle.Backplate;
-            for (int i = 0; i < _plateFills.Count; i++)
-                if (_plateFills[i] != null)
-                    _plateFills[i].color = backplate;
-
-            Color tick = UiTheme.Panel;
-            tick.a = 0.5f;
-            for (int i = 0; i < _ticks.Count; i++)
-                if (_ticks[i] != null)
-                    _ticks[i].color = tick;
-
-            Color label = UiTheme.Dim;
-            label.a = 0.9f;
-            for (int i = 0; i < _labels.Count; i++)
-                if (_labels[i] != null)
-                    _labels[i].color = label;
-
-            if (_hud?.utilitySlotKeyText != null)
-                _hud.utilitySlotKeyText.color = UiTheme.Accent;
-            HotbarThemeMeshEffect.Ensure(_hud?.itemOnlySlotIconFrame, -1)?.Refresh();
-            HotbarThemeMeshEffect.Ensure(_hud?.itemOnlySlotIcon, -1)?.Refresh();
-            RefreshWidgets(force: true);
+            NativePlayerHudController controller = _instance;
+            if (controller != null)
+                controller.ForwardPrefabCue(cue);
         }
 
-        private void RefreshWidgets(bool force)
+        /// <summary>
+        /// #1882 (R2b): the Vitals prefab sub-layer while this controller eases it with HUD opacity
+        /// (<see cref="FadePrefabVitals"/>, until <see cref="ResetPrefabFade"/>), for HUD opacity's rescale of the layer and
+        /// of what a holder saved for it; null otherwise.
+        /// </summary>
+        internal static CanvasGroup OpacityLayer
         {
-            if (_player == null)
-                return;
-
-            RefreshHealth(Mathf.Clamp(_player.health, 0, 100), force);
-            RefreshStamina(force);
-            RefreshWeight(force);
-            RefreshBatteries(force);
-        }
-
-        private void RefreshHealth(int health, bool force)
-        {
-            if (!force && health == _lastHealth)
-                return;
-            _lastHealth = health;
-            int percent = Mathf.Clamp(health, 0, 100);
-            _healthFillTarget = percent / 100f;
-            _healthValue.SetText("{0:0}", percent);
-            Color color = ResolveLowStateColor(percent,
-                PlayerHudSettings.HealthWarningPercent?.Value ?? 30f,
-                PlayerHudSettings.HealthDangerPercent?.Value ?? 15f);
-            _healthFill.color = color;
-            _healthValue.color = color;
-        }
-
-        private void RefreshStamina(bool force)
-        {
-            int percent = Mathf.Clamp(Mathf.RoundToInt(_player.sprintMeter * 100f), 0, 100);
-            float now = Time.unscaledTime;
-            if (_lastStaminaSampleAt > 0f && now > _lastStaminaSampleAt)
-                _staminaRate = (_player.sprintMeter - _lastStaminaSample) * 100f / (now - _lastStaminaSampleAt);
-            _lastStaminaSample = _player.sprintMeter;
-            _lastStaminaSampleAt = now;
-
-            PlayerHudStaminaMode mode = PlayerHudSettings.EffectiveStaminaMode;
-            bool visible = mode != PlayerHudStaminaMode.Disabled;
-            SetActiveIfChanged(_staminaRow, visible);
-            if (!visible || (!force && percent == _lastStaminaPercent))
-                return;
-
-            _lastStaminaPercent = percent;
-            _staminaFillTarget = percent / 100f;
-            if (mode == PlayerHudStaminaMode.Full)
+            get
             {
-                _staminaValue.SetText(
-                    // E11: the contract card separates paired values with a middot; the player HUD
-                    // used a double space for the same job. One separator across every surface.
-                    _staminaRate >= 0f ? "{0:0}% · +{1:0}/s" : "{0:0}% · {1:0}/s",
-                    percent,
-                    _staminaRate);
+                NativePlayerHudController controller = _instance;
+                return controller != null && !float.IsNaN(controller._prefabAlpha)
+                    ? GameplayHudHost.PrefabLayerGroup(HudSurface.Vitals)
+                    : null;
+            }
+        }
+
+        private void ForwardPrefabCue(HudMotionCue cue)
+        {
+            IHudVitalsView view = _lookState != null ? _lookState.Attachment as IHudVitalsView : null;
+            if (view != null)
+                view.Play(cue);
+        }
+
+        // #1523 (S3): one frame of the Vitals prefab: read vanilla, re-hide the stock group it claims, then
+        // replay. Nothing while no prefab draws the vitals.
+        private void DrivePrefab()
+        {
+            IHudVitalsView view = _lookState.Attachment as IHudVitalsView;
+            if (!ReferenceEquals(view, _prefabView))
+            {
+                _prefabView = view;
+                _prefabBlinkPlayed = -1;
+                if (view == null)
+                    ResetPrefabFade();
+            }
+            if (view == null)
+            {
+                // #1882 (C4): no instance, so no bars: they went with it.
+                _modMeters.Release();
+                // Nothing read while no view draws: a view a later theme change attaches waits for this drive's reading.
+                _hasReading = false;
+                return;
+            }
+
+            ReadPrefabVitals();
+            // Vanilla's pings raise the claimed group's target again; the claim re-hides it before this frame
+            // renders, and the whole state is replayed after it.
+            _lookState.Refresh();
+            ApplyPrefabVitals(view);
+            IVisorVitalsView visor = view as IVisorVitalsView;
+            if (visor == null)
+            {
+                // #1882 (C4): Oxygen's and InsanityDisplay's bars beside the battery, only on this controller's own host's
+                // instance: a controller whose host was replaced draws none on the new host's.
+                InsanityMeterReader.Shared?.SetPlayer(_player);
+                _modMeters.Tick(VitalsHostRebind.OwnInstance(GameplayHudHost.PrefabInstance(HudSurface.Vitals), _host));
             }
             else
             {
-                _staminaValue.SetText("{0:0}%", percent);
+                ReadVisorVitals();
+                ApplyVisorVitals(visor);
             }
-            Color color = ResolveLowStateColor(percent,
-                PlayerHudSettings.StaminaWarningPercent?.Value ?? 30f,
-                PlayerHudSettings.StaminaDangerPercent?.Value ?? 10f);
-            // #675 request 1: at rest the stamina meter is a washed-out cousin of the accent, so it
-            // never reads as the same material as health. A warning/danger tint is left alone -
-            // desaturating an alarm is exactly the wrong thing to do.
-            Color barColor = IsPlainAccent(color) ? Desaturate(color) : color;
-            _staminaFill.color = barColor;
-            _staminaValue.color = barColor;
-            if (_staminaLeadingEdge != null)
-                _staminaLeadingEdge.color = Brighten(color);
+            FadePrefabVitals(visor);
         }
 
-        // The palette's Accent is already at full value, so "brighter" here means whiter.
-        private static Color Brighten(Color color)
+        private void ReadPrefabVitals()
         {
-            Color.RGBToHSV(color, out float hue, out float saturation, out float value);
-            Color result = Color.HSVToRGB(hue, saturation * 0.45f, Mathf.Min(1f, value * 1.05f + 0.05f));
-            result.a = color.a;
-            return result;
-        }
-
-        private static Color Desaturate(Color color)
-        {
-            Color.RGBToHSV(color, out float hue, out float saturation, out float value);
-            Color result = Color.HSVToRGB(hue, saturation * SecondarySaturationScale, value * SecondaryValueScale);
-            result.a = color.a;
-            return result;
-        }
-
-        private static bool IsPlainAccent(Color color)
-        {
-            Color accent = UiTheme.Accent;
-            return Mathf.Approximately(color.r, accent.r)
-                && Mathf.Approximately(color.g, accent.g)
-                && Mathf.Approximately(color.b, accent.b);
-        }
-
-        private void RefreshWeight(bool force)
-        {
-            int pounds = Mathf.Max(0, Mathf.RoundToInt(Mathf.Clamp(_player.carryWeight - 1f, 0f, 100f) * 105f));
-            PlayerHudWeightUnit unit = PlayerHudSettings.EffectiveWeightUnit;
-            bool kilograms = unit == PlayerHudWeightUnit.Kilograms || (unit == PlayerHudWeightUnit.Auto && KilogramsCompatLoaded());
-            int displayed = kilograms ? Mathf.RoundToInt(pounds * 0.45359237f) : pounds;
-            // #675 request 4: carrying nothing is the default state, so the readout earns its space
-            // only while something is in hand. Computed before the unchanged-value early return so
-            // the fade target is never left stale.
-            _carryingWeight = displayed > 0 || !(PlayerHudSettings.FadeEmptyWeight?.Value ?? true);
-            if (!force && displayed == _lastWeight)
+            _hasReading = true;
+            _prefabHealth = Mathf.Clamp(_player.health, 0, 100);
+            _prefabSprint = Mathf.Clamp01(_player.sprintMeter);
+            HUDManager hud = _hud;
+            if (hud == null)
                 return;
-            _lastWeight = displayed;
-            if (kilograms)
-                _weightValue.SetText("{0:0} KG", displayed);
-            else
-                _weightValue.SetText("{0:0} LB", displayed);
-            _weightValue.color = UiTheme.Accent;
-        }
 
-        private void RefreshBatteries(bool force)
-        {
-            GrabbableObject held = _player.currentlyHeldObjectServer;
-            GrabbableObject pocket = _player.pocketedFlashlight;
-            bool heldBattery = PlayerHudSettings.ShowHeldBattery?.Value ?? true;
-            if (!HasBattery(held))
-                held = null;
-            if (!HasBattery(pocket))
-                pocket = null;
+            // Missing health, 0 at full: the prefab's silhouette fills as the player is hurt. The stock red
+            // group only fades a hit, so it is not read.
+            _prefabDamage = 1f - _prefabHealth / 100f;
+            _prefabMic = ReadMic();
+            TextMeshProUGUI weight = hud.weightCounter;
+            _prefabWeight = weight != null ? weight.text : null;
 
-            PlayerHudFlashlightMode flashlightMode = PlayerHudSettings.EffectiveFlashlightMode;
-            GrabbableObject primary = heldBattery ? held : null;
-            if (primary == null && flashlightMode == PlayerHudFlashlightMode.Vanilla)
-                primary = pocket;
-
-            RefreshBatteryRow(_batteryRow, _batteryFills, _batteryValue, primary, ref _lastBatteryPercent, force);
-            RefreshBatteryRow(
-                _flashlightRow,
-                _flashlightFills,
-                _flashlightValue,
-                flashlightMode == PlayerHudFlashlightMode.Separate ? pocket : null,
-                ref _lastFlashlightPercent,
-                force);
-        }
-
-        private void RefreshBatteryRow(GameObject row, Image[] fills, TMP_Text value, GrabbableObject item, ref int lastPercent, bool force)
-        {
-            bool visible = item != null;
-            SetActiveIfChanged(row, visible);
-            if (!visible)
+            // Vanilla fills the meter with charge / 1.3 and blinks it below 0.2 of that fill
+            // (PlayerControllerB.LateUpdate); the prefab takes the charge itself.
+            Image meter = hud.batteryMeter;
+            Image batteryIcon = hud.batteryIcon;
+            float fill = meter != null ? meter.fillAmount : 0f;
+            _prefabBatteryShown = meter != null && meter.gameObject.activeSelf && batteryIcon != null && batteryIcon.enabled;
+            _prefabBatteryCharge = Mathf.Clamp01(fill * VanillaBatteryScale);
+            _prefabBlink = _prefabBatteryShown && fill > 0f && fill < VanillaBlinkFill;
+            int percent = Mathf.RoundToInt(_prefabBatteryCharge * 100f);
+            if (percent != _prefabBatteryPercent)
             {
-                lastPercent = int.MinValue;
-                return;
+                _prefabBatteryPercent = percent;
+                _prefabBatteryText = percent.ToString(CultureInfo.InvariantCulture) + "%";
             }
 
-            // Vanilla Battery.charge is 0..1; a fully charged item must read 100%.
-            int percent = Mathf.Clamp(Mathf.RoundToInt(item.insertedBattery.charge * 100f), 0, 100);
-            if (!force && percent == lastPercent)
-                return;
-            lastPercent = percent;
-            SetSegmentedFill(fills, percent / 100f);
-            SetBatteryText(value, item, percent);
-            Color color = ResolveLowStateColor(percent,
-                PlayerHudSettings.BatteryWarningPercent?.Value ?? 20f,
-                PlayerHudSettings.BatteryDangerPercent?.Value ?? 10f);
-            for (int i = 0; i < fills.Length; i++)
-                if (fills[i] != null)
-                    fills[i].color = color;
-            value.color = color;
+            Image frame = hud.itemOnlySlotIconFrame;
+            _prefabUtilityShown = frame != null && frame.isActiveAndEnabled;
+            Image slotIcon = hud.itemOnlySlotIcon;
+            _prefabUtilityIcon = slotIcon != null && slotIcon.enabled ? slotIcon.sprite : null;
         }
 
-        private void UpdateAncillaryVisibility()
+        // The local player's voice is going out (HudMicLight). Reads vanilla's comms state, not its push-to-talk icon,
+        // which stays dark in voice activation. The local voice state is looked up only where speech decides: a
+        // dictionary lookup on a string field, no allocation.
+        private bool ReadMic()
         {
-            float now = Time.unscaledTime;
-            if (now >= _nextInventoryStateUpdate)
-            {
-                _nextInventoryStateUpdate = now + InventoryStateInterval;
-                RefreshAncillaryTargets(force: false);
-            }
-
-            float step = AncillaryFadeSeconds <= 0f
-                ? 1f
-                : Time.unscaledDeltaTime / AncillaryFadeSeconds;
-            MoveGroupAlpha(_hotbarGroup, _showHotbar ? _hotbarVisibleAlpha : 0f, step);
-            MoveGroupAlpha(_utilityGroup, _showUtility ? _utilityVisibleAlpha : 0f, step);
-            ApplyHotbarElementTarget();
-        }
-
-        // Vanilla HUDManager lerps Inventory.canvasGroup.alpha toward Inventory.targetAlpha
-        // every frame, so writing the group alpha alone just fights that lerp and the hotbar
-        // stalls half-visible. Hiding must drive the element's own target. Hidden is enforced
-        // continuously because vanilla pings re-raise targetAlpha on inventory events; shown is
-        // applied only on the transition so mainframe/report HUD suppression is not overridden.
-        private void ApplyHotbarElementTarget()
-        {
-            if (_hotbarElement == null)
-                return;
-
-            if (!_showHotbar)
-            {
-                if (_hotbarElement.targetAlpha != 0f)
-                    _hotbarElement.targetAlpha = 0f;
-            }
-            else if (!_hotbarShownApplied)
-            {
-                _hotbarElement.targetAlpha = _hotbarElementTargetAlpha;
-            }
-
-            _hotbarShownApplied = _showHotbar;
-        }
-
-        private void RefreshAncillaryTargets(bool force)
-        {
-            if (_player == null)
-                return;
-
-            _showHotbar = HasInventoryItem(_player.ItemSlots);
-            _showUtility = _player.ItemOnlySlot != null;
-            if (!force)
-                return;
-
-            SetGroupAlpha(_hotbarGroup, _showHotbar ? _hotbarVisibleAlpha : 0f);
-            SetGroupAlpha(_utilityGroup, _showUtility ? _utilityVisibleAlpha : 0f);
-        }
-
-        private void RestoreAncillaryVisibility()
-        {
-            SetGroupAlpha(_hotbarGroup, _hotbarVisibleAlpha);
-            SetGroupAlpha(_utilityGroup, _utilityVisibleAlpha);
-            if (_hotbarElement != null)
-                _hotbarElement.targetAlpha = _hotbarElementTargetAlpha;
-            _hotbarShownApplied = true;
-        }
-
-        private static bool HasInventoryItem(GrabbableObject[] slots)
-        {
-            if (slots == null)
+            StartOfRound round = StartOfRound.Instance;
+            DissonanceComms comms = round != null ? round.voiceChatModule : null;
+            IngamePlayerSettings settingsHolder = IngamePlayerSettings.Instance;
+            if (comms == null || !comms.enabled || settingsHolder == null)
                 return false;
-            for (int i = 0; i < slots.Length; i++)
-                if (slots[i] != null)
-                    return true;
-            return false;
-        }
 
-        private static void MoveGroupAlpha(CanvasGroup group, float target, float step)
-        {
-            if (group == null)
-                return;
-            float next = Mathf.MoveTowards(group.alpha, target, step);
-            if (!Mathf.Approximately(group.alpha, next))
-                group.alpha = next;
-        }
-
-        private static void SetGroupAlpha(CanvasGroup group, float alpha)
-        {
-            if (group != null && !Mathf.Approximately(group.alpha, alpha))
-                group.alpha = alpha;
-        }
-
-        private static void SetBarFill(Image fill, float normalized)
-        {
-            if (fill == null)
-                return;
-            RectTransform rect = fill.rectTransform;
-            Vector2 maximum = rect.anchorMax;
-            float target = Mathf.Clamp01(normalized);
-            if (Mathf.Approximately(maximum.x, target))
-                return;
-            maximum.x = target;
-            rect.anchorMax = maximum;
-        }
-
-        private static CanvasGroup GetOrAddCanvasGroup(Transform root)
-        {
-            if (root == null)
-                return null;
-            CanvasGroup group = root.GetComponent<CanvasGroup>();
-            if (group == null)
-                group = root.gameObject.AddComponent<CanvasGroup>();
-            group.interactable = false;
-            group.blocksRaycasts = false;
-            return group;
-        }
-
-        private static float ResolveVisibleAlpha(CanvasGroup group)
-        {
-            if (group == null)
-                return 1f;
-            return group.alpha > 0.01f ? group.alpha : 1f;
-        }
-
-        private static Transform FindHotbarRoot(HUDManager hud)
-        {
-            Graphic[] frames = hud?.itemSlotIconFrames;
-            if (frames == null)
-                return null;
-
-            Transform common = null;
-            for (int i = 0; i < frames.Length; i++)
+            IngamePlayerSettings.Settings settings = settingsHolder.settings;
+            bool walkie = _player.speakingToWalkieTalkie;
+            bool speaking = false;
+            float amplitude = 0f;
+            string localName = comms.LocalPlayerName;
+            if (!settings.pushToTalk && !walkie && !string.IsNullOrEmpty(localName))
             {
-                Transform candidate = frames[i] != null ? frames[i].transform : null;
-                if (candidate == null)
-                    continue;
-                common = common == null ? candidate : FindCommonAncestor(common, candidate);
+                VoicePlayerState state = comms.FindPlayer(localName);
+                if (state != null)
+                {
+                    speaking = state.IsSpeaking;
+                    amplitude = state.Amplitude;
+                }
             }
-
-            if (common != null && common.GetComponent<Graphic>() != null)
-                common = common.parent;
-            return common;
+            return HudMicLight.Lit(settings.micEnabled, comms.IsMuted, settings.pushToTalk, walkie, speaking, amplitude);
         }
 
-        private static Transform FindCommonAncestor(Transform first, Transform second)
+        // The frame's vitals' reading beyond the prefab's: whether the utility slot is held, its item's gauge, the carried
+        // weight in pounds and the Oxygen mod's level, none while its reader does not answer.
+        private void ReadVisorVitals()
         {
-            for (Transform candidate = first; candidate != null; candidate = candidate.parent)
-                if (IsAncestorOf(candidate, second))
-                    return candidate;
-            return null;
+            _visorUtilitySelected = _player.currentItemSlot == HotbarViewModel<Sprite>.UtilitySlotIndex;
+            _visorUtilityGauge = _utilityGauge.Read(0, _player.ItemOnlySlot, readout: false);
+            _visorPounds = VitalsWake.Pounds(_player.carryWeight);
+            OxygenMeterReader oxygen = OxygenMeterReader.Shared;
+            _visorOxygen = oxygen != null && oxygen.TryRead(out float fill) ? VisorHotbarGauge.OfCharge(fill) : VisorHotbarGauge.None;
         }
 
-        private static bool IsAncestorOf(Transform ancestor, Transform child)
+        private void ApplyVisorVitals(IVisorVitalsView visor)
         {
-            for (Transform current = child; current != null; current = current.parent)
-                if (current == ancestor)
-                    return true;
-            return false;
+            visor.SetUtilitySelected(_visorUtilitySelected);
+            visor.SetUtilityGauge(_visorUtilityGauge);
+            visor.SetLoad(_visorPounds);
+            visor.SetOxygen(_visorOxygen);
         }
 
-        private static void SetBatteryText(TMP_Text value, GrabbableObject item, int percent)
+        // #1523 (S3): the one call site of every Vitals prefab setter. It replays the whole last reading each
+        // frame: the setters skip unchanged values, and a fresh attachment takes everything at once.
+        private void ApplyPrefabVitals(IHudVitalsView view)
         {
-            if (value == null)
-                return;
-            if (!(PlayerHudSettings.DisplayBatteryTime?.Value ?? true)
-                || item?.itemProperties == null
-                || item.itemProperties.batteryUsage <= 0f)
+            view.SetHealth(_prefabHealth);
+            view.SetSprint(_prefabSprint);
+            view.SetDamage(_prefabDamage);
+            view.SetMic(_prefabMic);
+            view.SetWeight(_prefabWeight);
+            view.SetBattery(_prefabBatteryShown, _prefabBatteryCharge, _prefabBatteryText);
+            view.SetUtility(_prefabUtilityShown, _prefabUtilityIcon);
+            // Vanilla's blink is a bool it sets every frame: forwarded once per flip, and again on a new attachment.
+            int blink = _prefabBlink ? 1 : 0;
+            if (blink != _prefabBlinkPlayed)
             {
-                value.SetText("{0:0}%", percent);
-                return;
-            }
-
-            float usage = item.itemProperties.batteryUsage;
-            float charge = Mathf.Max(0f, item.insertedBattery.charge);
-            if (usage < 1f)
-            {
-                value.SetText("{0:0}% · {1:0} uses", percent, Mathf.Max(0, Mathf.FloorToInt(charge / usage)));
-                return;
-            }
-
-            int seconds = Mathf.Max(0, Mathf.RoundToInt(charge * usage));
-            value.SetText("{0:0}% · {1:0}s", percent, seconds);
-        }
-
-        private void UpdateHealthFade()
-        {
-            float target = 1f;
-            // Below full health the row must stay visible; auto-hide only applies at 100.
-            // _lastHealthChangeAt was stamped when health reached 100, so the delay anchors there.
-            if (_lastHealth >= 100 && (PlayerHudSettings.AutoHideHealth?.Value ?? true))
-            {
-                float delay = Mathf.Max(0f, PlayerHudSettings.HealthHideDelay?.Value ?? 4f);
-                float fadeStart = _lastHealthChangeAt + delay;
-                if (Time.unscaledTime > fadeStart)
-                    target = 1f - Mathf.Clamp01((Time.unscaledTime - fadeStart) / HealthFadeSeconds);
-            }
-
-            bool visible = target > 0.001f;
-            if (!Mathf.Approximately(_healthGroup.alpha, target))
-                _healthGroup.alpha = target;
-            if (_lastHealthVisible != visible)
-            {
-                _lastHealthVisible = visible;
-                GameplayHudHost.RequestLayout();
+                _prefabBlinkPlayed = blink;
+                ForwardPrefabCue(_prefabBlink ? HudMotionCue.BlinkOn : HudMotionCue.BlinkOff);
             }
         }
 
-        private Color ResolveLowStateColor(float percent, float warning, float danger)
+        // #1523 (S3): vanilla fades the PlayerInfo element toward its target at 10 per second, but the claim
+        // zeroes the stock target, so the intended one comes from VanillaHudElementAlpha and the same lerp
+        // runs on the prefab's own layer. A frame view draws on the glass, not under the layer: it takes the layer's
+        // alpha as eased and held.
+        private void FadePrefabVitals(IVisorVitalsView visor)
         {
-            if (!PlayerHudSettings.EffectiveWarnings)
-                return UiTheme.Accent;
-            if (percent <= danger)
-                return UiTheme.Danger;
-            if (percent <= warning)
-                return UiTheme.Warning;
-            return UiTheme.Accent;
+            // #1882 (R2b): the layer (vitals, weight, utility box) takes HUD opacity here, once; a change of it takes at
+            // once, so the ease never runs from a value that carries the old one. Nothing eased yet: this tick starts the
+            // drive, and the layer's alpha and what a hold saved for it while no writer drove it take m from here.
+            if (float.IsNaN(_prefabAlpha))
+                HudOpacity.BeginCarrying(GameplayHudHost.PrefabLayerGroup(HudSurface.Vitals));
+            _prefabAlpha = HudOpacity.Carry(_prefabAlpha, ref _prefabFactor);
+            float target = HudOpacity.Apply(VanillaHudElementAlpha.Intended(_hud != null ? _hud.PlayerInfo : null, 1f));
+            float alpha = float.IsNaN(_prefabAlpha)
+                ? target
+                : Mathf.Lerp(_prefabAlpha, target, VanillaFadeRate * Time.deltaTime);
+            if (Mathf.Abs(alpha - target) < FadeSnapEpsilon)
+                alpha = target;
+            _prefabAlpha = alpha;
+            GameplayHudHost.SetPrefabLayerAlpha(HudSurface.Vitals, alpha);
+            visor?.SetAlpha(VitalsAlpha());
         }
 
-        private void OnThemeChanged(HudColorPreset preset) => ApplyTheme();
-        private void OnSettingsChanged() => ApplySettings();
-        private void OnLayoutChanged() => GameplayHudHost.SetPlayerInfoReference(_healthReference);
-
-        private static bool HasBattery(GrabbableObject item) =>
-            item != null && item.itemProperties != null && item.itemProperties.requiresBattery && item.insertedBattery != null;
-
-        private static bool KilogramsCompatLoaded()
+        // The Vitals sub-layer's alpha (the ease, or what a holder holds it at), else the ease itself.
+        private float VitalsAlpha()
         {
-            if (_kilogramsCompatLoaded.HasValue)
-                return _kilogramsCompatLoaded.Value;
-            _kilogramsCompatLoaded = Chainloader.PluginInfos.ContainsKey("com.zduniusz.lethalcompany.lbtokg");
-            return _kilogramsCompatLoaded.Value;
+            CanvasGroup layer = GameplayHudHost.PrefabLayerGroup(HudSurface.Vitals);
+            return layer != null ? layer.alpha : _prefabAlpha;
+        }
+
+        // Once no prefab draws the vitals the layer goes back to opaque, so a later prefab starts clean.
+        private void ResetPrefabFade()
+        {
+            if (float.IsNaN(_prefabAlpha))
+                return;
+            // #1882 (C4): the layer statics below resolve the current host. Once this controller's own host was replaced
+            // (Ensure's Replace stands it down after the new host became current) or destroyed, the ease ends here and
+            // nothing is written: the current host's layer belongs to the controller built under it, and this one's goes
+            // with its host, whose Destroy GameplayHudHost.Ensure already called.
+            if (VitalsHostRebind.HostReplaced(_host, GameplayHudHost.Instance))
+            {
+                _prefabAlpha = float.NaN;
+                return;
+            }
+            // #1882 (R2b): the drive ends; the layer's alpha and what a hold saved for it let go of HUD opacity with it.
+            HudOpacity.EndCarrying(GameplayHudHost.PrefabLayerGroup(HudSurface.Vitals));
+            _prefabAlpha = float.NaN;
+            GameplayHudHost.SetPrefabLayerAlpha(HudSurface.Vitals, 1f);
+        }
+
+        private void OnSettingsChanged() => ApplyPlanetInformation();
+
+        /// <summary>
+        /// #1523 (H1): a package or theme change may attach, swap or drop the Vitals renderer
+        /// (<see cref="VitalsLookState.SyncTheme"/>). A view it attached takes the last reading in this call, so the
+        /// frame of the swap never draws an empty group.
+        /// </summary>
+        private void OnThemePackagesChanged()
+        {
+            SyncPlanetCard();
+            _lookState.SyncTheme();
+            IHudVitalsView view = _lookState.Attachment as IHudVitalsView;
+            if (view == null || ReferenceEquals(view, _prefabView) || !_hasReading)
+                return;
+
+            _prefabView = view;
+            _prefabBlinkPlayed = -1;
+            ApplyPrefabVitals(view);
+            if (view is IVisorVitalsView visor)
+            {
+                ReadVisorVitals();
+                ApplyVisorVitals(visor);
+                if (!float.IsNaN(_prefabAlpha))
+                    visor.SetAlpha(VitalsAlpha());
+            }
         }
 
         private static bool HasExternalEladsHud()
@@ -1199,7 +621,7 @@ namespace Y4NGZUI
             if (_conflictWarningShown)
                 return;
             _conflictWarningShown = true;
-            const string message = "Remove both EladsHUD and FixEladsHUD to enable the native Y4NGZ player HUD. Other Company systems remain active.";
+            const string message = "Remove both EladsHUD and FixEladsHUD to use the Hairline theme's vitals. Other Company systems remain active.";
             UiPlugin.Log?.LogWarning(message);
             try { hud?.DisplayTip("Y4NGZ HUD DISABLED", message, true, false, "Y4NGZ_EladsHudConflict"); }
             catch (Exception e) { UiPlugin.Log?.LogDebug($"Could not show EladsHUD conflict tip: {e.Message}"); }
@@ -1219,28 +641,6 @@ namespace Y4NGZUI
             }
             return null;
         }
-
-        private static void RestoreParent(Transform child, Transform parent, int sibling)
-        {
-            if (child == null || parent == null)
-                return;
-            child.SetParent(parent, true);
-            child.SetSiblingIndex(Mathf.Clamp(sibling, 0, Mathf.Max(0, parent.childCount - 1)));
-        }
-
-        private static void SetActiveIfChanged(GameObject obj, bool active)
-        {
-            if (obj != null && obj.activeSelf != active)
-                obj.SetActive(active);
-        }
-
-        private static void SetRect(RectTransform rect, Vector2 min, Vector2 max, Vector2 offsetMin, Vector2 offsetMax)
-        {
-            rect.anchorMin = min;
-            rect.anchorMax = max;
-            rect.offsetMin = offsetMin;
-            rect.offsetMax = offsetMax;
-        }
     }
 
     [HarmonyPatch(typeof(HUDManager), "Start")]
@@ -1249,6 +649,12 @@ namespace Y4NGZUI
         [HarmonyPostfix]
         private static void Postfix(HUDManager __instance)
         {
+            // #1523: HUD session start. Re-resolve surface ownership before anything reads it for
+            // this HUD: this postfix is applied before the three coverage HUDManager.Start
+            // postfixes (UiPlugin.Awake), so they and the Ensure below all see this answer. A
+            // change raised here may already build the controller from OnOwnershipChanged; the
+            // Ensure below is then a no-op.
+            HudSurfaceOwnership.Resolve();
             NativePlayerHudController.Ensure(__instance);
         }
     }

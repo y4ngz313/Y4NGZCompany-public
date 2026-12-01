@@ -1,0 +1,83 @@
+# Security Drone shipped-bundle fixture (#1741 B2): capture of the shipped drone assets, extracted offline; do not edit by hand.
+# Regenerate on promote: py -3.12 tests/CctvGameplayRegression/extract-security-drone-fixture.py
+# source: runtime-assets/lethalcctv-fixtures.bundle
+# sha256: E7607893E81D7BC9A501F5A8C34DF0DDCAD6C1BB15C5C4FB53B1CF5DF4DA1A79
+# unitypy: 1.25.0
+# Format: UTF-8, LF, one record per line; blank lines and lines starting with '#' are ignored.
+# A line starting with '[' opens a section; every other line belongs to the open section. Fields are TAB separated.
+#   [containers]              one 'container <address> <assetType>' line per AssetBundle container entry, sorted
+#                             (the address is the container path, lower-case, with extension).
+#   [prefab <ShortName>]      one per prefab, followed by node, animator and light lines in capture order.
+#   node     <path> <components> <active>
+#   animator <path> <hasController> <params>
+#   light    <path> <enabled>
+#   [clips]                   one 'clip <ShortName> <channels> <frequency>' line per AudioClip.
+# node fields:
+#   path        child names joined by '/', relative to the prefab root; the root is the empty string.
+#   components  comma-joined runtime type names (UnityEngine.<Type>; a MonoBehaviour takes its script's
+#               namespace and class; a missing script is the literal '<null>'), in GameObject component order.
+#   active      'true'/'false', the GameObject's activeSelf.
+# animator fields (one line per node whose first Animator is found, the root included):
+#   hasController 'true'/'false'; params '-' without a controller, '()' without parameters, else comma-joined
+#   'name:Type' pairs in controller order, Type in Float, Int, Bool, Trigger.
+#   states <path> <names>     follows its animator line when the controller has states: comma-joined state short
+#   names in controller order (the names Animator.Play and Animator.StringToHash resolve on layer 0).
+# light fields: 'enabled' is the Light component's own enabled flag ('true'/'false'), not the GameObject's.
+[containers]
+container	assets/keypad/sounds/sfx_keypadclick.wav	AudioClip
+container	assets/keypad/sounds/sfx_keypaddeniedd.wav	AudioClip
+container	assets/keypad/sounds/sfx_keypadgranted.wav	AudioClip
+container	assets/y4ngz/contracts/companystash/prefabs/companystash.prefab	GameObject
+container	assets/y4ngz/contracts/containmentbreach/lockdowndoors/prefabs/containmentlockdowndoors.prefab	GameObject
+container	assets/y4ngz/contracts/interiorsupport/prefabs/cctvmainframesupport.prefab	GameObject
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_bay_close.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_bay_launch.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_bay_open.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_charge.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_chirp_hit.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_chirp_lost.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_chirp_spotted.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_death.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_hover_loop.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_laser.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/audio/drone_powerup.ogg	AudioClip
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/prefabs/securitydrone.prefab	GameObject
+container	assets/y4ngz/contracts/interiorsupport/securitydrone/prefabs/securitydronebay.prefab	GameObject
+[prefab SecurityDrone]
+node		UnityEngine.Transform,UnityEngine.Animator	true
+node	Body	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	Body/Fan_FL	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	Body/Fan_FR	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	Body/Fan_BL	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	Body/Fan_BR	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	Body/LensGimbal	UnityEngine.Transform	true
+node	Body/LensGimbal/Lens	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	Body/LensGimbal/Spotlight	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer,UnityEngine.Light,UnityEngine.Rendering.HighDefinition.HDAdditionalLightData	true
+node	Body/LensGimbal/LensFlash	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	Body/LensGimbal/CameraAnchor	UnityEngine.Transform	true
+node	Body/BeepAnchor	UnityEngine.Transform	true
+node	UCX_Body	UnityEngine.Transform,UnityEngine.BoxCollider	true
+animator		true	Chasing:Bool,Shock:Trigger,Dead:Bool
+states		Hover,Chase,Shock,Death,FanSpin,FanSpinDown
+light	Body/LensGimbal/Spotlight	false
+[prefab SecurityDroneBay]
+node		UnityEngine.Transform,UnityEngine.Animator	true
+node	Recess	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	Plate	UnityEngine.Transform,UnityEngine.MeshFilter,UnityEngine.MeshRenderer	true
+node	LaunchAnchor	UnityEngine.Transform	true
+node	RadarAnchor	UnityEngine.Transform	true
+node	UCX_Bay	UnityEngine.Transform,UnityEngine.BoxCollider	true
+animator		true	Open:Bool
+states		Closed,Open,Close
+[clips]
+clip	drone_hover_loop	1	48000
+clip	drone_death	1	48000
+clip	drone_bay_open	1	48000
+clip	drone_bay_close	1	48000
+clip	drone_laser	1	48000
+clip	drone_charge	1	48000
+clip	drone_chirp_spotted	1	48000
+clip	drone_chirp_lost	1	48000
+clip	drone_chirp_hit	1	48000
+clip	drone_powerup	1	48000
+clip	drone_bay_launch	1	48000

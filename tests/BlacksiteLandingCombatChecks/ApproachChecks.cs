@@ -291,16 +291,14 @@ public static partial class BlacksiteApproachChecks
     //
     // Fixture boundaries, all of them setup rather than the behaviour under test: nothing is spawned,
     // so IsServer, the NetworkVariable write path and the manifest's NetworkObject resolution are
-    // patched the way the rest of this suite patches them; the balance config is not bound headlessly,
-    // so NpcPushSpeed returns its shipped default (4.6 * 0.45 = 2.07 m/s); CanGrabMotionServer and
-    // CartPoseClear are driven from the fixture because both sweep the authored cart prefab's ground
-    // and volume, which a primitive stand-in does not carry. The leash, the grace, the release
-    // vocabulary, the manifest seam and the brake are all production.
+    // patched the way the rest of this suite patches them; CanGrabMotionServer and CartPoseClear are
+    // driven from the fixture because both sweep the authored cart prefab's ground and volume, which
+    // a primitive stand-in does not carry. The leash, the grace, the release vocabulary, the manifest
+    // seam and the brake are all production.
     private static readonly List<string> CargoLines = new List<string>();
     private static bool CaptureCargo(string area, string message)
     { CargoLines.Add("[UAT][" + area + "] " + message); return false; }
     private static bool TrueResult(ref bool __result) { __result = true; return false; }
-    private static bool PushSpeedDefault(ref float __result) { __result = 4.6f * .45f; return false; }
     private static bool leashPoseClear = true;
     private static bool PoseClear(ref bool __result)
     {
@@ -310,14 +308,34 @@ public static partial class BlacksiteApproachChecks
     // (PayloadCartController.NoteNpcProgressServer) and owns no block clock. Nothing here has a squad
     // director, so the haul rows play the ledger: the seam is counted, and a pusher with no report for
     // BlacksiteMotionMonitor.WindowSeconds gets the answer AnswerStalledRecord gives a coupled Payload
-    // carrier - a `blocked` release (AnswerStall). Both are fixture boundaries; the release is production.
+    // carrier - #1305 J2: the manifest's Release(NoProgress), whose cart half is a NoProgress release (AnswerStall).
+    // Both are fixture boundaries; the release is production.
     private static int npcProgressEvents;
     private static bool CountNpcProgress() { npcProgressEvents++; return false; }
     private const string NpcProgressSeam = "NoteNpcProgressServer";
     private static float LedgerWindow(Assembly assembly)
         => ConstantOf(assembly.GetType("Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteMotionMonitor", true), "WindowSeconds");
-    private static void AnswerStall(Type cartType, object cart)
-        => AccessTools.Method(cartType, "ReleaseNpcPusherServer", new[] { typeof(string) }).Invoke(cart, new object[] { "blocked" });
+    private static void AnswerStall(Type cartType, object cart) => ReleasePusher(cartType, cart, "NoProgress");
+    /// <summary>#1305 J2: the cart's one release, named by the manifest's cause (BlacksiteReleaseCause). #1305 K2: it also
+    /// takes a PortalRefused caller's blocker (a PayloadCartBlocker), left at its default here.</summary>
+    private static object ReleasePusher(Type cartType, object cart, string cause)
+    {
+        var causeType = cartType.Assembly.GetType("Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteReleaseCause", true);
+        var release = AccessTools.Method(cartType, "ReleaseNpcPusherServer");
+        var parameters = release.GetParameters();
+        var args = new object[parameters.Length];
+        args[0] = Enum.Parse(causeType, cause);
+        for (int i = 1; i < args.Length; i++)
+            args[i] = parameters[i].ParameterType.IsValueType ? Activator.CreateInstance(parameters[i].ParameterType) : null;
+        return release.Invoke(cart, args);
+    }
+    /// <summary>
+    /// #1305 K1 (R30): the coupled motor hauls to the cart's leg, never to the navigator's goal. This hands the
+    /// cart a goal in its OWN world through the cart's one leg writer (PublishNpcLegServer), as the manifest does
+    /// for its record. A build without the leg has no writer, and its motor still reads the navigator's goal.
+    /// </summary>
+    private static void PublishNpcLeg(object cart, Vector3 goal)
+        => AccessTools.Method(cart.GetType(), "PublishNpcLegServer")?.Invoke(cart, new object[] { goal, (bool)Prop(cart, "IsOutside") });
     // #874/#1054: NGO identity, SCOPED. Nothing in this file is spawned, so the manifest's own
     // SpawnManager lookup has nothing to answer from. This is an object-id MAP and not an answer
     // forced on a caller: each scenario registers the identities it owns under the ids it gave
@@ -378,14 +396,14 @@ public static partial class BlacksiteApproachChecks
     //
     // The SIX cases, in the order they run. Five of them start with the operator already on the
     // handle, because what they measure is the HAUL: a narrow straight line into a flat wall,
-    // whose one blocked release arms the cart's stuck verdict (#1219 D3) without shutting the
-    // handle; a supported turn around a baked obstruction; an ALTERNATIVE CORRIDOR round a
+    // whose one NoProgress release arms the record's stuck memory (#1219 D3, #1305 J2) without
+    // latching it; a supported turn around a baked obstruction; an ALTERNATIVE CORRIDOR round a
     // barrier the operator's own plan runs straight through; that alternative interrupted by the
     // operator dying on the handle; and an impassable ledge, which is the control for the
     // alternative - nothing may be armed where every way round has to re-cross the thing that
-    // refused the pair - and whose second blocked release from the same pose latches the verdict.
+    // refused the pair - and whose second NoProgress release from the same pose latches the memory.
     // #1219 D3: RunCartStuckAnswers (CartRecoveryChecks.cs) then drives the mission's answer to a
-    // latched cart through the production manifest and ship.
+    // latched record through the production manifest and ship.
     //
     // The sixth is the one those five deliberately do not make: AUTONOMOUS ACQUISITION. The
     // operator starts eight metres off, unattached, with no goal of his own, and the real board -
@@ -426,9 +444,9 @@ public static partial class BlacksiteApproachChecks
                 + "CORRIDOR round a barrier its own plan runs straight through, committed to one waypoint at a time and "
                 + "never letting the handle go; that commitment dies with the pair when the operator does; it holds at a "
                 + "genuine wheel-width ledge the operator's own complete path crosses, arms nothing there, and lets the "
-                + "handle go exactly once on a MEASURED route refusal with the body handed back, arming the cart's stuck "
-                + "verdict, and the second blocked release from that pose latches it for good and shuts the handle to "
-                + "soldiers; the narrow straight-line case still bounds an immovable pair. STUCK CART ANSWER: "
+                + "handle go exactly once on a MEASURED route refusal with the body handed back, arming the record's stuck "
+                + "memory, and the second NoProgress release from that pose latches it for good and writes the cart off; "
+                + "the narrow straight-line case still bounds an immovable pair. STUCK CART ANSWER: "
                 + stuckAnswerSummary + " PLAYER STAGING (R2 A1a): " + playerStagingSummary
                 + " STRANDED NOT LOADER (R2): " + strandedLoaderSummary
                 + " LEASE PROGRESS (#1305 G4): " + leaseProgressSummary
@@ -532,11 +550,53 @@ public static partial class BlacksiteApproachChecks
         internal void Step() => Call(Cart, "FixedUpdate");
         internal float Field(string name) => (float)AccessTools.Field(CartType, name).GetValue(Cart);
         internal bool Flag(string name) => (bool)AccessTools.Field(CartType, name).GetValue(Cart);
+        /// <summary>
+        /// The goal the coupling hauls to: the operator's last destination (his order, as the Ladder records it) and
+        /// the cart's leg to it in the cart's world (#1305 K1 R30: the leg is what the motor reads).
+        /// </summary>
+        internal void SeedGoal(Vector3 goal)
+        {
+            Set(Navigator, "_lastDestination", goal);
+            Set(Navigator, "_hasLastDestination", true);
+            PublishNpcLeg(Cart, goal);
+        }
+        /// <summary>
+        /// #1305 J2: the record's stuck memory (BlacksiteObjectiveAttempts), which the manifest's Release feeds. No
+        /// manifest stands here, so the fixture plays Release's half (<see cref="Decide"/>).
+        /// </summary>
+        internal object Memory => memory ?? (memory = Activator.CreateInstance(
+            CartType.Assembly.GetType("Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteObjectiveAttempts", true)));
+        private object memory;
+        internal string StuckToken => (string)Prop(Memory, "StuckToken");
+        /// <summary>
+        /// Release's decision, the production BlacksiteObjectivePolicy.DecideRelease, over the cause, route proof and
+        /// (#1305 K2) blocker kind the cart let its pusher go with, at the cart's pose, for a Carried mission objective
+        /// no ship device can lift. Returns the decision.
+        /// </summary>
+        internal object Decide()
+        {
+            var decide = AccessTools.Method(CartType.Assembly.GetType("Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteObjectivePolicy", true),
+                "DecideRelease");
+            var parameters = decide.GetParameters();
+            var args = new object[parameters.Length];
+            for (int i = 0; i < args.Length; i++) args[i] = parameters[i].HasDefaultValue ? parameters[i].DefaultValue : null;
+            Vector3 pose = CartRoot.position;
+            args[0] = Prop(Cart, "LastNpcReleaseCause"); args[1] = Memory; args[2] = Time.time;
+            args[3] = false; args[4] = false; args[5] = true; args[6] = Prop(Cart, "LastNpcReleaseProven");
+            args[7] = Get(Prop(Cart, "LastNpcReleaseBlocker"), "Kind");
+            args[8] = pose.x; args[9] = pose.y; args[10] = pose.z; args[11] = Prop(Cart, "NpcStuckSamePoseMetres");
+            args[12] = Prop(Cart, "IsOutside"); args[13] = false;
+            return decide.Invoke(null, args);
+        }
+        /// <summary>The ledger's stall answer for this pair's coupled carrier: the cart's release, then Release's decision.</summary>
+        internal object AnswerStall()
+        {
+            BlacksiteApproachChecks.AnswerStall(CartType, Cart);
+            return Decide();
+        }
         internal void Dispose()
         {
-            if (Cart != null)
-                AccessTools.Method(CartType, "ReleaseNpcPusherServer", new[] { typeof(string) })
-                    .Invoke(Cart, new object[] { "fixture cleanup" });
+            if (Cart != null) ReleasePusher(CartType, Cart, "HolderLost");
             if (Navigator != null) Call(Navigator, "Dispose");
             foreach (var owned in Owned) if (owned != null) UnityEngine.Object.DestroyImmediate(owned);
             Owned.Clear();
@@ -636,15 +696,20 @@ public static partial class BlacksiteApproachChecks
             cartRoot.AddComponent<Unity.Netcode.NetworkObject>();
         pair.Cart = cartRoot.AddComponent(pair.CartType);
         ((Behaviour)pair.Cart).enabled = false;
+        // A spawned cart resolves its MagnetPoint in OnNetworkSpawn, which this cart never runs, and without
+        // one its MagnetPoint answers the root. The magnet takes a cart by its plate, so the plate stands where
+        // a spawned cart's does: the bundle's MagnetPoint under the 1.15 visual scale, 1.369 m over the root,
+        // facing up.
+        var magnetPlate = new GameObject("MagnetPoint").transform;
+        magnetPlate.SetParent(cartRoot.transform, false);
+        magnetPlate.localPosition = new Vector3(0f, 1.369f, 0f);
+        magnetPlate.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+        Set(pair.Cart, "_magnetPoint", magnetPlate);
         Set(pair.Cart, "_npcElevatorFrame", -100);
         // The five haul rows start their operator on the handle and hand the coupling the goal it
-        // steers by. The autonomous row may not: its goal has to arrive from the production order
-        // executor, so it opts out and nothing here seeds a destination for it.
-        if (seedNavigatorGoal)
-        {
-            Set(pair.Navigator, "_lastDestination", goal);
-            Set(pair.Navigator, "_hasLastDestination", true);
-        }
+        // steers by (the navigator's and the cart's leg, SeedGoal). The autonomous row may not: its goal has to
+        // arrive from the production order executor, so it opts out and nothing here seeds a destination for it.
+        if (seedNavigatorGoal) pair.SeedGoal(goal);
         Set(pair.Soldier, "_initialized", true);
         Physics.SyncTransforms();
         return pair;
@@ -724,8 +789,7 @@ public static partial class BlacksiteApproachChecks
             int frames = 0;
             for (; frames < 900 && pair.Attached; frames++)
             {
-                Set(pair.Navigator, "_lastDestination", goal);
-                Set(pair.Navigator, "_hasLastDestination", true);
+                pair.SeedGoal(goal);
                 int reported = npcProgressEvents;
                 pair.Step();
                 maxGap = Mathf.Max(maxGap, Vector3.ProjectOnPlane(pair.Soldier.transform.position - pair.Handle, Vector3.up).magnitude);
@@ -734,7 +798,7 @@ public static partial class BlacksiteApproachChecks
                 { firstBlocked = frames * .02f; reverseFrom = pair.CartRoot.position.z; }
                 if (firstBlocked >= 0f) maxReverse = Mathf.Max(maxReverse, pair.CartRoot.position.z - reverseFrom);
                 // The ledger: no progress report for its window is the pusher's miss.
-                if (pair.Attached && quietFor >= window) AnswerStall(pair.CartType, pair.Cart);
+                if (pair.Attached && quietFor >= window) pair.AnswerStall();
                 await System.Threading.Tasks.Task.Yield();
             }
             float advanced = startZ - pair.Soldier.transform.position.z;
@@ -750,17 +814,15 @@ public static partial class BlacksiteApproachChecks
             if (firstBlocked >= 0f && frames * .02f - firstBlocked > window + .3f)
                 verdicts.Add(label + $": reversing or returning to the same block reported progress again; the episode ran {frames * .02f - firstBlocked:0.00} s of the ledger's {window:0.0} s");
             // #1219 D3: the released-pose back-off, and with it the blocker-removal arm this case
-            // used to exercise, is gone. One blocked release in a dead end with no cart route out
-            // ARMS the cart's stuck verdict and shuts nothing: the handle stays open for the second
-            // try, and only a second blocked release from the same pose latches it (the
-            // impassable-ledge case drives that).
-            string blockedLine = CargoLines.LastOrDefault(line => line.Contains("cart released") && line.Contains("reason=blocked"));
-            if (blockedLine == null || !blockedLine.Contains("cartRoute=noCartRoute:") || !blockedLine.Contains("stuckVerdict=armed"))
-                verdicts.Add(label + ": a blocked release in a dead end must ask the cart route and arm the stuck verdict on its refusal; "
-                    + (blockedLine ?? "no blocked release line"));
-            if ((bool)Prop(pair.Cart, "HasNpcStuckVerdict") || !(bool)Call(pair.Cart, "CanReserveNpc", pair.Soldier))
-                verdicts.Add(label + ": one blocked release must neither latch the stuck verdict nor shut the handle");
-            Debug.Log($"[coupling fixture] {label}: {blockedLine ?? "no blocked release line"}");
+            // used to exercise, is gone. One NoProgress release in a dead end with no cart route out
+            // ARMS the record's stuck memory (#1305 J2: BlacksiteObjectiveAttempts, fed by the release's route
+            // proof) and latches nothing, so the board still offers the record for the second try; only a
+            // second such release from the same pose latches it (the impassable-ledge case drives that).
+            string blockedLine = CargoLines.LastOrDefault(line => line.Contains("cart released") && line.Contains("reason=NoProgress"));
+            if (blockedLine == null || !blockedLine.Contains("cartRoute=noCartRoute:") || pair.StuckToken != "armed")
+                verdicts.Add(label + $": a NoProgress release in a dead end must ask the cart route and arm (never latch) the record's "
+                    + $"stuck memory on its refusal; stuck={pair.StuckToken}, " + (blockedLine ?? "no NoProgress release line"));
+            Debug.Log($"[coupling fixture] {label}: {blockedLine ?? "no NoProgress release line"}");
             Debug.Log($"[coupling fixture] {label}: operator advanced {advanced:0.00} m, max handle gap {maxGap:0.000} m, "
                 + $"reverse {maxReverse:0.000} m, blocked episode {(firstBlocked < 0f ? -1f : frames * .02f - firstBlocked):0.00} s.");
         }
@@ -783,7 +845,7 @@ public static partial class BlacksiteApproachChecks
     /// swept capsule, so the cart passes beneath it and his step is refused (P1). It says nothing about
     /// which predicate refused him there. Both verdicts come from one run:
     /// C3_ADAMANCE_STALL_RELEASES - a frozen handle reports no progress, so the ledger's miss (played:
-    /// AnswerStall) lets the pusher go `blocked`; C3_OPERATOR_REFUSAL_NAMED - the `cart blocked` line
+    /// AnswerStall) lets the pusher go `NoProgress`; C3_OPERATOR_REFUSAL_NAMED - the `cart blocked` line
     /// names the predicate and the beam. Fixture boundary of its own: diagnostics are switched on for
     /// the row and the wall-clock rate limiter is cleared once per simulated second, so the blocked
     /// line's 1 s cadence holds whatever the real frame time.
@@ -864,8 +926,7 @@ public static partial class BlacksiteApproachChecks
             for (int frame = 0; frame < 1500; frame++)
             {
                 if (frame % 50 == 0) limiter?.Clear();
-                Set(pair.Navigator, "_lastDestination", insideMain);
-                Set(pair.Navigator, "_hasLastDestination", true);
+                pair.SeedGoal(insideMain);
                 int reported = npcProgressEvents;
                 pair.Step();
                 t = (frame + 1) * step;
@@ -900,16 +961,16 @@ public static partial class BlacksiteApproachChecks
             }
             int reports = npcProgressEvents - reportsAtRefusal;
             float handleMoved = Vector3.ProjectOnPlane(pair.Handle - handleAtRefusal, Vector3.up).magnitude;
-            string released = CargoLines.LastOrDefault(line => line.Contains("cart released") && line.Contains("reason=blocked"));
+            string released = CargoLines.LastOrDefault(line => line.Contains("cart released") && line.Contains("reason=NoProgress"));
             if (releasedAt < 0f)
                 verdicts.Add(stall + $": pusher still attached {t - refusedAt:0.00} s after the operator was refused (reach {refusedReach:0.00} m); "
                     + $"{reports} progress reports while the handle moved {handleMoved:0.00} m, longest quiet {longestQuiet:0.00} s < window {window:0.00} s");
             else if (releasedAt - refusedAt > window + .5f || released == null)
                 verdicts.Add(stall + $": the pusher went {releasedAt - refusedAt:0.00} s after the operator was refused (window {window:0.00} s), "
-                    + $"release line: {released ?? "no `cart released, reason=blocked` line"}");
+                    + $"release line: {released ?? "no `cart released, reason=NoProgress` line"}");
             else
                 Debug.Log($"PASS {stall} (#1305 C3): {cart}; operator refused at reach {refusedReach:0.00} m {refusedAt:0.00} s after attach, "
-                    + $"released `blocked` {releasedAt - refusedAt:0.00} s after the refusal (ledger window {window:0.00} s) with {reports} "
+                    + $"released `NoProgress` {releasedAt - refusedAt:0.00} s after the refusal (ledger window {window:0.00} s) with {reports} "
                     + $"progress reports during the refusal and the handle moved {handleMoved:0.00} m. Synthetic obstruction: {geometry}.");
             var refusedLines = CargoLines.Where(line => line.Contains("cart blocked") && line.Contains("operatorRefused=True")).ToList();
             string namedLine = refusedLines.FirstOrDefault(line => line.Contains("refusedBy=P1:") && line.Contains(":" + beamName + "."));
@@ -961,8 +1022,7 @@ public static partial class BlacksiteApproachChecks
             int frames = 0;
             for (; frames < 1400; frames++)
             {
-                Set(pair.Navigator, "_lastDestination", goal);
-                Set(pair.Navigator, "_hasLastDestination", true);
+                pair.SeedGoal(goal);
                 pair.Step();
                 if (!pair.Attached) { released = true; break; }
                 travelled += Vector3.ProjectOnPlane(pair.CartRoot.position - previous, Vector3.up).magnitude;
@@ -1042,8 +1102,7 @@ public static partial class BlacksiteApproachChecks
             int frames = 0;
             for (; frames < 2000; frames++)
             {
-                Set(pair.Navigator, "_lastDestination", goal);
-                Set(pair.Navigator, "_hasLastDestination", true);
+                pair.SeedGoal(goal);
                 pair.Step();
                 if (!pair.Attached) { released = true; break; }
                 travelled += Vector3.ProjectOnPlane(pair.CartRoot.position - previous, Vector3.up).magnitude;
@@ -1108,8 +1167,7 @@ public static partial class BlacksiteApproachChecks
             int frames = 0;
             for (; frames < 1200 && pair.Attached && !hauling; frames++)
             {
-                Set(pair.Navigator, "_lastDestination", goal);
-                Set(pair.Navigator, "_hasLastDestination", true);
+                pair.SeedGoal(goal);
                 pair.Step();
                 hauling = pair.CartRoot.position.x > start.x + .5f
                     && Vector3.ProjectOnPlane(pair.CartRoot.position - start, Vector3.up).sqrMagnitude > 4f;
@@ -1126,8 +1184,8 @@ public static partial class BlacksiteApproachChecks
             pair.Step();
             await System.Threading.Tasks.Task.Yield();
             var releases = CargoLines.Where(line => line.Contains("cart released")).ToList();
-            if (releases.Count != 1 || !releases[0].Contains("reason=dead"))
-                verdicts.Add(label + $": an operator dying on the handle must produce exactly one release, as dead; got "
+            if (releases.Count != 1 || !releases[0].Contains("reason=HolderLost"))
+                verdicts.Add(label + $": an operator dying on the handle must produce exactly one release, as HolderLost; got "
                     + (releases.Count == 0 ? "none" : string.Join(" | ", releases)));
             if (pair.Attached)
                 verdicts.Add(label + ": the cart must let go of a dead operator");
@@ -1135,8 +1193,8 @@ public static partial class BlacksiteApproachChecks
                 verdicts.Add(label + ": the coupling must stop owning a body it has released");
             if (!pair.Agent.updatePosition)
                 verdicts.Add(label + ": the release must hand the operator's agent back even mid-alternative");
-            if ((bool)Call(pair.Cart, "CanReserveNpc", pair.Soldier))
-                verdicts.Add(label + ": a dead member must never be admitted to the handle");
+            if ((bool)Call(pair.Cart, "TryAttachNpcServer", pair.Soldier))
+                verdicts.Add(label + ": a dead member must never be admitted to the handle (the attach gate)");
             Debug.Log($"[coupling fixture] {label}: physically hauling a detour after {frames * .02f:0.00} s, then interrupted - "
                 + (releases.Count == 0 ? "no release line" : releases[0]));
         }
@@ -1150,8 +1208,8 @@ public static partial class BlacksiteApproachChecks
     /// cannot straddle. A soldier point-path is not a cart route, and this is that sentence as
     /// geometry: the pair must hold at the lip, never clip or fall, let the handle go exactly once
     /// on a MEASURED route refusal rather than on a bare clock, hand the body back with it, and
-    /// (#1219 D3) arm the cart's stuck verdict; the second try from the same pose latches it, and
-    /// a latched cart refuses the soldiers' handle for good.
+    /// (#1219 D3, #1305 J2) arm the record's stuck memory; the second try from the same pose latches it,
+    /// a latched release is answered (written off where no ship device lifts it), and the latch is for good.
     /// </summary>
     private static async System.Threading.Tasks.Task RunCoupledImpassableLedge(Assembly assembly, GameObject prefab, List<string> verdicts)
     {
@@ -1190,8 +1248,7 @@ public static partial class BlacksiteApproachChecks
             int frames = 0;
             for (; frames < 1000 && pair.Attached; frames++)
             {
-                Set(pair.Navigator, "_lastDestination", goal);
-                Set(pair.Navigator, "_hasLastDestination", true);
+                pair.SeedGoal(goal);
                 int reported = npcProgressEvents;
                 pair.Step();
                 lowestY = Mathf.Min(lowestY, pair.CartRoot.position.y);
@@ -1203,7 +1260,7 @@ public static partial class BlacksiteApproachChecks
                 quietFor = npcProgressEvents != reported ? 0f : quietFor + .02f;
                 if (quietFor > .1f && firstBlocked < 0f) firstBlocked = frames * .02f;
                 // The ledger: no progress report for its window is the pusher's miss.
-                if (pair.Attached && quietFor >= window) AnswerStall(pair.CartType, pair.Cart);
+                if (pair.Attached && quietFor >= window) pair.AnswerStall();
                 await System.Threading.Tasks.Task.Yield();
             }
             // The near plate ends at z=97; the wheel plane is roughly 0.65 m ahead of the cart
@@ -1218,9 +1275,9 @@ public static partial class BlacksiteApproachChecks
             if (!sawCompletePlan)
                 verdicts.Add(label + ": the fixture must reproduce the shape that matters - a COMPLETE walking route across "
                     + $"ground the cart cannot take. The operator's own agent route was {walkingRoute.status}, so this case proves nothing about it");
-            var releases = CargoLines.Where(line => line.Contains("cart released") && line.Contains("reason=blocked")).ToList();
+            var releases = CargoLines.Where(line => line.Contains("cart released") && line.Contains("reason=NoProgress")).ToList();
             if (releases.Count != 1)
-                verdicts.Add(label + $": the handle must be let go exactly once, as blocked; {releases.Count} such lines in "
+                verdicts.Add(label + $": the handle must be let go exactly once, as NoProgress; {releases.Count} such lines in "
                     + (CargoLines.Count == 0 ? "none" : string.Join(" | ", CargoLines)));
             else if (!(releases[0].Contains("planRefusal=noPose") || releases[0].Contains("planRefusal=corridorRefused")
                     || releases[0].Contains("planRefusal=noPath") || releases[0].Contains("planRefusal=noCartRoute:")))
@@ -1229,7 +1286,7 @@ public static partial class BlacksiteApproachChecks
             // The refused ground is what stops a replan handing the refused pose straight back. A
             // cart route refused up front (#1219 D1) never took a refused step to record: its
             // refusal IS the record, carried as planRefusal=noCartRoute and counted by the stuck
-            // verdict below, and the pair must not have advanced toward the lip at all.
+            // memory below, and the pair must not have advanced toward the lip at all.
             bool refusedUpFront = releases.Count == 1 && releases[0].Contains("planRefusal=noCartRoute:")
                 && southmost >= startZ - .05f;
             if (!recordedRefusedGround && !refusedUpFront)
@@ -1239,71 +1296,71 @@ public static partial class BlacksiteApproachChecks
                 verdicts.Add(label + $": the release must hand the operator's agent back; attached={pair.Attached}, agentOwnsBody={pair.Agent.updatePosition}");
             if (firstBlocked >= 0f && frames * .02f - firstBlocked > window + .3f)
                 verdicts.Add(label + $": the blocked episode must be bounded by the ledger's window (the pair stops reporting progress); it ran {frames * .02f - firstBlocked:0.00} s of {window:0.0} s");
-            // #1219 D3: that one release ARMS the cart's stuck verdict on a cart-route refusal from
-            // this pose and shuts nothing - the 20 s released-pose back-off is gone - so the same
-            // handle is offered for exactly one more try.
+            // #1219 D3 / #1305 J2: that one release ARMS the record's stuck memory on a cart-route refusal
+            // from this pose and latches nothing - the 20 s released-pose back-off is gone - so the board
+            // offers the record for exactly one more try.
             string firstRelease = releases.Count == 1 ? releases[0] : "none";
-            if (!firstRelease.Contains("cartRoute=noCartRoute:") || !firstRelease.Contains("stuckVerdict=armed"))
-                verdicts.Add(label + ": the first blocked release over a wheel-width ledge must ask the cart route and arm the "
-                    + "stuck verdict on its refusal: " + firstRelease);
-            if ((bool)Prop(pair.Cart, "HasNpcStuckVerdict") || !(bool)Call(pair.Cart, "CanReserveNpc", pair.Soldier))
-                verdicts.Add(label + ": one blocked release must neither latch the verdict nor shut the handle");
+            if (!firstRelease.Contains("cartRoute=noCartRoute:") || pair.StuckToken != "armed")
+                verdicts.Add(label + $": the first NoProgress release over a wheel-width ledge must ask the cart route and arm (never "
+                    + $"latch) the record's stuck memory on its refusal; stuck={pair.StuckToken}, " + firstRelease);
             foreach (var line in CargoLines) Debug.Log("[coupling fixture] " + line);
             Vector3 firstPose = pair.CartRoot.position;
             float halfChassis = ((Vector3)AccessTools.Field(pair.CartType, "MotionHalfExtents").GetValue(null)).z;
             // The second try, through the production attach gate, from wherever the first left it.
             // The release re-requested the operator's goal (EndPayloadCoupling), which clears it; the
-            // board hands the next operator the SAME carry goal, and the attach pre-aim reads it, so
-            // it is re-seeded before the attach exactly as the first try's was. Without it the
+            // board hands the next operator the SAME carry goal, and the attach pre-aim reads the cart's leg
+            // to it, so it is re-seeded before the attach exactly as the first try's was. Without it the
             // pre-aim squares the cart on a lead a few centimetres long and swings it about the
             // handle - on the first native run, 180 degrees, 2.80 m of origin - which is a different
             // pose, not a second try at this one.
-            Set(pair.Navigator, "_lastDestination", goal);
-            Set(pair.Navigator, "_hasLastDestination", true);
+            pair.SeedGoal(goal);
             if (!await SettleAndAttach(pair, label + " (second try)", verdicts)) return;
             float attachDrift = Vector3.ProjectOnPlane(pair.CartRoot.position - firstPose, Vector3.up).magnitude;
             int secondFrames = 0;
+            object secondDecision = null;
             quietFor = 0f;
             for (; secondFrames < 1000 && pair.Attached; secondFrames++)
             {
-                Set(pair.Navigator, "_lastDestination", goal);
-                Set(pair.Navigator, "_hasLastDestination", true);
+                pair.SeedGoal(goal);
                 int reported = npcProgressEvents;
                 pair.Step();
                 lowestY = Mathf.Min(lowestY, pair.CartRoot.position.y);
                 quietFor = npcProgressEvents != reported ? 0f : quietFor + .02f;
-                if (pair.Attached && quietFor >= window) AnswerStall(pair.CartType, pair.Cart);
+                if (pair.Attached && quietFor >= window) secondDecision = pair.AnswerStall();
                 await System.Threading.Tasks.Task.Yield();
             }
             if (lowestY < -.5f)
                 verdicts.Add(label + $": the second try must not drop the cart off the ledge either; lowest y={lowestY:0.000}");
             float drift = Vector3.ProjectOnPlane(pair.CartRoot.position - firstPose, Vector3.up).magnitude;
-            var secondReleases = CargoLines.Where(line => line.Contains("cart released") && line.Contains("reason=blocked")).ToList();
-            if (secondReleases.Count != 1 || !secondReleases[0].Contains("stuckVerdict=latched"))
-                verdicts.Add(label + $": the second blocked release from the same pose (drift {drift:0.00} m, of which the "
-                    + $"attach pre-aim {attachDrift:0.00} m; same-pose {halfChassis:0.00} m) must latch the stuck verdict; "
-                    + (secondReleases.Count == 0 ? "no blocked release in " + secondFrames + " frames" : string.Join(" | ", secondReleases)));
-            // Latched: the board's admission and the attach gate both refuse the soldiers, and it
-            // is sticky - moving or turning the cart does not reopen it. The mission's answer
-            // (RunCartStuckAnswers) is what happens to it next; a player may still push it.
-            if (!(bool)Prop(pair.Cart, "HasNpcStuckVerdict"))
-                verdicts.Add(label + ": two same-pose blocked releases with no cart route must latch HasNpcStuckVerdict");
-            if ((bool)Call(pair.Cart, "CanReserveNpc", pair.Soldier) || (bool)Call(pair.Cart, "TryAttachNpcServer", pair.Soldier))
-                verdicts.Add(label + ": a latched cart must refuse the board's admission and the attach gate");
+            var secondReleases = CargoLines.Where(line => line.Contains("cart released") && line.Contains("reason=NoProgress")).ToList();
+            if (secondReleases.Count != 1 || pair.StuckToken != "latched")
+                verdicts.Add(label + $": the second NoProgress release from the same pose (drift {drift:0.00} m, of which the "
+                    + $"attach pre-aim {attachDrift:0.00} m; same-pose {halfChassis:0.00} m) must latch the record's stuck memory; "
+                    + $"stuck={pair.StuckToken}, "
+                    + (secondReleases.Count == 0 ? "no NoProgress release in " + secondFrames + " frames" : string.Join(" | ", secondReleases)));
+            // Latched: the release that latched it is answered at once - no ship device lifts this cart, so it is written
+            // off (CartImmovable) and the board (SelectOperator) never offers the record again (RunCartStuckAnswers) - and
+            // it is sticky: a later release from a moved and turned cart does not reopen it. A player may still push it.
+            string answer = secondDecision != null ? Get(secondDecision, "Stuck") + "/" + Get(secondDecision, "Withdrawal") : "none";
+            if (answer != "WriteOff/CartImmovable")
+                verdicts.Add(label + ": the latching release must be answered as a stuck cart no ship lifts - written off, "
+                    + "withdrawal CartImmovable; decision=" + answer);
             Vector3 refusedPose = pair.CartRoot.position;
             Quaternion refusedRotation = pair.CartRoot.rotation;
             pair.CartRoot.SetPositionAndRotation(refusedPose + new Vector3(halfChassis * 2f, 0f, 0f),
                 refusedRotation * Quaternion.Euler(0f, 45f, 0f));
             Physics.SyncTransforms();
-            if ((bool)Call(pair.Cart, "CanReserveNpc", pair.Soldier))
-                verdicts.Add(label + ": the latched verdict is sticky; a moved and turned cart must still refuse the soldiers");
+            pair.Decide();
+            if (pair.StuckToken != "latched")
+                verdicts.Add(label + ": the latched stuck memory is the record's for good; a release from a moved and turned cart "
+                    + "must leave it latched; stuck=" + pair.StuckToken);
             pair.CartRoot.SetPositionAndRotation(refusedPose, refusedRotation);
             Physics.SyncTransforms();
             foreach (var line in CargoLines) Debug.Log("[coupling fixture] " + line);
             Debug.Log($"[coupling fixture] {label}: cart held at z={southmost:0.00} above a lip at z=97.00, lowest y={lowestY:0.000}, "
                 + $"complete operator plan observed={sawCompletePlan}, refused ground recorded={recordedRefusedGround}, "
                 + $"episode {(firstBlocked < 0f ? -1f : frames * .02f - firstBlocked):0.00} s of {window:0.0} s, "
-                + $"second try drift {drift:0.00} m, verdict latched={(bool)Prop(pair.Cart, "HasNpcStuckVerdict")}.");
+                + $"second try drift {drift:0.00} m, stuck memory={pair.StuckToken}.");
         }
         catch (Exception error) { verdicts.Add(label + ": threw " + Describe(error)); }
         finally { pair?.Dispose(); }
@@ -1320,7 +1377,7 @@ public static partial class BlacksiteApproachChecks
     // and a pair forming out of that walk.
     //
     // WHAT IS PRODUCTION HERE. The objective board (Refresh, AssignReservations, SelectOperator
-    // and the cart's own CanReserveNpc admission), the squad planner's per-member step and the
+    // and its stuck-memory refusal), the squad planner's per-member step and the
     // handle-approach resolver it publishes, the brain's every-frame decision core, the order
     // executor, the navigator and its motion owner, the NavMeshAgent that walks the body, the
     // board's 1.1 s dwell with its attach-gate, facing, settle and physical-access terms,
@@ -1872,6 +1929,14 @@ public static partial class BlacksiteApproachChecks
 
         var cartRoot = new GameObject("LeashCart");
         var cartBody = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        // #1219 D1: the coupling's pose search starts only from the cart's own route proof
+        // (PayloadCartRoute.Prove: wheel support, step and ledge rules on physical ground; a refusal
+        // blocks), so the leash floor is a real plate as well as navigation - the same 30 m square
+        // the fixture's navigation is baked over, its top at y=0.
+        var leashFloor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        leashFloor.name = "LeashFloor";
+        leashFloor.transform.position = new Vector3(100f, -.1f, 100f);
+        leashFloor.transform.localScale = new Vector3(30f, .2f, 30f);
         var valueSetters = new[] { typeof(ulong), typeof(bool) };
         var activeCart = AccessTools.Field(contractType, "<ActiveCart>k__BackingField");
         object savedActiveCart = activeCart != null ? activeCart.GetValue(null) : null;
@@ -1887,7 +1952,6 @@ public static partial class BlacksiteApproachChecks
             Patch(AccessTools.Method(manifestType, "Resolve"), nameof(ResolveLeashIdentity));
             Patch(AccessTools.Method(diagnosticsType, "Log", new[] { typeof(string), typeof(string) }), nameof(CaptureCargo));
             Patch(AccessTools.Method(cartType, "CanGrabMotionServer"), nameof(TrueResult));
-            Patch(AccessTools.PropertyGetter(cartType, "NpcPushSpeed"), nameof(PushSpeedDefault));
             Patch(AccessTools.Method(cartType, "CartPoseClear"), nameof(PoseClear));
             // #1293 R2: the cart's progress reports, counted; the coupled-haul cases below play the ledger.
             Patch(AccessTools.Method(cartType, NpcProgressSeam), nameof(CountNpcProgress));
@@ -1914,7 +1978,8 @@ public static partial class BlacksiteApproachChecks
             Physics.SyncTransforms();
 
             var updateHaul = AccessTools.Method(cartType, "UpdateNpcHaul");
-            var release = AccessTools.Method(cartType, "ReleaseNpcPusherServer", new[] { typeof(string) });
+            // #1305 K2: (cause, PayloadCartBlocker); ReleasePusher fills the blocker.
+            var release = AccessTools.Method(cartType, "ReleaseNpcPusherServer");
             var attachMethod = AccessTools.Method(cartType, "TryAttachNpcServer");
             Check(updateHaul != null && release != null && attachMethod != null,
                 "the leash fixture drives the production haul, attach and release entries");
@@ -1946,7 +2011,7 @@ public static partial class BlacksiteApproachChecks
             bool Attach()
             {
                 leashPoseClear = true;
-                release.Invoke(cart, new object[] { "fixture reset" });
+                ReleasePusher(cartType, cart, "HolderLost");
                 Place(Handle());
                 FaceCart();
                 // Every case starts from a known motion state: the entrance section above can leave
@@ -2012,12 +2077,12 @@ public static partial class BlacksiteApproachChecks
             for (int frame = 0; frame < Mathf.CeilToInt(grace * 60f) + 6; frame++) Tick();
             bool released = !Attached();
             var separatedLines = CargoLines.Where(line => line.Contains("[UAT][Cargo]")
-                && line.Contains("cart released") && line.Contains("reason=separated")).ToList();
+                && line.Contains("cart released") && line.Contains("reason=Separated")).ToList();
             // The emitted line itself, so a run proves the shape and not only the reason.
             foreach (var line in CargoLines) Debug.Log("[leash fixture] " + line);
             if (!(heldInsideGrace && released && separatedLines.Count == 1))
                 verdicts.Add($"S11U1_SEPARATED: a pusher {separation:0.00} m from the handle must keep the cart for the "
-                    + $"{grace:0.00} s grace and then be released exactly once with reason=separated; "
+                    + $"{grace:0.00} s grace and then be released exactly once with reason=Separated; "
                     + $"heldInsideGrace={heldInsideGrace}, released={released}, separatedLines={separatedLines.Count}, lines="
                     + (CargoLines.Count == 0 ? "none" : string.Join(" | ", CargoLines)));
             }
@@ -2054,15 +2119,16 @@ public static partial class BlacksiteApproachChecks
             float Field(string name) => (float)AccessTools.Field(cartType, name).GetValue(cart);
             bool Flag(string name) => (bool)AccessTools.Field(cartType, name).GetValue(cart);
             // The route the coupling steers by, which since #874 (2026-09-22) is ONE input: the
-            // navigator's goal. The cart plans the world route to it and searches its own poses
-            // along that route itself, so there is no cached corner for a fixture to pin - pinning
-            // one would be pinning a mechanism that no longer exists.
-            void PinRoute(float yaw)
+            // goal (#1305 K1: the cart's leg, published beside the navigator's goal). The cart plans the world
+            // route to it and searches its own poses along that route itself, so there is no cached corner for a
+            // fixture to pin - pinning one would be pinning a mechanism that no longer exists.
+            void PinRoute(float yaw, float metres = 20f)
             {
                 Vector3 heading = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
-                AccessTools.Field(navigator.GetType(), "_lastDestination").SetValue(navigator,
-                    soldier.transform.position + heading * 20f);
+                Vector3 goal = soldier.transform.position + heading * metres;
+                AccessTools.Field(navigator.GetType(), "_lastDestination").SetValue(navigator, goal);
                 AccessTools.Field(navigator.GetType(), "_hasLastDestination").SetValue(navigator, true);
+                PublishNpcLeg(cart, goal);
             }
             // The coupling's own agent write: while it owns the body the agent does not move it,
             // and the release puts that back. Nothing else in this fixture touches the flag.
@@ -2073,25 +2139,47 @@ public static partial class BlacksiteApproachChecks
             {
             Check(Attach(), "#874: operator takes the handle before the coupled-hold case");
             leashPoseClear = true;
-            PinRoute(0f);
+            // #874 (2026-09-22): the coupling steers by a pose plan that is searched on the first fixed
+            // step of the haul and followed from the next (PayloadCartController.ResolveNpcAttachYaw;
+            // UpdateNpcHaul runs TickNpcPlanServer before TickNpcPlanSearchServer), budgeted across at
+            // most NpcSearchExpansions fixed steps, and a node is travelled only once the cart is square
+            // on it ("align, THEN travel", TickNpcPlanServer). Nothing here drives the motor, so the cart
+            // never turns: the haul's route runs down the cart's own travel axis - yaw 180, because the
+            // handle trails the chassis at FollowYawOffset - to a goal on the 30 m leash floor (navigation
+            // and plate), where the cart route's 2 m goal sample reaches it.
+            const float haulYaw = 180f, haulMetres = 12f;
+            int searchSteps = Convert.ToInt32(AccessTools.Field(cartType, "NpcSearchExpansions").GetRawConstantValue()) + 1;
+            PinRoute(haulYaw, haulMetres);
             Tick();
             bool coupled = Flag("_npcCoupled") && BodyOwnedByCoupling()
                 && Prop(navigator, "BodyWriter").ToString() == "Crossing"
                 && Prop(navigator, "MovementOwner").ToString() == "payload";
             float commanded = Field("_driveTargetSpeed");
+            int haulSteps = 1;
+            for (; commanded <= 0f && haulSteps <= searchSteps && Attached(); haulSteps++)
+            {
+                PinRoute(haulYaw, haulMetres);
+                Tick();
+                commanded = Field("_driveTargetSpeed");
+            }
+            string haulState = AccessTools.Field(cartType, "_npcHaulState").GetValue(cart).ToString();
+            object planRefusal = AccessTools.Field(cartType, "_npcPlanRefusal").GetValue(cart);
+            object planNodes = AccessTools.Field(cartType, "_npcPlanCount").GetValue(cart);
             // #874 S4: the coupling is a crossing, so a raw destination re-issue may not take the
             // BODY: the coupling suspends the agent's position updates, so the agent cannot start
             // walking the member, and the crossing stays until the coupling ends it.
             Call(navigator, "IssueRawAgentDestination", soldier.transform.position + Vector3.forward * 4f);
             bool keptBodyThroughIssue = BodyOwnedByCoupling() && Attached();
-            PinRoute(0f);
+            PinRoute(haulYaw, haulMetres);
             Tick();
             bool retookHold = Prop(navigator, "BodyWriter").ToString() == "Crossing" && Flag("_npcCoupled") && BodyOwnedByCoupling();
             if (!(coupled && commanded > 0f && keptBodyThroughIssue && retookHold))
                 verdicts.Add("C874_COUPLED_HOLD: an attached coupling must own the pusher's body - the crossing, the "
                     + "movement owner and suspended agent position updates - and command a positive haul down its route, "
                     + "and a raw destination re-issue must not be able to take that body back from it; "
-                    + $"coupled={coupled}, commanded={commanded:0.000}, keptBodyThroughIssue={keptBodyThroughIssue}, "
+                    + $"coupled={coupled}, commanded={commanded:0.000} after {haulSteps} fixed steps (search bound {searchSteps}), "
+                    + $"state={haulState}, planNodes={planNodes}, planRefusal={planRefusal ?? "none"}, cartYaw={cartRoot.transform.eulerAngles.y:0.0}, "
+                    + $"keptBodyThroughIssue={keptBodyThroughIssue}, "
                     + $"retookHold={retookHold}, owner={Prop(navigator, "MovementOwner")}, "
                     + $"writer={Prop(navigator, "BodyWriter")}");
             }
@@ -2166,7 +2254,7 @@ public static partial class BlacksiteApproachChecks
             }
             bool releasedBlocked = !Attached() && Prop(navigator, "BodyWriter").ToString() == "Agent" && agent.updatePosition;
             var blockedLines = CargoLines.Where(line => line.Contains("[UAT][Cargo]")
-                && line.Contains("cart released") && line.Contains("reason=blocked")).ToList();
+                && line.Contains("cart released") && line.Contains("reason=NoProgress")).ToList();
             bool carriedRefusal = blockedLines.Count == 1 && blockedLines[0].Contains("planRefusal=")
                 && !blockedLines[0].Contains("planRefusal=none");
             bool bounded = blockedFrames * Time.fixedDeltaTime <= window + Time.fixedDeltaTime * 6f;
@@ -2175,7 +2263,7 @@ public static partial class BlacksiteApproachChecks
                 && peakQuiet >= stallAfter && bounded))
                 verdicts.Add($"C874_BLOCKED: a pair the world holds still must replan after {stallAfter:0.0} s, reach a "
                     + "measured blocked outcome, report no progress from its first refused step so the ledger's miss "
-                    + $"releases the handle exactly once as blocked inside {window:0.0} s, and hand the body back with it; "
+                    + $"releases the handle exactly once as NoProgress inside {window:0.0} s, and hand the body back with it; "
                     + $"released={releasedBlocked}, blockedLines={blockedLines.Count}, blockedOutcome={sawPlanOutcome}, "
                     + $"refusalNamed={carriedRefusal}, peakQuiet={peakQuiet:0.00}, "
                     + $"frames={blockedFrames} ({blockedFrames * Time.fixedDeltaTime:0.00} s), bounded={bounded}, lines="
@@ -2184,30 +2272,42 @@ public static partial class BlacksiteApproachChecks
             catch (Exception error) { verdicts.Add("C874_BLOCKED: threw " + Describe(error)); }
 
             // ---- C874_POSE_BACKOFF ----
-            // The pose that was proved impossible is the CART's, not the man's, so the handle stays
-            // refused until the cart has left it. A member-scoped backoff only moves the 2026-09-16
-            // run's seventeen re-acquire cycles onto the next operator.
+            // The refused pose still keys the refusal, but no longer on the cart. #1219 D3 (89a8334d)
+            // deleted the cart's 20 s released-pose back-off (NpcBlockedBackoffSeconds), which only paced
+            // the 2026-09-16 run's seventeen re-acquire cycles, for a two-try stuck verdict, and #1305 J2
+            // moved that verdict from the cart to the record ("the stuck memory, moved here from the
+            // cart", BlacksiteRaidJob.cs BlacksiteObjectiveAttempts): two same-pose motor refusals latch
+            // it and SelectOperator then offers the record to nobody. So the CART keeps no pose memory of
+            // its own: after one NoProgress release its handle is open at that same pose for the one more
+            // try the record grants (RunCoupledImpassableLedge: "the 20 s released-pose back-off is gone"),
+            // and open once the cart has moved. The latch itself is CartRecovery's (C874_IMPASSABLE_LEDGE,
+            // D1219_STUCK_CART_ANSWER).
             try
             {
             leashPoseClear = true;
-            bool refusedAtPose = !(bool)attachMethod.Invoke(cart, new object[] { soldier });
+            Place(Handle());
+            FaceCart();
+            bool admittedAtPose = (bool)attachMethod.Invoke(cart, new object[] { soldier });
+            ReleasePusher(cartType, cart, "HolderLost");
             cartRoot.transform.position += Vector3.right * followDistanceMetres;
             Physics.SyncTransforms();
             Place(Handle());
             FaceCart();
             bool admittedAfterMove = (bool)attachMethod.Invoke(cart, new object[] { soldier });
-            if (!(refusedAtPose && admittedAfterMove))
-                verdicts.Add("C874_POSE_BACKOFF: a cart that proved its own step impossible must refuse the handle while "
-                    + "it is still standing in that pose and admit it once the cart has moved out of it; "
-                    + $"refusedAtPose={refusedAtPose}, admittedAfterMove={admittedAfterMove}");
+            if (!(admittedAtPose && admittedAfterMove))
+                verdicts.Add("C874_POSE_BACKOFF: the cart keeps no released-pose back-off of its own (#1219 D3, #1305 J2: the "
+                    + "refused pose is the record's stuck memory), so after a NoProgress release it must admit the handle at that "
+                    + "same pose for the record's one more try, and admit it once the cart has moved out of it; "
+                    + $"admittedAtPose={admittedAtPose}, admittedAfterMove={admittedAfterMove}");
             }
             catch (Exception error) { verdicts.Add("C874_POSE_BACKOFF: threw " + Describe(error)); }
 
             Debug.Log("PASS payload coupling (#874): the coupling owns the pusher's body while it holds the handle and a "
                 + "destination re-issue cannot take it back, a pair with no route or with its body held by a door pause "
                 + "waits at the handle indefinitely reporting progress to the ledger, a pair the world refuses runs one "
-                + "bounded recovery, reports nothing, and is released once as blocked on the ledger's miss with the body "
-                + "handed back, and the refused pose - not the member - is what keeps the handle closed afterwards.");
+                + "bounded recovery, reports nothing, and is released once NoProgress on the ledger's miss with the body "
+                + "handed back, and the cart keeps no pose back-off of its own: the refused pose is the record's stuck memory "
+                + "(#1219 D3, #1305 J2), so the handle stays open for the record's one more try.");
 
             // ---- the warp guard (design item 6) ----
             try
@@ -2218,7 +2318,7 @@ public static partial class BlacksiteApproachChecks
             CargoLines.Clear();
             Call(navigator, "SnapToNavMesh", soldier.transform.position, 6f);
             bool warpReleased = !Attached();
-            bool warpLogged = CargoLines.Any(line => line.Contains("[UAT][Cargo]") && line.Contains("reason=unsupported"));
+            bool warpLogged = CargoLines.Any(line => line.Contains("[UAT][Cargo]") && line.Contains("reason=Separated"));
             foreach (var line in CargoLines) Debug.Log("[leash fixture] " + line);
             if (!(warpReleased && warpLogged))
                 verdicts.Add("S11U1_WARP: a recovery warp of a pushing member must release the cart deliberately and say so "
@@ -2231,8 +2331,8 @@ public static partial class BlacksiteApproachChecks
             Debug.Log("PASS payload NPC leash (#940 S11 U1, #874): the leash is the physical distance from the pusher to the "
                 + "cart's own handle, so a 180 degree turn in place at 30, 60 and 120 Hz keeps the cart; a genuinely "
                 + "separated pusher keeps it for the player path's 1.25 s grace and is then released exactly once with "
-                + "reason=separated; a pusher who comes back inside the grace keeps it with no release line; and a recovery "
-                + "warp releases the cart deliberately with reason=unsupported.");
+                + "reason=Separated; a pusher who comes back inside the grace keeps it with no release line; and a recovery "
+                + "warp releases the cart deliberately with reason=Separated.");
         }
         finally
         {
@@ -2245,6 +2345,7 @@ public static partial class BlacksiteApproachChecks
             couplingIdentities.Clear();
             if (cartBody != null && cartBody.transform.parent == null) UnityEngine.Object.DestroyImmediate(cartBody);
             UnityEngine.Object.DestroyImmediate(cartRoot);
+            UnityEngine.Object.DestroyImmediate(leashFloor);
             soldier.transform.SetPositionAndRotation(savedPosition, savedRotation);
             if (agent != null && agent.enabled) agent.Warp(savedPosition);
             Physics.SyncTransforms();

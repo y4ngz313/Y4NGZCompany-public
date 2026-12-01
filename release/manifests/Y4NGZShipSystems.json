@@ -1,11 +1,12 @@
 ﻿{
     "name":  "ShipSystems",
-    "version_number":  "1.0.1",
-    "description":  "Ship fuel and a battery that can break.",
+    "version_number":  "1.0.2",
+    "description":  "Fuel system, a ship battery, ship upgrades such as turrets and paint jobs, and an optional custom terminal layout.",
     "website_url":  "https://github.com/y4ngz313",
     "dependencies":  [
                          "BepInEx-BepInExPack-5.4.2305",
                          "TeamXiaolan-DawnLib-0.9.25",
-                         "Y4NGZ313-Y4NGZCore-1.0.10"
+                         "Rune580-LethalCompany_InputUtils-0.7.13",
+                         "Y4NGZ313-Y4NGZCore-1.0.16"
                      ]
 }

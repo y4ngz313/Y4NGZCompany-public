@@ -75,7 +75,7 @@ using Object = UnityEngine.Object;
 // nonempty shot sequence at every requested frame rate before any candidate row starts.
 public static class BlacksiteMovingRifleChecks
 {
-    private const string Ns = "Y4NGZCompany.Escalations.BlacksiteRetrieval.";
+    internal const string Ns = "Y4NGZCompany.Escalations.BlacksiteRetrieval.";
     private const float Base = 1300f;
     private const float RowSeconds = 30f;
     private const float TargetRange = 10f, TargetLateral = 4f, TargetSpeed = 3f;
@@ -107,17 +107,17 @@ public static class BlacksiteMovingRifleChecks
     }
 
     private static string F(float v) => v.ToString("0.000", Inv);
-    private static void Check(bool ok, string why) { if (!ok) throw new Exception(why); }
-    private static object Get(object o, string n) => AccessTools.Field(o.GetType(), n).GetValue(o);
-    private static void Set(object o, string n, object v) => AccessTools.Field(o.GetType(), n).SetValue(o, v);
-    private static object Prop(object o, string n) => AccessTools.Property(o.GetType(), n).GetValue(o);
-    private static object Call(object o, string n, params object[] a) => AccessTools.Method(o.GetType(), n).Invoke(o, a);
-    private static float Planar(Vector3 v) { v.y = 0f; return v.magnitude; }
+    internal static void Check(bool ok, string why) { if (!ok) throw new Exception(why); }
+    internal static object Get(object o, string n) => AccessTools.Field(o.GetType(), n).GetValue(o);
+    internal static void Set(object o, string n, object v) => AccessTools.Field(o.GetType(), n).SetValue(o, v);
+    internal static object Prop(object o, string n) => AccessTools.Property(o.GetType(), n).GetValue(o);
+    internal static object Call(object o, string n, params object[] a) => AccessTools.Method(o.GetType(), n).Invoke(o, a);
+    internal static float Planar(Vector3 v) { v.y = 0f; return v.magnitude; }
 
-    private static bool Skip() => false;
-    private static bool True(ref bool __result) { __result = true; return false; }
-    private static bool ServerTime(ref double __result) { __result = Time.timeAsDouble; return false; }
-    private static bool WriteWeapon(object __instance, object[] __args)
+    internal static bool Skip() => false;
+    internal static bool True(ref bool __result) { __result = true; return false; }
+    internal static bool ServerTime(ref double __result) { __result = Time.timeAsDouble; return false; }
+    internal static bool WriteWeapon(object __instance, object[] __args)
     {
         var variable = AccessTools.Field(__instance.GetType(), "_weaponState").GetValue(__instance);
         AccessTools.Field(variable.GetType(), "m_InternalValue").SetValue(variable, __args[0]);
@@ -143,17 +143,73 @@ public static class BlacksiteMovingRifleChecks
         Shots.Add(shot);
     }
 
-    private static async Task NextFrame()
+    internal static async Task NextFrame()
     {
         int frame = Time.frameCount;
         do { await Task.Yield(); } while (Time.frameCount == frame);
     }
 
-    private static string Argument(string flag)
+    internal static string Argument(string flag)
     {
         var args = Environment.GetCommandLineArgs();
         int index = Array.IndexOf(args, flag);
         return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+    }
+
+    // Shared unspawned-host boundary for the real-frame rifle rows; production Start still runs.
+    internal static EnemyAI CreateRifleman(Assembly assembly, GameObject prefab, EnemyType enemyType,
+        List<GameObject> owned, string name, Vector3 start, ulong networkId)
+    {
+        var soldierType = assembly.GetType(Ns + "BlacksiteSoldierAI", true);
+        var policyType = assembly.GetType(Ns + "BlacksiteCombatPolicy", true);
+        var actor = Object.Instantiate(prefab); owned.Add(actor); actor.name = name;
+        foreach (var behaviour in actor.GetComponentsInChildren<MonoBehaviour>(true)) if (behaviour != null) behaviour.enabled = false;
+        actor.transform.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.forward, Vector3.up));
+        var scanNode = new GameObject("BlacksiteSoldierScanNode");
+        scanNode.transform.SetParent(actor.transform, false);
+        scanNode.AddComponent<FixtureScanNode>();
+        var agent = actor.AddComponent<NavMeshAgent>();
+        var soldier = (EnemyAI)actor.AddComponent(soldierType);
+        soldier.agent = agent;
+        soldier.enemyType = enemyType;
+        soldier.enemyBehaviourStates = new[] { new EnemyBehaviourState(), new EnemyBehaviourState(), new EnemyBehaviourState(), new EnemyBehaviourState() };
+        Call(Prop(soldier, "Navigator"), "Bind", agent);
+        foreach (var field in soldierType.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+            if (field.FieldType == typeof(NavMeshPath) && field.GetValue(soldier) == null) field.SetValue(soldier, new NavMeshPath());
+        // Unity's missing GetComponent<T> is a fake null that `??` keeps.
+        var net = actor.GetComponent<NetworkObject>();
+        if (net == null) net = actor.AddComponent<NetworkObject>();
+        AccessTools.Property(typeof(NetworkObject), "NetworkObjectId").SetValue(net, networkId);
+        AccessTools.Property(typeof(NetworkBehaviour), "NetworkObjectId").SetValue(soldier, networkId);
+        const int memberIndex = 4;
+        Set(soldier, "_index", memberIndex);
+        var spawn = Get(soldier, "_spawnState"); var spawnState = Prop(spawn, "Value");
+        Set(spawnState, "IsConfigured", true); Set(spawnState, "MemberIndex", memberIndex);
+        Set(spawnState, "Equipment", (byte)0);
+        Set(spawnState, "Health", (int)AccessTools.Field(policyType, "SoldierHealth").GetValue(null));
+        Set(spawn, "m_InternalValue", spawnState);
+        Set(soldier, "_initialized", true);
+        soldier.isOutside = true; soldier.isEnemyDead = false; soldier.stunNormalizedTimer = -1f;
+        agent.Warp(start);
+        Check(!(bool)Prop(soldier, "UsesBaton"), name + ": the member carries the rifle");
+        return soldier;
+    }
+
+    internal static GameObject AttachWeaponModel(Assembly assembly, EnemyAI soldier, GameObject weaponTemplate)
+    {
+        Call(soldier, "TryAttachHostedWeapon");
+        var visual = Get(soldier, "_weaponVisual");
+        Check(visual != null, soldier.name + ": production weapon visual exists");
+        var rig = Get(soldier, "_rigBinding");
+        var weaponRoot = (Transform)Prop(rig, "WeaponRoot");
+        var model = Object.Instantiate(weaponTemplate, weaponRoot, false);
+        var tuning = assembly.GetType(Ns + "BlacksiteRetrievalTuning", true);
+        model.transform.localPosition = (Vector3)AccessTools.Field(tuning, "HostedWeaponLocalPosition").GetValue(null);
+        model.transform.localRotation = Quaternion.Euler((Vector3)AccessTools.Field(tuning, "HostedWeaponLocalEuler").GetValue(null));
+        model.transform.localScale = Vector3.one * (float)AccessTools.Field(tuning, "HostedWeaponUniformScale").GetValue(null);
+        Set(visual, "_model", model);
+        Set(visual, "_attachAttempted", true);
+        return model;
     }
 
     internal static Dictionary<int, string> ReadBaselineEvidence(string path)
@@ -396,37 +452,10 @@ public static class BlacksiteMovingRifleChecks
 
             // The rifleman, through the same path ContractAssetLoader and the coil encounter use.
             Vector3 start = new Vector3(Base, 0f, Base - 5f);
-            var actor = Object.Instantiate(prefab); rateOwned.Add(actor); actor.name = "MovingRifleman" + fps;
-            foreach (var behaviour in actor.GetComponentsInChildren<MonoBehaviour>(true)) if (behaviour != null) behaviour.enabled = false;
-            actor.transform.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.forward, Vector3.up));
-            var scanNode = new GameObject("BlacksiteSoldierScanNode");
-            scanNode.transform.SetParent(actor.transform, false);
-            scanNode.AddComponent<FixtureScanNode>();
-            var agent = actor.AddComponent<NavMeshAgent>();
-            var soldier = (EnemyAI)actor.AddComponent(soldierType);
-            soldier.agent = agent;
-            soldier.enemyType = soldierEnemyType;
-            soldier.enemyBehaviourStates = new[] { new EnemyBehaviourState(), new EnemyBehaviourState(), new EnemyBehaviourState(), new EnemyBehaviourState() };
+            var soldier = CreateRifleman(assembly, prefab, soldierEnemyType, rateOwned, "MovingRifleman" + fps, start, (ulong)(12190 + fps));
+            var agent = soldier.agent;
             var navigator = Prop(soldier, "Navigator");
-            Call(navigator, "Bind", agent);
-            foreach (var field in soldierType.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
-                if (field.FieldType == typeof(NavMeshPath) && field.GetValue(soldier) == null) field.SetValue(soldier, new NavMeshPath());
-            // An explicit test: in the editor a missing GetComponent<T> is a fake null that `??` keeps.
-            var net = actor.GetComponent<NetworkObject>();
-            if (net == null) net = actor.AddComponent<NetworkObject>();
-            AccessTools.Property(typeof(NetworkObject), "NetworkObjectId").SetValue(net, (ulong)(12190 + fps));
-            AccessTools.Property(typeof(NetworkBehaviour), "NetworkObjectId").SetValue(soldier, (ulong)(12190 + fps));
             const int memberIndex = 4;
-            Set(soldier, "_index", memberIndex);
-            var spawn = Get(soldier, "_spawnState"); var spawnState = Prop(spawn, "Value");
-            Set(spawnState, "IsConfigured", true); Set(spawnState, "MemberIndex", memberIndex);
-            Set(spawnState, "Equipment", (byte)0);
-            Set(spawnState, "Health", (int)AccessTools.Field(policyType, "SoldierHealth").GetValue(null));
-            Set(spawn, "m_InternalValue", spawnState);
-            Set(soldier, "_initialized", true);
-            soldier.isOutside = true; soldier.isEnemyDead = false; soldier.stunNormalizedTimer = -1f;
-            agent.Warp(start);
-            Check(!(bool)Prop(soldier, "UsesBaton"), "#1219 F2 moving rifle: the member carries the rifle");
 
             // The target: an Eyeless Dog body on its own agent, walked by the fixture.
             var dogRoot = new GameObject("MovingRifleDog" + fps); rateOwned.Add(dogRoot);
@@ -467,18 +496,7 @@ public static class BlacksiteMovingRifleChecks
             // Unity evaluates the real animator/OnAnimatorIK/LateUpdate instead of culling bones.
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             // Substitute only the optional plugin's model attachment, as RiflePoseProbe does.
-            Call(soldier, "TryAttachHostedWeapon");
-            var visual = Get(soldier, "_weaponVisual");
-            Check(visual != null, "#1219 F2 moving rifle: production weapon visual exists");
-            var rig = Get(soldier, "_rigBinding");
-            var weaponRoot = (Transform)Prop(rig, "WeaponRoot");
-            var model = Object.Instantiate(weaponTemplate, weaponRoot, false);
-            var tuning = assembly.GetType(Ns + "BlacksiteRetrievalTuning", true);
-            model.transform.localPosition = (Vector3)AccessTools.Field(tuning, "HostedWeaponLocalPosition").GetValue(null);
-            model.transform.localRotation = Quaternion.Euler((Vector3)AccessTools.Field(tuning, "HostedWeaponLocalEuler").GetValue(null));
-            model.transform.localScale = Vector3.one * (float)AccessTools.Field(tuning, "HostedWeaponUniformScale").GetValue(null);
-            Set(visual, "_model", model);
-            Set(visual, "_attachAttempted", true);
+            AttachWeaponModel(assembly, soldier, weaponTemplate);
             int identity = (int)Prop(soldier, "DiagnosticIdentity");
             Call(capture, "Configure", RowSeconds + 10f);
 

@@ -1,0 +1,223 @@
+moon	list	enemy	weight
+Experimentation	inside	Centipede	51
+Experimentation	inside	Bunker Spider	58
+Experimentation	inside	Hoarding bug	28
+Experimentation	inside	Flowerman	13
+Experimentation	inside	Crawler	16
+Experimentation	inside	Blob	31
+Experimentation	inside	Girl	1
+Experimentation	inside	Puffer	28
+Experimentation	inside	Nutcracker	1
+Experimentation	inside	Stingray	2
+Experimentation	outside	MouthDog	75
+Experimentation	outside	ForestGiant	1
+Experimentation	outside	Earth Leviathan	56
+Experimentation	outside	RadMech	3
+Experimentation	daytime	Red Locust Bees	22
+Experimentation	daytime	Manticoil	74
+Experimentation	daytime	Docile Locust Bees	52
+Assurance	inside	Centipede	93
+Assurance	inside	Bunker Spider	69
+Assurance	inside	Hoarding bug	78
+Assurance	inside	Flowerman	14
+Assurance	inside	Crawler	24
+Assurance	inside	Blob	28
+Assurance	inside	Girl	1
+Assurance	inside	Puffer	14
+Assurance	inside	Nutcracker	1
+Assurance	inside	Clay Surgeon	3
+Assurance	inside	Maneater	15
+Assurance	inside	Stingray	10
+Assurance	outside	MouthDog	78
+Assurance	outside	ForestGiant	1
+Assurance	outside	Earth Leviathan	95
+Assurance	outside	Baboon hawk	20
+Assurance	daytime	Manticoil	100
+Assurance	daytime	Docile Locust Bees	46
+Assurance	daytime	Red Locust Bees	43
+Assurance	daytime	Tulip Snake	3
+Assurance	daytime	GiantKiwi	8
+Vow	inside	Centipede	48
+Vow	inside	Bunker Spider	40
+Vow	inside	Hoarding bug	63
+Vow	inside	Flowerman	80
+Vow	inside	Crawler	9
+Vow	inside	Blob	28
+Vow	inside	Spring	6
+Vow	inside	Puffer	19
+Vow	inside	Clay Surgeon	14
+Vow	inside	Maneater	53
+Vow	inside	Stingray	19
+Vow	outside	ForestGiant	100
+Vow	outside	MouthDog	3
+Vow	outside	Earth Leviathan	7
+Vow	outside	Baboon hawk	22
+Vow	outside	Feiopar	100
+Vow	outside	RadMech	1
+Vow	daytime	Manticoil	100
+Vow	daytime	Red Locust Bees	36
+Vow	daytime	Docile Locust Bees	40
+Vow	daytime	Tulip Snake	3
+Vow	daytime	GiantKiwi	14
+Offense	inside	Centipede	30
+Offense	inside	Bunker Spider	46
+Offense	inside	Hoarding bug	16
+Offense	inside	Flowerman	3
+Offense	inside	Crawler	54
+Offense	inside	Blob	35
+Offense	inside	Spring	27
+Offense	inside	Puffer	7
+Offense	inside	Nutcracker	2
+Offense	inside	Maneater	7
+Offense	inside	Stingray	16
+Offense	outside	MouthDog	100
+Offense	outside	ForestGiant	9
+Offense	outside	Earth Leviathan	37
+Offense	outside	Baboon hawk	60
+Offense	outside	RadMech	5
+Offense	daytime	Manticoil	100
+Adamance	inside	Girl	1
+Adamance	inside	Lasso	0
+Adamance	inside	Bunker Spider	61
+Adamance	inside	Centipede	41
+Adamance	inside	Blob	36
+Adamance	inside	Flowerman	33
+Adamance	inside	Spring	17
+Adamance	inside	Crawler	27
+Adamance	inside	Hoarding bug	41
+Adamance	inside	Jester	1
+Adamance	inside	Puffer	33
+Adamance	inside	Nutcracker	2
+Adamance	inside	Masked	2
+Adamance	inside	Clay Surgeon	14
+Adamance	inside	Maneater	5
+Adamance	inside	Cadaver Growths	200
+Adamance	inside	Stingray	17
+Adamance	outside	ForestGiant	14
+Adamance	outside	MouthDog	19
+Adamance	outside	Earth Leviathan	6
+Adamance	outside	RadMech	3
+Adamance	outside	Baboon hawk	52
+Adamance	daytime	Manticoil	63
+Adamance	daytime	Docile Locust Bees	28
+Adamance	daytime	Red Locust Bees	12
+Adamance	daytime	Tulip Snake	7
+Adamance	daytime	GiantKiwi	4
+March	inside	Centipede	38
+March	inside	Bunker Spider	64
+March	inside	Hoarding bug	36
+March	inside	Flowerman	47
+March	inside	Crawler	66
+March	inside	Blob	15
+March	inside	Spring	10
+March	inside	Puffer	9
+March	inside	Jester	1
+March	inside	Nutcracker	3
+March	inside	Maneater	9
+March	inside	Stingray	65
+March	outside	ForestGiant	64
+March	outside	MouthDog	49
+March	outside	Earth Leviathan	10
+March	outside	Baboon hawk	35
+March	outside	Feiopar	28
+March	daytime	Manticoil	83
+March	daytime	Docile Locust Bees	39
+March	daytime	Red Locust Bees	70
+March	daytime	Tulip Snake	1
+Rend	inside	Girl	20
+Rend	inside	Lasso	0
+Rend	inside	Bunker Spider	43
+Rend	inside	Centipede	31
+Rend	inside	Blob	6
+Rend	inside	Flowerman	51
+Rend	inside	Spring	43
+Rend	inside	Jester	60
+Rend	inside	Puffer	7
+Rend	inside	Nutcracker	100
+Rend	inside	Masked	25
+Rend	inside	Butler	16
+Rend	inside	Clay Surgeon	11
+Rend	inside	Cadaver Growths	6
+Rend	inside	Stingray	8
+Rend	outside	ForestGiant	60
+Rend	outside	MouthDog	74
+Embrion	inside	Centipede	15
+Embrion	inside	Bunker Spider	23
+Embrion	inside	Hoarding bug	86
+Embrion	inside	Flowerman	3
+Embrion	inside	Crawler	30
+Embrion	inside	Blob	42
+Embrion	inside	Spring	25
+Embrion	inside	Puffer	35
+Embrion	inside	Nutcracker	22
+Embrion	inside	Clay Surgeon	36
+Embrion	outside	MouthDog	3
+Embrion	outside	ForestGiant	3
+Embrion	outside	Earth Leviathan	9
+Embrion	outside	RadMech	100
+Dine	inside	Girl	3
+Dine	inside	Lasso	0
+Dine	inside	Bunker Spider	4
+Dine	inside	Centipede	7
+Dine	inside	Blob	7
+Dine	inside	Flowerman	9
+Dine	inside	Spring	5
+Dine	inside	Crawler	3
+Dine	inside	Hoarding bug	7
+Dine	inside	Jester	6
+Dine	inside	Puffer	3
+Dine	inside	Nutcracker	6
+Dine	inside	Butler	17
+Dine	inside	Clay Surgeon	11
+Dine	inside	Maneater	2
+Dine	inside	Stingray	2
+Dine	inside	Cadaver Growths	12
+Dine	outside	ForestGiant	100
+Dine	outside	MouthDog	19
+Dine	outside	RadMech	3
+Dine	outside	Earth Leviathan	10
+Titan	inside	Girl	17
+Titan	inside	Lasso	0
+Titan	inside	Bunker Spider	59
+Titan	inside	Centipede	54
+Titan	inside	Blob	20
+Titan	inside	Flowerman	62
+Titan	inside	Spring	59
+Titan	inside	Crawler	54
+Titan	inside	Hoarding bug	38
+Titan	inside	Jester	71
+Titan	inside	Puffer	16
+Titan	inside	Nutcracker	71
+Titan	inside	Masked	32
+Titan	inside	Stingray	57
+Titan	outside	ForestGiant	32
+Titan	outside	MouthDog	80
+Titan	outside	Earth Leviathan	4
+Titan	outside	RadMech	7
+Artifice	inside	Girl	35
+Artifice	inside	Lasso	0
+Artifice	inside	Bunker Spider	100
+Artifice	inside	Centipede	77
+Artifice	inside	Blob	73
+Artifice	inside	Flowerman	100
+Artifice	inside	Spring	86
+Artifice	inside	Crawler	92
+Artifice	inside	Hoarding bug	95
+Artifice	inside	Jester	92
+Artifice	inside	Puffer	90
+Artifice	inside	Nutcracker	100
+Artifice	inside	Masked	89
+Artifice	inside	Butler	91
+Artifice	inside	Clay Surgeon	43
+Artifice	inside	Maneater	14
+Artifice	inside	Stingray	49
+Artifice	inside	Cadaver Growths	34
+Artifice	outside	ForestGiant	23
+Artifice	outside	MouthDog	19
+Artifice	outside	Earth Leviathan	6
+Artifice	outside	RadMech	45
+Artifice	outside	Baboon hawk	7
+Artifice	daytime	Manticoil	90
+Artifice	daytime	Red Locust Bees	30
+Artifice	daytime	Tulip Snake	5
+Artifice	daytime	Docile Locust Bees	67

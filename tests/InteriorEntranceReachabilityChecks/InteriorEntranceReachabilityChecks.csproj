@@ -7,6 +7,7 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\InteriorEntranceAnchorPolicy.cs" Link="InteriorEntranceAnchorPolicy.cs" />
   </ItemGroup>
 </Project>

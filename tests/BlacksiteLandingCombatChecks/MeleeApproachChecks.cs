@@ -23,7 +23,10 @@ using UnityEngine.AI;
 //    ReactiveChecks covers the sweep against real physics.
 //  - There is no squad table, so the contact's world-row velocity the baton engagement reads
 //    (ContactRowVelocity) is the fixture's: the velocity it moves the contact at. The actor's own
-//    velocity is its agent's, which Advance sets from the step it takes by hand.
+//    velocity is its agent's (#1293 R3), and it is the step Advance took by hand: a NavMeshAgent
+//    integrates a written velocity only on a crowd update, which this synchronous run never has
+//    (measured: a write of (0.52, 0.01, 3.56) read back (0.00, 0.00, 0.00) on the next line), so
+//    the agent's velocity getter answers that step for this fixture's agents and nothing else.
 public static class BlacksiteMeleeApproachChecks
 {
     private static double clock;
@@ -34,6 +37,12 @@ public static class BlacksiteMeleeApproachChecks
     private static bool Clock(ref double __result) { __result = clock; return false; }
     private static Vector3 contactVelocity;
     private static bool RowVelocity(ref Vector3 __result) { __result = contactVelocity; return false; }
+    private static readonly Dictionary<NavMeshAgent, Actor> handStepped = new Dictionary<NavMeshAgent, Actor>();
+    private static bool StepVelocity(NavMeshAgent __instance, ref Vector3 __result)
+    {
+        if (!handStepped.TryGetValue(__instance, out var actor)) return true;
+        __result = actor.Velocity; return false;
+    }
     // Replicated baton state is a fixture boundary: nothing here is spawned, so the network
     // variable's write path has no serializer or behaviour. The value itself is still the one
     // production computed, and every phase decision that produced it ran unchanged.
@@ -96,8 +105,9 @@ public static class BlacksiteMeleeApproachChecks
 
     private const float Think = .14f, Walk = 3.6f, Base = 300f, DoorZ = Base + 10f, Gap = 1.3f;
     // Vanilla player locomotion, the two speeds the whole S10.1 design is measured against:
-    // 4.6 m/s walking and 6.6 m/s sprinting. A committed swing must survive the first and must not
-    // survive the second, or the fix has become a homing attack.
+    // 4.6 m/s walking and 6.6 m/s sprinting. A committed swing must survive the first, and the
+    // second may land only inside the measured band plus SwingAbortMargin (#1788 W3-S2), or the
+    // fix has become a homing attack.
     private const float WalkingContact = 4.6f, SprintingContact = 6.6f;
     // The commit distance every row of the run-3 evidence table sits at (1.75 to 2.05 m).
     private const float CommitRange = 1.90f;
@@ -116,6 +126,7 @@ public static class BlacksiteMeleeApproachChecks
     // the physical minimum at 0.78 m: player CharacterController 0.4 plus soldier body capsule 0.38.
     private static float attackRange, minRange, margin, standOff, approachStop, slack, separation, facingCone;
     private static System.Reflection.MethodInfo closeQuartersSwing;
+    private static object humanoid;
 
     private static NavMeshBuildSource Box(Vector3 center, Vector3 size, Quaternion rotation) => new NavMeshBuildSource
     { shape = NavMeshBuildSourceShape.Box, transform = Matrix4x4.TRS(center, rotation, Vector3.one), size = size, area = 0 };
@@ -126,6 +137,8 @@ public static class BlacksiteMeleeApproachChecks
         internal object Baton;
         internal double NextThink;
         internal Vector3[] Corners = Array.Empty<Vector3>(); internal int Corner;
+        // The velocity of the last hand step Advance took, which the agent reports.
+        internal Vector3 Velocity;
         internal Vector3 ThinkAnchor;
         internal double FirstAttack = -1; internal int Attacks, Thinks, StalledThinks;
         internal uint LastSwing;
@@ -162,7 +175,8 @@ public static class BlacksiteMeleeApproachChecks
         facingCone = Constant(policyType, "BatonFacingDegrees");
         // #988 B2: the second way a swing may be committed, resolved once. Absent on the unchanged
         // tree, in which case the commit rule below is exactly what it always was.
-        closeQuartersSwing = AccessTools.Method(policyType, "BatonCloseQuartersSwing");
+        closeQuartersSwing = AccessTools.Method(policyType, "BatonCloseQuartersSwingFor");
+        humanoid = Enum.Parse(assembly.GetType(ns + "BlacksiteBodyProfile", true), "Humanoid");
         float turn = Constant(batonPolicy, "TurnDegreesPerSecond");
         float drawSeconds = Constant(batonPolicy, "DrawSeconds");
 
@@ -188,6 +202,7 @@ public static class BlacksiteMeleeApproachChecks
             harmony.Patch(AccessTools.Method(soldierType, "GetServerTime"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeApproachChecks), nameof(Clock)));
             harmony.Patch(AccessTools.Method(soldierType, "RequestSquadVoice"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeApproachChecks), nameof(Skip)));
             harmony.Patch(AccessTools.Method(soldierType, "ContactRowVelocity"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeApproachChecks), nameof(RowVelocity)));
+            harmony.Patch(AccessTools.PropertyGetter(typeof(NavMeshAgent), "velocity"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeApproachChecks), nameof(StepVelocity)));
             var navigatorType = soldierType.GetNestedType("BlacksiteNavigator", BindingFlags.NonPublic | BindingFlags.Public);
             harmony.Patch(AccessTools.Method(navigatorType, "TrySetSmartDestination"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeApproachChecks), nameof(NoSmartPath)));
             var snapshotType = assembly.GetType(ns + "BlacksiteBatonSnapshot", true);
@@ -280,10 +295,15 @@ public static class BlacksiteMeleeApproachChecks
                 Set(soldier, "_initialized", true);
                 soldier.isOutside = true; soldier.isEnemyDead = false;
                 soldier.agent.Warp(point);
+                // #874 S4: the agent's per-bind configuration, the avoidance priority (35 + index)
+                // included, is written once by ConfigureAgent (EnsureRuntimeComponents on a spawned
+                // soldier), no longer by every stop application; nothing spawned here runs it.
+                Call(navigator, "ConfigureAgent");
                 var combat = Activator.CreateInstance(combatType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
                     null, new object[] { soldier }, null);
                 Set(soldier, "_combatController", combat);
                 var actor = new Actor { Soldier = soldier, Combat = combat, Navigator = navigator, Agent = soldier.agent, Baton = Get(soldier, "_baton") };
+                handStepped[soldier.agent] = actor;
                 actors.Add(actor); return actor;
             }
 
@@ -422,7 +442,7 @@ public static class BlacksiteMeleeApproachChecks
             // (derived: a member that has arrived anywhere its own settle allows must still be
             // inside the gate, which needs a band of 2 * (ArrivalTolerance .35 + ReachMargin .10)),
             // so a contact between 1.27 and 1.62 m is now taken through the ordinary gate instead
-            // of being classified BatonInsideMinimumReach. That is what this scenario exposed: the
+            // of being classified InsideMinimumReach. That is what this scenario exposed: the
             // S2.1b back-out used to re-issue a lane 1.72 m from the contact on every think, which
             // is the only reason the goal never sat under the actor, and #874 S10.1 deliberately
             // RETAINS the approach through Firing, Turning, Acquiring and HoldingLane. A retained
@@ -619,7 +639,7 @@ public static class BlacksiteMeleeApproachChecks
             // The mission layer's ring and Combat's lane sweep are two placements around one
             // contact. Players.cs put the melee ring at 1.60 m, 0.02 m INSIDE the 1.62 m minimum
             // attack range, so a melee member that reached its own cover goal was immediately
-            // classified BatonInsideMinimumReach and told to back out again: 53 action=cover lines
+            // classified InsideMinimumReach and told to back out again: 53 action=cover lines
             // in run 3. Every melee cover radius must satisfy the same settle invariant the close-in
             // does. Degrading reflection: on the unchanged tree the radius is the literal at
             // BlacksiteObjectiveManifestController.Players.cs:237 (melee ? 1.6f : 6f) with the outer
@@ -645,31 +665,41 @@ public static class BlacksiteMeleeApproachChecks
             // ---- #874 S10.1: the windup against a moving contact. ----------------------------
             // Lawson: "you basically have to be standing fully still for the melee ones to attack
             // you". ResolveBatonEngagement commits on the INSTANTANEOUS range and the strike is
-            // tested ActiveFrom(swing) - 0.800 to 0.967 s - later, while the Swing branch's
+            // tested ActiveFrom(swing) - 0.720 / 0.640 / 0.773 s for swings 0 / 1 / 2 - later, while the Swing branch's
             // HoldForCombatAction(.15f) dwell plants the actor for the whole windup. From a 1.90 m
             // commit the measured connect band tolerates 0.84 m/s of retreat; a walk is 4.6 m/s.
             //
-            // The connect model is the band BlacksiteMeleeReachChecks measures on the real
-            // equipment bundle with the production sweep (S21B_REFINED: [0.98, 2.63], [0.73, 2.77],
-            // [0.73, 2.27] straight ahead). This fixture's baton visual is a stub and it executes no
-            // sweep, so it asserts the geometry that sweep decides on rather than re-running it.
-            var connectInner = AccessTools.Method(policyType, "BatonConnectInner");
-            var connectOuter = AccessTools.Method(policyType, "BatonConnectOuter");
+            // The connect model is the per-swing band the hit test is measured against, read from
+            // BlacksiteEngagementGeometry.ConnectInner/Outer for the Humanoid profile ([0.99, 2.22], [0.74, 2.22],
+            // [0.73, 2.14]), the record of the sweep BlacksiteMeleeReachChecks runs on the real
+            // equipment bundle. This fixture's baton visual is a stub and it executes no sweep, so
+            // it asserts the geometry that sweep decides on rather than re-running it.
+            var geometryType = assembly.GetType(ns + "BlacksiteEngagementGeometry", true);
+            var connectInner = AccessTools.Method(geometryType, "ConnectInner");
+            var connectOuter = AccessTools.Method(geometryType, "ConnectOuter");
             float Inner(int swing) => connectInner == null ? (swing == 0 ? .98f : .73f)
-                : (float)connectInner.Invoke(null, new object[] { swing });
+                : (float)connectInner.Invoke(null, new object[] { humanoid, swing });
             float Outer(int swing) => connectOuter == null ? (swing == 0 ? 2.63f : swing == 1 ? 2.77f : 2.27f)
-                : (float)connectOuter.Invoke(null, new object[] { swing });
+                : (float)connectOuter.Invoke(null, new object[] { humanoid, swing });
             // #1019 S5: the homing-attack rule (#874 S10.1), stated as what it forbids: a swing
-            // that SURVIVES to land on a contact the weapon does not physically reach at impact.
-            // Measured against the rule rather than against a commit point, so it holds at every
-            // range the gate admits.
-            bool LandsOutsideBand(ImpactResult impact, int swing) => impact.InSwingAtImpact
-                && (impact.RangeAtImpact < Inner(swing) || impact.RangeAtImpact > Outer(swing));
+            // that SURVIVES to land where the weapon cannot reach. Measured against the rule rather
+            // than against a commit point, so it holds at every range the gate admits. #1788 W3-S2:
+            // Lawson decided (2026-11-04) that production is right about where "cannot reach"
+            // begins. ShouldAbortSwingFor calls a swing off only beyond [ConnectInner - SwingAbortMargin,
+            // ConnectOuter + SwingAbortMargin], and SwingAbortMargin = BatonReachMargin, the tolerance
+            // every other melee wall is measured with (#1232), so a swing inside that envelope is a
+            // landing. Connected and reachesAtImpact keep the UNMARGINED band: they ask whether the
+            // measured weapon touches, not whether the abort should fire.
+            var abortMarginField = AccessTools.Field(policyType, "SwingAbortMargin");
+            if (abortMarginField == null)
+                throw new Exception("#1019 S5: BlacksiteCombatPolicy.SwingAbortMargin is missing - the production abort rule cannot be stated");
+            float abortMargin = (float)abortMarginField.GetValue(null);
+            bool LandsBeyondMargin(ImpactResult impact, int swing) => impact.InSwingAtImpact
+                && (impact.RangeAtImpact < Inner(swing) - abortMargin || impact.RangeAtImpact > Outer(swing) + abortMargin);
             bool Connected(ImpactResult impact, int swing) => impact.InSwingAtImpact
                 && impact.RangeAtImpact >= Inner(swing) && impact.RangeAtImpact <= Outer(swing)
                 && impact.AngleAtImpact < facingCone;
             var movingEvidence = new List<string>();
-            int sprintBreaks = 0;
             for (int swing = 0; swing < 3; swing++)
             {
                 float lead = (float)AccessTools.Method(batonPolicy, "ActiveFrom").Invoke(null, new object[] { swing });
@@ -683,16 +713,10 @@ public static class BlacksiteMeleeApproachChecks
                 BlacksiteCombatVetoChecks.Record(Connected(walked, swing),
                     $"a walking contact at {WalkingContact:0.0} m/s must be inside the swept capsule at ActiveFrom: swing={swing}, "
                     + $"rangeAtImpact={walked.RangeAtImpact:0.00}, band=[{Inner(swing):0.00}, {Outer(swing):0.00}], connected={Connected(walked, swing)}");
-                // #1019 S5: the homing-attack rule (#874 S10.1) forbids a swing that LANDS on a
-                // contact the weapon does not physically reach at impact. Its authorities -
-                // BatonConnectInner/Outer, SwingAbortMargin and ShouldAbortSwing - are numerically
-                // UNCHANGED by this stage. What moved is the COMMIT POINT: BatonWillConnect opens
-                // at the gate's inner wall, which is now 1.27 m rather than 1.62 m, so a swing
-                // committed from the old fixed 1.90 m mark gives the contact 0.35 m less to run
-                // before impact and it lands inside the band instead of outside it. That is a
-                // genuine hit, not a homing attack, and the old row's expectation was derived from
-                // the old commit point rather than from the rule. So the rule is now driven from
-                // the two walls the gate actually admits.
+                // #1019 S5: the rule is driven from the two walls the gate actually admits, not
+                // from the fixed 1.90 m mark. CanAttack opens at the gate's inner wall
+                // (BatonAttackMinRange, inside the old 1.62 m), so the old row's expectation came
+                // from where that commit point sat rather than from the rule.
                 //
                 // The OUTER commit is BatonSettledRange(BatonStandOff, BatonApproachStop) = the
                 // worst range a correctly settled member commits from, and the one this scenario's
@@ -704,21 +728,20 @@ public static class BlacksiteMeleeApproachChecks
                     + $"commitRange={sprinted.CommitRange:0.00} rangeAtImpact={sprinted.RangeAtImpact:0.00} angle={sprinted.AngleAtImpact:0.0} "
                     + $"band=[{Inner(swing):0.00}, {Outer(swing):0.00}] inSwing={sprinted.InSwingAtImpact} "
                     + $"connected={Connected(sprinted, swing)} contactTravel={sprinted.ContactTravelToImpact:0.00} travelled={sprinted.Travelled:0.00}");
-                // MEASURED, and it is why this row is the rule and not the old expectation: the
-                // actor chases at its own CombatWalk, so a 6.6 m/s lateral sprint never leaves the
-                // 2.63 m and 2.77 m outer walls of swings 0 and 1 inside one windup, at ANY commit
-                // the gate admits (outer 2.02 -> 2.46 and 2.33; inner 1.26 -> 2.28 and 2.14). It
-                // does leave swing 2's 2.27 m wall, the narrowest, and that swing aborts at both
-                // commits. So "a sprint always breaks" was never the rule - it was a property of
-                // where the old 1.62 m wall happened to put the commit. The rule is that a swing
-                // never survives to land where the weapon cannot reach, and it is asserted here for
-                // every swing, with the break itself proved reachable by the row after the loop.
-                if (!sprinted.InSwingAtImpact) sprintBreaks++;
-                BlacksiteCombatVetoChecks.Record(!LandsOutsideBand(sprinted, swing),
-                    $"a sprinting contact at {SprintingContact:0.0} m/s never leaves a committed swing landing outside the band the weapon "
-                    + $"connects over, which is the homing attack S10.1 refuses (commit at the outer gate - #1019 S5): swing={swing}, "
-                    + $"commitRange={sprinted.CommitRange:0.00}, rangeAtImpact={sprinted.RangeAtImpact:0.00}, "
-                    + $"band=[{Inner(swing):0.00}, {Outer(swing):0.00}], inSwing={sprinted.InSwingAtImpact}");
+                // MEASURED (#1788 W3-S2) from the 1.89 m outer commit: rangeAtImpact 2.09 in
+                // [0.99, 2.22], 1.99 in [0.74, 2.22] and 2.15 in [0.73, 2.14], all three still in
+                // swing. Swing 2's 2.15 m is 0.01 m past its measured wall and inside the 0.10 m
+                // SwingAbortMargin; its predicted range peaks at 2.225 m against the 2.24 m abort, so
+                // production lets it land, and that is a landing rather than a homing attack. A
+                // 6.6 m/s sprint therefore breaks no swing under the #1232 geometry, and "a sprint
+                // always breaks" was never the rule: the rule is that no swing survives to land
+                // beyond band plus margin. It is asserted here for every swing, and the break itself
+                // is proved live by S101_MELEE_SPRINT_LEAVES after the loop.
+                BlacksiteCombatVetoChecks.Record(!LandsBeyondMargin(sprinted, swing),
+                    $"#1019 S5: a sprinting contact at {SprintingContact:0.0} m/s never leaves a committed swing landing beyond the band the weapon "
+                    + $"connects over plus SwingAbortMargin, the homing attack S10.1 refuses (commit at the outer gate; inside band + margin is a "
+                    + $"landing, #1788 W3-S2): swing={swing}, commitRange={sprinted.CommitRange:0.00}, rangeAtImpact={sprinted.RangeAtImpact:0.00}, "
+                    + $"band=[{Inner(swing):0.00}, {Outer(swing):0.00}], margin={abortMargin:0.00}, inSwing={sprinted.InSwingAtImpact}");
                 // The mirror, at the INNER wall. Same contact, same speed, same swing time: the
                 // contact is still inside the band the weapon physically connects over at impact,
                 // so the swing lands and that is a hit. The 1.62 m wall would have refused the
@@ -730,11 +753,11 @@ public static class BlacksiteMeleeApproachChecks
                     + $"connected={Connected(clipped, swing)} contactTravel={clipped.ContactTravelToImpact:0.00}");
                 bool reachesAtImpact = clipped.RangeAtImpact >= Inner(swing) && clipped.RangeAtImpact <= Outer(swing);
                 BlacksiteCombatVetoChecks.Record(
-                    !LandsOutsideBand(clipped, swing) && (!reachesAtImpact || Connected(clipped, swing)),
+                    !LandsBeyondMargin(clipped, swing) && (!reachesAtImpact || Connected(clipped, swing)),
                     $"#1019 S5: a contact the weapon physically REACHES at impact is a hit, not a homing attack - the old {OldInnerWall:0.00} m "
-                    + $"wall refused the COMMIT, never the hit - and one it does not reach is aborted instead: swing={swing}, "
+                    + $"wall refused the COMMIT, never the hit - and one beyond the band plus SwingAbortMargin is aborted instead: swing={swing}, "
                     + $"commitRange={clipped.CommitRange:0.00}, rangeAtImpact={clipped.RangeAtImpact:0.00}, "
-                    + $"band=[{Inner(swing):0.00}, {Outer(swing):0.00}], reaches={reachesAtImpact}, "
+                    + $"band=[{Inner(swing):0.00}, {Outer(swing):0.00}], margin={abortMargin:0.00}, reaches={reachesAtImpact}, "
                     + $"connected={Connected(clipped, swing)}, inSwing={clipped.InSwingAtImpact}, angle={clipped.AngleAtImpact:0.0}");
                 // And the tie: both outcomes are the SAME physics with different starts. The
                 // contact covers SprintingContact * ActiveFrom(swing) metres between commit and
@@ -744,7 +767,7 @@ public static class BlacksiteMeleeApproachChecks
                     Mathf.Abs(sprinted.ContactTravelToImpact - sprintRun) < .12f
                     && Mathf.Abs(clipped.ContactTravelToImpact - sprintRun) < .12f
                     && sprinted.RangeAtImpact > clipped.RangeAtImpact,
-                    $"#1019 S5: the break and the hit are one physics with two starts - the contact runs "
+                    $"#1019 S5: the outer and the inner commit are one physics with two starts - the contact runs "
                     + $"{SprintingContact:0.0} x {lead:0.000} = {sprintRun:0.00} m in both: swing={swing}, "
                     + $"outer commit={sprinted.CommitRange:0.00} travel={sprinted.ContactTravelToImpact:0.00} impact={sprinted.RangeAtImpact:0.00}, "
                     + $"inner commit={clipped.CommitRange:0.00} travel={clipped.ContactTravelToImpact:0.00} impact={clipped.RangeAtImpact:0.00}");
@@ -752,12 +775,46 @@ public static class BlacksiteMeleeApproachChecks
                     + $"sprint from {sprinted.CommitRange:0.00}m {sprinted.RangeAtImpact:0.00}m/{(Connected(sprinted, swing) ? "hit" : "miss")}, "
                     + $"sprint from {clipped.CommitRange:0.00}m {clipped.RangeAtImpact:0.00}m/{(Connected(clipped, swing) ? "hit" : "miss")}");
             }
-            // The abort is proved REACHABLE rather than assumed: at the outer gate a 6.6 m/s sprint
-            // still breaks the swing whose band is narrow enough to be left inside one windup.
-            // Without this row the rule above could be satisfied by an abort that never fires.
-            BlacksiteCombatVetoChecks.Record(sprintBreaks > 0,
-                $"#1019 S5: a {SprintingContact:0.0} m/s sprint still BREAKS a committed swing at the outer gate - the abort is exercised, "
-                + $"not retired: breaks={sprintBreaks} of 3 swings");
+            // #1788 W3-S2: the abort proved LIVE rather than assumed - without this row the rule
+            // above could be satisfied by an abort that never fires. From the same outer commit,
+            // each swing is driven against a contact that leaves its band by MORE than the margin:
+            // the lateral speed steps up from the sprint until the range at impact clears
+            // Outer + SwingAbortMargin by LeaveClear, and that case must still lie inside
+            // Outer + SwingAbortMargin + LeaveWindow. The ceiling is what makes the row a test of
+            // the margin: an abort loosened by half a metre lets every such case land.
+            // The break is read on production's own SwingAbortWindow, which stays open until the
+            // hit window closes. This fixture thinks every 9 frames (0.15 s), so swing 0's only
+            // think inside that window (0.75 s) follows its first impact frame (0.733 s) and it
+            // reports inSwing=True there; swings 1 and 2 are called off before theirs.
+            const float LeaveStep = .2f, LeaveCap = 14f, LeaveClear = .05f, LeaveWindow = .40f;
+            var abortWindowCall = AccessTools.Method(policyType, "SwingAbortWindow");
+            if (abortWindowCall == null)
+                throw new Exception("#1019 S5: BlacksiteCombatPolicy.SwingAbortWindow is missing - the abort cannot be proved reachable");
+            for (int swing = 0; swing < 3; swing++)
+            {
+                float lead = (float)AccessTools.Method(batonPolicy, "ActiveFrom").Invoke(null, new object[] { swing });
+                float clears = Outer(swing) + abortMargin + LeaveClear, ceiling = Outer(swing) + abortMargin + LeaveWindow;
+                var leaves = default(ImpactResult);
+                float speed = SprintingContact;
+                for (int step = 0; SprintingContact + step * LeaveStep <= LeaveCap + .001f; step++)
+                {
+                    speed = SprintingContact + step * LeaveStep;
+                    leaves = DriveCommittedSwing(probe, player, speed, swing, turn, lead, worst);
+                    if (leaves.RangeAtImpact >= clears) break;
+                }
+                bool found = leaves.Committed && leaves.RangeAtImpact >= clears && leaves.RangeAtImpact <= ceiling;
+                bool broke = leaves.BrokeAt >= 0f && (bool)abortWindowCall.Invoke(null, new object[] { swing, leaves.BrokeAt });
+                Debug.Log($"S101_MELEE_SPRINT_LEAVES swing={swing} speed={speed:0.0} commitRange={leaves.CommitRange:0.00} "
+                    + $"rangeAtImpact={leaves.RangeAtImpact:0.00} band=[{Inner(swing):0.00}, {Outer(swing):0.00}] margin={abortMargin:0.00} "
+                    + $"inSwing={leaves.InSwingAtImpact} brokeAt={leaves.BrokeAt:0.000} inAbortWindow={broke} window=[{clears:0.00}, {ceiling:0.00}]");
+                BlacksiteCombatVetoChecks.Record(found && broke,
+                    $"#1788 W3-S2: a contact that leaves swing {swing}'s band by more than SwingAbortMargin BREAKS the committed swing inside "
+                    + $"SwingAbortWindow (production's abort window, open until the hit window closes), so the abort is exercised, not retired: speed={speed:0.0}, "
+                    + $"commitRange={leaves.CommitRange:0.00}, rangeAtImpact={leaves.RangeAtImpact:0.00} (needed [{clears:0.00}, {ceiling:0.00}], "
+                    + $"found={found}), band=[{Inner(swing):0.00}, {Outer(swing):0.00}], margin={abortMargin:0.00}, "
+                    + $"inSwing={leaves.InSwingAtImpact}, brokeAt={leaves.BrokeAt:0.000}, broke={broke}");
+                movingEvidence.Add($"swing{swing}: a {speed:0.0} m/s contact at {leaves.RangeAtImpact:0.00}m breaks at {leaves.BrokeAt:0.000}s");
+            }
             Reset(probe, new Vector3(Base, 0, Base - 5f), Vector3.forward);
             ReleaseApproach(probe.Soldier);
 
@@ -783,7 +840,7 @@ public static class BlacksiteMeleeApproachChecks
                 + "a contact standing on a 0.6 m crate that carries no navigation is refused with the blocked-approach stance and a ground reason, the #874 S9.4 rule, rather than closed on across a floor it is not standing on; "
                 + $"and the contract is released on cleared target, travel hold, blocked approach and disabled tick with the navigator back on its baseline; "
                 + $"every melee cover slot the mission layer offers now sits on the {standOff:0.00} m stand-off circle rather than 0.02 m inside the {minRange:0.00} m minimum reach; "
-                + $"and a swing committed at {CommitRange:0.00} m on a contact that walks off at {WalkingContact:0.0} m/s keeps its approach and its live lane through the whole windup and lands inside the measured connect band, while the same commit against a {SprintingContact:0.0} m/s sprint still breaks at the actor's own {CombatWalk:0.0} m/s ({string.Join("; ", movingEvidence)}).");
+                + $"and a swing committed at {CommitRange:0.00} m on a contact that walks off at {WalkingContact:0.0} m/s keeps its approach and its live lane through the whole windup and lands inside the measured connect band, while a {SprintingContact:0.0} m/s sprint from the outer gate lands no swing beyond that band plus the {abortMargin:0.00} m SwingAbortMargin and a contact that leaves it by more breaks the swing inside SwingAbortWindow, at the actor's own {CombatWalk:0.0} m/s ({string.Join("; ", movingEvidence)}).");
         }
         finally
         {
@@ -794,6 +851,7 @@ public static class BlacksiteMeleeApproachChecks
             owned.Clear();
             if (savedRound != null) savedRound.collidersAndRoomMaskAndDefault = savedMask;
             Singleton(typeof(StartOfRound), savedRound); Singleton(typeof(RoundManager), savedManager);
+            handStepped.Clear();
             harmony.UnpatchSelf();
         }
     }
@@ -816,6 +874,7 @@ public static class BlacksiteMeleeApproachChecks
         actor.LastSwing = 0; actor.HadCompletePath = false;
         actor.AttackTimes.Clear(); actor.Reasons.Clear();
         actor.LastReason = "none"; actor.Blocked = "none"; actor.MinRange = float.PositiveInfinity;
+        actor.Velocity = Vector3.zero;
         contactVelocity = Vector3.zero;
         Physics.SyncTransforms();
     }
@@ -921,12 +980,12 @@ public static class BlacksiteMeleeApproachChecks
                             // gate used to refuse outright: a contact inside the minimum reach, or
                             // predicted inside it at impact, with the INSTANTANEOUS range inside the
                             // measured connect band of the swing that was actually taken. Against a
-                            // tree without BatonCloseQuartersSwing the second arm is never true and
+                            // tree without BatonCloseQuartersSwingFor the second arm is never true and
                             // this reads exactly as it did.
                             byte takenSwing = (byte)Get(snapshot, "Swing");
                             bool annulusCommit = committedRange <= attackRange + .01f && committedRange >= minRange - .01f;
                             bool closeQuartersCommit = closeQuartersSwing != null && takenSwing != 0
-                                && (bool)closeQuartersSwing.Invoke(null, new object[] { (int)takenSwing, range, 0f, 0f, 0 });
+                                && (bool)closeQuartersSwing.Invoke(null, new object[] { humanoid, (int)takenSwing, range, 0f, 0f, 0 });
                             Check(annulusCommit || closeQuartersCommit,
                                 $"an attack only begins inside the reach annulus, or inside the measured connect band of a swing taken at close "
                                 + $"quarters, range={range:0.00}, committed={committedRange:0.00}, swing={takenSwing}, annulus=[{minRange:0.00},{attackRange:0.00}]");
@@ -964,6 +1023,10 @@ public static class BlacksiteMeleeApproachChecks
         // the first one is called off, and without this the successor would be read as the
         // predecessor surviving - which would quietly retire the S10.1 sprint-break invariant.
         internal uint Sequence;
+        // #1788 W3-S2: seconds after the commit at which THAT swing left Swing, -1 while it never
+        // did inside the drive. Read against SwingAbortWindow it is the abort's own timing, which
+        // a think can place after the impact frame but still inside the hit window.
+        internal float BrokeAt;
         internal HashSet<string> Reasons;
     }
 
@@ -972,7 +1035,7 @@ public static class BlacksiteMeleeApproachChecks
     // clock and facing step; locomotion is stepped by hand along whatever destination production
     // issued, which is the whole point - on unchanged code it issues none during the windup.
     // #1019 S5: commitRange is a parameter rather than the CommitRange const, because the rule
-    // under test is about the COMMIT POINT and the gate's inner wall moved 1.27 <- 1.62. The two
+    // under test is about the COMMIT POINT and the gate's inner wall moved in from 1.62 m (now BatonAttackMinRange). The two
     // walls of the gate are what the sprint case is now driven from; the const stays the default
     // so every existing caller is unchanged.
     private static ImpactResult DriveCommittedSwing(Actor actor, PlayerControllerB player,
@@ -980,17 +1043,19 @@ public static class BlacksiteMeleeApproachChecks
     {
         var result = new ImpactResult
         {
-            CommitRange = -1f, RangeAtImpact = -1f, AngleAtImpact = -1f, Swing = -1,
+            CommitRange = -1f, RangeAtImpact = -1f, AngleAtImpact = -1f, Swing = -1, BrokeAt = -1f,
             Reasons = new HashSet<string>(StringComparer.Ordinal)
         };
         player.transform.position = new Vector3(Base, 0, Base);
         Vector3 start = new Vector3(Base, 0, Base - commitRange);
         Reset(actor, start, Vector3.forward);
         // The contact is placed, not walked, between cases, so the row velocity the last engagement
-        // pass recorded belongs to the previous case; it is cleared here. From the first frame the
-        // contact walks laterally, and its row carries that velocity.
+        // pass recorded belongs to the previous case; it is cleared here. The contact stands on the
+        // mark until the swing commits and walks laterally from the commit instant, its row carrying
+        // that velocity from then on (Reset leaves it zero): #1293 R3 reads the row velocity at the
+        // commit decision, where the cold estimator before it read none, so a contact already
+        // walking at the decision is a different case - one the commit itself refuses.
         Set(actor.Soldier, "_batonContactVelocity", Vector3.zero);
-        contactVelocity = Vector3.right * lateralSpeed;
         // The swing under test rather than whichever one the rotation happens to be on.
         Set(actor.Soldier, "_nextSwing", swing);
         var ready = Prop(actor.Baton, "Value");
@@ -1008,7 +1073,7 @@ public static class BlacksiteMeleeApproachChecks
         while (clock - began < lead + .5f)
         {
             clock += dt;
-            player.transform.position += Vector3.right * lateralSpeed * dt;
+            if (result.Committed) player.transform.position += Vector3.right * lateralSpeed * dt;
             Physics.SyncTransforms();
             if (clock >= nextThink)
             {
@@ -1032,7 +1097,11 @@ public static class BlacksiteMeleeApproachChecks
                 result.Sequence = (uint)Get(snapshot, "Sequence");
                 result.CommitRange = Vector3.Distance(actor.Soldier.transform.position, player.transform.position);
                 contactAtCommit = player.transform.position;
+                contactVelocity = Vector3.right * lateralSpeed;
             }
+            if (result.Committed && result.BrokeAt < 0f
+                && !(phase == "Swing" && (uint)Get(snapshot, "Sequence") == result.Sequence))
+                result.BrokeAt = (float)(clock - swingBegan);
             if (result.Committed && !measured && clock - swingBegan >= lead)
             {
                 measured = true;
@@ -1070,6 +1139,6 @@ public static class BlacksiteMeleeApproachChecks
             actor.Soldier.transform.position = point;
             actor.Agent.Warp(point);
         }
-        if (actor.Agent.isOnNavMesh) actor.Agent.velocity = (point - from) / dt;
+        actor.Velocity = (point - from) / dt;
     }
 }

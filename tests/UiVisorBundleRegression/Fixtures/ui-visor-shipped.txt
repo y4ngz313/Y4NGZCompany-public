@@ -1,0 +1,38 @@
+# y4ngz-ui-visor.bundle offline capture (#1789 W4-C); regenerate with extract-shipped-fixture.py on promote.
+# bundle-sha256 743f10aca713a5c51d19a2dce4d05d0f00d50e40c717ba08ab221438d9ce81ad
+# unitypy 1.25.0
+# address	width	height	wrap	filter	format	mips	colourspace
+assets/visor/audio/crack-hard.wav	AudioClip
+assets/visor/audio/crack-light.wav	AudioClip
+assets/visor/blood/impact-1.png	512	512	Clamp	Trilinear	BC5	10	Linear
+assets/visor/blood/impact-2.png	512	512	Clamp	Trilinear	BC5	10	Linear
+assets/visor/blood/impact-heavy.png	512	512	Clamp	Trilinear	BC5	10	Linear
+assets/visor/blood/spray-fine.png	512	512	Clamp	Trilinear	BC5	10	Linear
+assets/visor/blood/spray-heavy.png	512	512	Clamp	Trilinear	BC5	10	Linear
+assets/visor/blood/spray-mixed.png	512	512	Clamp	Trilinear	BC5	10	Linear
+assets/visor/crack/plates.png	1024	512	Clamp	Trilinear	RGB24	11	Linear
+assets/visor/crack/web.png	1024	512	Clamp	Trilinear	BC5	11	Linear
+assets/visor/fog/condensation-normal.png	512	512	Repeat	Trilinear	BC5	10	Linear
+assets/visor/fog/frost-crystals.png	1024	512	Mirror	Trilinear	BC5	11	Linear
+assets/visor/fog/noise-hi.png	256	256	Repeat	Trilinear	BC4	9	Linear
+assets/visor/fog/noise-lo.png	128	128	Repeat	Trilinear	BC4	8	Linear
+assets/visor/fog/noise-mid.png	128	128	Repeat	Trilinear	BC4	8	Linear
+assets/visor/fog/order-breath.png	256	256	Clamp	Trilinear	BC4	9	Linear
+assets/visor/fog/order-clear.png	512	512	Clamp	Trilinear	BC4	10	Linear
+assets/visor/fog/order-rim.png	512	512	Clamp	Trilinear	BC4	10	Linear
+assets/visor/fog/order-side.png	512	512	Clamp	Trilinear	BC4	10	Linear
+assets/visor/helmet/rim-mask.png	1024	1024	Clamp	Trilinear	BC7	11	sRGB
+assets/visor/helmet/wear.png	2048	1024	Clamp	Trilinear	BC7	12	Linear
+assets/visor/rain/beads.png	512	512	Repeat	Trilinear	RGB24	10	Linear
+assets/visor/shaders/visor-blit.shader	Shader	Hidden/Y4NGZ/Visor/Blit
+assets/visor/shaders/visor-blood-composite.shader	Shader	Hidden/Y4NGZ/Visor/BloodComposite
+assets/visor/shaders/visor-blood-paint.shader	Shader	Hidden/Y4NGZ/Visor/BloodPaint
+assets/visor/shaders/visor-blur.shader	Shader	Hidden/Y4NGZ/Visor/Blur
+assets/visor/shaders/visor-crack-composite.shader	Shader	Hidden/Y4NGZ/Visor/CrackComposite
+assets/visor/shaders/visor-downsample.shader	Shader	Hidden/Y4NGZ/Visor/Downsample
+assets/visor/shaders/visor-fog-composite.shader	Shader	Hidden/Y4NGZ/Visor/FogComposite
+assets/visor/shaders/visor-glass-field.shader	Shader	Hidden/Y4NGZ/Visor/GlassField
+assets/visor/shaders/visor-glass.shader	Shader	Hidden/Y4NGZ/Visor/Glass
+assets/visor/shaders/visor-levels.shader	Shader	Hidden/Y4NGZ/Visor/Levels
+assets/visor/shaders/visor-rain-composite.shader	Shader	Hidden/Y4NGZ/Visor/RainComposite
+assets/visor/shaders/visor-rain-height.shader	Shader	Hidden/Y4NGZ/Visor/RainHeight

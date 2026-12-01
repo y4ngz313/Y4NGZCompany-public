@@ -4,4 +4,6 @@
   <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/SeraphimFrameBudget.cs" Link="SeraphimFrameBudget.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/SeraphimSummonPrewarm.cs" Link="SeraphimSummonPrewarm.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/SeraphimEyeAim.cs" Link="SeraphimEyeAim.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Y4NGZCompany/Escalations/_Shared/FlashlightBeamAwareness.Geometry.cs" Link="FlashlightBeamAwareness.Geometry.cs" /><Compile Include="../../src/Y4NGZCompany/Escalations/Congregation/CongregantPerception.cs" Link="CongregantPerception.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" /></ItemGroup>
 </Project>

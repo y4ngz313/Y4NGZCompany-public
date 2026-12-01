@@ -9,7 +9,7 @@ using UnityEngine.AI;
 
 // #874 S4.3: the crowd separation offset on the compiled squad director, the duty fixture's real
 // baked floor and a real soldier transform. Only the claimant tokens are a fixture boundary:
-// ClaimDestination reads the calling member's transform and member index, so one actor moved and
+// TryClaimDestination reads the calling member's transform and member index, so one actor moved and
 // turned between calls models each claimant exactly as production calls it.
 public static class BlacksiteClaimChecks
 {
@@ -21,15 +21,22 @@ public static class BlacksiteClaimChecks
 
     public static void Run(EnemyAI soldier, object director)
     {
-        var claim = AccessTools.Method(director.GetType(), "ClaimDestination");
+        // #1293 R4: ClaimDestination is now the entrance queue's fixed-argument wrapper; the
+        // navigator's own TryClaimDestination carries the exact flag and acceptance radius, so the
+        // claim is read from its out point.
+        var claim = AccessTools.Method(director.GetType(), "TryClaimDestination");
         float MaxClaimOffset = (float)AccessTools.Field(
             director.GetType().Assembly.GetType("Y4NGZCompany.Escalations.BlacksiteRetrieval.BlacksiteArrivalPolicy", true),
             "MaxClaimOffset").GetValue(null);
         // #874 Q1: the fifth argument is the acceptance radius; the crowd geometry below runs under
         // the arrival table's widest ring, and the refusal check at the end under a tighter one.
         Vector3 Claim(ulong token, Vector3 destination, bool exact = false, float acceptance = -1f)
-            => (Vector3)claim.Invoke(director, new object[] { soldier, token, destination, exact,
-                acceptance >= 0f ? acceptance : MaxClaimOffset });
+        {
+            var args = new object[] { soldier, token, destination, exact,
+                acceptance >= 0f ? acceptance : MaxClaimOffset, null };
+            claim.Invoke(director, args);
+            return (Vector3)args[5];
+        }
         var claims = (IDictionary)Get(director, "_destinationClaims");
         Vector3 post = new Vector3(100f, 0f, 100f);
         Vector3 east = Vector3.right, west = -Vector3.right, north = Vector3.forward;

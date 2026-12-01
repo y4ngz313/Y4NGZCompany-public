@@ -4,15 +4,15 @@ using System.Security.Cryptography;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using Y4NGZCompany.ShipSystems;
 using Y4NGZCompany.ShipSystems.Takeover;
 using Y4NGZCompany.Core;
-using Y4NGZCore.Configuration;
 using Y4NGZCore.Diagnostics;
+using Y4NGZUI;
+using static Checks;
 
 namespace Y4NGZCompany
 {
-    internal static class Program
+    internal static partial class Program
     {
         private static int Main(string[] args)
         {
@@ -20,44 +20,118 @@ namespace Y4NGZCompany
             Directory.CreateDirectory(root);
             try
             {
-                TestShipPlayerSchema(Path.Combine(root,"ship-player-v2"));
-                TestLegacyMigrationAndPrecedence(root);
-                TestRepeatRunIsStable(root);
-                TestExplicitConfigResetDoesNotReimportLegacy(root);
-                TestSchema2ConfigDoesNotReimportLegacy(Path.Combine(root, "schema2"));
-                TestSchema3PrunesFixedSurfaceBindings(Path.Combine(root, "schema3"));
-                TestLegacyCompletionStampSurvivesConfigReset(Path.Combine(root, "legacy-stamp"));
-                TestSchema8RetiresContainmentTracking(Path.Combine(root, "schema8-containment"));
-                TestSchema10ImportsEladsHudSettings(Path.Combine(root, "schema10-elads-hud"));
-                TestSchema12RetiresStaggerAccumulatorKeys(Path.Combine(root, "schema12-stagger-bar"));
-                TestSchema13RenamesBedVolumeToGround(Path.Combine(root, "schema13-ground-atmos"));
-                TestSchema13PrefersExistingGroundVolume(Path.Combine(root, "schema13-ground-wins"));
-                TestSchema14RepointsMonitorRowContent(Path.Combine(root, "schema14-row-content"));
-                TestSchema14KeepsDeliberateDeselection(Path.Combine(root, "schema14-row-deselected"));
-                TestSchema14LeavesCurrentNamesAlone(Path.Combine(root, "schema14-row-current"));
-                TestSchema15RetiresWasteDisposalBurnCurve(Path.Combine(root, "schema15-waste-burn"));
-                TestSchema16PlainSections(Path.Combine(root, "schema16-plain-sections"));
+                TestSchema16ProfileKeepsLivePlainSections(Path.Combine(root, "schema16-plain-profile"));
+                TestRepeatRunIsStable(Path.Combine(root, "schema16-plain-profile"));
                 TestSchema17RetiresDecisionCore(Path.Combine(root, "schema17-decision-core"));
+                TestSchema17ProfileDropsOnlyRetiredKeys(Path.Combine(root, "schema17-retired-keys"));
+                TestSchema18ProfileDropsWhistleblowerModelToggle(Path.Combine(root, "schema18-whistleblower-model"));
+                TestCurrentSchemaProfileIsLeftUntouched(Path.Combine(root, "current-schema-untouched"));
+                TestSchema20EffectSettings(Path.Combine(root, "schema20-effects"));
+                TestSchema20ProfileDropsTheFiveRetiredKeys(Path.Combine(root, "schema20-retired-keys"));
+                TestCurrentSchemaRepeatRunIsStable(Path.Combine(root, "schema20-retired-keys"));
+                TestCurrentSchemaEffectStringsAreByteStable(Path.Combine(root, "current-schema-effect-strings"));
+                TestSchema21ProfileDropsTheReportHudKey(Path.Combine(root, "schema21-report-hud"));
+                TestCurrentSchemaRepeatRunIsStable(Path.Combine(root, "schema21-report-hud"));
+                TestBelowFloorProfileResetsContractedSections(Path.Combine(root, "below-floor"));
+                TestBelowFloorProfileLosesCompanyStashLoot(Path.Combine(root, "below-floor-stash-loot"));
+                TestFreshInstallGetsStampOnly(Path.Combine(root, "fresh-install"));
+                TestSchema22EscalationsAtOldDefaultsTakeTheNewOnes(Path.Combine(root, "escalations-old-defaults"));
+                TestSchema22EscalationsWithAChangedWeightKeepEveryWeight(Path.Combine(root, "escalations-changed-weight"));
+                TestSchema22EscalationsMissingWeightsAreNotWritten(Path.Combine(root, "escalations-missing-weights"));
+                TestCurrentSchemaEscalationsAreLeftUntouched(Path.Combine(root, "escalations-current"));
+                TestFreshConfigGetsStampOnlyAndTheNewDefaultsHold(Path.Combine(root, "escalations-fresh"));
+                TestSchema23PayloadSpeedsAtOldDefaultsTakeTheNewOnes(Path.Combine(root, "payload-speeds-old-defaults"));
+                TestSchema23CustomisedPayloadSpeedsAreKept(Path.Combine(root, "payload-speeds-customised"));
+                TestSchema23MissingPayloadSpeedsAreNotWritten(Path.Combine(root, "payload-speeds-missing"));
+                TestCurrentSchemaPayloadSpeedsAreLeftUntouched(Path.Combine(root, "payload-speeds-current"));
+                TestFreshConfigGetsThePayloadSpeedDefaults(Path.Combine(root, "payload-speeds-fresh"));
                 TestReloadFailureCannotEscape(Path.Combine(root, "failure"));
-                TestLocalDataDirectoryMigration(Path.Combine(root, "local-data-dirs"));
-                TestShipSystemsLegacyValuesAreLeftForTheShipSystemsPlugin(
-                    Path.Combine(root, "shipsystems-handoff"));
-                TestMonitorTakeoverLegacyValuesAreLeftForTheTakeoverPlugin(
-                    Path.Combine(root, "monitortakeover-handoff"));
-                TestWasteDisposalSurvivesTheMonitorTakeoverRefusal(
-                    Path.Combine(root, "waste-disposal-not-takeover"));
-                TestShipSystemsSplitImport(Path.Combine(root, "split-ship"));
-                TestMonitorTakeoverSplitImport(Path.Combine(root, "split-monitor"));
-                TestSplitImportWithNoLegacySources(Path.Combine(root, "split-empty"));
-                TestAlreadyMigratedSplitConfigIsUntouched(Path.Combine(root, "split-stamped"));
-                TestTakeoverSchema1PlainSections(Path.Combine(root, "714-takeover-plain"));
+                TestTakeoverPublishedConfigLosesOnlyTheRetiredKeys(Path.Combine(root, "takeover-published"));
+                TestTakeoverUnstampedNumberedFileKeepsItsOrphans(Path.Combine(root, "takeover-numbered"));
                 TestTakeoverSchema1StampsAFreshConfig(Path.Combine(root, "714-takeover-fresh"));
-                TestTakeoverPreSplitProfileLandsInPlainSections(Path.Combine(root, "714-takeover-presplit"));
                 TestTakeoverSchema2RenamesPlainKeys(Path.Combine(root, "861-takeover-v2"));
                 TestTakeoverSchema2LeavesCurrentNamesAlone(Path.Combine(root, "861-takeover-current"));
-                TestShipSystemsSectionRename(Path.Combine(root, "684-rename"));
-                TestShipSystemsSectionRenameMergesOntoCurrentNames(Path.Combine(root, "684-merge"));
-                TestShipSystemsCurrentSectionNamesAreLeftAlone(Path.Combine(root, "684-current"));
+                TestTakeoverSchema3PrunesBothRetiredKeys(Path.Combine(root, "takeover-v2-both"));
+                TestTakeoverSchema3StampsAV2FileWithoutRetiredKeys(Path.Combine(root, "takeover-v2-neither"));
+                TestTakeoverSchema1DumpKeyGoesAfterTheRenames(Path.Combine(root, "takeover-v1-dump"));
+                TestTakeoverSchema3RepeatRunIsStable(Path.Combine(root, "takeover-v2-both"));
+                TestTakeoverFreshInstallGetsStampOnly(Path.Combine(root, "takeover-fresh-install"));
+                TestTakeoverSchemaV4_EnableTrueTakeoverTrue_BecomesTakeoverAndRewards(Path.Combine(root, "takeover-v4-tt"));
+                TestTakeoverSchemaV4_EnableTrueTakeoverFalse_BecomesRewardsOnly(Path.Combine(root, "takeover-v4-tf"));
+                TestTakeoverSchemaV4_EnableFalseTakeoverTrue_BecomesTakeoverOnly(Path.Combine(root, "takeover-v4-ft"));
+                TestTakeoverSchemaV4_EnableFalseTakeoverFalse_BecomesTakeoverOnly(Path.Combine(root, "takeover-v4-ff"));
+                TestTakeoverSchemaV4_MissingOrUnparseableSwitchCountsAsTrue(Path.Combine(root, "takeover-v4-fallback"));
+                TestTakeoverSchemaV4_ExistingModeIsKeptAndOldKeysGo(Path.Combine(root, "takeover-v4-mode-kept"));
+                TestTakeoverSchemaV4_OldRewardDefaultsBecomeTheNewOnes(Path.Combine(root, "takeover-v4-rewards-old"));
+                TestTakeoverSchemaV4_CustomCreditsKeepTheOldTokenDefault(Path.Combine(root, "takeover-v4-rewards-credits"));
+                TestTakeoverSchemaV4_ZeroTokensZeroCreditsStayAsWritten(Path.Combine(root, "takeover-v4-rewards-zero"));
+                TestTakeoverSchemaV4_LoneTokensKeyIsNotChanged(Path.Combine(root, "takeover-v4-rewards-lone"));
+                TestTakeoverSchemaV4_Released100File_ReachesTheCurrentLayout(Path.Combine(root, "takeover-v4-released-100"));
+                TestTakeoverSchemaV4_Released101File_ReachesTheCurrentLayout(Path.Combine(root, "takeover-v4-released-101"));
+                TestTakeoverSchemaV4_Released110File_ReachesTheCurrentLayout(Path.Combine(root, "takeover-v4-released-110"));
+                TestTakeoverSchemaV4_EnableFalseBlanksDialogue(Path.Combine(root, "takeover-v4-blank-dialogue"));
+                TestTakeoverSchemaV4_EnableFalseBlanksDialogueFile(Path.Combine(root, "takeover-v4-blank-dialoguefile"));
+                TestTakeoverSchemaV4_EnableFalseBlanksMedia(Path.Combine(root, "takeover-v4-blank-media"));
+                TestTakeoverSchemaV4_ExistingModeKeepsDialogueAndMedia(Path.Combine(root, "takeover-v4-mode-keeps-presentation"));
+                TestConfigValuesFileReadsTheTakeoverParserShape(Path.Combine(root, "values-file-read"));
+                TestConfigValuesFileStampsAndReplacesWithABackup(Path.Combine(root, "values-file-write"));
+                TestCompanyMigrationTreatsASemicolonLineAsAComment(Path.Combine(root, "d6-semicolon"));
+                AssertCompanyMigrationDropsTheKeysUnderAnIncompleteHeader(Path.Combine(root, "d6-header-equals"), "[x=y");
+                AssertCompanyMigrationDropsTheKeysUnderAnIncompleteHeader(Path.Combine(root, "d6-header-note"), "[Survey] # note");
+                AssertCompanyMigrationDropsTheKeysUnderAnIncompleteHeader(Path.Combine(root, "d6-header-unclosed"), "[Survey");
+                TestCompanyMigrationKeepsAnEmptySectionName(Path.Combine(root, "d6-empty-section"));
+                TestCompanyMigrationReadsTheSchemaNumberInInvariantCulture(Path.Combine(root, "d6-schema-culture"));
+                TestCompanyMigrationStampsTheBackupInInvariantCulture(Path.Combine(root, "d6-backup-culture"));
+                TestCompanyMigrationWritesAConfigPathWithNoFolder(Path.Combine(root, "d6-no-folder"));
+                TestBloodFX118DefaultFileMovesEverySetting(Path.Combine(root, "bloodfx-118-defaults"));
+                TestBloodFXGoreDeathsFollowsTheOldGibValues(Path.Combine(root, "bloodfx-gore-deaths"));
+                TestBloodFXImportsTheCompanySectionOnce(Path.Combine(root, "bloodfx-company-import"));
+                TestBloodFXFreshInstallGetsStampOnly(Path.Combine(root, "bloodfx-fresh"));
+                TestBloodFXNewNameAndGoreDeathsWin(Path.Combine(root, "bloodfx-new-wins"));
+                TestBloodFXUnknownKeysGoOnceAndV1IsLeftAlone(Path.Combine(root, "bloodfx-unknown"));
+                TestBloodFXMigrateSafelyNeverThrows(Path.Combine(root, "bloodfx-failure"));
+                TestHudThemeMigrationTrueMapsToVanilla(Path.Combine(root, "1523-hud-theme-true"));
+                TestHudThemeMigrationFalseMapsToVanilla(Path.Combine(root, "1523-hud-theme-false"));
+                TestHudThemeMigrationFalseKeepsTheColourPreset(Path.Combine(root, "1523-hud-theme-false-preset"));
+                TestHudThemeMigrationKeepsAnExistingHudTheme(Path.Combine(root, "1523-hud-theme-both"));
+                TestHudThemeMigrationLeavesAFileWithoutTheOldKeyAlone(Path.Combine(root, "1523-hud-theme-none"));
+                TestHudThemeMigrationIsIdempotent(Path.Combine(root, "1523-hud-theme-twice"));
+                TestHudThemeMigrationMapsAnUnparseableValueToVanilla(Path.Combine(root, "1523-hud-theme-junk"));
+                TestHudThemeMigrationIgnoresTheRetiredDeveloperKey(Path.Combine(root, "1523-hud-theme-developer"));
+                TestSavedHudThemesWithoutAnOldKeyAreUntouched(Path.Combine(root, "v1-m3"));
+                TestRetiredHudThemeNamesAreNotRewritten(Path.Combine(root, "r2-retired-themes"));
+                TestHudThemeMigrationIgnoresAMissingFileAndAMissingSection(Path.Combine(root, "1523-hud-theme-missing"));
+                TestHudThemeMigrationUsesTheLastDuplicateOldKey(Path.Combine(root, "1523-hud-theme-duplicate"));
+                TestHudThemeMigrationRetiresDefaultPreset(Path.Combine(root, "1523-preset-default"));
+                TestHudThemeMigrationMapsLegacyRecoloringOffToVanilla(Path.Combine(root, "1523-preset-off"));
+                TestV2ColorThemeMigrationTable(Path.Combine(root, "1523-v2-table"));
+                TestHudThemeMigrationUsesLastDuplicatePresetEntries(Path.Combine(root, "1523-preset-duplicates"));
+                TestS1OrangePresetMigratesToVanilla(Path.Combine(root, "1523-s1-orange"));
+                TestStationHudCctvSavedFalseCarriesOver();
+                TestStationHudCctvSavedTrueCarriesNothing();
+                TestStationHudMissingCctvKeyAppliesTheDefault(Path.Combine(root, "1523-station-missing"));
+                TestStationHudLegacyVisibilitySectionIsLeftAlone();
+                TestStationHudExistingChoiceWins();
+                TestStationHudMigrationIsIdempotent();
+                TestStationHudMigrationKeepsOtherEntriesAndLineEndings();
+                TestStationHudMigrateSafelyNeverWritesTheCctvCfg(Path.Combine(root, "1523-station-readonly"));
+                TestStationHudMigrateSafelyReloadsOnceAndLeavesTheCarriedFalse(Path.Combine(root, "1523-station-reload"));
+                TestStationHudNoUiCfgYetStillCarries(Path.Combine(root, "1523-station-nocfg"));
+                TestStationHudMigrateSafelyNeverThrows(Path.Combine(root, "1523-station-throws"));
+                TestCctvOrphanLineIsRemovedByItsOwnMigration(Path.Combine(root, "1523-station-cctv-orphan"));
+                TestUiSectionFullChainCarriesEveryValue(Path.Combine(root, "1523-s3-chain"));
+                TestUiSectionOrangeWithRecolorOffBecomesVanillaTheme();
+                TestUiSectionDestinationValueWins();
+                TestUiSectionSignalAndMintPassTheChainUntouched();
+                TestUiSectionLastDuplicateWinsAndCommentsTravel();
+                TestUiSectionPlayerHudKeepsOnlyPlanetInformation();
+                TestUiSectionRewriteIsIdempotentAndKeepsCrlf();
+                TestUiSectionMissingOrEmptyConfigWritesNothing(Path.Combine(root, "1523-s3-missing"));
+                TestUiSectionMigrateSafelyReloadsOnceAndNeverThrows(Path.Combine(root, "1523-s3-safely"));
+                TestUiSectionMigratedFileBindsEveryCarriedValue(Path.Combine(root, "1523-s3-bind"));
+                TestUiSectionSeedGuard();
+                TestRetiredUiKeysGoWithTheirCommentBlocks();
+                TestRetiredUiKeysMigrateSafelyAndTheMergedKeyBindsTrue(Path.Combine(root, "1954-s2-retired-safely"));
                 TestSplitAssemblyDiagnostics();
                 if (args.Length > 0)
                     TestProfileCopy(Path.Combine(root, "profile-copy"), args[0]);
@@ -70,625 +144,96 @@ namespace Y4NGZCompany
             }
         }
 
-        private static void TestLegacyMigrationAndPrecedence(string root)
+        /// <summary>
+        /// A v16 profile already uses plain sections, so unrelated live values survive
+        /// retirement filters unchanged. v20 converts only the old reward/penalty table to
+        /// effect lists. [Defuse] must go while [Defusal] (LGU's contract) stays, and no other
+        /// settings may appear beyond the schema stamp and converted effect keys.
+        /// </summary>
+        private static void TestSchema16ProfileKeepsLivePlainSections(string root)
         {
+            Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-            File.WriteAllText(Path.Combine(root, "com.lawson.lethalcctv.cfg"),
-                "[Phase 1.8 Room-Aware Placement]\n" +
-                "Gate A Diagnostic Only = true\n" +
-                "Camera Budget Cap = 24\n");
-            File.WriteAllText(Path.Combine(root, "com.lawsonwww.bundy.cfg"),
-                "[Spawning]\nEnabled = true\n");
-            File.WriteAllText(Path.Combine(root, "com.y4ngz.upgrades.cfg"),
-                "[Reactive Audio]\n" +
-                "Volume = 0.5\n\n" +
-                "[UI]\n" +
-                "Color Theme = Green\n" +
-                "Vanilla UI Recoloring Enabled = true\n" +
-                "Runtime Theme Sweeps Enabled = false\n" +
-                "Tooltip Overlay Scale = 2\n");
-            File.WriteAllText(Path.Combine(root, "Y4NGZ_UITheme.cfg"),
-                "[UI]\n" +
-                "Color Theme = Blue\n" +
-                "Runtime Theme Sweep Interval Seconds = 12\n");
             File.WriteAllText(Target(root),
-                "[11 - Blackout Audit - Risk C]\n" +
-                "BreakerCount = 9\n\n" +
-                "[31 - Defuse - Risk C]\n" +
-                "ExplosionRadiusMeters = 6\n\n" +
-                "[01 - Contract Selection]\n" +
-                "Payload.Weight = 9\n\n" +
+                "[00 - Migration]\nConfigSchemaVersion = 16\nLegacySourceFingerprint = prior\n\n" +
                 "[Contracts]\n" +
-                "DefaultContractWeights = None=4,Blacksite=2,Payload=6\n" +
-                "MoonWhitelistByContract = None=Titan;Payload=Titan,Artifice;Blacksite=Rend\n" +
-                "InteriorBlacklistByContract = Defuse=FacilityFlow\n" +
-                "MoonContractWeights = Titan:Payload=8\n" +
-                "ConstellationContractWeights = Orion:Survey=5\n\n" +
-                "[Contract Balance]\n" +
-                "BlackoutBreakerCountByTier = D=1,C=1,B=2,A=3,S=3\n" +
-                "RewardPenaltyPercentByTier = D=10,C=15,B=20,A=25,S=30\n\n" +
+                "Moon Contract Weights = Titan:Payload=8\n" +
+                "No Contract Weight = 4\n" +
+                "Reward And Penalty Percent By Risk = D=10,C=15,B=20,A=25,S=30\n\n" +
+                "[Shadow Raid]\n" +
+                "Selection Weight = 2\n" +
+                "Moon Allow List = Titan, Artifice\n\n" +
+                "[Diagnostics]\n" +
+                "Defuse Debug Logging = true\n" +
+                "Path LOS Caller Capture Seconds = 30\n" +
+                "Blacksite Detail Capture Seconds = 12\n" +
+                "Performance Timing Logging = true\n\n" +
+                "[Escalations]\n" +
+                "Blacksite Decision Core = Brain\n" +
+                "Blacksite Retrieval Soldier Count = 9\n" +
+                "Stranger Enabled = false\n\n" +
+                "[Survey]\n" +
+                "Held Position Offset (tuning) = 0.1, 0.2, 0.3\n" +
+                "Held Rotation Offset (tuning) = 0, 90, 0\n" +
+                "Selection Weight = 3\n" +
+                "Moon Deny List = Titan\n\n" +
                 "[Defuse]\n" +
-                "ExplosionRadius = 12\n" +
-                "InteractDistance = 4\n\n" +
-                "[Dead Drop]\n" +
-                "ExplosionRadius = 18\n\n" +
-                "[Blacksite]\n" +
-                "DrillDurationSeconds = 77\n" +
-                "GatePrefabName = RetiredGate\n\n" +
-                "[Battery]\n" +
-                "Hits To Break = 12\n" +
-                "Restore Hold Seconds = 9\n\n" +
-                "[Fuel]\n" +
-                "Tank Size = 222\n\n" +
-                "[Terminal]\n" +
-                "Menu Title = MIGRATED TERMINAL\n" +
-                "Ship Upgrade Cost = 777\n" +
-                "Ship Upgrades Keyword = retired\n\n" +
-                "[Category.Tools]\n" +
-                "Enabled = false\n\n" +
-                "[State]\n" +
-                "MaskManAlreadyTriggered = true\n");
+                "Prefer LGU Defuse = false\n" +
+                "Selection Weight = 7\n" +
+                "Explosion Radius Meters = 6\n\n" +
+                "[Defusal]\n" +
+                "Selection Weight = 5\n\n" +
+                "[06 - UI Theme]\n" +
+                "Color Theme = Blue\n");
 
             var config = new ConfigFile();
             var log = new ManualLogSource();
             Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
 
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, "[00 - Migration]");
-            AssertContains(result, CurrentSchemaLine);
-            // #694 (schema v16): the numbered Contracted schema funnels on into plain
-            // sections — per-contract sections, tier-table values, renamed keys.
-            AssertContains(result, "[Blackout Audit]");
-            AssertContains(result, "Breakers Required By Risk = C=9, B=2, A=3, S=3");
-            AssertContains(result, "[Payload]");
-            AssertContains(result, "Selection Weight = 9");
-            AssertContains(result, "No Contract Weight = 4");
-            AssertDoesNotContain(result, "None.MoonAllowList");
-            AssertContains(result, "[Shadow Raid]");
-            AssertContains(result, "Selection Weight = 2");
-            AssertContains(result, "Moon Allow List = Titan,Artifice");
-            AssertContains(result, "Moon Allow List = Rend");
-            AssertContains(result, "Interior Deny List = FacilityFlow");
-            AssertDoesNotContain(result, "[02 - Contract Selection - Scoped Weights]");
-            AssertContains(result, "Moon Contract Weights = Titan:Payload=8");
-            AssertContains(result, "Constellation Contract Weights = Orion:Survey=5");
-            AssertDoesNotContain(result, "[03 - Contract Rewards]");
-            AssertContains(result, "Reward And Penalty Percent By Risk = D=10,C=15,B=20,A=25,S=30");
-            AssertContains(result, "Explosion Radius Meters = 6");
-            AssertContains(result, "Interact Distance Meters = 4");
-            AssertContains(result, "Drill Duration Seconds By Risk = C=77, B=77, A=77, S=77");
-            AssertContains(result, "[78 - Ship Systems - Battery]");
-            AssertContains(result, "Hits To Break = 12");
-            AssertContains(result, "[78 - Ship Systems - Fuel]");
-            AssertContains(result, "Tank Size = 222");
-            AssertContains(result, "[74 - Terminal - Shared]");
-            AssertContains(result, "Menu Title = MIGRATED TERMINAL");
-            AssertContains(result, "[77 - Ship Upgrades - Prices]");
-            AssertContains(result, "Ship Upgrade Cost = 777");
-            AssertContains(result, "[76 - Shop - Category Tools]");
-            AssertContains(result, "Enabled = false");
-            AssertContains(result, "[81 - CCTV - Camera Selection]");
-            AssertContains(result, "Camera Budget Cap = 24");
-            // v16 retires the Bundy tuning sections outright.
-            AssertDoesNotContain(result, "[Spawning]");
-            AssertContains(result, "[05 - Audio]");
-            AssertContains(result, "Volume = 0.5");
-            AssertContains(result, "[06 - UI Theme]");
-            AssertContains(result, "Color Theme = Green");
-            AssertContains(result, "Vanilla UI Recoloring Enabled = true");
-            AssertContains(result, "Runtime Theme Sweep Interval Seconds = 12");
-            AssertDoesNotContain(result, "Tooltip Overlay Scale");
-            Assert(!File.Exists(Path.Combine(root, "Y4NGZ_UITheme.cfg")),
-                "Standalone UITheme config was not retired by the v6 migration.");
-            Assert(File.Exists(Path.Combine(root, "Y4NGZ_UITheme.cfg.pre-schema-v6.bak")),
-                "Standalone UITheme retirement backup is missing.");
-            AssertDoesNotContain(result, "Gate A Diagnostic Only");
-            AssertDoesNotContain(result, "[Phase 1.8 Room-Aware Placement]");
-            // [Defuse] and [Contracts] are PRESENT again since v16 — as the plain
-            // Contracted sections, not the legacy monolith ones. The legacy keys they
-            // used to carry must still be gone in their old spellings.
-            AssertContains(result, "[Defuse]");
-            AssertContains(result, "[Contracts]");
-            AssertDoesNotContain(result, "ExplosionRadius = ");
-            AssertDoesNotContain(result, "DefaultContractWeights");
-            AssertDoesNotContain(result, "[Dead Drop]");
-            AssertDoesNotContain(result, "[Blacksite]");
-            AssertDoesNotContain(result, "GatePrefabName");
-            AssertDoesNotContain(result, "[Contract Balance]");
-            AssertDoesNotContain(result, "Restore Hold Seconds");
-            AssertDoesNotContain(result, "Ship Upgrades Keyword");
-            AssertDoesNotContain(result, "[Category.Tools]");
-            AssertDoesNotContain(result, "[State]");
-            Assert(File.Exists(Path.Combine(root, "com.y4ngz.company.migration.complete")), "Migration stamp was not created.");
-            Assert(Directory.GetFiles(
-                root,
-                $"com.y4ngz.company.cfg.pre-schema-v{Y4NGZCompanyConfigMigration.CurrentSchemaVersion}-*.bak").Length == 1, "Migration backup was not created.");
+            AssertEntries(Target(root),
+                ("00 - Migration", "ConfigSchemaVersion", CurrentSchemaValue),
+                ("Contracts", "Moon Contract Weights", "Titan:Payload=8"),
+                ("Contracts", "No Contract Weight", "4"),
+                ("Contracts", "Reward Effects By Risk", "D=quota_percent:10;C=quota_percent:15;B=quota_percent:20;A=quota_percent:25;S=quota_percent:30"),
+                ("Contracts", "Penalty Effects By Risk", "D=quota_percent:10;C=quota_percent:15;B=quota_percent:20;A=quota_percent:25;S=quota_percent:30"),
+                ("Shadow Raid", "Selection Weight", "2"),
+                ("Shadow Raid", "Moon Allow List", "Titan, Artifice"),
+                ("Diagnostics", "Performance Timing Logging", "true"),
+                ("Escalations", "Blacksite Retrieval Soldier Count", "9"),
+                ("Escalations", "Stranger Enabled", "false"),
+                ("Survey", "Selection Weight", "3"),
+                ("Survey", "Moon Deny List", "Titan"),
+                ("Defusal", "Selection Weight", "5"),
+                ("06 - UI Theme", "Color Theme", "Blue"));
+            Assert(log.Warnings.Count == 0, "A v16 profile is at the floor and must not warn.");
+            Assert(log.Errors.Count == 0, "Schema-v16 migration emitted an error.");
             Assert(config.ReloadCount == 1, "Successful migration should reload exactly once.");
-            Assert(log.Errors.Count == 0, "Successful migration emitted an error.");
+            Assert(BackupCount(root) == 1, "Schema-v16 migration did not write exactly one backup.");
         }
 
         private static void TestRepeatRunIsStable(string root)
         {
+            Paths.ConfigPath = root;
             string before = Sha256(Target(root));
             var config = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, new ManualLogSource());
+            var log = new ManualLogSource();
+            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
             string after = Sha256(Target(root));
             Assert(before == after, "Second run rewrote a completed schema.");
             Assert(config.ReloadCount == 0, "Second run should not reload an unchanged config.");
-        }
-
-        private static void TestExplicitConfigResetDoesNotReimportLegacy(string root)
-        {
-            File.Delete(Target(root));
-            var config = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            AssertDoesNotContain(result, "Gate A Diagnostic Only");
-            AssertDoesNotContain(result, "Camera Budget Cap = 24");
-            AssertDoesNotContain(result, "[Spawning]");
-        }
-
-        private static void TestSchema2ConfigDoesNotReimportLegacy(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Path.Combine(root, "com.lawson.lethalcctv.cfg"),
-                "[Phase 1.8 Room-Aware Placement]\nCamera Budget Cap = 24\n");
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 2\nLegacySourceFingerprint = prior\n\n" +
-                "[Battery]\nHits To Break = 14\nRestore Hold Seconds = 9\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            AssertContains(result, "[78 - Ship Systems - Battery]");
-            AssertContains(result, "Hits To Break = 14");
-            AssertDoesNotContain(result, "Camera Budget Cap = 24");
-            AssertDoesNotContain(result, "Restore Hold Seconds");
-        }
-
-        private static void TestSchema3PrunesFixedSurfaceBindings(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 3\nLegacySourceFingerprint = prior\n\n" +
-                "[01 - Contract Selection]\n" +
-                "None.Weight = 2\n" +
-                "None.UnlockAtCompletedQuota = 5\n" +
-                "None.MoonAllowList = Titan\n" +
-                "None.MoonDenyList = Artifice\n" +
-                "None.ConstellationAllowList = Orion\n" +
-                "None.ConstellationDenyList = Atlas\n" +
-                "None.InteriorAllowList = FacilityFlow\n" +
-                "None.InteriorDenyList = MansionFlow\n\n" +
-                "[70 - Quota Progression - Shared]\n" +
-                "ConfiguredMilestones = 1,3,5\n" +
-                "EnableQuotaProgression = true\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            AssertContains(result, "No Contract Weight = 2");
-            AssertContains(result, "EnableQuotaProgression = true");
-            AssertDoesNotContain(result, "None.UnlockAtCompletedQuota");
-            AssertDoesNotContain(result, "None.MoonAllowList");
-            AssertDoesNotContain(result, "None.MoonDenyList");
-            AssertDoesNotContain(result, "None.ConstellationAllowList");
-            AssertDoesNotContain(result, "None.ConstellationDenyList");
-            AssertDoesNotContain(result, "None.InteriorAllowList");
-            AssertDoesNotContain(result, "None.InteriorDenyList");
-            AssertDoesNotContain(result, "ConfiguredMilestones");
-        }
-
-        private static void TestLegacyCompletionStampSurvivesConfigReset(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Path.Combine(root, "com.lawson.lethalcctv.cfg"),
-                "[Phase 1.8 Room-Aware Placement]\nCamera Budget Cap = 24\n");
-            File.WriteAllText(Path.Combine(root, "com.y4ngz.company.migration-v2.complete"),
-                "schema=2\nlegacyFingerprint=prior\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            AssertDoesNotContain(result, "Camera Budget Cap = 24");
-            Assert(File.Exists(Path.Combine(root, "com.y4ngz.company.migration.complete")),
-                "Schema v6 completion stamp was not created after a reset protected by the v2 stamp.");
-        }
-
-        private static void TestSchema8RetiresContainmentTracking(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 8\nLegacySourceFingerprint = prior\n\n" +
-                "[40 - Containment Breach - Shared]\nEnhancedTracking = false\n\n" +
-                "[41 - Containment Breach - Risk C]\nWaveCount = 7\nWaveDurationSeconds = 47\nEnemiesPerWave = 3\nEnemyNames = Spider,Slime\n\n" +
-                "[42 - Containment Breach - Risk B]\nWaveCount = 6\nWaveDurationSeconds = 61\nEnemiesPerWave = 4\nEnemyNames = Crawler\n\n" +
-                "[43 - Containment Breach - Risk A]\nWaveCount = 5\nWaveDurationSeconds = 79\nEnemiesPerWave = 5\nEnemyNames = Jester\n\n" +
-                "[44 - Containment Breach - Risk S]\nWaveCount = 4\nWaveDurationSeconds = 93\nEnemiesPerWave = 6\nEnemyNames = Coil-head\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            AssertDoesNotContain(result, "EnhancedTracking");
-            AssertDoesNotContain(result, "EnemyNames");
-            // v16 folds the four per-risk sections into tier tables; Enemies Per Wave
-            // takes the C tier as its single-value representative.
-            AssertContains(result, "[Containment Breach]");
-            AssertContains(result, "Waves By Risk = C=7, B=6, A=5, S=4");
-            AssertContains(result, "Wave Duration Seconds By Risk = C=47, B=61, A=79, S=93");
-            AssertContains(result, "Enemies Per Wave = 3");
-            AssertDoesNotContain(result, "[41 - Containment Breach - Risk C]");
-            AssertDoesNotContain(result, "EnemiesPerWave = 4");
-
-            string before = Sha256(Target(root));
-            var repeatConfig = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(repeatConfig, new ManualLogSource());
-            Assert(before == Sha256(Target(root)), "Schema-v9 containment migration was not stable on repeat.");
-            Assert(repeatConfig.ReloadCount == 0, "Stable schema-v9 repeat should not reload config.");
-        }
-
-        private static void TestSchema10ImportsEladsHudSettings(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 10\nLegacySourceFingerprint = prior\n\n" +
-                "[06 - UI Theme]\nPlayer HUD Scale = 1.2\n");
-            string eladsPath = Path.Combine(root, "me.eladnlg.customhud.cfg");
-            File.WriteAllText(eladsPath,
-                "[General]\n" +
-                "HUDScale = 0.9\n" +
-                "HideHealthbarAutomatically = false\n" +
-                "HealthbarHideDelay = 6\n" +
-                "FlashlightBattery = Separate\n" +
-                "DetailedStamina = Full\n" +
-                "DisplayTimeLeft = false\n" +
-                "HidePlanetInfo = true\n" +
-                "UnrelatedEladsKey = keep external only\n");
-            string externalBefore = Sha256(eladsPath);
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            AssertContains(result, "Player HUD Scale = 1.2");
-            AssertContains(result, "Player HUD Auto Hide Health = false");
-            AssertContains(result, "Player HUD Health Hide Delay = 6");
-            AssertContains(result, "Player HUD Pocket Flashlight Mode = Separate");
-            AssertContains(result, "Player HUD Stamina Detail = Full");
-            AssertContains(result, "Player HUD Display Battery Time = false");
-            AssertContains(result, "Player HUD Show Planet Information = False");
-            AssertDoesNotContain(result, "UnrelatedEladsKey");
-            Assert(File.Exists(eladsPath), "EladsHUD source config was removed during scoped import.");
-            Assert(externalBefore == Sha256(eladsPath), "EladsHUD source config was modified during scoped import.");
-
-            string before = Sha256(Target(root));
-            var repeatConfig = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(repeatConfig, new ManualLogSource());
-            Assert(before == Sha256(Target(root)), "Schema-v11 EladsHUD import was not stable on repeat.");
-            Assert(repeatConfig.ReloadCount == 0, "Stable schema-v11 repeat should not reload config.");
-        }
-
-        // Schema v12 (#288): Bundy's rolling stagger-damage accumulator became a stagger bar. Both
-        // accumulator keys describe a mechanism that no longer exists and are RETIRED rather than
-        // remapped. The sibling [Combat] overrides in the same section must survive untouched —
-        // that is the half a section-wide removal would quietly break.
-        private static void TestSchema12RetiresStaggerAccumulatorKeys(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 11\nLegacySourceFingerprint = prior\n\n" +
-                "[Combat]\n" +
-                "StaggerKnockdownDamageThreshold = 6\n" +
-                "StaggerDamageAccumWindowSeconds = 10\n" +
-                "KnockdownImmunitySeconds = 45\n" +
-                "StaggerKnockdownImpactSlowdown = 0.8\n" +
-                "BasicAttackRange = 3.5\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            AssertDoesNotContain(result, "StaggerKnockdownDamageThreshold");
-            AssertDoesNotContain(result, "StaggerDamageAccumWindowSeconds");
-            // v16: the curated survivor moves to The Stranger with its customized value;
-            // the retired [Combat] micro-tuning siblings are gone with their section.
-            AssertContains(result, "[The Stranger]");
-            AssertContains(result, "Knockdown Immunity Seconds = 45");
-            AssertDoesNotContain(result, "StaggerKnockdownImpactSlowdown");
-            AssertDoesNotContain(result, "BasicAttackRange");
-            AssertDoesNotContain(result, "[Combat]");
-
-            string before = Sha256(Target(root));
-            var repeatConfig = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(repeatConfig, new ManualLogSource());
-            Assert(before == Sha256(Target(root)), "Schema-v12 stagger-bar migration was not stable on repeat.");
-            Assert(repeatConfig.ReloadCount == 0, "Stable schema-v12 repeat should not reload config.");
-        }
-
-        private static void TestSchema13RenamesBedVolumeToGround(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 12\nLegacySourceFingerprint = prior\n\n" +
-                "[05 - Audio]\n" +
-                "Bed Volume = 0.42\n" +
-                "Bed Crossfade Seconds = 8\n" +
-                "Sting Spawn Max Seconds = 7\n" +
-                "Sting Volume = 0.8\n" +
-                "Spot Min Gap Seconds = 30\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            // The tuned value carries across the rename rather than resetting.
-            AssertContains(result, "Ground Volume = 0.42");
-            AssertDoesNotContain(result, "Bed Volume");
-            // Unrelated audio keys keep their customized values.
-            AssertContains(result, "Sting Volume = 0.8");
-            AssertContains(result, "Spot Min Gap Seconds = 30");
-
-            string before = Sha256(Target(root));
-            var repeatConfig = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(repeatConfig, new ManualLogSource());
-            Assert(before == Sha256(Target(root)), "Schema-v13 ground/atmos migration was not stable on repeat.");
-            Assert(repeatConfig.ReloadCount == 0, "Stable schema-v13 repeat should not reload config.");
+            Assert(BackupCount(root) == 1, "Second run wrote another backup.");
+            Assert(log.Warnings.Count == 0 && log.Errors.Count == 0, "Second run logged a warning or an error.");
         }
 
         /// <summary>
-        /// A player already running the new key must not have it clobbered by a stale
-        /// "Bed Volume" left behind in the same file.
-        /// </summary>
-        private static void TestSchema13PrefersExistingGroundVolume(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 12\nLegacySourceFingerprint = prior\n\n" +
-                "[05 - Audio]\n" +
-                "Bed Volume = 0.42\n" +
-                "Ground Volume = 0.77\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, "Ground Volume = 0.77");
-            AssertDoesNotContain(result, "Bed Volume");
-        }
-
-        /// <summary>
-        /// The shipped v13 defaults. This is the case that mattered: every
-        /// install, fresh or migrated, carried `Clearance, Route, Crew`, and
-        /// because neither retired name selected anything the orbit row could
-        /// only ever show the crew page.
-        /// </summary>
-        private static void TestSchema14RepointsMonitorRowContent(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 13\nLegacySourceFingerprint = prior\n\n" +
-                "[78 - Ship Systems - Monitor Row Content]\n" +
-                "OrbitContent = Clearance, Route, Crew\n" +
-                "LandedContent = Operations, BatteryAlert, Escalation, Crew\n" +
-                "PaAnnouncements = WELCOME ABOARD\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            // Both retired orbit names collapse onto the one page that replaced
-            // them, without becoming "Save, Save".
-            AssertContains(result, "OrbitContent = Save, Crew");
-            AssertContains(result, "LandedContent = Crew");
-            AssertDoesNotContain(result, "Clearance");
-            AssertDoesNotContain(result, "Route");
-            AssertDoesNotContain(result, "Operations");
-            AssertDoesNotContain(result, "BatteryAlert");
-            // A neighbouring key in the same section keeps its customized value.
-            AssertContains(result, "PaAnnouncements = WELCOME ABOARD");
-
-            string before = Sha256(Target(root));
-            var repeatConfig = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(repeatConfig, new ManualLogSource());
-            Assert(before == Sha256(Target(root)), "Schema-v14 monitor row content migration was not stable on repeat.");
-            Assert(repeatConfig.ReloadCount == 0, "Stable schema-v14 repeat should not reload config.");
-        }
-
-        /// <summary>
-        /// A player who deselected the live page keeps it deselected. Rewriting
-        /// an emptied list to the new default would turn a page back on that
-        /// they had deliberately turned off.
-        /// </summary>
-        private static void TestSchema14KeepsDeliberateDeselection(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 13\nLegacySourceFingerprint = prior\n\n" +
-                "[78 - Ship Systems - Monitor Row Content]\n" +
-                "OrbitContent = Route\n" +
-                "LandedContent = Operations, BatteryAlert\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            // Route had a successor, so it still selects a page.
-            AssertContains(result, "OrbitContent = Save");
-            // The retired surface pages did not; their content moved to the
-            // belts, which have their own setting and are on by default.
-            AssertContains(result, "LandedContent = None");
-        }
-
-        /// <summary>
-        /// An install already on the new names is left exactly alone, including
-        /// one that had turned everything off.
-        /// </summary>
-        private static void TestSchema14LeavesCurrentNamesAlone(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 13\nLegacySourceFingerprint = prior\n\n" +
-                "[78 - Ship Systems - Monitor Row Content]\n" +
-                "OrbitContent = Save\n" +
-                "LandedContent = None\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, "OrbitContent = Save");
-            AssertContains(result, "LandedContent = None");
-        }
-
-        private static void TestSchema15RetiresWasteDisposalBurnCurve(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 14\nLegacySourceFingerprint = prior\n\n" +
-                "[70 - Waste Disposal - Shared]\n" +
-                "FixtureWidthMeters = 2.7\n" +
-                "BaseBurnDurationSeconds = 14\n" +
-                "BurnSecondsPerScrapValue = 0.12\n" +
-                "MaxBurnDurationSeconds = 90\n" +
-                "RepairHoldSeconds = 5\n" +
-                "MalfunctionIntervalMinSeconds = 30\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-            AssertDoesNotContain(result, "BaseBurnDurationSeconds");
-            AssertDoesNotContain(result, "BurnSecondsPerScrapValue");
-            AssertDoesNotContain(result, "MaxBurnDurationSeconds");
-            // v16: fixture geometry is a retired implementation constant; the two
-            // player-facing keys move to the plain Waste Disposal section.
-            AssertDoesNotContain(result, "FixtureWidthMeters");
-            AssertContains(result, "[Waste Disposal]");
-            AssertContains(result, "Repair Hold Seconds = 5");
-            AssertContains(result, "Malfunction Interval Min Seconds = 30");
-
-            string before = Sha256(Target(root));
-            var repeatConfig = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(repeatConfig, new ManualLogSource());
-            Assert(before == Sha256(Target(root)), "Schema-v15 Waste Disposal migration was not stable on repeat.");
-            Assert(repeatConfig.ReloadCount == 0, "Stable schema-v15 repeat should not reload config.");
-        }
-
-        /// <summary>
-        /// #694 (schema v16): the numbered schema itself retires. A customized v15
-        /// profile must land on the plain-section schema with every surviving value
-        /// intact — per-contract selection keys in their contract's section, per-risk
-        /// sections folded into tier tables, the death-penalty boolean pair read back
-        /// as a mode, the curated Stranger keys moved, the Contracted-owned numbered
-        /// sections and the Bundy tuning surface purged, and the other plugins'
-        /// orphaned sections (their importers' recovery inputs) left alone.
-        /// </summary>
-        private static void TestSchema16PlainSections(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            File.WriteAllText(Target(root),
-                "[00 - Migration]\nConfigSchemaVersion = 15\nLegacySourceFingerprint = prior\n\n" +
-                "[01 - Contract Selection]\n" +
-                "None.Weight = 5\n" +
-                "Survey.Weight = 3\n" +
-                "Survey.UnlockAtCompletedQuota = 2\n" +
-                "Survey.MoonDenyList = Titan\n\n" +
-                "[03 - Contract Rewards]\n" +
-                "RewardPenaltyPercentByTier = D=11,C=12,B=13,A=14,S=15\n\n" +
-                "[04 - Quota Overhaul]\n" +
-                "StartingQuota = 321\n" +
-                "DeathPenaltyEnabled = true\n" +
-                "DeathPenaltyDynamic = false\n" +
-                "DeathPenaltyThreshold = 0.31\n\n" +
-                "[21 - Survey - Risk C]\nDroneCount = 2\n\n" +
-                "[22 - Survey - Risk B]\nDroneCount = 3\n\n" +
-                "[23 - Survey - Risk A]\nDroneCount = 5\n\n" +
-                "[24 - Survey - Risk S]\nDroneCount = 8\n\n" +
-                "[91 - Escalations - Stranger]\nEnabled = false\nChance = 0.4\n\n" +
-                "[92 - Escalations - Blacksite Retrieval]\nSoldierCount = 9\nCrateCount = 7\n\n" +
-                "[93 - Escalations - Congregation]\nRedCultists = 6\nPhaseDurationSeconds = 99\n\n" +
-                "[94 - Escalations - Congregation Seraphim]\nScale = 5\n\n" +
-                "[99 - Diagnostics]\nDungeonSizeSoftCap = 1.8\nShadowRaidForceAllMoons = true\n\n" +
-                "[StashLoot]\nExtra Ammo Rolls = 4\n\n" +
-                "[Gameplay]\nChainsawWalkSpeed = 2.2\nChainsawSprintCooldownSeconds = 33\n\n" +
-                "[Audio]\nBundyVoiceVolume = 0.5\nBundyVoiceMaxDistance = 55\n\n" +
-                "[Debug]\nDebugLogs = true\n\n" +
-                "[78 - Ship Systems - Fuel]\nTank Size = 500\n\n" +
-                "[06 - UI Theme]\nColor Theme = Blue\n");
-
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            string result = File.ReadAllText(Target(root));
-            AssertContains(result, CurrentSchemaLine);
-
-            // Selection keys land in their contract's plain section.
-            AssertContains(result, "No Contract Weight = 5");
-            AssertContains(result, "[Survey]");
-            AssertContains(result, "Selection Weight = 3");
-            AssertContains(result, "Unlock After Completed Quotas = 2");
-            AssertContains(result, "Moon Deny List = Titan");
-            AssertContains(result, "Drones Required By Risk = C=2, B=3, A=5, S=8");
-            AssertContains(result, "Reward And Penalty Percent By Risk = D=11,C=12,B=13,A=14,S=15");
-
-            // Quota: renames plus the boolean pair collapsing to Static; the ignored
-            // threshold micro-tuning is retired.
-            AssertContains(result, "[Quota]");
-            AssertContains(result, "Starting Quota = 321");
-            AssertContains(result, "Death Penalty Mode = Static");
-            AssertDoesNotContain(result, "DeathPenaltyThreshold");
-
-            // Escalations: one section, prefixed keys, retired keys gone.
-            AssertContains(result, "[Escalations]");
-            AssertContains(result, "Stranger Enabled = false");
-            AssertContains(result, "Stranger Chance = 0.4");
-            AssertContains(result, "Blacksite Retrieval Soldier Count = 9");
-            AssertDoesNotContain(result, "CrateCount");
-            AssertContains(result, "Congregation Red Cultists = 6");
-            AssertDoesNotContain(result, "PhaseDurationSeconds");
-            AssertDoesNotContain(result, "[94 - Escalations - Congregation Seraphim]");
-
-            // Diagnostics keeps the supported keys and drops the retired toggles.
-            AssertContains(result, "Dungeon Size Soft Cap = 1.8");
-            AssertDoesNotContain(result, "ShadowRaidForceAllMoons");
-
-            // Stash loot rename and the curated Stranger surface.
-            AssertContains(result, "[Company Stash Loot]");
-            AssertContains(result, "Extra Loot Rolls = 4");
-            AssertContains(result, "[The Stranger]");
-            AssertContains(result, "Walk Speed = 2.2");
-            AssertContains(result, "Voice Volume = 0.5");
-            AssertDoesNotContain(result, "ChainsawSprintCooldownSeconds");
-            AssertDoesNotContain(result, "BundyVoiceMaxDistance");
-            AssertDoesNotContain(result, "[Debug]");
-            AssertDoesNotContain(result, "[Gameplay]");
-            AssertDoesNotContain(result, "[Audio]");
-
-            // Other plugins' orphans are recovery inputs for their importers: untouched.
-            AssertContains(result, "[78 - Ship Systems - Fuel]");
-            AssertContains(result, "Tank Size = 500");
-            AssertContains(result, "[06 - UI Theme]");
-            AssertContains(result, "Color Theme = Blue");
-
-            string before = Sha256(Target(root));
-            var repeatConfig = new ConfigFile();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(repeatConfig, new ManualLogSource());
-            Assert(before == Sha256(Target(root)), "Schema-v16 plain-section migration was not stable on repeat.");
-            Assert(repeatConfig.ReloadCount == 0, "Stable schema-v16 repeat should not reload config.");
-        }
-
-        /// <summary>
-        /// Schema v17 (#1020 S6): the Blacksite decision core key is RETIRED.
+        /// Schema v17: the Blacksite decision core key is RETIRED.
         ///
-        /// The key was added additively inside v16 - CONFIGURATION_SURFACE.md recorded "Schema
-        /// stays 16" - so every profile that has ever seen it is already at v16 and MigrateConfig's
-        /// early return at `previousSchemaVersion >= CurrentSchemaVersion` would never look at it
-        /// again. The bump to 17 is what forces the one migration that drops it, and this test is
-        /// what proves the migration drops THAT key and nothing else: the v16 profile below is a
-        /// plain-section profile that has already been through v16, so MigrateV16PlainSections is
-        /// skipped by its own `previousSchemaVersion < 16` guard and the retirement is the only
-        /// thing that runs.
+        /// The key was added additively inside v16, so every profile that has ever seen it is
+        /// already at v16 and MigrateConfig's early return at
+        /// `previousSchemaVersion >= CurrentSchemaVersion` would never look at it again. The v17
+        /// step is what drops it, and this test proves the step drops THAT key and nothing else
+        /// in [Escalations]. The same run also applies the v18 filter, which retires nothing in
+        /// this profile.
         /// </summary>
         private static void TestSchema17RetiresDecisionCore(string root)
         {
@@ -705,8 +250,8 @@ namespace Y4NGZCompany
             Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
             string result = File.ReadAllText(Target(root));
 
-            // The profile is re-stamped at v17, which is the whole reason a v16 profile is looked
-            // at again at all.
+            // The profile is re-stamped at the current schema, which is the whole reason a v16
+            // profile is looked at again at all.
             AssertContains(result, CurrentSchemaLine);
 
             // The one key this schema retires, gone by key AND by its persisted value - a profile
@@ -724,7 +269,7 @@ namespace Y4NGZCompany
             AssertContains(result, "[Quota]");
             AssertContains(result, "Starting Quota = 321");
 
-            // One .bak, written by the one migration the bump forces (H4).
+            // One .bak, written by the one migration the bump forces.
             Assert(Directory.GetFiles(root,
                 $"com.y4ngz.company.cfg.pre-schema-v{Y4NGZCompanyConfigMigration.CurrentSchemaVersion}-*.bak").Length == 1,
                 "Schema-v17 migration did not write exactly one backup.");
@@ -748,846 +293,451 @@ namespace Y4NGZCompany
             Assert(log.Errors.Count == 1, "Reload failure was not contained and logged.");
         }
 
-
         /// <summary>
-        /// #613 task 2.1 (V1): Contracted's migration must not import pre-fold Ship Systems,
-        /// shop or terminal values, and must not consume the files they live in.
-        ///
-        /// <para><b>Why importing them became wrong.</b> Ship Systems left this assembly and
-        /// binds its own <c>com.y4ngz.company.shipsystems.cfg</c>. Writing a legacy fuel or store
-        /// value into <c>com.y4ngz.company.cfg</c> now puts it somewhere nothing reads - and
-        /// gives that one setting two provenances, because the legacy file it came from is still
-        /// on disk. Task 4.2's importer would inherit the job of guessing which of two
-        /// identical-looking sources is authoritative, from us.</para>
-        ///
-        /// <para>Three things are asserted, and each fails a different way:
-        /// the ship values do NOT land in the Company file (the dead-destination bug);
-        /// the legacy files are still on disk with their contents intact (the "migrated" =
-        /// "consumed" bug, which would destroy the very input 4.2 needs); and non-ship legacy
-        /// values from those same files still import normally (an over-broad skip predicate,
-        /// which would silently drop Contracted's own settings).</para>
+        /// Schema v18 on a v17 profile: the v18 table drops exactly the keys whose code was
+        /// deleted. [Defuse] goes as a whole section while [Defusal], LGU's different contract whose
+        /// name shares the prefix, stays; the retired keys go from [Diagnostics] and [Survey] while
+        /// their neighbours stay; and a v17 profile is above the floor, so nothing warns.
         /// </summary>
-        private static void TestShipSystemsLegacyValuesAreLeftForTheShipSystemsPlugin(string root)
+        private static void TestSchema17ProfileDropsOnlyRetiredKeys(string root)
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-
-            // A pre-fold profile: the three standalone ship-side plugins, each with values that
-            // this migration used to sweep into the Company file.
-            string shipSystemsLegacy = Path.Combine(root, "com.y4ngz.lgushipsystems.cfg");
-            string shopLegacy = Path.Combine(root, "com.y4ngz.lgushop.cfg");
-            string terminalLegacy = Path.Combine(root, "com.y4ngz.lguterminal.cfg");
-
-            string shipSystemsBody =
-                "[Fuel]\n" +
-                "Tank Size = 231\n\n" +
-                "[Battery]\n" +
-                "Hits To Break = 11\n\n" +
-                "[Power]\n" +
-                "Base Capacity = 155\n\n" +
-                "[Requisition]\n" +
-                "Vote Seconds = 44\n";
-            string shopBody =
-                "[Main]\n" +
-                "Enabled = false\n\n" +
-                "[Categories]\n" +
-                "Order = Tools,Decor\n\n" +
-                "[Category.Tools]\n" +
-                "Enabled = false\n";
-            // Deliberately mixed: [Terminal]/Menu Title is Ship Systems' (74 - Terminal - Shared),
-            // [Terminal]/Ship Upgrade Cost is Ship Systems' (77 - Ship Upgrades - Prices), and
-            // [Quota Overhaul] is CONTRACTED's (04 - Quota Overhaul) and must still import.
-            //
-            // StartingQuota, not Enabled: the value has to be distinctive enough that finding it
-            // in the output proves THIS import happened. "Enabled = true" would also match a
-            // dozen unrelated defaults the migration writes, so asserting it would pass whether
-            // or not the legacy value was read.
-            string terminalBody =
-                "[Terminal]\n" +
-                "Menu Title = LEGACY TERMINAL\n" +
-                "Ship Upgrade Cost = 616\n\n" +
-                "[Quota Overhaul]\n" +
-                "StartingQuota = 493\n";
-
-            File.WriteAllText(shipSystemsLegacy, shipSystemsBody);
-            File.WriteAllText(shopLegacy, shopBody);
-            File.WriteAllText(terminalLegacy, terminalBody);
-
-            // The Company file already HAS the [04 - Quota Overhaul] section, with a different
-            // key. That is deliberate: it makes the section header worthless as evidence, so
-            // assertion 3 below can only pass if the legacy StartingQuota was actually read out
-            // of lguterminal.cfg and imported. Without this seed, "the header is present" would
-            // be satisfied by the import creating it, and a value-level regression could hide
-            // behind a header-level assertion.
             File.WriteAllText(Target(root),
-                "[04 - Quota Overhaul]" + Environment.NewLine +
-                "DeathPenaltyEnabled = true" + Environment.NewLine);
+                "[00 - Migration]\nConfigSchemaVersion = 17\nLegacySourceFingerprint = prior\n\n" +
+                "[Defuse]\nEnabled = false\nPrefer LGU Defuse = true\nInteract Distance Meters = 3\n\n" +
+                "[Defusal]\nEnabled = false\nSelection Weight = 6\n\n" +
+                "[Diagnostics]\n" +
+                "Defuse Debug Logging = true\n" +
+                "Path LOS Caller Capture Seconds = 5\n" +
+                "Blacksite Detail Capture Seconds = 8\n" +
+                "Performance Timing Logging = true\n\n" +
+                "[Survey]\n" +
+                "Held Position Offset (tuning) = 1, 2, 3\n" +
+                "Held Rotation Offset (tuning) = 4, 5, 6\n" +
+                "Unlock After Completed Quotas = 2\n\n" +
+                "[Contracts]\nSuppress LGU Contract Shop = false\n");
 
             var config = new ConfigFile();
             var log = new ManualLogSource();
             Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
 
-            string result = File.ReadAllText(Target(root));
-
-            // 1. None of the ship-owned destinations may be written.
-            AssertDoesNotContain(result, "[78 - Ship Systems - Fuel]");
-            AssertDoesNotContain(result, "Tank Size = 231");
-            AssertDoesNotContain(result, "[78 - Ship Systems - Battery]");
-            AssertDoesNotContain(result, "Hits To Break = 11");
-            AssertDoesNotContain(result, "[78 - Ship Systems - Power]");
-            AssertDoesNotContain(result, "Base Capacity = 155");
-            AssertDoesNotContain(result, "[77 - Ship Upgrades - Requisition]");
-            AssertDoesNotContain(result, "Vote Seconds = 44");
-            AssertDoesNotContain(result, "[75 - Shop - Shared]");
-            AssertDoesNotContain(result, "[76 - Shop - Categories]");
-            AssertDoesNotContain(result, "Order = Tools,Decor");
-            AssertDoesNotContain(result, "[76 - Shop - Category Tools]");
-            AssertDoesNotContain(result, "[74 - Terminal - Shared]");
-            AssertDoesNotContain(result, "Menu Title = LEGACY TERMINAL");
-            AssertDoesNotContain(result, "[77 - Ship Upgrades - Prices]");
-            AssertDoesNotContain(result, "Ship Upgrade Cost = 616");
-
-            // 2. The legacy files must still be there, byte for byte. "Migrated" must never have
-            //    meant "consumed" - the standalone Ship Systems importer reads exactly these.
-            Assert(File.Exists(shipSystemsLegacy),
-                "The pre-fold ship systems config must survive Contracted's migration.");
-            Assert(File.Exists(shopLegacy),
-                "The pre-fold shop config must survive Contracted's migration.");
-            Assert(File.Exists(terminalLegacy),
-                "The pre-fold terminal config must survive Contracted's migration.");
-            Assert(File.ReadAllText(shipSystemsLegacy) == shipSystemsBody,
-                "The pre-fold ship systems config must be left byte-for-byte unmodified.");
-            Assert(File.ReadAllText(shopLegacy) == shopBody,
-                "The pre-fold shop config must be left byte-for-byte unmodified.");
-            Assert(File.ReadAllText(terminalLegacy) == terminalBody,
-                "The pre-fold terminal config must be left byte-for-byte unmodified.");
-
-            // 3. The skip must be narrow. A Contracted value sharing a legacy file with ship
-            //    values still imports, or this "fix" quietly broke the migration it lives in.
-            //    The VALUE is what is asserted. The section header is seeded into the target
-            //    file above precisely so it proves nothing on its own; only the imported value
-            //    can distinguish "the legacy file was read" from "the section happens to exist".
-            // Since v16 the imported quota values land in the plain [Quota] section and
-            // the boolean pair reads back as one Death Penalty Mode.
-            AssertContains(result, "[Quota]");
-            AssertContains(result, "Death Penalty Mode = Dynamic");
-            AssertContains(result, "Starting Quota = 493");
+            AssertEntries(Target(root),
+                ("00 - Migration", "ConfigSchemaVersion", CurrentSchemaValue),
+                ("Defusal", "Enabled", "false"),
+                ("Defusal", "Selection Weight", "6"),
+                ("Diagnostics", "Performance Timing Logging", "true"),
+                ("Survey", "Unlock After Completed Quotas", "2"),
+                ("Contracts", "Suppress LGU Contract Shop", "false"));
+            Assert(log.Warnings.Count == 0, "A v17 profile is above the floor and must not warn.");
+            Assert(log.Errors.Count == 0, "Schema-v17 migration emitted an error.");
+            Assert(config.ReloadCount == 1, "Successful migration should reload exactly once.");
+            Assert(BackupCount(root) == 1, "Schema-v17 migration did not write exactly one backup.");
         }
 
         /// <summary>
-        /// #614 task 3.1, the mirror of the Ship Systems handoff above. Monitor Takeover binds its
-        /// own config file now, so Contracted must not sweep the pre-fold takeover plugin's values
-        /// into its own — that would give the standalone importer two provenances for the same setting
-        /// and no way to tell which one the player last edited.
+        /// Schema v19 on a v18 profile: schema 18 shipped to playtest profiles, so the
+        /// Whistleblower model toggle is retired by the v19 table. The toggle goes by key while its
+        /// [Whistleblower] neighbour keeps its saved value, and a v18 profile is above the floor, so
+        /// nothing warns.
         /// </summary>
-        private static void TestMonitorTakeoverLegacyValuesAreLeftForTheTakeoverPlugin(string root)
+        private static void TestSchema18ProfileDropsWhistleblowerModelToggle(string root)
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-
-            string takeoverLegacy = Path.Combine(root, "com.y4ngz.lgumonitortakeover.cfg");
-
-            // [Settings] splits by key across two destinations, [Ending] is a retired section
-            // (#713) that must import nowhere, and
-            // [Diagnostics] is the interesting one: two keys are the takeover's and every other
-            // key in that shared section is NOT, which is why the refusal asks the mapping
-            // function rather than pattern-matching the section name.
-            //
-            // "Interior Injection Verbose" is that third key, and it is the whole reason
-            // com.y4ngz.lgumonitortakeover.cfg stays listed in LegacyConfigFiles rather than being
-            // deleted from it. GetDefinitionMigration maps [Diagnostics] to
-            // 79 - Monitor Takeover - Diagnostics for exactly two keys and returns None for every
-            // other, so a key like this still imports into CONTRACTED's own [Diagnostics] — i.e.
-            // not every value that file can supply is Takeover-bound, and dropping the file would
-            // hand such a key to whichever legacy file sits after it in the list. Assertion 4
-            // below pins that; without it the keep-the-file argument is a comment nothing checks.
-            string takeoverBody =
-                "[Settings]\n" +
-                "Takeover Duration = 37\n" +
-                "Typewriter Speed = 0.099\n\n" +
-                "[Ending]\n" +
-                "Survival Duration = 611\n\n" +
-                "[Diagnostics]\n" +
-                "Verbose Logging = true\n" +
-                "Dump Monitor Hierarchy On Orbit = true\n" +
-                "Interior Injection Verbose = 8317\n";
-
-            // A Contracted-owned value sharing the pre-fold contract-HUD file, so assertion 3 can
-            // prove the refusal is narrow rather than a blanket "stop importing legacy files".
-            string contractHudLegacy = Path.Combine(root, "com.lguhud.contracthud.cfg");
-            string contractHudBody =
-                "[Quota Overhaul]\n" +
-                "StartingQuota = 787\n";
-
-            File.WriteAllText(takeoverLegacy, takeoverBody);
-            File.WriteAllText(contractHudLegacy, contractHudBody);
-
-            // Seeded for the same reason the Ship Systems test seeds it: the section header must
-            // be worthless as evidence, so only the imported VALUE can prove the file was read.
             File.WriteAllText(Target(root),
-                "[04 - Quota Overhaul]" + Environment.NewLine +
-                "DeathPenaltyEnabled = true" + Environment.NewLine);
+                "[00 - Migration]\nConfigSchemaVersion = 18\n\n" +
+                "[Whistleblower]\nUse Vanilla-Friendly Model = false\nFlee Distance Tiles = 9\n");
 
             var config = new ConfigFile();
             var log = new ManualLogSource();
             Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
 
-            string result = File.ReadAllText(Target(root));
-
-            // 1. None of the takeover-owned destinations may be written. Values as well as
-            //    headers: a header assertion alone would pass if the value landed under a
-            //    different section.
-            AssertDoesNotContain(result, "[71 - Monitor Takeover - Shared]");
-            AssertDoesNotContain(result, "Takeover Duration = 37");
-            AssertDoesNotContain(result, "[72 - Monitor Takeover - Presentation]");
-            AssertDoesNotContain(result, "Typewriter Speed = 0.099");
-            AssertDoesNotContain(result, "[73 - Monitor Takeover - Ending]");
-            AssertDoesNotContain(result, "Survival Duration = 611");
-            AssertDoesNotContain(result, "[79 - Monitor Takeover - Diagnostics]");
-
-            // 2. The legacy file must survive byte for byte. "Migrated" must never mean
-            //    "consumed" — the standalone Monitor Takeover importer reads exactly this file.
-            Assert(File.Exists(takeoverLegacy),
-                "The pre-fold monitor takeover config must survive Contracted's migration.");
-            Assert(File.ReadAllText(takeoverLegacy) == takeoverBody,
-                "The pre-fold monitor takeover config must be left byte-for-byte unmodified.");
-
-            // 3. The skip must be narrow: a Contracted value in a different legacy file still
-            //    imports, so this is a refusal of Takeover destinations and not of legacy import.
-            AssertContains(result, "[Quota]");
-            AssertContains(result, "Death Penalty Mode = Dynamic");
-            AssertContains(result, "Starting Quota = 787");
-
-            // 4. The narrowness that decides whether the legacy file may be dropped from
-            //    LegacyConfigFiles at all. [Diagnostics] is a section name several pre-fold
-            //    plugins used; only two of its keys are the takeover's. A key outside that pair
-            //    must still import into Contracted's own [Diagnostics], from THIS file — which is
-            //    what makes "not every mapping from this file is Takeover-bound" a fact rather
-            //    than an assertion in a comment, and therefore what keeps the file listed.
-            //
-            //    It also pins the refusal predicate as key-level rather than section-level: a
-            //    predicate that matched [Diagnostics] by name would refuse this value too and
-            //    silently lose it, and assertions 1-3 would all still pass.
-            AssertContains(result, "[Diagnostics]");
-            AssertContains(result, "Interior Injection Verbose = 8317");
+            AssertEntries(Target(root),
+                ("00 - Migration", "ConfigSchemaVersion", CurrentSchemaValue),
+                ("Whistleblower", "Flee Distance Tiles", "9"));
+            Assert(log.Warnings.Count == 0, "A v18 profile is above the floor and must not warn.");
+            Assert(log.Errors.Count == 0, "Schema-v19 migration emitted an error.");
+            Assert(config.ReloadCount == 1, "Successful migration should reload exactly once.");
+            Assert(BackupCount(root) == 1, "Schema-v19 migration did not write exactly one backup.");
         }
 
         /// <summary>
-        /// The half of the refusal that a numeric-prefix predicate would have got wrong.
-        ///
-        /// <para>Contracted binds <c>70 - Waste Disposal - Shared</c> and
-        /// <c>71/72/73 - Waste Disposal - Risk C/B/A</c>. Monitor Takeover binds
-        /// <c>70 - Quota Progression - *</c> and <c>71/72/73 - Monitor Takeover - *</c>. Four of
-        /// the five numbers are double-booked, so a refusal keyed on <c>"71 - "</c> would silently
-        /// drop the player's Waste Disposal tuning with nothing in the log to connect the loss to
-        /// the predicate. This asserts the Contracted family still imports while the Takeover
-        /// family is refused, from the same legacy file, in the same run.</para>
+        /// A profile already at the current schema never runs a filter again: even a retired key a
+        /// player re-added by hand stays, with no backup, no reload and the same bytes.
         /// </summary>
-        private static void TestWasteDisposalSurvivesTheMonitorTakeoverRefusal(string root)
+        private static void TestCurrentSchemaProfileIsLeftUntouched(string root)
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-
-            // Already in new-format section names, so nothing maps them: they are matched by the
-            // predicate's own section test rather than through GetDefinitionMigration, which is
-            // the arm that a prefix match would break.
-            // The Waste Disposal keys are the ones that survive the v16 plain-section
-            // overhaul (a retired key would import correctly and then be purged, proving
-            // nothing), so the final file can still show the import happened.
-            string legacy = Path.Combine(root, "com.lguhud.contracthud.cfg");
-            string legacyBody =
-                "[70 - Waste Disposal - Shared]\n" +
-                "RepairHoldSeconds = 41\n\n" +
-                "[71 - Waste Disposal - Risk C]\n" +
-                "RequiredMoonScrapPercent = 42\n\n" +
-                "[72 - Waste Disposal - Risk B]\n" +
-                "RequiredMoonScrapPercent = 43\n\n" +
-                "[73 - Waste Disposal - Risk A]\n" +
-                "RequiredMoonScrapPercent = 44\n\n" +
-                "[74 - Waste Disposal - Risk S]\n" +
-                "RequiredMoonScrapPercent = 45\n\n" +
-                "[70 - Quota Progression - Shared]\n" +
-                "EnableQuotaProgression = false\n\n" +
-                "[70 - Quota Progression - Quota 03]\n" +
-                "GrantCredits = 4242\n\n" +
-                "[71 - Monitor Takeover - Shared]\n" +
-                "Orbit Delay = 39\n";
-
-            File.WriteAllText(legacy, legacyBody);
-            File.WriteAllText(Target(root), string.Empty);
+            File.WriteAllText(Target(root),
+                "[00 - Migration]\nConfigSchemaVersion = " + CurrentSchemaValue + "\n\n" +
+                "[Contracts]\nReward And Penalty Percent By Risk = D=99\nReward Effects By Risk = none\n\n" +
+                "[Company Stash Loot]\nExtra Loot Rolls = 5\n\n" +
+                "[HUD]\nHide HUD During Performance Report = false\n\n" +
+                "[Whistleblower]\nUse Vanilla-Friendly Model = false\nFlee Distance Tiles = 9\nReward Percent Override = 90\n");
+            string before = Sha256(Target(root));
 
             var config = new ConfigFile();
             var log = new ManualLogSource();
             Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
 
-            string result = File.ReadAllText(Target(root));
-
-            // Contracted's, sharing four numeric prefixes with the refused family; v16
-            // then moves and assembles them onto the plain Waste Disposal section.
-            AssertContains(result, "Repair Hold Seconds = 41");
-            AssertContains(result, "Required Moon Scrap Percent By Risk = C=42, B=43, A=44, S=45");
-
-            // Monitor Takeover's, including the per-milestone section that cannot be enumerated
-            // and is therefore the one case the predicate matches by prefix.
-            AssertDoesNotContain(result, "EnableQuotaProgression = false");
-            AssertDoesNotContain(result, "GrantCredits = 4242");
-            AssertDoesNotContain(result, "Orbit Delay = 39");
+            const string row = "[1702-S2b-A-migration-current] The current schema is byte-stable even with manually reintroduced retired keys";
+            Assert(before == Sha256(Target(root)), row + ": the profile was rewritten.");
+            Assert(config.ReloadCount == 0, row + ": the profile must not reload.");
+            Assert(BackupCount(root) == 0, row + ": the profile must not write a backup.");
+            Assert(log.Warnings.Count == 0 && log.Errors.Count == 0, row + ": the profile logged a problem.");
         }
 
-        private static void TestLocalDataDirectoryMigration(string root)
+        /// <summary>
+        /// The v22 table drops [HUD] Hide HUD During Performance Report from a schema-21 profile, a saved false
+        /// included: the report follows Y4NGZUI's merged Hide HUD key, which is not seeded from it. Every other
+        /// [HUD] key keeps its value.
+        /// </summary>
+        private static void TestSchema21ProfileDropsTheReportHudKey(string root)
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
+            const string original =
+                "[00 - Migration]\nConfigSchemaVersion = 21\n\n" +
+                "[Contracts]\nReward Effects By Risk = D=quota_percent:10\n\n" +
+                "[HUD]\nHide HUD During Performance Report = false\nContract Card = Never\nReport Speed = 0.8\n";
+            File.WriteAllText(Target(root), original);
 
-            string cctv = Path.Combine(root, "LethalCCTV");
-            string hud = Path.Combine(root, "LGUContractHUD");
-            string ship = Path.Combine(root, "LGUShipSystems");
-            string target = Path.Combine(root, "Y4NGZCompany");
-            Directory.CreateDirectory(cctv);
-            Directory.CreateDirectory(hud);
-            Directory.CreateDirectory(ship);
-            Directory.CreateDirectory(target);
-
-            // Live-store files move when the target lacks them (backups ride along).
-            File.WriteAllText(Path.Combine(cctv, "cctv-station-placements.local.json"), "{\"placements\":[1]}");
-            File.WriteAllText(Path.Combine(cctv, "ship-turret-placements.local.json"), "{\"placements\":[2]}");
-            File.WriteAllText(Path.Combine(cctv, "camera-placement-reviews.local.json"), "{\"reviews\":[3]}");
-            File.WriteAllText(Path.Combine(cctv, "cctv-station-placements.local.json.backup-test"), "backup");
-            // Store-owned import source: must NOT move — its name collides with
-            // the canonical profile and AuthoredInteriorPlacementStore imports
-            // it itself, with kind filters and one-shot stamps.
-            File.WriteAllText(Path.Combine(cctv, "interior-authored-placements.local.json"), "{\"records\":[4]}");
-            File.WriteAllText(Path.Combine(target, "interior-authored-placements.local.json"), "{\"records\":[\"canonical\"]}");
-            // Name collision: target wins, the legacy copy stays put untouched.
-            File.WriteAllText(Path.Combine(cctv, "colliding.json"), "legacy");
-            File.WriteAllText(Path.Combine(target, "colliding.json"), "canonical");
-            File.WriteAllText(Path.Combine(hud, "breach-authored-placements.local.json"), "{\"records\":[5]}");
-            File.WriteAllText(Path.Combine(ship, "ship-battery-placements.local.json"), "{\"placements\":[6]}");
-
-            var log = new ManualLogSource();
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), log);
-
-            Assert(File.ReadAllText(Path.Combine(target, "cctv-station-placements.local.json")) == "{\"placements\":[1]}",
-                "CCTV station placements did not move intact.");
-            Assert(File.Exists(Path.Combine(target, "ship-turret-placements.local.json")), "Turret placements did not move.");
-            Assert(File.Exists(Path.Combine(target, "camera-placement-reviews.local.json")), "Camera reviews did not move.");
-            Assert(File.Exists(Path.Combine(target, "cctv-station-placements.local.json.backup-test")), "Backup file did not ride along.");
-            Assert(File.Exists(Path.Combine(target, "breach-authored-placements.local.json")), "Breach placements did not move.");
-            Assert(File.Exists(Path.Combine(target, "ship-battery-placements.local.json")), "Battery placements did not move.");
-            Assert(File.ReadAllText(Path.Combine(target, "interior-authored-placements.local.json")) == "{\"records\":[\"canonical\"]}",
-                "Canonical interior profile was overwritten.");
-            Assert(File.Exists(Path.Combine(cctv, "interior-authored-placements.local.json")),
-                "Store-owned legacy interior profile was moved out of LethalCCTV.");
-            Assert(File.ReadAllText(Path.Combine(target, "colliding.json")) == "canonical", "Colliding target file was overwritten.");
-            Assert(File.Exists(Path.Combine(cctv, "colliding.json")), "Colliding legacy file was deleted.");
-            Assert(Directory.Exists(cctv), "LethalCCTV was deleted while it still held files.");
-            Assert(!Directory.Exists(hud), "Emptied LGUContractHUD was not deleted.");
-            Assert(!Directory.Exists(ship), "Emptied LGUShipSystems was not deleted.");
-            Assert(log.Errors.Count == 0, "Directory migration emitted an error.");
-
-            // Second run is a no-op: nothing reappears, nothing else moves.
-            Y4NGZCompanyConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            Assert(Directory.Exists(cctv), "Second run deleted a still-populated legacy dir.");
-            Assert(!Directory.Exists(hud) && !Directory.Exists(ship), "Second run recreated a legacy dir.");
-        }
-
-        private static void TestShipSystemsSplitImport(string root)
-        {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-
-            string company = Target(root);
-            string shipLegacy = Path.Combine(root, "com.y4ngz.lgushipsystems.cfg");
-            string shopLegacy = Path.Combine(root, "com.y4ngz.lgushop.cfg");
-            string terminalLegacy = Path.Combine(root, "com.y4ngz.lguterminal.cfg");
-            string destination = Path.Combine(root, ShipSystemsConfigMigration.DestinationFileName);
-
-            File.WriteAllText(company,
-                "[78 - Ship Systems - Fuel]\n" +
-                "Fuel Tank Size = 321\n\n" +
-                "[75 - Shop - Shared]\n" +
-                "ShopKeywords = monolith\n\n" +
-                // A partially migrated monolith can still have pre-fold spellings when Ship
-                // Systems awakens first. The importer must not depend on Contracted's Awake.
-                "[Battery]\n" +
-                "Hits To Break = 19\n" +
-                "Restore Hold Seconds = 8\n\n" +
-                "[Terminal]\n" +
-                "Menu Title = MONOLITH LEGACY\n" +
-                "Ship Upgrades Keyword = retired-monolith\n\n" +
-                "[74 - Waste Disposal - Risk S]\n" +
-                "BurnSeconds = 81\n");
-            File.WriteAllText(shipLegacy,
-                "[Fuel]\n" +
-                "Fuel Tank Size = 111\n\n" +
-                "[Power]\n" +
-                "Base Power Capacity = 27\n" +
-                "this is malformed\n\n" +
-                "[Broken = header\n" +
-                "ShouldNotImport = true\n\n" +
-                "[Battery]\n" +
-                "Hits To Break = 14\n" +
-                "Restore Hold Seconds = 9\n");
-            File.WriteAllText(shopLegacy,
-                "[Main]\n" +
-                "ShopKeywords = prefold\n\n" +
-                "[Category.Tools]\n" +
-                "Enabled = false\n");
-            File.WriteAllText(terminalLegacy,
-                "[Terminal]\n" +
-                "Menu Title = MIGRATED TERMINAL\n" +
-                "Ship Upgrade Cost = 777\n" +
-                "Ship Upgrades Keyword = retired\n");
-            File.WriteAllText(destination,
-                "[78 - Ship Systems - Fuel]\n" +
-                "Fuel Tank Size = 999\n");
-
-            string companyHash = Sha256(company);
-            string shipHash = Sha256(shipLegacy);
-            string shopHash = Sha256(shopLegacy);
-            string terminalHash = Sha256(terminalLegacy);
             var config = new ConfigFile();
             var log = new ManualLogSource();
+            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
 
-            ShipSystemsConfigMigration.MigrateConfigSafely(config, log);
-
-            string result = File.ReadAllText(destination);
-            AssertContains(result, "Fuel Tank Size = 999");
-            AssertDoesNotContain(result, "Fuel Tank Size = 321");
-            AssertDoesNotContain(result, "Fuel Tank Size = 111");
-            // #684: the destination's own [78 - Ship Systems - Fuel] header was renamed in place
-            // before the import ran, so 999 defends the key under its CURRENT name.
-            AssertContains(result, "[Fuel]");
-            AssertDoesNotContain(result, "[78 - Ship Systems - ");
-            AssertContains(result, "[Power]");
-            AssertContains(result, "Base Power Capacity = 27");
-            AssertContains(result, "[Battery]");
-            AssertContains(result, "Hits To Break = 19");
-            AssertDoesNotContain(result, "Hits To Break = 14");
-            // #666: the shop, terminal and ship-upgrade sections belong to the Terminal +
-            // Upgrades plugin's own migration now; Ship Systems must not claim them.
-            AssertDoesNotContain(result, "[76 - Shop - Category Tools]");
-            AssertDoesNotContain(result, "Menu Title = MONOLITH LEGACY");
-            AssertDoesNotContain(result, "Ship Upgrade Cost = 777");
-            AssertDoesNotContain(result, "ShopKeywords");
-            AssertDoesNotContain(result, "BurnSeconds = 81");
-            AssertDoesNotContain(result, "Restore Hold Seconds");
-            AssertDoesNotContain(result, "Ship Upgrades Keyword");
-            AssertDoesNotContain(result, "ShouldNotImport");
-            AssertContains(result, "[00 - Split Migration]");
-            AssertContains(result, "LegacyConfigImportVersion = 1");
-            // #684: two reloads on this one upgrade launch — the in-place section rename, then the
-            // one-time legacy import. Both wrote the file, so both must be seen by BepInEx.
-            Assert(config.ReloadCount == 2,
-                "Ship Systems must reload after the #684 rename and again after the import.");
-            Assert(log.Errors.Count == 0, "Ship Systems split import emitted an error.");
-            Assert(log.Infos.Exists(line => line.Contains("skipped=", StringComparison.Ordinal)
-                && line.Contains("invalid=2", StringComparison.Ordinal)),
-                "Ship Systems import did not report skipped and malformed values.");
-
-            Assert(companyHash == Sha256(company), "The monolith config was modified by Ship Systems.");
-            Assert(shipHash == Sha256(shipLegacy), "The old Ship Systems config was modified.");
-            Assert(shopHash == Sha256(shopLegacy), "The old shop config was modified.");
-            Assert(terminalHash == Sha256(terminalLegacy), "The old terminal config was modified.");
-
-            string destinationHash = Sha256(destination);
-            ShipSystemsConfigMigration.MigrateConfigSafely(config, new ManualLogSource());
-            Assert(destinationHash == Sha256(destination), "Ship Systems second startup was not a no-op.");
-            Assert(config.ReloadCount == 2, "A stamped Ship Systems config must not reload again.");
-
-            // #666: the Terminal + Upgrades migration picks those sections up instead — from
-            // the pre-#666 shipsystems file as well as the legacy per-feature files.
-            string terminalUpgradesDestination = Path.Combine(
-                root, TerminalUpgrades.TerminalUpgradesConfigMigration.DestinationFileName);
-            File.WriteAllText(Path.Combine(root, "com.y4ngz.company.shipsystems.cfg"),
-                "[77 - Ship Upgrades - Requisition]\n" +
-                "Vote Seconds = 44\n\n" +
-                "[78 - Ship Systems - Monitor Row]\n" +
-                "Enabled = false\n\n" +
-                "[78 - Ship Systems - Fuel]\n" +
-                "Fuel Tank Size = 999\n");
-            var terminalUpgradesConfig = new ConfigFile();
-            var terminalUpgradesLog = new ManualLogSource();
-
-            TerminalUpgrades.TerminalUpgradesConfigMigration.MigrateConfigSafely(terminalUpgradesConfig, terminalUpgradesLog);
-
-            string terminalUpgradesResult = File.ReadAllText(terminalUpgradesDestination);
-            AssertContains(terminalUpgradesResult, "[76 - Shop - Category Tools]");
-            AssertContains(terminalUpgradesResult, "Enabled = false");
-            AssertContains(terminalUpgradesResult, "[74 - Terminal - Shared]");
-            AssertContains(terminalUpgradesResult, "Menu Title = MONOLITH LEGACY");
-            AssertContains(terminalUpgradesResult, "[77 - Ship Upgrades - Prices]");
-            AssertContains(terminalUpgradesResult, "Ship Upgrade Cost = 777");
-            AssertContains(terminalUpgradesResult, "ShopKeywords = monolith");
-            AssertContains(terminalUpgradesResult, "Vote Seconds = 44");
-            AssertContains(terminalUpgradesResult, "[78 - Ship Systems - Monitor Row]");
-            AssertDoesNotContain(terminalUpgradesResult, "Fuel Tank Size");
-            AssertDoesNotContain(terminalUpgradesResult, "Ship Upgrades Keyword");
-            AssertContains(terminalUpgradesResult, "[00 - Split Migration]");
-            Assert(terminalUpgradesLog.Errors.Count == 0,
-                "Terminal + Upgrades split import emitted an error.");
+            const string row = "[1954-S2-migration-v22] a schema-21 profile loses the report HUD key and keeps every other value";
+            AssertEntries(Target(root),
+                ("00 - Migration", "ConfigSchemaVersion", CurrentSchemaValue),
+                ("Contracts", "Reward Effects By Risk", "D=quota_percent:10"),
+                ("HUD", "Contract Card", "Never"),
+                ("HUD", "Report Speed", "0.8"));
+            Assert(log.Warnings.Count == 0 && log.Errors.Count == 0, row + ": the migration warned or failed.");
+            Assert(config.ReloadCount == 1, row + ": the migration must reload exactly once.");
+            string[] backups = Directory.GetFiles(root, BackupPattern);
+            Assert(backups.Length == 1 && File.ReadAllText(backups[0]) == original,
+                row + ": the migration must write one byte-exact backup.");
         }
 
-        private static void TestMonitorTakeoverSplitImport(string root)
+        /// <summary>
+        /// The v21 table drops exactly five keys from a schema-20 profile: both [Company Stash Loot]
+        /// entries, the Blacksite soldier model toggle, the input watchdog switch and the dungeon
+        /// size cap. Every live key in the same sections keeps its value, and [Company Stash Loot],
+        /// left with no entry, is not written back: the rewritten file has no such header.
+        /// </summary>
+        private static void TestSchema20ProfileDropsTheFiveRetiredKeys(string root)
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-
-            string company = Target(root);
-            string contractHud = Path.Combine(root, "com.lguhud.contracthud.cfg");
-            string takeoverLegacy = Path.Combine(root, "com.y4ngz.lgumonitortakeover.cfg");
-            string destination = Path.Combine(root, MonitorTakeoverConfigMigration.DestinationFileName);
-
-            File.WriteAllText(company,
-                "[70 - Quota Progression - Shared]\n" +
-                "EnableQuotaProgression = false\n\n" +
-                "[70 - Quota Progression - Quota 03]\n" +
-                "GrantGroupCredits = 250\n\n" +
-                "[71 - Monitor Takeover - Shared]\n" +
-                "RandomizeDialogue = true\n\n" +
-                // Monitor has no dependency on Contracted, so its importer must also understand
-                // pre-fold spellings that remain inside a partially migrated monolith.
-                "[Settings]\n" +
-                "Typewriter Speed = 0.055\n" +
-                "Override Fifth Monitor = false\n\n" +
-                "[Ending]\n" +
-                "Survival Duration = 700\n\n" +
-                "[71 - Waste Disposal - Risk C]\n" +
-                "BurnSeconds = 44\n");
-            File.WriteAllText(contractHud,
-                "[70 - Quota Progression - Shared]\n" +
-                "EnableQuotaProgression = true\n" +
-                "RetryPendingOptionalRewards = false\n\n" +
-                "[70 - Waste Disposal - Shared]\n" +
-                "IncineratorCount = 17\n");
-            File.WriteAllText(takeoverLegacy,
-                "[Settings]\n" +
-                "Takeover Duration = 37\n" +
-                "Typewriter Speed = 0.099\n" +
-                "Override Fifth Monitor = true\n" +
-                "this is malformed\n\n" +
-                "[Ending]\n" +
-                "Survival Duration = 611\n\n" +
+            const string original =
+                "[00 - Migration]\nConfigSchemaVersion = 20\n\n" +
+                "[Contracts]\nMoon Contract Weights = Titan:Payload=8\nReward Effects By Risk = D=quota_percent:10\n\n" +
+                "[Company Stash Loot]\nExtra Loot Rolls = 5\nLoot Items = Shotgun:3,Kitchen knife:2\n\n" +
+                "[Escalations]\n" +
+                "Blacksite Retrieval Use Vanilla-Friendly Model = false\n" +
+                "Blacksite Retrieval Soldier Count = 9\n" +
+                "Stranger Enabled = false\n\n" +
                 "[Diagnostics]\n" +
-                "Verbose Logging = true\n" +
-                "Dump Monitor Hierarchy On Orbit = true\n" +
-                "Interior Injection Verbose = 8317\n");
-            // #714: the destination is in the plain layout this build binds. It is seeded with a
-            // value a legacy source also carries so the "destination wins" rule is still exercised
-            // against the section the importer now targets directly.
-            File.WriteAllText(destination,
-                "[General]\n" +
-                "Takeover Duration = 44\n");
+                "Local Input State Watchdog Enabled = false\n" +
+                "Dungeon Size Soft Cap = 2\n" +
+                "Performance Timing Logging = true\n\n" +
+                "[Whistleblower]\nUse Vanilla-Friendly Model = false\n";
+            File.WriteAllText(Target(root), original);
 
-            string companyHash = Sha256(company);
-            string contractHudHash = Sha256(contractHud);
-            string takeoverHash = Sha256(takeoverLegacy);
             var config = new ConfigFile();
             var log = new ManualLogSource();
+            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
 
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(config, log);
-
-            string result = File.ReadAllText(destination);
-            AssertContains(result, "Takeover Duration = 44");
-            AssertDoesNotContain(result, "Takeover Duration = 37");
-            AssertContains(result, "EnableQuotaProgression = false");
-            AssertDoesNotContain(result, "EnableQuotaProgression = true");
-            AssertContains(result, "RetryPendingOptionalRewards = false");
-            AssertContains(result, "[Quota 3]");
-            AssertContains(result, "GrantGroupCredits = 250");
-            AssertContains(result, "RandomizeDialogue = true");
-            AssertContains(result, "[Presentation]");
-            AssertContains(result, "Typewriter Speed = 0.055");
-            AssertDoesNotContain(result, "Typewriter Speed = 0.099");
-            AssertContains(result, "Override Additional Monitors = false");
-            AssertDoesNotContain(result, "Override Additional Monitors = true");
-            AssertDoesNotContain(result, "Override Fifth Monitor");
-            // #713 removed the quota ending, so the legacy [Ending] section is no longer mapped
-            // anywhere. Both legacy files above still carry one; the importer must tolerate them
-            // (every other assertion here proves the same run still imported normally) and must
-            // contribute no ending section and no ending value to the destination.
-            AssertDoesNotContain(result, "Ending]");
-            AssertDoesNotContain(result, "Survival Duration = 700");
-            AssertDoesNotContain(result, "Survival Duration = 611");
-            AssertContains(result, "[Diagnostics]");
-            AssertContains(result, "Verbose Logging = true");
-            AssertContains(result, "Dump Monitor Hierarchy On Orbit = true");
-            AssertDoesNotContain(result, "Interior Injection Verbose");
-            AssertDoesNotContain(result, "BurnSeconds = 44");
-            AssertDoesNotContain(result, "IncineratorCount = 17");
-            AssertContains(result, "LegacyConfigImportVersion = 1");
-            // #714: a pre-split profile must land in the plain layout in one launch, with no
-            // numbered section written and then migrated away.
-            AssertDoesNotContain(result, "[70 - Quota Progression");
-            AssertDoesNotContain(result, "[71 - Monitor Takeover");
-            AssertDoesNotContain(result, "[72 - Monitor Takeover");
-            AssertDoesNotContain(result, "[79 - Monitor Takeover");
-            AssertContains(result, TakeoverSchemaLine);
-            Assert(config.ReloadCount == 2,
-                "Monitor Takeover must reload once for the import and once for the schema stamp.");
-            Assert(log.Errors.Count == 0, "Monitor Takeover split import emitted an error.");
-            Assert(log.Infos.Exists(line => line.Contains("skipped=", StringComparison.Ordinal)
-                && line.Contains("invalid=1", StringComparison.Ordinal)),
-                "Monitor Takeover import did not report skipped and malformed values.");
-
-            Assert(companyHash == Sha256(company), "The monolith config was modified by Monitor Takeover.");
-            Assert(contractHudHash == Sha256(contractHud), "The old contract HUD config was modified.");
-            Assert(takeoverHash == Sha256(takeoverLegacy), "The old takeover config was modified.");
-
-            string destinationHash = Sha256(destination);
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(config, new ManualLogSource());
-            Assert(destinationHash == Sha256(destination), "Monitor Takeover second startup was not a no-op.");
-            Assert(config.ReloadCount == 2, "A stamped Monitor Takeover config must not reload again.");
+            AssertEntries(Target(root),
+                ("00 - Migration", "ConfigSchemaVersion", CurrentSchemaValue),
+                ("Contracts", "Moon Contract Weights", "Titan:Payload=8"),
+                ("Contracts", "Reward Effects By Risk", "D=quota_percent:10"),
+                ("Escalations", "Blacksite Retrieval Soldier Count", "9"),
+                ("Escalations", "Stranger Enabled", "false"),
+                ("Diagnostics", "Performance Timing Logging", "true"),
+                ("Whistleblower", "Use Vanilla-Friendly Model", "false"));
+            string result = File.ReadAllText(Target(root));
+            AssertDoesNotContain(result, "Company Stash Loot");
+            Assert(log.Warnings.Count == 0, "A v20 profile is above the floor and must not warn.");
+            Assert(log.Errors.Count == 0, "Schema-v21 migration emitted an error.");
+            Assert(config.ReloadCount == 1, "Successful migration should reload exactly once.");
+            string[] backups = Directory.GetFiles(root, BackupPattern);
+            Assert(backups.Length == 1 && File.ReadAllText(backups[0]) == original,
+                "Schema-v21 migration did not write one byte-exact backup.");
         }
 
-        private static void TestSplitImportWithNoLegacySources(string root)
+        private static void TestCurrentSchemaRepeatRunIsStable(string root)
+        {
+            Paths.ConfigPath = root;
+            string before = Sha256(Target(root));
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
+            Assert(before == Sha256(Target(root)), "Second run rewrote a migrated current-schema profile.");
+            Assert(config.ReloadCount == 0, "Second run should not reload a migrated current-schema profile.");
+            Assert(BackupCount(root) == 1, "Second run wrote another backup.");
+            Assert(log.Warnings.Count == 0 && log.Errors.Count == 0, "Second run logged a warning or an error.");
+        }
+
+        private static void TestSchema20EffectSettings(string root)
+        {
+            CheckEffectMigration(Path.Combine(root, "shared"),
+                "[1702-S2b-A-migration-shared] Legacy table order, separators, tier recognition and clamping survive",
+                "[Contracts]\nReward And Penalty Percent By Risk = D=0,C=15;B=20,A=25,s=130,D=-2,tier b=21,X=8,bad\n",
+                ("Contracts", "Reward Effects By Risk", "D=none;C=quota_percent:15;B=quota_percent:20;A=quota_percent:25;S=quota_percent:100;D=none;B=quota_percent:21"),
+                ("Contracts", "Penalty Effects By Risk", "D=none;C=quota_percent:15;B=quota_percent:20;A=quota_percent:25;S=quota_percent:100;D=none;B=quota_percent:21"));
+
+            CheckEffectMigration(Path.Combine(root, "garbage"),
+                "[1702-S2b-A-migration-garbage] A present legacy table with no valid pair retains the 25 percent fallback",
+                "[Contracts]\nReward And Penalty Percent By Risk = nonsense,X=9,D=lots\n",
+                ("Contracts", "Reward Effects By Risk", "quota_percent:25"),
+                ("Contracts", "Penalty Effects By Risk", "quota_percent:25"));
+
+            CheckEffectMigration(Path.Combine(root, "absent"),
+                "[1702-S2b-A-migration-absent] A missing legacy table does not manufacture new effect settings",
+                "[Contracts]\nNo Contract Weight = 4\n\n[Foreign]\nUnrelated = keep\n",
+                ("Contracts", "No Contract Weight", "4"), ("Foreign", "Unrelated", "keep"));
+
+            CheckEffectMigration(Path.Combine(root, "overrides"),
+                "[1702-S2b-A-migration-overrides] Positive, zero and inherited overrides migrate across sections",
+                "[Survey]\nReward Percent Override = 33\nFailure Penalty Percent Override = 0\nSelection Weight = 4\n\n" +
+                "[Payload]\nReward Percent Override = -1\nFailure Penalty Percent Override = nonsense\n\n" +
+                "[Foreign]\nReward Percent Override = 140\nFailure Penalty Percent Override = -20\nUnrelated = keep\n",
+                ("Survey", "Reward Effects Override", "quota_percent:33"),
+                ("Survey", "Penalty Effects Override", "none"), ("Survey", "Selection Weight", "4"),
+                ("Foreign", "Reward Effects Override", "quota_percent:100"), ("Foreign", "Unrelated", "keep"));
+
+            CheckEffectMigration(Path.Combine(root, "existing"),
+                "[1702-S2b-A-migration-existing] Explicit new effect settings always win over retired percentages",
+                "[Contracts]\nReward And Penalty Percent By Risk = D=90\nReward Effects By Risk = none\nPenalty Effects By Risk = credits:12\n\n" +
+                "[Survey]\nReward Percent Override = 80\nFailure Penalty Percent Override = 70\nReward Effects Override = credits:9\nPenalty Effects Override = \n",
+                ("Contracts", "Reward Effects By Risk", "none"), ("Contracts", "Penalty Effects By Risk", "credits:12"),
+                ("Survey", "Reward Effects Override", "credits:9"), ("Survey", "Penalty Effects Override", ""));
+
+            CheckEffectMigration(Path.Combine(root, "one-existing"),
+                "[1702-S2b-A-migration-partial] Existing reward settings do not prevent migration of missing penalty settings",
+                "[Contracts]\nReward And Penalty Percent By Risk = D=10\nReward Effects By Risk = credits:9\n",
+                ("Contracts", "Reward Effects By Risk", "credits:9"), ("Contracts", "Penalty Effects By Risk", "D=quota_percent:10"));
+        }
+
+        private static void CheckEffectMigration(string root, string row, string settings,
+            params (string Section, string Key, string Value)[] expected)
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-            string destination = Path.Combine(root, ShipSystemsConfigMigration.DestinationFileName);
+            string original = "[00 - Migration]\nConfigSchemaVersion = 19\n\n" + settings;
+            File.WriteAllText(Target(root), original);
             var config = new ConfigFile();
             var log = new ManualLogSource();
+            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
 
-            ShipSystemsConfigMigration.MigrateConfigSafely(config, log);
+            var actual = ReadEntries(Target(root));
+            Assert(actual.TryGetValue(("00 - Migration", "ConfigSchemaVersion"), out string schema) && schema == CurrentSchemaValue,
+                row + $": the migrated profile must be stamped schema {CurrentSchemaValue}.");
+            actual.Remove(("00 - Migration", "ConfigSchemaVersion"));
+            foreach ((string section, string key, string value) in expected)
+            {
+                Assert(actual.TryGetValue((section, key), out string found) && found == value,
+                    row + $": [{section}] {key} was not preserved or converted correctly.");
+                actual.Remove((section, key));
+            }
+            Assert(actual.Count == 0, row + ": obsolete keys survived or unexpected settings were added.");
+            Assert(log.Errors.Count == 0 && log.Warnings.Count == 0, row + ": migration logged a problem.");
+            Assert(config.ReloadCount == 1, row + ": migration must reload exactly once.");
+            string[] backups = Directory.GetFiles(root, BackupPattern);
+            Assert(backups.Length == 1 && File.ReadAllText(backups[0]) == original,
+                row + ": one byte-exact pre-migration backup is required.");
 
-            Assert(File.Exists(destination), "A no-source profile must still receive the one-time marker.");
-            string result = File.ReadAllText(destination);
-            AssertContains(result, "LegacyConfigImportVersion = 1");
-            Assert(log.Infos.Exists(line => line.Contains("sourcesRead=0", StringComparison.Ordinal)
-                && line.Contains("imported=0", StringComparison.Ordinal)),
-                "The no-source import summary was not explicit.");
-            string before = Sha256(destination);
-            ShipSystemsConfigMigration.MigrateConfigSafely(config, new ManualLogSource());
-            Assert(before == Sha256(destination), "No-source second startup changed the destination.");
-            Assert(config.ReloadCount == 1, "No-source import must reload only on the first startup.");
+            string migrated = Sha256(Target(root));
+            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
+            Assert(Sha256(Target(root)) == migrated && config.ReloadCount == 1 && BackupCount(root) == 1,
+                "[1702-S2b-A-migration-repeat] A migrated effect profile must not be rewritten, reloaded or backed up again.");
         }
 
-        private static void TestAlreadyMigratedSplitConfigIsUntouched(string root)
+        /// <summary>
+        /// v16 is the floor. An older profile is not migrated: every entry in a section Contracted
+        /// binds goes, bound or not, so those settings come back at their defaults, with exactly
+        /// one warning that names a backup of the original. Every other entry stays
+        /// byte-for-value, because the sibling plugins import their settings from this file once
+        /// and gate that on their own files, not on this schema. Runs on a v10 profile and on an
+        /// unversioned (v0) one, the two shapes an old profile can have.
+        /// </summary>
+        private static void TestBelowFloorProfileResetsContractedSections(string root)
+        {
+            var variants = new (string Name, string Header, int Schema)[]
+            {
+                ("schema10", "[00 - Migration]\nConfigSchemaVersion = 10\nLegacySourceFingerprint = prior\n\n", 10),
+                ("unversioned", string.Empty, 0),
+            };
+            foreach ((string name, string header, int schema) in variants)
+            {
+                string dir = Path.Combine(root, name);
+                Directory.CreateDirectory(dir);
+                Paths.ConfigPath = dir;
+                string original = header +
+                    // Contracted's: sections the current build binds.
+                    "[Contracts]\nDefaultContractWeights = None=4,Payload=6\n\n" +
+                    "[Escalations]\nBlacksite Retrieval Soldier Count = 9\n\n" +
+                    "[Diagnostics]\nInterior Injection Verbose = 1\n" +
+                    // A key Contracted does not bind, inside a section it does: it goes with it.
+                    "Verbose Logging = true\n\n" +
+                    // The sibling importers' sources: BloodFX, Y4NGZUI and LethalCCTV (a numbered
+                    // and a plain spelling), then the monolith's [Settings], which Contracted does not bind.
+                    "[08 - Blood FX]\nEnabled = false\n\n" +
+                    "[06 - UI Theme]\nColor Theme = Blue\n\n" +
+                    "[81 - CCTV - Camera Selection]\nCamera Budget Cap = 24\n\n" +
+                    "[StashLoot]\nExtra Ammo Rolls = 4\n\n" +
+                    "[Settings]\nTakeover Duration = 37\n";
+                File.WriteAllText(Target(dir), original);
+
+                var config = new ConfigFile();
+                var log = new ManualLogSource();
+                Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
+
+                AssertEntries(Target(dir),
+                    ("00 - Migration", "ConfigSchemaVersion", CurrentSchemaValue),
+                    ("08 - Blood FX", "Enabled", "false"),
+                    ("06 - UI Theme", "Color Theme", "Blue"),
+                    ("81 - CCTV - Camera Selection", "Camera Budget Cap", "24"),
+                    ("StashLoot", "Extra Ammo Rolls", "4"),
+                    ("Settings", "Takeover Duration", "37"));
+
+                string[] backups = Directory.GetFiles(dir, BackupPattern);
+                Assert(backups.Length == 1, name + ": expected exactly one backup.");
+                Assert(File.ReadAllText(backups[0]) == original, name + ": the backup is not the original file.");
+                Assert(log.Warnings.Count == 1, $"{name}: expected exactly one warning, got {log.Warnings.Count}.");
+                AssertContains(log.Warnings[0], $"schema v{schema} is older than v16");
+                AssertContains(log.Warnings[0], "Backup: " + backups[0]);
+                Assert(log.Errors.Count == 0, name + ": below-floor reset emitted an error.");
+                Assert(config.ReloadCount == 1, name + ": below-floor reset should reload exactly once.");
+
+                // Stamped, so the next launch is a byte-identical no-op that does not warn again.
+                string before = Sha256(Target(dir));
+                var repeatConfig = new ConfigFile();
+                var repeatLog = new ManualLogSource();
+                Y4NGZCompanyConfigMigration.MigrateConfigSafely(repeatConfig, repeatLog);
+                Assert(before == Sha256(Target(dir)), name + ": second run rewrote a reset profile.");
+                Assert(repeatConfig.ReloadCount == 0, name + ": second run should not reload.");
+                Assert(repeatLog.Warnings.Count == 0, name + ": second run warned again.");
+            }
+        }
+
+        /// <summary>
+        /// A profile below the floor loses every [Company Stash Loot] entry, bound or not, while the
+        /// sibling importer's [StashLoot] section beside it stays.
+        /// </summary>
+        private static void TestBelowFloorProfileLosesCompanyStashLoot(string root)
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-            string destination = Path.Combine(root, MonitorTakeoverConfigMigration.DestinationFileName);
-            // #714: both stamps present, so the split importer and the schema pass each see a file
-            // already at their current version and must return without writing.
-            File.WriteAllText(destination,
+            File.WriteAllText(Target(root),
+                "[00 - Migration]\nConfigSchemaVersion = 10\n\n" +
+                "[Company Stash Loot]\nExtra Loot Rolls = 5\nLoot Items = Shotgun:3\nUnbound Entry = x\n\n" +
+                "[StashLoot]\nExtra Ammo Rolls = 4\n");
+
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
+
+            AssertEntries(Target(root),
+                ("00 - Migration", "ConfigSchemaVersion", CurrentSchemaValue),
+                ("StashLoot", "Extra Ammo Rolls", "4"));
+            AssertDoesNotContain(File.ReadAllText(Target(root)), "Company Stash Loot");
+            Assert(log.Warnings.Count == 1, "A below-floor profile must warn exactly once.");
+            Assert(log.Errors.Count == 0, "Below-floor stash-loot reset emitted an error.");
+        }
+
+        /// <summary>
+        /// A fresh install has no file. It gets the schema stamp and nothing else: no warning (there
+        /// are no settings to reset), no backup, and no values from a pre-fold plugin's config left
+        /// beside it.
+        /// </summary>
+        private static void TestFreshInstallGetsStampOnly(string root)
+        {
+            Directory.CreateDirectory(root);
+            Paths.ConfigPath = root;
+            File.WriteAllText(Path.Combine(root, "com.lawson.lethalcctv.cfg"),
+                "[Phase 1.8 Room-Aware Placement]\nCamera Budget Cap = 24\n");
+
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            Y4NGZCompanyConfigMigration.MigrateConfigSafely(config, log);
+
+            AssertEntries(Target(root), ("00 - Migration", "ConfigSchemaVersion", CurrentSchemaValue));
+            Assert(log.Warnings.Count == 0, "A fresh install must not warn.");
+            Assert(log.Errors.Count == 0, "Fresh-install stamp emitted an error.");
+            Assert(config.ReloadCount == 1, "Fresh-install stamp should reload exactly once.");
+            Assert(BackupCount(root) == 0, "A fresh install has no file to back up.");
+        }
+
+        /// <summary>
+        /// A config the published build wrote: schema v2 plus the import stamp an older build left.
+        /// Only the retired key goes, and its emptied section is not written; every other entry
+        /// keeps its value and the stamp moves to the current schema.
+        /// </summary>
+        private static void TestTakeoverPublishedConfigLosesOnlyTheRetiredKeys(string root)
+        {
+            const string original =
                 "[General]\n" +
                 "Takeover Duration = 91\n\n" +
                 "[00 - Migration]\n" +
-                "ConfigSchemaVersion = "
-                    + MonitorTakeoverConfigSchemaMigration.CurrentSchemaVersion + "\n\n" +
+                "ConfigSchemaVersion = 2\n\n" +
                 "[00 - Split Migration]\n" +
-                "LegacyConfigImportVersion = 1\n");
-            File.WriteAllText(Target(root),
-                "[71 - Monitor Takeover - Shared]\n" +
-                "Takeover Duration = 12\n");
-
-            string before = Sha256(destination);
+                "LegacyConfigImportVersion = 1\n";
             var config = new ConfigFile();
             var log = new ManualLogSource();
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(config, log);
+            string destination = MigrateTakeoverFile(root, original, config, log);
 
-            Assert(before == Sha256(destination), "An already-migrated config was rewritten.");
-            Assert(config.ReloadCount == 0, "An already-migrated config must not reload.");
-            Assert(log.Infos.Count == 0 && log.Errors.Count == 0,
-                "An already-migrated config should produce no migration noise.");
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("General", "Takeover Duration", "91"));
+            AssertTakeoverMigratedOnce("takeover-published", root, original, config, log, moved: 0, dropped: 1);
         }
 
         /// <summary>
-        /// #714 (takeover schema v1), cases (a) and (b): a destination written by an older split
-        /// build carries the numbered sections. Every customized value has to arrive at its plain
-        /// (section, key), the numbered sections have to be gone, a timestamped backup of the
-        /// previous file has to sit beside it, and the second run has to be byte-identical.
-        ///
-        /// <para>The <c>73 - Monitor Takeover - Ending</c> section is seeded on purpose: #713
-        /// removed the feature, so those keys map nowhere and must be dropped rather than carried
-        /// into a plain section - case (e).</para>
+        /// An unstamped file from a build that wrote numbered sections. Nothing reads a numbered
+        /// section, so each passes through with its values, an old key name included; the plain
+        /// sections take the schema v2 renames (the per-monitor toggle was on, so its pool becomes
+        /// <c>MediaPerMonitor</c>) and the import stamp goes.
         /// </summary>
-        private static void TestTakeoverSchema1PlainSections(string root)
+        private static void TestTakeoverUnstampedNumberedFileKeepsItsOrphans(string root)
         {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            string destination = Path.Combine(root, MonitorTakeoverConfigMigration.DestinationFileName);
-
-            File.WriteAllText(destination,
+            const string original =
                 "## Y4NGZ Monitor Takeover configuration\n\n" +
                 "[00 - Split Migration]\n" +
                 "LegacyConfigImportVersion = 1\n\n" +
-                "[70 - Quota Progression - Shared]\n" +
-                "EnableQuotaProgression = false\n" +
-                "RetryPendingOptionalRewards = false\n" +
-                "ConfiguredMilestones = 1,3,5\n\n" +
                 "[70 - Quota Progression - Quota 01]\n" +
-                "Enable = false\n" +
                 "GrantGroupCredits = 111\n\n" +
-                "[70 - Quota Progression - Quota 09]\n" +
-                "GrantShipFuel = 99\n" +
-                "UnlockSuits = Green suit\n\n" +
-                // #715: three keys born in the plain [Audio] section by a build that already
-                // binds them. The migration must carry them through untouched - an unknown key
-                // in a non-legacy section is a normal binding, not junk to be dropped.
+                "[71 - Monitor Takeover - Shared]\n" +
+                "Takeover Duration = 37\n" +
+                "DefaultMediaFile = intro.mp4\n\n" +
                 "[Audio]\n" +
                 "SoundtrackSource = theme.mp3\n" +
-                "SoundtrackMode = Replace\n" +
-                "SoundtrackVolume = 0.65\n\n" +
-                // #662: three keys born in the plain [Media] section by a build that already
-                // binds them, carried through the same way the #715 [Audio] trio is.
+                "SoundtrackMode = Replace\n\n" +
                 "[Media]\n" +
                 "RandomPerMonitorMedia = true\n" +
                 "PerMonitorMediaPool = a.mp4;https://youtu.be/x\n" +
-                "MaxConcurrentMediaPlayers = 4\n\n" +
-                "[71 - Monitor Takeover - Shared]\n" +
-                "Enabled = false\n" +
-                "Takeover Duration = 37\n" +
-                "Orbit Delay = 9\n" +
-                "DefaultMediaFile = intro.mp4\n" +
-                "LoopMedia = false\n" +
-                "EnableMediaAudio = true\n" +
-                "UseMediaLengthAsDuration = true\n" +
-                "MumbleAudioFiles = a.wav,b.wav\n" +
-                "AlarmAudioFile = alarm.ogg\n" +
-                "RandomizeDialogue = true\n" +
-                "RandomizeWithoutReplacement = false\n" +
-                "EnableUnlockAnnouncement = false\n" +
-                "UnlockAnnouncementSeconds = 7.5\n" +
-                "AnnounceOnBothMonitors = true\n" +
-                "RewardsCeremonyEnabled = false\n" +
-                "CeremonyMirrorBothMonitors = false\n" +
-                "CeremonyTypewriterSecondsPerChar = 0.09\n" +
-                "CeremonyLineConfirmSting = false\n" +
-                "CeremonyRestoreStatic = false\n\n" +
-                "[72 - Monitor Takeover - Presentation]\n" +
-                "Mumble Volume = 0.25\n" +
-                "Typewriter Speed = 0.055\n" +
-                "Hide HUD = false\n" +
-                "Dim Lights = false\n" +
-                "Light Dim Intensity = 0.4\n" +
-                "Override Additional Monitors = false\n" +
-                "Additional Monitor Name Tokens = Side,Aux\n" +
-                "Mask Man Tail Buffer = 3.5\n\n" +
-                "[73 - Monitor Takeover - Ending]\n" +
-                "Survival Duration = 700\n" +
-                "Ending Enabled = true\n\n" +
-                "[79 - Monitor Takeover - Diagnostics]\n" +
-                "Verbose Logging = true\n" +
-                "Dump Monitor Hierarchy On Orbit = true\n");
-
+                "MaxConcurrentMediaPlayers = 4\n";
             var config = new ConfigFile();
             var log = new ManualLogSource();
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(config, log);
+            string destination = MigrateTakeoverFile(root, original, config, log);
 
-            string result = File.ReadAllText(destination);
-            Assert(log.Errors.Count == 0, "The takeover schema migration emitted an error.");
-            AssertContains(result, TakeoverSchemaLine);
-
-            // General: the two quota-progression toggles plus the three master toggles.
-            AssertContains(result, "[General]");
-            AssertContains(result, "EnableQuotaProgression = false");
-            AssertContains(result, "RetryPendingOptionalRewards = false");
-            AssertContains(result, "Enabled = false");
-            AssertContains(result, "Takeover Duration = 37");
-            AssertContains(result, "Orbit Delay = 9");
-
-            // #861: the numbered keys are lifted AND renamed on the same launch.
-            AssertContains(result, "[Media]");
-            AssertContains(result, "MediaForAllQuotas = intro.mp4");
-            AssertContains(result, "LoopVideo = false");
-            AssertContains(result, "PlayVideoSound = true");
-            AssertContains(result, "HoldForWholeVideo = true");
-            // #662: exactly one copy of each new key, in the one [Media] section. The v1 toggle
-            // was on, so the pool becomes the MediaPerMonitor list.
-            Assert(CountOccurrences(result, "[Media]") == 1, "The plain Media section was written twice.");
-            Assert(CountOccurrences(result, "MediaPerMonitor = a.mp4;https://youtu.be/x") == 1,
-                "MediaPerMonitor did not survive the takeover schema migration exactly once.");
-            Assert(!result.Contains("RandomPerMonitorMedia"), "The retired RandomPerMonitorMedia toggle was carried into schema v2.");
-            Assert(!result.Contains("PerMonitorMediaPool"), "The retired PerMonitorMediaPool key was carried into schema v2.");
-            Assert(CountOccurrences(result, "MaxVideosAtOnce = 4") == 1,
-                "MaxVideosAtOnce did not survive the takeover schema migration exactly once.");
-
-            AssertContains(result, "[Audio]");
-            AssertContains(result, "VoiceFiles = a.wav,b.wav");
-            AssertContains(result, "AlarmFile = alarm.ogg");
-            AssertContains(result, "VoiceVolume = 0.25");
-            // #715: exactly one copy of each new key, in the one [Audio] section.
-            Assert(CountOccurrences(result, "[Audio]") == 1, "The plain Audio section was written twice.");
-            Assert(CountOccurrences(result, "Soundtrack = theme.mp3") == 1,
-                "Soundtrack did not survive the takeover schema migration exactly once.");
-            Assert(CountOccurrences(result, "SoundtrackMode = Replace") == 1,
-                "SoundtrackMode did not survive the takeover schema migration exactly once.");
-            Assert(CountOccurrences(result, "SoundtrackVolume = 0.65") == 1,
-                "SoundtrackVolume did not survive the takeover schema migration exactly once.");
-
-            AssertContains(result, "[Presentation]");
-            AssertContains(result, "RandomizeDialogue = true");
-            AssertContains(result, "RandomizeWithoutReplacement = false");
-            AssertContains(result, "Typewriter Speed = 0.055");
-            AssertContains(result, "Hide HUD = false");
-            AssertContains(result, "Dim Lights = false");
-            AssertContains(result, "Light Dim Intensity = 0.4");
-            AssertContains(result, "Override Additional Monitors = false");
-            AssertContains(result, "Additional Monitor Name Tokens = Side,Aux");
-            // #860: the Mask Man key is retired and must not be carried into the plain layout.
-            Assert(!result.Contains("Mask Man Tail Buffer"), "The retired Mask Man Tail Buffer key was carried into the plain layout.");
-
-            AssertContains(result, "[Rewards Ceremony]");
-            AssertContains(result, "EnableUnlockAnnouncement = false");
-            AssertContains(result, "UnlockAnnouncementSeconds = 7.5");
-            AssertContains(result, "AnnounceOnBothMonitors = true");
-            AssertContains(result, "RewardsCeremonyEnabled = false");
-            AssertContains(result, "CeremonyMirrorBothMonitors = false");
-            AssertContains(result, "CeremonyTypewriterSecondsPerChar = 0.09");
-            AssertContains(result, "CeremonyLineConfirmSting = false");
-            AssertContains(result, "CeremonyRestoreStatic = false");
-
-            // Per-milestone sections lose the zero padding along with the prefix.
-            AssertContains(result, "[Quota 1]");
-            AssertContains(result, "GrantGroupCredits = 111");
-            AssertContains(result, "[Quota 9]");
-            AssertContains(result, "GrantShipFuel = 99");
-            AssertContains(result, "UnlockSuits = Green suit");
-            AssertDoesNotContain(result, "[Quota 01]");
-
-            AssertContains(result, "[Diagnostics]");
-            AssertContains(result, "Verbose Logging = true");
-            AssertContains(result, "Dump Monitor Hierarchy On Orbit = true");
-
-            // The importer's own stamp is not ours to remove: it still guards the one-time
-            // pre-split import on this profile.
-            AssertContains(result, "LegacyConfigImportVersion = 1");
-
-            // Every numbered section is gone, the retired ending keys with them, and the runtime
-            // bookkeeping key that was never a setting.
-            AssertDoesNotContain(result, "[70 - Quota Progression");
-            AssertDoesNotContain(result, "[71 - Monitor Takeover");
-            AssertDoesNotContain(result, "[72 - Monitor Takeover");
-            AssertDoesNotContain(result, "[73 - Monitor Takeover");
-            AssertDoesNotContain(result, "[79 - Monitor Takeover");
-            AssertDoesNotContain(result, "Survival Duration");
-            AssertDoesNotContain(result, "Ending Enabled");
-            AssertDoesNotContain(result, "ConfiguredMilestones");
-
-            string[] backups = Directory.GetFiles(
-                root,
-                MonitorTakeoverConfigMigration.DestinationFileName
-                    + ".pre-schema-v" + MonitorTakeoverConfigSchemaMigration.CurrentSchemaVersion + "-*.bak");
-            Assert(backups.Length == 1, "The takeover schema migration did not leave exactly one backup.");
-            AssertContains(File.ReadAllText(backups[0]), "[71 - Monitor Takeover - Shared]");
-
-            string before = Sha256(destination);
-            var repeatConfig = new ConfigFile();
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(repeatConfig, new ManualLogSource());
-            Assert(before == Sha256(destination), "The takeover schema migration was not stable on repeat.");
-            Assert(repeatConfig.ReloadCount == 0, "A stable takeover repeat run must not reload.");
-            Assert(
-                Directory.GetFiles(root, MonitorTakeoverConfigMigration.DestinationFileName + ".pre-schema-v*.bak").Length == 1,
-                "A stable takeover repeat run wrote a second backup.");
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("70 - Quota Progression - Quota 01", "GrantGroupCredits", "111"),
+                ("71 - Monitor Takeover - Shared", "Takeover Duration", "37"),
+                ("71 - Monitor Takeover - Shared", "DefaultMediaFile", "intro.mp4"),
+                ("Audio", "Soundtrack", "theme.mp3"),
+                ("Audio", "SoundtrackMode", "Replace"),
+                ("Media", "MediaPerMonitor", "a.mp4;https://youtu.be/x"),
+                ("Media", "MaxVideosAtOnce", "4"));
+            AssertTakeoverMigratedOnce("takeover-numbered", root, original, config, log, moved: 3, dropped: 2);
         }
 
         /// <summary>
-        /// #714 case (c): a config already in the plain layout, from a build that predates the
-        /// schema stamp, gets the stamp and keeps every value exactly where it is.
-        /// </summary>
-        /// <summary>
-        /// #861: a v1 plain-section file. Every customized value crosses to its new name and the
+        /// A v1 plain-section file. Every customized value crosses to its new name and the
         /// old names vanish; per-quota MediaFile becomes Media with an existing Media winning; the
         /// per-monitor toggle that was OFF leaves MediaPerMonitor blank rather than switching the
         /// feature on; the retired Mask Man key is dropped; the second launch is byte-identical.
@@ -1596,7 +746,7 @@ namespace Y4NGZCompany
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-            string destination = Path.Combine(root, MonitorTakeoverConfigMigration.DestinationFileName);
+            string destination = Path.Combine(root, MonitorTakeoverConfigSchemaMigration.DestinationFileName);
             File.WriteAllText(destination,
                 "[00 - Migration]\n" +
                 "ConfigSchemaVersion = 1\n\n" +
@@ -1626,7 +776,7 @@ namespace Y4NGZCompany
 
             var config = new ConfigFile();
             var log = new ManualLogSource();
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(config, log);
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(config, log);
 
             string result = File.ReadAllText(destination);
             Assert(log.Errors.Count == 0, "The takeover schema v2 migration emitted an error.");
@@ -1671,12 +821,12 @@ namespace Y4NGZCompany
             }
 
             string before = Sha256(destination);
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(new ConfigFile(), new ManualLogSource());
             Assert(before == Sha256(destination), "The schema v2 migration was not stable on its second run.");
         }
 
         /// <summary>
-        /// #861: a file already written under the v2 names but not yet stamped (a build that bound
+        /// A file already written under the v2 names but not yet stamped (a build that bound
         /// the new names before this migration existed, or a hand-edited file) is stamped and
         /// nothing else: no value moves, nothing is dropped.
         /// </summary>
@@ -1684,7 +834,7 @@ namespace Y4NGZCompany
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-            string destination = Path.Combine(root, MonitorTakeoverConfigMigration.DestinationFileName);
+            string destination = Path.Combine(root, MonitorTakeoverConfigSchemaMigration.DestinationFileName);
             File.WriteAllText(destination,
                 "[Audio]\n" +
                 "VoiceFiles = x.wav\n" +
@@ -1697,7 +847,7 @@ namespace Y4NGZCompany
 
             var config = new ConfigFile();
             var log = new ManualLogSource();
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(config, log);
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(config, log);
 
             string result = File.ReadAllText(destination);
             Assert(log.Errors.Count == 0, "Stamping a v2-named takeover config emitted an error.");
@@ -1712,300 +862,483 @@ namespace Y4NGZCompany
                 "A file already under the v2 names should have been stamped without moving or dropping anything.");
         }
 
+        /// <summary>
+        /// A config already in the plain layout, from a build that predates the schema stamp, gets
+        /// the stamp and keeps every value where it is; only the import stamp goes.
+        /// </summary>
         private static void TestTakeoverSchema1StampsAFreshConfig(string root)
         {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            string destination = Path.Combine(root, MonitorTakeoverConfigMigration.DestinationFileName);
-            File.WriteAllText(destination,
+            const string original =
                 "[00 - Split Migration]\n" +
                 "LegacyConfigImportVersion = 1\n\n" +
                 "[General]\n" +
                 "Takeover Duration = 21\n\n" +
                 "[Quota 4]\n" +
-                "GrantGroupCredits = 500\n");
-
+                "GrantGroupCredits = 500\n";
             var config = new ConfigFile();
             var log = new ManualLogSource();
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(config, log);
+            string destination = MigrateTakeoverFile(root, original, config, log);
 
-            string result = File.ReadAllText(destination);
-            Assert(log.Errors.Count == 0, "Stamping a plain-layout takeover config emitted an error.");
-            AssertContains(result, TakeoverSchemaLine);
-            AssertContains(result, "Takeover Duration = 21");
-            AssertContains(result, "[Quota 4]");
-            AssertContains(result, "GrantGroupCredits = 500");
-            AssertContains(result, "LegacyConfigImportVersion = 1");
-            Assert(log.Infos.Exists(line => line.Contains("moved=0", StringComparison.Ordinal)
-                    && line.Contains("dropped=0", StringComparison.Ordinal)),
-                "A plain-layout config should have been stamped without moving or dropping anything.");
-
-            string before = Sha256(destination);
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            Assert(before == Sha256(destination), "Stamping a plain-layout takeover config was not stable.");
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("General", "Takeover Duration", "21"),
+                ("Quota 4", "GrantGroupCredits", "500"));
+            AssertTakeoverMigratedOnce("takeover-plain-unstamped", root, original, config, log, moved: 0, dropped: 1);
         }
 
         /// <summary>
-        /// #714 case (d): the upgrade path that skips every intermediate build. The profile has the
-        /// pre-split shared <c>com.y4ngz.company.cfg</c> and no takeover config at all, so the
-        /// split importer and the schema pass run back to back on the same launch. The importer's
-        /// map targets the plain sections directly, so the numbered names never appear in the
-        /// destination even for one write.
+        /// A schema v2 file shaped as BepInEx writes it, with both retired keys. Both go; every other
+        /// key keeps its value, including an empty one and one whose value holds '='. BepInEx's
+        /// comments are not carried: it writes them back on its next save.
         /// </summary>
-        private static void TestTakeoverPreSplitProfileLandsInPlainSections(string root)
+        private static void TestTakeoverSchema3PrunesBothRetiredKeys(string root)
         {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            string destination = Path.Combine(root, MonitorTakeoverConfigMigration.DestinationFileName);
-            File.WriteAllText(Target(root),
-                "[70 - Quota Progression - Shared]\n" +
-                "EnableQuotaProgression = false\n\n" +
-                "[70 - Quota Progression - Quota 07]\n" +
-                "GrantTokensPerPlayer = 8\n\n" +
-                "[71 - Monitor Takeover - Shared]\n" +
-                "AlarmAudioFile = klaxon.ogg\n" +
-                "CeremonyRestoreStatic = false\n\n" +
-                "[72 - Monitor Takeover - Presentation]\n" +
-                "Mumble Volume = 0.1\n\n" +
-                // The pre-fold flat spellings the monolith also carried.
-                "[Settings]\n" +
-                "Orbit Delay = 6\n" +
-                "Override Fifth Monitor = false\n\n" +
-                "[Ending]\n" +
-                "Survival Duration = 700\n\n" +
+            const string original =
+                "## Settings file was created by plugin Monitor Takeover v1.0.0\n" +
+                "## Plugin GUID: com.y4ngz.company.monitortakeover\n\n" +
+                "[00 - Migration]\n\n" +
+                "ConfigSchemaVersion = 2\n\n" +
+                "[00 - Split Migration]\n\n" +
+                "LegacyConfigImportVersion = 1\n\n" +
+                "[Audio]\n\n" +
+                "## Volume of the mumbled voice lines that play under the typed dialogue (0 = silent, 1 = full).\n" +
+                "# Setting type: Single\n" +
+                "# Default value: 0.6\n" +
+                "# Acceptable value range: From 0 to 1\n" +
+                "VoiceVolume = 0.25\n\n" +
+                "[Diagnostics]\n\n" +
+                "## Writes the full MonitorWall hierarchy to the BepInEx log whenever the ship reaches orbit.\n" +
+                "# Setting type: Boolean\n" +
+                "# Default value: false\n" +
+                "Dump Monitor Hierarchy On Orbit = true\n\n" +
+                "## Log detailed bundle asset names during startup. Leave false for normal play.\n" +
+                "# Setting type: Boolean\n" +
+                "# Default value: false\n" +
+                "Verbose Logging = true\n\n" +
+                "[General]\n\n" +
+                "Takeover Duration = 30\n\n" +
+                "[Media]\n\n" +
+                "LoopVideo = false\n" +
+                "MediaForAllQuotas = \n" +
+                "MediaPerMonitor = a.mp4;https://youtu.be/x?t=1\n\n" +
+                "[Quota 3]\n\n" +
+                "Media = three.png\n";
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            string destination = MigrateTakeoverFile(root, original, config, log);
+
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Audio", "VoiceVolume", "0.25"),
+                ("Diagnostics", "Verbose Logging", "true"),
+                ("General", "Takeover Duration", "30"),
+                ("Media", "LoopVideo", "false"),
+                ("Media", "MediaForAllQuotas", ""),
+                ("Media", "MediaPerMonitor", "a.mp4;https://youtu.be/x?t=1"),
+                ("Quota 3", "Media", "three.png"));
+            AssertTakeoverMigratedOnce("takeover-v2-both", root, original, config, log, moved: 0, dropped: 2);
+        }
+
+        /// <summary>
+        /// A schema v2 file with neither retired key still gets the current stamp, and nothing else
+        /// changes.
+        /// </summary>
+        private static void TestTakeoverSchema3StampsAV2FileWithoutRetiredKeys(string root)
+        {
+            const string original =
+                "[00 - Migration]\n" +
+                "ConfigSchemaVersion = 2\n\n" +
                 "[Diagnostics]\n" +
-                "Verbose Logging = true\n");
-
+                "Verbose Logging = false\n\n" +
+                "[General]\n" +
+                "Enabled = true\n";
             var config = new ConfigFile();
             var log = new ManualLogSource();
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(config, log);
+            string destination = MigrateTakeoverFile(root, original, config, log);
 
-            string result = File.ReadAllText(destination);
-            Assert(log.Errors.Count == 0, "The pre-split takeover upgrade emitted an error.");
-            AssertContains(result, TakeoverSchemaLine);
-            AssertContains(result, "LegacyConfigImportVersion = 1");
-            AssertContains(result, "[General]");
-            AssertContains(result, "EnableQuotaProgression = false");
-            AssertContains(result, "Orbit Delay = 6");
-            AssertContains(result, "[Quota 7]");
-            AssertContains(result, "GrantTokensPerPlayer = 8");
-            AssertContains(result, "[Audio]");
-            // #861: the importer speaks the v1 names; the schema pass renames them on the way in.
-            AssertContains(result, "AlarmFile = klaxon.ogg");
-            AssertContains(result, "VoiceVolume = 0.1");
-            AssertContains(result, "[Rewards Ceremony]");
-            AssertContains(result, "CeremonyRestoreStatic = false");
-            AssertContains(result, "[Presentation]");
-            AssertContains(result, "Override Additional Monitors = false");
-            AssertContains(result, "[Diagnostics]");
-            AssertContains(result, "Verbose Logging = true");
-            AssertDoesNotContain(result, "[70 - Quota Progression");
-            AssertDoesNotContain(result, "[71 - Monitor Takeover");
-            AssertDoesNotContain(result, "[72 - Monitor Takeover");
-            AssertDoesNotContain(result, "Survival Duration");
-            AssertDoesNotContain(result, "Override Fifth Monitor");
-
-            string before = Sha256(destination);
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
-            Assert(before == Sha256(destination), "The pre-split takeover upgrade was not stable on repeat.");
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Diagnostics", "Verbose Logging", "false"),
+                ("General", "Enabled", "true"));
+            AssertTakeoverMigratedOnce("takeover-v2-neither", root, original, config, log, moved: 0, dropped: 0);
         }
 
         /// <summary>
-        /// #684: the "78 - Ship Systems - " prefix left every section in the config manager
-        /// repeating the plugin header above it. Dropping it is a rename of live sections, so the
-        /// migration has to move VALUES, not just headers.
-        ///
-        /// <para>The load-bearing case is the generated one. <c>Fuel Moon Prices</c> and
-        /// <c>Fuel Constellations</c> get one key per installed moon/constellation, so their key
-        /// names do not exist at compile time and a fixed key list could not carry them. The
-        /// per-moon price asserted below is exactly the edit a key-by-key remap would drop on the
-        /// floor while every fixed binding appeared to migrate fine.</para>
-        ///
-        /// <para>Y4NGZTerminalUpgrades' <c>78 - Ship Systems - Monitor Row</c> is seeded here too:
-        /// it shares the prefix but belongs to another plugin, and renaming it would move a section
-        /// out from under the migration that imports it by that exact name.</para>
+        /// A schema v1 file with the dump key takes the schema v2 renames and loses the dump key on
+        /// the same launch, with one backup and one reload.
         /// </summary>
-        private static void TestShipSystemsSectionRename(string root)
+        private static void TestTakeoverSchema1DumpKeyGoesAfterTheRenames(string root)
         {
-            Directory.CreateDirectory(root);
-            Paths.ConfigPath = root;
-            string destination = Path.Combine(root, ShipSystemsConfigMigration.DestinationFileName);
-
-            File.WriteAllText(destination,
-                "[78 - Ship Systems - Shared]\n" +
-                "## A BepInEx description block that must survive the rename.\n" +
-                "Enabled = true\n\n" +
-                "[78 - Ship Systems - Fuel]\n" +
-                "Fuel Tank Size = 321\n\n" +
-                "[78 - Ship Systems - Fuel Moon Prices]\n" +
-                "Titan = 41.5\n" +
-                "41 Experimentation = 3\n\n" +
-                "[78 - Ship Systems - Fuel Constellations]\n" +
-                "Orion = 19\n\n" +
-                "[78 - Ship Systems - Fuel Monitor]\n" +
-                "GeneralImprovementsSlot = Screen4\n\n" +
-                "[78 - Ship Systems - Battery]\n" +
-                "Hits To Break = 19\n\n" +
-                "[78 - Ship Systems - Monitor Row]\n" +
-                "Enabled = false\n\n" +
-                "[00 - Split Migration]\n" +
-                "LegacyConfigImportVersion = 1\n");
-
+            const string original =
+                "[00 - Migration]\n" +
+                "ConfigSchemaVersion = 1\n\n" +
+                "[Audio]\n" +
+                "MumbleAudioFiles = a.wav,b.wav\n\n" +
+                "[Diagnostics]\n" +
+                "Dump Monitor Hierarchy On Orbit = true\n" +
+                "Verbose Logging = true\n";
             var config = new ConfigFile();
             var log = new ManualLogSource();
-            ShipSystemsConfigMigration.MigrateConfigSafely(config, log);
+            string destination = MigrateTakeoverFile(root, original, config, log);
 
-            string result = File.ReadAllText(destination);
-            AssertContains(result, "[Shared]");
-            AssertContains(result, "[Fuel]");
-            AssertContains(result, "[Fuel Moon Prices]");
-            AssertContains(result, "[Fuel Constellations]");
-            AssertContains(result, "[Fuel Monitor]");
-            AssertContains(result, "[Battery]");
-
-            // Every value moved with its section — the two generated per-moon keys and the
-            // per-constellation key included, none of which the migration can name up front.
-            AssertContains(result, "Enabled = true");
-            AssertContains(result, "Fuel Tank Size = 321");
-            AssertContains(result, "Titan = 41.5");
-            AssertContains(result, "41 Experimentation = 3");
-            AssertContains(result, "Orion = 19");
-            AssertContains(result, "GeneralImprovementsSlot = Screen4");
-            AssertContains(result, "Hits To Break = 19");
-            AssertContains(result, "## A BepInEx description block that must survive the rename.");
-
-            // No Ship Systems section keeps the prefix, and the import stamp is untouched.
-            AssertDoesNotContain(result, "[78 - Ship Systems - Shared]");
-            AssertDoesNotContain(result, "[78 - Ship Systems - Fuel]");
-            AssertDoesNotContain(result, "[78 - Ship Systems - Fuel Moon Prices]");
-            AssertDoesNotContain(result, "[78 - Ship Systems - Fuel Constellations]");
-            AssertDoesNotContain(result, "[78 - Ship Systems - Fuel Monitor]");
-            AssertDoesNotContain(result, "[78 - Ship Systems - Battery]");
-            AssertContains(result, "LegacyConfigImportVersion = 1");
-
-            // Another plugin's section keeps its legacy spelling, because another plugin's
-            // migration still imports it by that name.
-            AssertContains(result, "[78 - Ship Systems - Monitor Row]");
-
-            // The rename wrote, so BepInEx must be told — otherwise its orphan set still holds the
-            // old entries and writes them straight back out on the next Save().
-            Assert(config.ReloadCount == 1, "The #684 rename must reload the config it rewrote.");
-            Assert(log.Errors.Count == 0, "The #684 rename emitted an error.");
-
-            // Idempotence: the old headers are gone from the file, so a second launch finds
-            // nothing to rename and writes nothing at all. No stamp is involved.
-            string before = Sha256(destination);
-            var repeat = new ConfigFile();
-            ShipSystemsConfigMigration.MigrateConfigSafely(repeat, new ManualLogSource());
-            Assert(before == Sha256(destination), "A second run rewrote the already-renamed config.");
-            Assert(repeat.ReloadCount == 0, "A second run reloaded a config it did not change.");
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Audio", "VoiceFiles", "a.wav,b.wav"),
+                ("Diagnostics", "Verbose Logging", "true"));
+            AssertTakeoverMigratedOnce("takeover-v1-dump", root, original, config, log, moved: 1, dropped: 1);
         }
 
         /// <summary>
-        /// A profile that somehow holds BOTH spellings of one section — a config hand-merged from
-        /// two installs, say. The live value must win and the stale duplicate must vanish rather
-        /// than be appended, or every launch would resurrect an edit the player already replaced.
+        /// The file <see cref="TestTakeoverSchema3PrunesBothRetiredKeys"/> left is at the current
+        /// schema, so the next launch leaves it byte-identical: no reload, no second backup, no log
+        /// line.
         /// </summary>
-        private static void TestShipSystemsSectionRenameMergesOntoCurrentNames(string root)
+        private static void TestTakeoverSchema3RepeatRunIsStable(string root)
         {
-            Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-            string destination = Path.Combine(root, ShipSystemsConfigMigration.DestinationFileName);
-
-            // The legacy copy is FIRST in the file, so a naive "last one wins" merge would pick
-            // the stale value. Precedence is by name, not by file order.
-            File.WriteAllText(destination,
-                "[78 - Ship Systems - Fuel]\n" +
-                "Fuel Tank Size = 111\n" +
-                "Moon Fuel Cost By Tier = D=6\n\n" +
-                "[Fuel]\n" +
-                "Fuel Tank Size = 999\n\n" +
-                "[78 - Ship Systems - Fuel Moon Prices]\n" +
-                "Titan = 41.5\n\n" +
-                "[Fuel Moon Prices]\n" +
-                "Titan = 88\n" +
-                "Rend = 12\n\n" +
-                "[00 - Split Migration]\n" +
-                "LegacyConfigImportVersion = 1\n");
-
-            var config = new ConfigFile();
-            ShipSystemsConfigMigration.MigrateConfigSafely(config, new ManualLogSource());
-
-            string result = File.ReadAllText(destination);
-            AssertContains(result, "Fuel Tank Size = 999");
-            AssertDoesNotContain(result, "Fuel Tank Size = 111");
-            // A key only the legacy copy had still carries across.
-            AssertContains(result, "Moon Fuel Cost By Tier = D=6");
-            // Same rule for a generated key.
-            AssertContains(result, "Titan = 88");
-            AssertDoesNotContain(result, "Titan = 41.5");
-            AssertContains(result, "Rend = 12");
-            AssertDoesNotContain(result, "[78 - Ship Systems - ");
-            // One [Fuel] header, not two: a duplicate header would let BepInEx re-read the stale
-            // block on the next reload.
-            Assert(CountOccurrences(result, "[Fuel]") == 1, "The merged section was written twice.");
-            Assert(CountOccurrences(result, "[Fuel Moon Prices]") == 1,
-                "The merged generated section was written twice.");
-
+            string destination = Path.Combine(root, MonitorTakeoverConfigSchemaMigration.DestinationFileName);
             string before = Sha256(destination);
-            var repeat = new ConfigFile();
-            ShipSystemsConfigMigration.MigrateConfigSafely(repeat, new ManualLogSource());
-            Assert(before == Sha256(destination), "The merge was not stable on a second run.");
-            Assert(repeat.ReloadCount == 0, "A stable merge must not reload.");
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(config, log);
+
+            Assert(Sha256(destination) == before, "takeover-repeat: a file at the current schema was rewritten.");
+            Assert(config.ReloadCount == 0, $"takeover-repeat: expected no reload, got {config.ReloadCount}.");
+            Assert(TakeoverBackupCount(root) == 1, $"takeover-repeat: expected the one earlier backup, got {TakeoverBackupCount(root)}.");
+            Assert(log.Infos.Count == 0 && log.Warnings.Count == 0 && log.Errors.Count == 0,
+                "takeover-repeat: a file at the current schema logged.");
         }
 
         /// <summary>
-        /// A fresh install, or any config already written by the post-#684 build: byte-for-byte
-        /// untouched, with no reload. This is the assertion that keeps the rename from becoming a
-        /// launch-time rewrite of every player's config forever.
+        /// A fresh install has no takeover file. The migration writes one holding only its header and
+        /// the current stamp, with no backup (there was nothing to replace), one reload and one Info line.
         /// </summary>
-        private static void TestShipSystemsCurrentSectionNamesAreLeftAlone(string root)
+        private static void TestTakeoverFreshInstallGetsStampOnly(string root)
         {
             Directory.CreateDirectory(root);
             Paths.ConfigPath = root;
-            string destination = Path.Combine(root, ShipSystemsConfigMigration.DestinationFileName);
-
-            string body =
-                "[Shared]\n" +
-                "Enabled = true\n\n" +
-                "[Fuel]\n" +
-                "Fuel Tank Size = 321\n\n" +
-                "[Fuel Moon Prices]\n" +
-                "Titan = 41.5\n\n" +
-                "[Battery]\n" +
-                "Hits To Break = 19\n\n" +
-                "[00 - Split Migration]\n" +
-                "LegacyConfigImportVersion = 1\n";
-            File.WriteAllText(destination, body);
-
             var config = new ConfigFile();
             var log = new ManualLogSource();
-            ShipSystemsConfigMigration.MigrateConfigSafely(config, log);
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(config, log);
 
-            Assert(File.ReadAllText(destination) == body,
-                "A config already on the #684 names was rewritten.");
-            Assert(config.ReloadCount == 0, "A config with nothing to migrate must not reload.");
-            Assert(log.Errors.Count == 0 && log.Infos.Count == 0,
-                "A config with nothing to migrate should produce no migration noise.");
+            string written = File.ReadAllText(Path.Combine(root, MonitorTakeoverConfigSchemaMigration.DestinationFileName));
+            string expected =
+                "## Y4NGZ Monitor Takeover configuration. Renamed settings are carried over and retired ones removed automatically.\r\n" +
+                "\r\n" +
+                "[00 - Migration]\r\n" +
+                "ConfigSchemaVersion = " + TakeoverSchemaValue + "\r\n";
+            Assert(written == expected, $"takeover-fresh-install: expected only the header and the stamp, got '{written}'.");
+            Assert(Directory.GetFiles(root).Length == 1, "takeover-fresh-install: a new file must leave no backup or temp file.");
+            AssertTakeoverMigratedOnce("takeover-fresh-install", root, null, config, log, moved: 0, dropped: 0);
         }
 
-        private static void TestShipPlayerSchema(string root)
+        /// <summary>
+        /// A schema 3 file with one old <c>Enable</c> / <c>TakeoverEnabled</c> pair in <c>[Quota 1]</c>.
+        /// Both keys go and <c>Mode</c> takes the value the pair maps to. The sibling <c>Media</c>
+        /// is kept, or emptied (and counted as blanked) when <c>Enable</c> is false.
+        /// </summary>
+        private static void AssertTakeoverModeRow(string root, string enable, string takeover, string expected)
         {
-            Directory.CreateDirectory(root); Paths.ConfigPath=root;
-            string path=Path.Combine(root,ShipSystemsConfigMigration.DestinationFileName);
-            string original="[00 - Split Migration]\nLegacyConfigImportVersion = 1\n[Fuel]\nTank Size = 175\n[Battery]\nHits To Break = 11\n[74 - Terminal - Shared]\nEnabled = false\n";
-            File.WriteAllText(path,original);
-            File.WriteAllText(Path.Combine(root,"com.y4ngz.company.terminalupgrades.cfg"),"[00 - Split Migration]\nLegacyConfigImportVersion = 1\n");
-            var config=new ConfigFile {ConfigFilePath=path}; var log=new ManualLogSource();
-            ShipSystemsConfigMigration.MigrateConfigSafely(config,log);
-            string result=File.ReadAllText(path);
-            Assert(result.Contains("Tank Capacity = 175")&&result.Contains("Hits to Break = 11"),"Actual migration must preserve player values.");
-            Assert(!result.Contains("[74 - Terminal - Shared]"),"Already imported terminal copies must be removed.");
-            Assert(File.ReadAllText(path+".pre-player-config-v2.bak")==original,"Full original backup must be exact.");
-            int reloads=config.ReloadCount;
-            ShipSystemsConfigMigration.MigrateConfigSafely(config,log);
-            Assert(File.ReadAllText(path)==result&&config.ReloadCount==reloads,"Repeat actual migration must be stable.");
-            Assert(File.ReadAllText(path+".pre-player-config-v2.bak")==original,"Repeat migration cannot overwrite backup.");
+            string row = "takeover-v4-" + enable + "-" + takeover;
+            string original =
+                "[00 - Migration]\n" +
+                "ConfigSchemaVersion = 3\n\n" +
+                "[Quota 1]\n" +
+                "Enable = " + enable + "\n" +
+                "TakeoverEnabled = " + takeover + "\n" +
+                "Media = one.png\n";
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            string destination = MigrateTakeoverFile(root, original, config, log);
+            bool disabled = enable == "false";
+
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Quota 1", "Mode", expected),
+                ("Quota 1", "Media", disabled ? "" : "one.png"));
+            AssertTakeoverMigratedTwice(row, root, destination, original, config, log, moved: 1, dropped: 0, blanked: disabled ? 1 : 0);
+        }
+
+        private static void TestTakeoverSchemaV4_EnableTrueTakeoverTrue_BecomesTakeoverAndRewards(string root) =>
+            AssertTakeoverModeRow(root, "true", "true", "TakeoverAndRewards");
+
+        private static void TestTakeoverSchemaV4_EnableTrueTakeoverFalse_BecomesRewardsOnly(string root) =>
+            AssertTakeoverModeRow(root, "true", "false", "RewardsOnly");
+
+        private static void TestTakeoverSchemaV4_EnableFalseTakeoverTrue_BecomesTakeoverOnly(string root) =>
+            AssertTakeoverModeRow(root, "false", "true", "TakeoverOnly");
+
+        private static void TestTakeoverSchemaV4_EnableFalseTakeoverFalse_BecomesTakeoverOnly(string root) =>
+            AssertTakeoverModeRow(root, "false", "false", "TakeoverOnly");
+
+        /// <summary>
+        /// A missing or unparseable switch counts as true, the old default: a lone
+        /// <c>TakeoverEnabled = false</c> keeps the rewards, and an unparseable <c>Enable</c> with
+        /// <c>TakeoverEnabled</c> missing keeps both. A section holding neither key gets no Mode.
+        /// </summary>
+        private static void TestTakeoverSchemaV4_MissingOrUnparseableSwitchCountsAsTrue(string root)
+        {
+            const string original =
+                "[00 - Migration]\n" +
+                "ConfigSchemaVersion = 3\n\n" +
+                "[Quota 1]\n" +
+                "TakeoverEnabled = false\n\n" +
+                "[Quota 2]\n" +
+                "Enable = maybe\n\n" +
+                "[Quota 3]\n" +
+                "Media = three.png\n";
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            string destination = MigrateTakeoverFile(root, original, config, log);
+
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Quota 1", "Mode", "RewardsOnly"),
+                ("Quota 2", "Mode", "TakeoverAndRewards"),
+                ("Quota 3", "Media", "three.png"));
+            AssertTakeoverMigratedTwice("takeover-v4-switch-fallback", root, destination, original, config, log, moved: 2, dropped: 0);
+        }
+
+        /// <summary>
+        /// A <c>Mode</c> already in the section wins: the value stays and the old keys still go,
+        /// each counted as dropped.
+        /// </summary>
+        private static void TestTakeoverSchemaV4_ExistingModeIsKeptAndOldKeysGo(string root)
+        {
+            const string original =
+                "[00 - Migration]\n" +
+                "ConfigSchemaVersion = 3\n\n" +
+                "[Quota 1]\n" +
+                "Enable = false\n" +
+                "Mode = Nothing\n\n" +
+                "[Quota 2]\n" +
+                "Enable = true\n" +
+                "TakeoverEnabled = false\n" +
+                "Mode = TakeoverOnly\n";
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            string destination = MigrateTakeoverFile(root, original, config, log);
+
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Quota 1", "Mode", "Nothing"),
+                ("Quota 2", "Mode", "TakeoverOnly"));
+            AssertTakeoverMigratedTwice("takeover-v4-mode-kept", root, destination, original, config, log, moved: 0, dropped: 3);
+        }
+
+        /// <summary>
+        /// An <c>Enable = false</c> section becomes <c>TakeoverOnly</c> with <paramref name="key"/>
+        /// set to empty (the key stays), so it keeps the built-in presentation it played; the
+        /// <c>Enable = true</c> section in the same file keeps its value.
+        /// </summary>
+        private static void AssertTakeoverDisabledPresentationRow(string root, string key, string value)
+        {
+            string row = "takeover-v4-blank-" + key;
+            string original =
+                "[00 - Migration]\n" +
+                "ConfigSchemaVersion = 3\n\n" +
+                "[Quota 1]\n" +
+                "Enable = false\n" +
+                key + " = " + value + "\n\n" +
+                "[Quota 2]\n" +
+                "Enable = true\n" +
+                key + " = " + value + "\n";
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            string destination = MigrateTakeoverFile(root, original, config, log);
+
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Quota 1", "Mode", "TakeoverOnly"),
+                ("Quota 1", key, ""),
+                ("Quota 2", "Mode", "TakeoverAndRewards"),
+                ("Quota 2", key, value));
+            AssertTakeoverMigratedTwice(row, root, destination, original, config, log, moved: 2, dropped: 0, blanked: 1);
+        }
+
+        private static void TestTakeoverSchemaV4_EnableFalseBlanksDialogue(string root) =>
+            AssertTakeoverDisabledPresentationRow(root, "Dialogue", "Quota met. Stand by.");
+
+        private static void TestTakeoverSchemaV4_EnableFalseBlanksDialogueFile(string root) =>
+            AssertTakeoverDisabledPresentationRow(root, "DialogueFile", "quota.txt");
+
+        private static void TestTakeoverSchemaV4_EnableFalseBlanksMedia(string root) =>
+            AssertTakeoverDisabledPresentationRow(root, "Media", "quota.mp4");
+
+        /// <summary>
+        /// A section that already has a <c>Mode</c> keeps its dialogue and media even with
+        /// <c>Enable = false</c>: only a converted section is blanked.
+        /// </summary>
+        private static void TestTakeoverSchemaV4_ExistingModeKeepsDialogueAndMedia(string root)
+        {
+            const string original =
+                "[00 - Migration]\n" +
+                "ConfigSchemaVersion = 3\n\n" +
+                "[Quota 1]\n" +
+                "Enable = false\n" +
+                "Mode = TakeoverOnly\n" +
+                "Dialogue = Quota met.\n" +
+                "DialogueFile = quota.txt\n" +
+                "Media = quota.mp4\n";
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            string destination = MigrateTakeoverFile(root, original, config, log);
+
+            AssertEntries(destination,
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Quota 1", "Mode", "TakeoverOnly"),
+                ("Quota 1", "Dialogue", "Quota met."),
+                ("Quota 1", "DialogueFile", "quota.txt"),
+                ("Quota 1", "Media", "quota.mp4"));
+            AssertTakeoverMigratedTwice("takeover-v4-mode-keeps-presentation", root, destination, original, config, log, moved: 0, dropped: 1);
+        }
+
+        /// <summary>
+        /// A <c>[Quota 1]</c> reward pair (credits null: the key is absent) on a schema 3 file.
+        /// Only the old default pair, 3 tokens and 0 credits, moves to 0 and 100.
+        /// </summary>
+        private static void AssertTakeoverRewardRow(
+            string root, string row, string tokens, string credits, string expectedTokens, string expectedCredits, int moved)
+        {
+            string original =
+                "[00 - Migration]\n" +
+                "ConfigSchemaVersion = 3\n\n" +
+                "[Quota 1]\n" +
+                "GrantTokensPerPlayer = " + tokens + "\n" +
+                (credits == null ? string.Empty : "GrantGroupCredits = " + credits + "\n");
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            string destination = MigrateTakeoverFile(root, original, config, log);
+
+            var expected = new System.Collections.Generic.List<(string Section, string Key, string Value)>
+            {
+                ("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue),
+                ("Quota 1", "GrantTokensPerPlayer", expectedTokens),
+            };
+            if (credits != null)
+                expected.Add(("Quota 1", "GrantGroupCredits", expectedCredits));
+            AssertEntries(destination, expected.ToArray());
+            AssertTakeoverMigratedTwice(row, root, destination, original, config, log, moved, dropped: 0);
+        }
+
+        private static void TestTakeoverSchemaV4_OldRewardDefaultsBecomeTheNewOnes(string root) =>
+            AssertTakeoverRewardRow(root, "takeover-v4-rewards-old-defaults", "3", "0", "0", "100", moved: 1);
+
+        private static void TestTakeoverSchemaV4_CustomCreditsKeepTheOldTokenDefault(string root) =>
+            AssertTakeoverRewardRow(root, "takeover-v4-rewards-custom-credits", "3", "50", "3", "50", moved: 0);
+
+        private static void TestTakeoverSchemaV4_ZeroTokensZeroCreditsStayAsWritten(string root) =>
+            AssertTakeoverRewardRow(root, "takeover-v4-rewards-zero-zero", "0", "0", "0", "0", moved: 0);
+
+        private static void TestTakeoverSchemaV4_LoneTokensKeyIsNotChanged(string root) =>
+            AssertTakeoverRewardRow(root, "takeover-v4-rewards-lone-tokens", "3", null, "3", null, moved: 0);
+
+        // The quota sections a published build writes, as (section, key, value) entries. Quota 2 is
+        // switched off (the 1.0.0 file gives it two.mp4), Quota 3 holds 5 tokens, Quota 4 holds a media
+        // file. migrated: true gives the entries the schema v4 migration leaves, where Quota 2's media
+        // is empty; stamp 1 is 1.0.0 (MediaFile, no UnlockMoons), stamp 2
+        // is 1.0.1 and 1.1.0 (Media, UnlockMoons).
+        private static System.Collections.Generic.List<(string Section, string Key, string Value)> ReleasedTakeoverEntries(
+            int stamp, bool migrated)
+        {
+            var entries = new System.Collections.Generic.List<(string Section, string Key, string Value)>
+            {
+                ("General", "Takeover Duration", "30"),
+            };
+            for (int quota = 1; quota <= 9; quota++)
+            {
+                string section = MonitorTakeoverConfigSchemaMigration.QuotaSection(quota);
+                bool disabled = quota == 2;
+                bool customTokens = quota == 3;
+                if (migrated)
+                    entries.Add((section, "Mode", disabled ? "TakeoverOnly" : "TakeoverAndRewards"));
+                else
+                    entries.Add((section, "Enable", disabled ? "false" : "true"));
+                entries.Add((section, "Dialogue", ""));
+                entries.Add((section, "DialogueFile", ""));
+                string media = quota == 4 ? "four.mp4" : stamp == 1 && !migrated && disabled ? "two.mp4" : "";
+                entries.Add((section, stamp == 1 && !migrated ? "MediaFile" : "Media", media));
+                entries.Add((section, "UnlockContracts", "false"));
+                entries.Add((section, "UnlockShipUpgradePurchases", "false"));
+                entries.Add((section, "UnlockConstellations", "false"));
+                entries.Add((section, "UnlockSuits", "false"));
+                entries.Add((section, "UnlockStoreItems", "false"));
+                if (stamp >= 2)
+                    entries.Add((section, "UnlockMoons", "false"));
+                entries.Add((section, "GrantTokensPerPlayer", customTokens ? "5" : migrated ? "0" : "3"));
+                entries.Add((section, "GrantGroupCredits", customTokens ? "0" : migrated ? "100" : "0"));
+                entries.Add((section, "GrantShipFuel", "0"));
+            }
+            return entries;
+        }
+
+        private static string RenderTakeoverFile(
+            int stamp, System.Collections.Generic.List<(string Section, string Key, string Value)> entries)
+        {
+            var text = new System.Text.StringBuilder();
+            text.Append("## Settings file was created by plugin Monitor Takeover\n\n");
+            text.Append("[00 - Migration]\n\nConfigSchemaVersion = ")
+                .Append(stamp.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+            string section = null;
+            foreach ((string entrySection, string key, string value) in entries)
+            {
+                if (entrySection != section)
+                {
+                    text.Append("\n[").Append(entrySection).Append("]\n\n");
+                    section = entrySection;
+                }
+                text.Append(key).Append(" = ").Append(value).Append('\n');
+            }
+            return text.ToString();
+        }
+
+        // A full file as a published build writes it reaches schema 4 in one pass: every section gets
+        // a Mode (Quota 2, switched off, is TakeoverOnly), no Enable survives, the untouched reward
+        // pairs move to 0 tokens and 100 credits, Quota 3's custom 5 tokens stay with its 0 credits,
+        // and 1.0.0's MediaFile becomes Media. The switched-off Quota 2's renamed media is emptied
+        // and counted in blanked. AssertEntries fails on any other difference.
+        private static void AssertTakeoverReleasedFile(string root, string row, int stamp, int moved, int blanked = 0)
+        {
+            string original = RenderTakeoverFile(stamp, ReleasedTakeoverEntries(stamp, migrated: false));
+            var config = new ConfigFile();
+            var log = new ManualLogSource();
+            string destination = MigrateTakeoverFile(root, original, config, log);
+
+            var expected = ReleasedTakeoverEntries(stamp, migrated: true);
+            expected.Add(("00 - Migration", "ConfigSchemaVersion", TakeoverSchemaValue));
+            AssertEntries(destination, expected.ToArray());
+            AssertTakeoverMigratedTwice(row, root, destination, original, config, log, moved, dropped: 0, blanked);
+        }
+
+        // 9 Modes, 9 MediaFile renames and 8 reward pairs (Quota 3 keeps its own). The switched-off
+        // Quota 2 holds two.mp4 under MediaFile: the rename carries it to Media and the v4 step then
+        // empties it (blanked: 1), which fails if the rename is missing or the v4 step runs first.
+        private static void TestTakeoverSchemaV4_Released100File_ReachesTheCurrentLayout(string root) =>
+            AssertTakeoverReleasedFile(root, "takeover-v4-released-1.0.0", stamp: 1, moved: 26, blanked: 1);
+
+        // 9 Modes and 8 reward pairs.
+        private static void TestTakeoverSchemaV4_Released101File_ReachesTheCurrentLayout(string root) =>
+            AssertTakeoverReleasedFile(root, "takeover-v4-released-1.0.1", stamp: 2, moved: 17);
+
+        private static void TestTakeoverSchemaV4_Released110File_ReachesTheCurrentLayout(string root) =>
+            AssertTakeoverReleasedFile(root, "takeover-v4-released-1.1.0", stamp: 2, moved: 17);
+
+        // AssertTakeoverMigratedOnce, then the second launch: the file is byte-identical, with no
+        // reload, no new backup and no log line.
+        private static void AssertTakeoverMigratedTwice(
+            string row, string root, string destination, string original, ConfigFile config, ManualLogSource log, int moved, int dropped,
+            int blanked = 0)
+        {
+            AssertTakeoverMigratedOnce(row, root, original, config, log, moved, dropped, blanked);
+            string before = Sha256(destination);
+            var secondConfig = new ConfigFile();
+            var secondLog = new ManualLogSource();
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(secondConfig, secondLog);
+            Assert(Sha256(destination) == before, row + ": the second launch rewrote the file.");
+            Assert(secondConfig.ReloadCount == 0, $"{row}: the second launch reloaded {secondConfig.ReloadCount} time(s).");
+            Assert(TakeoverBackupCount(root) == 1, $"{row}: the second launch made a backup, got {TakeoverBackupCount(root)}.");
+            Assert(secondLog.Infos.Count == 0 && secondLog.Warnings.Count == 0 && secondLog.Errors.Count == 0,
+                row + ": the second launch logged.");
         }
 
         private static int CountOccurrences(string value, string needle)
@@ -2029,7 +1362,11 @@ namespace Y4NGZCompany
                     new SplitAssemblyRecord("Y4NGZCompany", containsMovedShipSystemsType: true),
                     new SplitAssemblyRecord("Y4NGZShipSystems"),
                     new SplitAssemblyRecord("Y4NGZShipSystems"),
+                    new SplitAssemblyRecord("Bundy"),
+                    new SplitAssemblyRecord("LGUContractHUD"),
                     new SplitAssemblyRecord("LGUShipSystems"),
+                    new SplitAssemblyRecord("LGUTerminal"),
+                    new SplitAssemblyRecord("LGUShop"),
                     new SplitAssemblyRecord("LGUMonitorTakeover")
                 },
                 new[]
@@ -2044,10 +1381,9 @@ namespace Y4NGZCompany
 
             Assert(inspection.PreSplitMonolithLoaded,
                 "Moved implementation types must identify a stale pre-split monolith.");
-            Assert(inspection.LegacyAssemblyNames.Length == 2
-                && inspection.LegacyAssemblyNames[0] == "LGUMonitorTakeover"
-                && inspection.LegacyAssemblyNames[1] == "LGUShipSystems",
-                "Legacy assembly diagnostics were not distinct and deterministic.");
+            Assert(inspection.LegacyAssemblyNames.Length == 1
+                && inspection.LegacyAssemblyNames[0] == "Bundy",
+                "A loaded Bundy assembly must be the only legacy DLL reported; LGU* assemblies are not legacy names.");
             Assert(inspection.DuplicateCanonicalDlls.Length == 2,
                 "Both duplicate canonical DLL filenames must be reported.");
             Assert(inspection.DuplicateLoadedAssemblies.Length == 1
@@ -2068,32 +1404,20 @@ namespace Y4NGZCompany
             Assert(log.Errors.Count == 0, "Exact profile-copy migration emitted an error.");
             string result = File.ReadAllText(Target(root));
             AssertContains(result, CurrentSchemaLine);
-            AssertDoesNotContain(result, "Gate A Diagnostic Only");
-            AssertDoesNotContain(result, "[Phase 0 Diagnostics]");
-            AssertDoesNotContain(result, "[Phase 1.8 Room-Aware Placement]");
-            AssertDoesNotContain(result, "[Dead Drop]");
-            AssertDoesNotContain(result, "[Blacksite]");
-            AssertDoesNotContain(result, "[Contract Balance]");
-            AssertDoesNotContain(result, "[Quota Overhaul]");
-            AssertDoesNotContain(result, "[Escalations.The Stranger]");
-            AssertDoesNotContain(result, "[CCTV Security]");
-            AssertDoesNotContain(result, "[Terminal]");
-            AssertDoesNotContain(result, "[Fuel]");
-            // v16: Contracted's own surface is plain sections now; the numbered
-            // Contracted sections and the Bundy tuning sections are gone, while the
-            // sibling plugins' orphaned import sources remain.
-            AssertContains(result, "[Quota]");
-            AssertContains(result, "[Contracts]");
-            AssertContains(result, "[Escalations]");
-            AssertDoesNotContain(result, "[04 - Quota Overhaul]");
-            AssertDoesNotContain(result, "[91 - Escalations - Stranger]");
-            AssertDoesNotContain(result, "[96 - CCTV Security - Shared]");
-            AssertDoesNotContain(result, "[PairedAnimations]");
-            AssertContains(result, "[74 - Terminal - Shared]");
-            AssertContains(result, "[78 - Ship Systems - Fuel]");
+            // Whatever schema the real profile started at, nothing the v17 and v18
+            // tables retire survives the run.
+            AssertDoesNotContain(result, "[Defuse]");
+            AssertDoesNotContain(result, "Blacksite Decision Core");
+            AssertDoesNotContain(result, "Defuse Debug Logging");
+            AssertDoesNotContain(result, "Path LOS Caller Capture Seconds");
+            AssertDoesNotContain(result, "Blacksite Detail Capture Seconds");
+            AssertDoesNotContain(result, "Held Position Offset (tuning)");
+            AssertDoesNotContain(result, "Held Rotation Offset (tuning)");
+            AssertDoesNotContain(result, "LegacySourceFingerprint");
 
             Console.WriteLine(
-                $"Exact profile schema-v{Y4NGZCompanyConfigMigration.CurrentSchemaVersion} preview: sections={CountConfigSections(result)}, keys={CountConfigKeys(result)}.");
+                $"Exact profile schema-v{Y4NGZCompanyConfigMigration.CurrentSchemaVersion} preview: sections={CountConfigSections(result)}, " +
+                $"keys={CountConfigKeys(result)}, warnings={log.Warnings.Count}.");
             string previewOut = Environment.GetEnvironmentVariable("Y4NGZ_MIGRATION_PREVIEW_OUT");
             if (!string.IsNullOrEmpty(previewOut))
                 File.Copy(Target(root), previewOut, true);
@@ -2106,28 +1430,28 @@ namespace Y4NGZCompany
         }
 
         /// <summary>
-        /// #714: the same exact-profile run for the Monitor Takeover file, on the copy the caller
+        /// The same exact-profile run for the Monitor Takeover file, on the copy the caller
         /// above already made. A real profile's takeover config is the one input this suite cannot
-        /// invent: it carries whatever numbered sections the player's install history left behind,
-        /// including the retired ending, and every key the player actually customized.
+        /// invent: whatever schema it is at, it reaches the current one with no error, keeps its
+        /// plain sections and loses the retired keys.
         /// </summary>
         private static void TestTakeoverProfileCopy(string root)
         {
-            string destination = Path.Combine(root, MonitorTakeoverConfigMigration.DestinationFileName);
+            string destination = Path.Combine(root, MonitorTakeoverConfigSchemaMigration.DestinationFileName);
             if (!File.Exists(destination))
                 return;
 
             var log = new ManualLogSource();
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(new ConfigFile(), log);
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(new ConfigFile(), log);
             Assert(log.Errors.Count == 0, "Exact profile-copy takeover migration emitted an error.");
 
             string result = File.ReadAllText(destination);
             AssertContains(result, TakeoverSchemaLine);
-            AssertDoesNotContain(result, "[70 - Quota Progression");
-            AssertDoesNotContain(result, "[71 - Monitor Takeover");
-            AssertDoesNotContain(result, "[72 - Monitor Takeover");
-            AssertDoesNotContain(result, "[73 - Monitor Takeover");
-            AssertDoesNotContain(result, "[79 - Monitor Takeover");
+            System.Collections.Generic.Dictionary<(string, string), string> entries = ReadEntries(destination);
+            Assert(!entries.ContainsKey(("Diagnostics", "Dump Monitor Hierarchy On Orbit")),
+                "Exact profile-copy takeover migration kept the retired dump key.");
+            Assert(!entries.ContainsKey(("00 - Split Migration", "LegacyConfigImportVersion")),
+                "Exact profile-copy takeover migration kept the retired import stamp.");
             AssertContains(result, "[General]");
             AssertContains(result, "[Presentation]");
             AssertContains(result, "[Diagnostics]");
@@ -2137,7 +1461,7 @@ namespace Y4NGZCompany
                 + $"preview: sections={CountConfigSections(result)}, keys={CountConfigKeys(result)}.");
 
             string before = Sha256(destination);
-            MonitorTakeoverConfigMigration.MigrateConfigSafely(new ConfigFile(), new ManualLogSource());
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(new ConfigFile(), new ManualLogSource());
             Assert(before == Sha256(destination), "Exact profile-copy takeover second run was not stable.");
         }
 
@@ -2168,8 +1492,1002 @@ namespace Y4NGZCompany
         private static string TakeoverSchemaLine =>
             $"ConfigSchemaVersion = {MonitorTakeoverConfigSchemaMigration.CurrentSchemaVersion}";
 
+        private static string TakeoverSchemaValue =>
+            MonitorTakeoverConfigSchemaMigration.CurrentSchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        private static int TakeoverBackupCount(string root) =>
+            Directory.GetFiles(root, MonitorTakeoverConfigSchemaMigration.DestinationFileName + ".pre-schema-v*.bak").Length;
+
+        // Writes the takeover file under root and runs the takeover migration once.
+        private static string MigrateTakeoverFile(string root, string original, ConfigFile config, ManualLogSource log)
+        {
+            Directory.CreateDirectory(root);
+            Paths.ConfigPath = root;
+            string destination = Path.Combine(root, MonitorTakeoverConfigSchemaMigration.DestinationFileName);
+            File.WriteAllText(destination, original);
+            MonitorTakeoverConfigSchemaMigration.MigrateSafely(config, log);
+            return destination;
+        }
+
+        // One takeover migration: one reload, the one migration Info line with these counts, no Warning
+        // or Error; with an original file, exactly one backup, named for the current schema and holding
+        // it; with none (original null), no backup.
+        private static void AssertTakeoverMigratedOnce(
+            string row, string root, string original, ConfigFile config, ManualLogSource log, int moved, int dropped,
+            int blanked = 0)
+        {
+            string[] backups = Directory.GetFiles(root,
+                MonitorTakeoverConfigSchemaMigration.DestinationFileName + ".pre-schema-v" + TakeoverSchemaValue + "-*.bak");
+            int expectedBackups = original == null ? 0 : 1;
+            Assert(backups.Length == expectedBackups && TakeoverBackupCount(root) == expectedBackups,
+                $"{row}: expected {expectedBackups} backup(s) named for schema v{TakeoverSchemaValue}, got {TakeoverBackupCount(root)}.");
+            Assert(original == null || File.ReadAllText(backups[0]) == original, row + ": the backup is not the original file.");
+            Assert(config.ReloadCount == 1, $"{row}: expected one reload, got {config.ReloadCount}.");
+            string expectedInfo = $"Monitor Takeover config schema v{TakeoverSchemaValue} migration: "
+                + $"moved={moved}, dropped={dropped}, blanked={blanked}. Values already in the new sections were kept.";
+            Assert(log.Infos.Count == 1 && log.Infos[0] == expectedInfo,
+                $"{row}: expected the one Info line '{expectedInfo}', got '{string.Join(" | ", log.Infos)}'.");
+            Assert(log.Warnings.Count == 0 && log.Errors.Count == 0, row + ": the takeover migration warned or failed.");
+        }
+
         private static string CurrentSchemaLine =>
             $"ConfigSchemaVersion = {Y4NGZCompanyConfigMigration.CurrentSchemaVersion}";
+
+        private static string CurrentSchemaValue =>
+            Y4NGZCompanyConfigMigration.CurrentSchemaVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        private static string BackupPattern =>
+            $"com.y4ngz.company.cfg.pre-schema-v{Y4NGZCompanyConfigMigration.CurrentSchemaVersion}-*.bak";
+
+        private static int BackupCount(string root) => Directory.GetFiles(root, BackupPattern).Length;
+
+        // The whole file as exact (section, key) = value entries, so a row states everything that
+        // survives: a changed value, a dropped key and an added key each fail it.
+        private static void AssertEntries(string path, params (string Section, string Key, string Value)[] expected)
+        {
+            System.Collections.Generic.Dictionary<(string, string), string> actual = ReadEntries(path);
+            foreach ((string section, string key, string value) in expected)
+            {
+                Assert(actual.TryGetValue((section, key), out string found), $"Missing [{section}] {key}.");
+                Assert(found == value, $"[{section}] {key} = '{found}', expected '{value}'.");
+                actual.Remove((section, key));
+            }
+
+            foreach ((string section, string key) in actual.Keys)
+                throw new InvalidOperationException($"Unexpected entry [{section}] {key} = '{actual[(section, key)]}'.");
+        }
+
+        private static System.Collections.Generic.Dictionary<(string, string), string> ReadEntries(string path)
+        {
+            var entries = new System.Collections.Generic.Dictionary<(string, string), string>();
+            string section = null;
+            foreach (string raw in File.ReadAllLines(path))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#')
+                    continue;
+                if (line[0] == '[' && line[line.Length - 1] == ']')
+                {
+                    section = line.Substring(1, line.Length - 2);
+                    continue;
+                }
+
+                int equals = line.IndexOf('=');
+                Assert(section != null && equals > 0, $"Unparseable config line '{line}'.");
+                entries[(section, line.Substring(0, equals).Trim())] = line.Substring(equals + 1).Trim();
+            }
+            return entries;
+        }
+
+        // HudThemeConfigMigration retires "Enable Global UI Overhaul" in favour of the
+        // hot-switchable "HUD Theme". The file is linked straight from Y4NGZUI; it compiles against
+        // this suite's BepInEx stubs because it uses only the BCL, ConfigFile and ManualLogSource.
+        private const string HudThemeCfgName = "com.y4ngz.ui.cfg";
+
+        private static string HudThemeFile(string uiThemeEntries) =>
+            "[01 - General]\n\n" +
+            "## Master plugin toggle.\n# Setting type: Boolean\n# Default value: true\nEnabled = true\n\n" +
+            "[06 - UI Theme]\n\n" +
+            uiThemeEntries +
+            "[07 - Player HUD]\n\n" +
+            "## Scale of the replacement HUD.\n# Setting type: Single\n# Default value: 1\nPlayer HUD Scale = 1.25\n\n" +
+            "[08 - Coverage]\n\n" +
+            "Chat Coverage = Auto\n";
+
+        private static string ColorThemeBlock(string value) =>
+            "## Universal client-side UI palette.\n# Setting type: String\n# Default value: Vanilla\n" +
+            "# Acceptable values: Vanilla, Orange, Green, Blue\nColor Theme = " + value + "\n\n";
+
+        private static string RecoloringBlock(string value) =>
+            "## Legacy backing value for the native HUD COLOR setting.\n# Setting type: Boolean\n" +
+            "# Default value: false\nVanilla UI Recoloring Enabled = " + value + "\n\n";
+
+        private static string LegacyMasterSwitchBlock(string value) =>
+            "## Master switch for the global UI overhaul. Startup only; restart required.\n" +
+            "# Setting type: Boolean\n# Default value: true\nEnable Global UI Overhaul = " + value + "\n\n";
+
+        private static string DocumentedHudThemeBlock(string value) =>
+            "## Client-local HUD theme.\n# Setting type: HudTheme\n# Default value: Vanilla\n" +
+            "HUD Theme = " + value + "\n\n";
+
+        // What the migration writes where the retired entry (comment block and key) sat.
+        private static string MigratedHudThemeLine(string value) => "HUD Theme = " + value + "\n\n";
+
+        private static ConfigFile WriteHudThemeConfig(string root, string content, out string path)
+        {
+            Directory.CreateDirectory(root);
+            path = Path.Combine(root, HudThemeCfgName);
+            File.WriteAllText(path, content);
+            return new ConfigFile { ConfigFilePath = path };
+        }
+
+        private static string ConfigSectionText(string content, string header)
+        {
+            var section = new System.Collections.Generic.List<string>();
+            bool inSection = false;
+            foreach (string raw in content.Replace("\r\n", "\n").Split('\n'))
+            {
+                if (raw.StartsWith("[", StringComparison.Ordinal))
+                    inSection = raw.Trim() == header;
+                if (inSection)
+                    section.Add(raw);
+            }
+            return string.Join("\n", section);
+        }
+
+        private static void AssertOtherHudThemeSectionsUntouched(string before, string after)
+        {
+            foreach (string header in new[] { "[01 - General]", "[07 - Player HUD]", "[08 - Coverage]" })
+            {
+                string expected = ConfigSectionText(before, header);
+                Assert(expected.Length > 0, "Fixture is missing section " + header);
+                Assert(expected == ConfigSectionText(after, header),
+                    "The HUD Theme migration changed section " + header + ".");
+            }
+        }
+
+        private static void TestHudThemeMigrationTrueMapsToVanilla(string root)
+        {
+            // CRLF on purpose: BepInEx writes the file with the platform newline.
+            string before = HudThemeFile(
+                ColorThemeBlock("Blue") + LegacyMasterSwitchBlock("true") + RecoloringBlock("true"))
+                .Replace("\n", "\r\n");
+            ConfigFile config = WriteHudThemeConfig(root, before, out string path);
+            var log = new ManualLogSource();
+
+            bool wrote = HudThemeConfigMigration.MigrateSafely(config, log);
+
+            string result = File.ReadAllText(path);
+            Assert(wrote, "Migrating a file that held the old key must report that it wrote.");
+            AssertContains(result, "HUD Theme = Vanilla\r\n");
+            AssertDoesNotContain(result, "VanillaPlus");
+            AssertDoesNotContain(result, "Enable Global UI Overhaul");
+            AssertDoesNotContain(result, "Master switch for the global UI overhaul");
+            AssertContains(result, "Color Theme = Blue\r\n");
+            AssertContains(result, "Vanilla UI Recoloring Enabled = true\r\n");
+            string expected = HudThemeFile(
+                ColorThemeBlock("Blue") + MigratedHudThemeLine("Vanilla") + RecoloringBlock("true"))
+                .Replace("\n", "\r\n");
+            Assert(result == expected,
+                "Old key true must be replaced in place by 'HUD Theme = Vanilla', everything else byte-identical.");
+            AssertOtherHudThemeSectionsUntouched(before, result);
+            AssertDoesNotContain(result.Replace("\r\n", string.Empty), "\n");
+            Assert(config.ReloadCount == 1, "The migration must reload the config exactly once after writing.");
+            Assert(log.Warnings.Count == 0 && log.Errors.Count == 0, "The HUD Theme migration logged a problem.");
+
+            string hash = Sha256(path);
+            HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource());
+            Assert(hash == Sha256(path), "A second HUD Theme migration run changed the file.");
+            Assert(config.ReloadCount == 1, "A second HUD Theme migration run reloaded the config again.");
+        }
+
+        private static void TestHudThemeMigrationFalseMapsToVanilla(string root)
+        {
+            string before = HudThemeFile(
+                ColorThemeBlock("Green") + LegacyMasterSwitchBlock("false") + RecoloringBlock("false"));
+            ConfigFile config = WriteHudThemeConfig(root, before, out string path);
+
+            bool wrote = HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource());
+
+            string result = File.ReadAllText(path);
+            Assert(wrote, "Migrating the old key = false must report that it wrote.");
+            AssertContains(result, "HUD Theme = Vanilla\n");
+            AssertDoesNotContain(result, "VanillaPlus");
+            AssertDoesNotContain(result, "Enable Global UI Overhaul");
+            Assert(result == HudThemeFile(
+                       ColorThemeBlock("Vanilla") + MigratedHudThemeLine("Vanilla") + RecoloringBlock("true")),
+                "Old key false selects Vanilla, and retired recolouring-off selects the Vanilla (stock-colour) preset.");
+            AssertOtherHudThemeSectionsUntouched(before, result);
+            Assert(config.ReloadCount == 1, "The migration must reload the config exactly once after writing.");
+        }
+
+        private static void TestHudThemeMigrationUsesTheLastDuplicateOldKey(string root)
+        {
+            string[] variants =
+            {
+                LegacyMasterSwitchBlock("true") + LegacyMasterSwitchBlock("false"),
+                LegacyMasterSwitchBlock("false") + LegacyMasterSwitchBlock("true"),
+            };
+            for (int i = 0; i < variants.Length; i++)
+            {
+                string before = HudThemeFile(
+                    ColorThemeBlock("Green") + variants[i] + RecoloringBlock("true"));
+                ConfigFile config = WriteHudThemeConfig(Path.Combine(root, "order-" + i), before, out string path);
+
+                HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource());
+
+                string result = File.ReadAllText(path);
+                string theme = "Vanilla";
+                string expected = HudThemeFile(
+                    ColorThemeBlock("Green") + MigratedHudThemeLine(theme) + RecoloringBlock("true"));
+                Assert(result == expected,
+                    "Duplicate old keys must map from the last value, as BepInEx reads it.");
+                AssertContains(result, "HUD Theme = " + theme + "\n");
+                AssertDoesNotContain(result, "Enable Global UI Overhaul");
+                AssertDoesNotContain(result, "Master switch for the global UI overhaul");
+                AssertContains(result, "Color Theme = Green\n");
+                AssertContains(result, "Vanilla UI Recoloring Enabled = true\n");
+            }
+        }
+
+        private static void TestHudThemeMigrationFalseKeepsTheColourPreset(string root)
+        {
+            // The stock HUD keeps the colour preset, so mapping the old
+            // 'false' to Vanilla must not touch the preset keys even when a preset is active.
+            string before = HudThemeFile(
+                ColorThemeBlock("Green") + RecoloringBlock("true") + LegacyMasterSwitchBlock("false"));
+            ConfigFile config = WriteHudThemeConfig(root, before, out string path);
+
+            HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource());
+
+            string result = File.ReadAllText(path);
+            AssertContains(result, "HUD Theme = Vanilla\n");
+            AssertDoesNotContain(result, "VanillaPlus");
+            AssertContains(result, "Color Theme = Green\n");
+            AssertContains(result, "Vanilla UI Recoloring Enabled = true\n");
+            AssertDoesNotContain(result, "Enable Global UI Overhaul");
+            Assert(result == HudThemeFile(
+                       ColorThemeBlock("Green") + RecoloringBlock("true") + MigratedHudThemeLine("Vanilla")),
+                "Old key false with an active preset must become 'HUD Theme = Vanilla' and leave both preset entries untouched.");
+            AssertOtherHudThemeSectionsUntouched(before, result);
+        }
+
+        private static void TestHudThemeMigrationKeepsAnExistingHudTheme(string root)
+        {
+            // The new key always wins, whichever order the two sit in, and only the old one goes.
+            string[] variants =
+            {
+                ColorThemeBlock("Blue") + LegacyMasterSwitchBlock("false") + DocumentedHudThemeBlock("Hairline")
+                    + RecoloringBlock("true"),
+                ColorThemeBlock("Blue") + DocumentedHudThemeBlock("Hairline") + RecoloringBlock("true")
+                    + LegacyMasterSwitchBlock("false"),
+            };
+            for (int i = 0; i < variants.Length; i++)
+            {
+                string variantRoot = Path.Combine(root, "order-" + i);
+                string before = HudThemeFile(variants[i]);
+                ConfigFile config = WriteHudThemeConfig(variantRoot, before, out string path);
+
+                bool wrote = HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource());
+
+                string result = File.ReadAllText(path);
+                Assert(wrote, "Removing the old key next to an existing HUD Theme must report that it wrote.");
+                AssertContains(result, "HUD Theme = Hairline\n");
+                AssertDoesNotContain(result, "HUD Theme = Vanilla");
+                AssertDoesNotContain(result, "Enable Global UI Overhaul");
+                AssertDoesNotContain(result, "Master switch for the global UI overhaul");
+                Assert(result == HudThemeFile(
+                           ColorThemeBlock("Blue") + DocumentedHudThemeBlock("Hairline") + RecoloringBlock("true")),
+                    "With both keys present only the old key and its comment block may go; HUD Theme = Hairline stays (order "
+                    + i + ").");
+                AssertOtherHudThemeSectionsUntouched(before, result);
+                Assert(config.ReloadCount == 1, "The migration must reload the config exactly once after writing.");
+            }
+        }
+
+        private static void TestHudThemeMigrationLeavesAFileWithoutTheOldKeyAlone(string root)
+        {
+            string before = HudThemeFile(
+                ColorThemeBlock("Blue") + DocumentedHudThemeBlock("Hairline") + RecoloringBlock("true"));
+            ConfigFile config = WriteHudThemeConfig(root, before, out string path);
+            string hash = Sha256(path);
+            var log = new ManualLogSource();
+
+            bool wrote = HudThemeConfigMigration.MigrateSafely(config, log);
+
+            Assert(!wrote, "A file without the old key must not report a write.");
+            Assert(hash == Sha256(path), "A file without the old key must stay byte-identical.");
+            Assert(File.ReadAllText(path) == before, "A file without the old key must keep its exact text.");
+            Assert(config.ReloadCount == 0, "A file without the old key must not reload the config.");
+            Assert(log.Infos.Count == 0 && log.Warnings.Count == 0 && log.Errors.Count == 0,
+                "A file without the old key must log nothing.");
+        }
+
+        // The retired [Developer] Expose unfinished themes key is never read or removed. A cfg
+        // that still holds it loads, the HUD Theme migration runs as it would without it, nothing is
+        // logged, the saved HUD Theme stays, and the stale section is left byte-identical.
+        private static void TestHudThemeMigrationIgnoresTheRetiredDeveloperKey(string root)
+        {
+            const string developer = "\n[Developer]\n\n" +
+                "## Registers unfinished theme packages, which are still being built. Pilot and development only.\n" +
+                "# Setting type: Boolean\n# Default value: false\nExpose unfinished themes = true\n";
+            string[] variants =
+            {
+                ColorThemeBlock("Blue") + LegacyMasterSwitchBlock("false") + DocumentedHudThemeBlock("Hairline")
+                    + RecoloringBlock("true"),
+                ColorThemeBlock("Blue") + DocumentedHudThemeBlock("Hairline") + RecoloringBlock("true"),
+            };
+            for (int i = 0; i < variants.Length; i++)
+            {
+                string variantRoot = Path.Combine(root, "variant-" + i);
+                string before = HudThemeFile(variants[i]) + developer;
+                ConfigFile config = WriteHudThemeConfig(variantRoot, before, out string path);
+                var log = new ManualLogSource();
+
+                bool wrote = HudThemeConfigMigration.MigrateSafely(config, log);
+
+                string result = File.ReadAllText(path);
+                Assert(wrote == (i == 0), "Only a file that still holds the retired master switch may be written (variant "
+                    + i + ").");
+                Assert(result == HudThemeFile(
+                           ColorThemeBlock("Blue") + DocumentedHudThemeBlock("Hairline") + RecoloringBlock("true")) + developer,
+                    "The stale [Developer] section must be left byte-identical and the saved HUD Theme = Hairline kept (variant "
+                    + i + ").");
+                AssertContains(result, "HUD Theme = Hairline\n");
+                AssertContains(result, "Expose unfinished themes = true\n");
+                Assert(log.Warnings.Count == 0 && log.Errors.Count == 0,
+                    "A cfg holding the retired [Developer] key must log no warning or error (variant " + i + ").");
+                Assert(config.ReloadCount == (i == 0 ? 1 : 0),
+                    "Only the master-switch removal may reload the config (variant " + i + ").");
+            }
+        }
+
+        private static void TestHudThemeMigrationIsIdempotent(string root)
+        {
+            ConfigFile config = WriteHudThemeConfig(root, HudThemeFile(
+                ColorThemeBlock("Green") + LegacyMasterSwitchBlock("false") + RecoloringBlock("true")), out string path);
+            var log = new ManualLogSource();
+
+            Assert(HudThemeConfigMigration.MigrateSafely(config, log), "The first run must migrate the old key.");
+            string firstText = File.ReadAllText(path);
+            string firstHash = Sha256(path);
+            Assert(config.ReloadCount == 1, "The first run must reload exactly once.");
+
+            bool wroteAgain = HudThemeConfigMigration.MigrateSafely(config, log);
+
+            Assert(!wroteAgain, "The second run must not report a write.");
+            Assert(firstHash == Sha256(path) && firstText == File.ReadAllText(path),
+                "Running the HUD Theme migration twice must yield identical bytes.");
+            Assert(config.ReloadCount == 1, "The second run must not reload the config again.");
+            Assert(log.Infos.Count == 1 && log.Warnings.Count == 0,
+                "Only the first run may log, and it must log once.");
+        }
+
+        private static void TestHudThemeMigrationMapsAnUnparseableValueToVanilla(string root)
+        {
+            string before = HudThemeFile(
+                ColorThemeBlock("Green") + LegacyMasterSwitchBlock("banana") + RecoloringBlock("false"));
+            ConfigFile config = WriteHudThemeConfig(root, before, out string path);
+
+            HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource());
+
+            string result = File.ReadAllText(path);
+            AssertContains(result, "HUD Theme = Vanilla\n");
+            AssertDoesNotContain(result, "banana");
+            AssertDoesNotContain(result, "VanillaPlus");
+            AssertDoesNotContain(result, "Enable Global UI Overhaul");
+            Assert(result == HudThemeFile(
+                       ColorThemeBlock("Vanilla") + MigratedHudThemeLine("Vanilla") + RecoloringBlock("true")),
+                "An unparseable old value maps to Vanilla; retired recolouring-off meant stock colours, so the preset is Vanilla.");
+            AssertOtherHudThemeSectionsUntouched(before, result);
+        }
+
+        private static string V1HudThemeEntries(params string[] values)
+        {
+            string entries = string.Empty;
+            foreach (string value in values)
+                entries += "HUD Theme = " + value + "\n\n";
+            return entries;
+        }
+
+        // VanillaPlus and Vintage are not rewritten: an unknown enum value already falls back to the
+        // default. A saved one is left as it is.
+        private static void TestRetiredHudThemeNamesAreNotRewritten(string root)
+        {
+            foreach (string saved in new[] { "VanillaPlus", "Vintage", "vintage" })
+            {
+                string before = HudThemeFile(DocumentedHudThemeBlock(saved));
+                ConfigFile config = WriteHudThemeConfig(Path.Combine(root, saved), before, out string path);
+                string hash = Sha256(path);
+
+                bool wrote = HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource());
+
+                Assert(!wrote && hash == Sha256(path) && config.ReloadCount == 0,
+                    "A saved HUD Theme = " + saved + " must no longer be rewritten, written or reloaded.");
+            }
+
+            Assert(HudThemeConfigMigration.Rewrite(HudThemeFile(V1HudThemeEntries("VanillaPlus", "Hairline", "Vintage")), out _) == null,
+                "Retired theme names among other HUD Theme entries must leave the text untouched.");
+        }
+
+        private static void TestSavedHudThemesWithoutAnOldKeyAreUntouched(string root)
+        {
+            foreach (string theme in new[] { "Hairline", "Vanilla" })
+            {
+                string before = HudThemeFile(DocumentedHudThemeBlock(theme));
+                ConfigFile config = WriteHudThemeConfig(Path.Combine(root, theme), before, out string path);
+                string hash = Sha256(path);
+
+                bool wrote = HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource());
+
+                Assert(!wrote && hash == Sha256(path) && config.ReloadCount == 0,
+                    "A saved HUD Theme = " + theme + " with no old key must not be rewritten, written or reloaded.");
+            }
+        }
+
+        private static void TestHudThemeMigrationIgnoresAMissingFileAndAMissingSection(string root)
+        {
+            Directory.CreateDirectory(root);
+
+            // Missing file: a fresh install. Nothing is created and nothing is thrown.
+            string absent = Path.Combine(root, "absent", HudThemeCfgName);
+            var absentConfig = new ConfigFile { ConfigFilePath = absent };
+            var absentLog = new ManualLogSource();
+            Assert(!HudThemeConfigMigration.MigrateSafely(absentConfig, absentLog),
+                "A missing config file must not report a write.");
+            Assert(!File.Exists(absent) && !Directory.Exists(Path.GetDirectoryName(absent)),
+                "A missing config file must not be created by the migration.");
+            Assert(absentConfig.ReloadCount == 0, "A missing config file must not reload the config.");
+            Assert(absentLog.Warnings.Count == 0 && absentLog.Errors.Count == 0,
+                "A missing config file is normal on a fresh install and must not warn.");
+
+            // Missing section: the old key under some other section is not ours to touch.
+            string noSection =
+                "[01 - General]\n\n" +
+                "Enabled = true\n\n" +
+                "[Legacy Elsewhere]\n\n" +
+                "Enable Global UI Overhaul = false\n";
+            ConfigFile config = WriteHudThemeConfig(Path.Combine(root, "no-section"), noSection, out string path);
+            string hash = Sha256(path);
+            var log = new ManualLogSource();
+
+            Assert(!HudThemeConfigMigration.MigrateSafely(config, log),
+                "A file without the 06 - UI Theme section must not report a write.");
+            Assert(hash == Sha256(path) && File.ReadAllText(path) == noSection,
+                "A file without the 06 - UI Theme section must stay byte-identical.");
+            Assert(config.ReloadCount == 0, "A file without the 06 - UI Theme section must not reload the config.");
+            Assert(log.Warnings.Count == 0 && log.Errors.Count == 0,
+                "A file without the 06 - UI Theme section must not warn.");
+
+            // No config at all: the plugin still gets to bind its defaults.
+            Assert(!HudThemeConfigMigration.MigrateSafely(null, new ManualLogSource()),
+                "A null ConfigFile must be a quiet no-op.");
+        }
+
+        private static void TestHudThemeMigrationRetiresDefaultPreset(string root)
+        {
+            string before = HudThemeFile(ColorThemeBlock("Default") +
+                DocumentedHudThemeBlock("Hairline") + RecoloringBlock("true"));
+            ConfigFile config = WriteHudThemeConfig(root, before, out string path);
+
+            Assert(HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource()),
+                "A persisted Default color must migrate without requiring the retired master key.");
+            string after = File.ReadAllText(path);
+            Assert(after == HudThemeFile(ColorThemeBlock("Vanilla") +
+                DocumentedHudThemeBlock("Hairline") + RecoloringBlock("true")),
+                "Default (the old stock-colour state) must become Vanilla while an existing Hairline HUD choice stays unchanged.");
+            AssertOtherHudThemeSectionsUntouched(before, after);
+            Assert(config.ReloadCount == 1, "Default migration must reload once.");
+            Assert(!HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource()) &&
+                File.ReadAllText(path) == after && config.ReloadCount == 1,
+                "The canonicalized Default preset must not write or reload again.");
+        }
+
+        private static void TestHudThemeMigrationMapsLegacyRecoloringOffToVanilla(string root)
+        {
+            string[] variants = { RecoloringBlock("false"), "" };
+            for (int i = 0; i < variants.Length; i++)
+            {
+                string before = HudThemeFile(ColorThemeBlock("Green") + variants[i]);
+                ConfigFile config = WriteHudThemeConfig(Path.Combine(root, "variant-" + i), before, out string path);
+
+                Assert(HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource()),
+                    "A previously disabled preset must migrate without the retired master key.");
+                string after = File.ReadAllText(path);
+                Assert(after == HudThemeFile(ColorThemeBlock("Vanilla") +
+                    (i == 0 ? RecoloringBlock("true") : "")),
+                    "Explicitly or implicitly disabled recolouring meant stock colours: Vanilla, not stale Green.");
+                AssertOtherHudThemeSectionsUntouched(before, after);
+                Assert(config.ReloadCount == 1, "The previously disabled preset must reload exactly once.");
+                Assert(!HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource()) &&
+                    File.ReadAllText(path) == after && config.ReloadCount == 1,
+                    "Migration of recolouring-off must be idempotent.");
+            }
+        }
+
+        private static void TestHudThemeMigrationUsesLastDuplicatePresetEntries(string root)
+        {
+            string[] variants =
+            {
+                ColorThemeBlock("Green") + RecoloringBlock("true") +
+                    ColorThemeBlock("Blue") + RecoloringBlock("false"),
+                ColorThemeBlock("Green") + RecoloringBlock("false") +
+                    ColorThemeBlock("Blue") + RecoloringBlock("true"),
+            };
+            for (int i = 0; i < variants.Length; i++)
+            {
+                string before = HudThemeFile(variants[i]);
+                ConfigFile config = WriteHudThemeConfig(Path.Combine(root, "order-" + i), before, out string path);
+
+                Assert(HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource()),
+                    "Conflicting preset duplicates must be resolved by migration.");
+                string after = File.ReadAllText(path);
+                string color = i == 0 ? "Vanilla" : "Blue";
+                Assert(CountOccurrences(after, "Color Theme = " + color + "\n") == 2 &&
+                    CountOccurrences(after, "Vanilla UI Recoloring Enabled = true\n") == 2,
+                    "The last persisted choice must win (Blue with recolouring off is Vanilla) and every duplicate must match it.");
+                AssertDoesNotContain(after, "Color Theme = Green\n");
+                AssertOtherHudThemeSectionsUntouched(before, after);
+                Assert(config.ReloadCount == 1, "Canonicalizing duplicate preset keys must reload once.");
+                Assert(!HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource()) &&
+                    File.ReadAllText(path) == after && config.ReloadCount == 1,
+                    "Canonicalized duplicates must not write or reload again.");
+            }
+        }
+
+        // The Orange colour preset is retired. A saved Orange, in any case, with the retired recolouring
+        // bool true, false or absent, becomes Vanilla on the first load, including in a file whose only UI Theme
+        // entry is that preset; the HUD Theme and every other section stay as they were, the config reloads once
+        // and a second run writes nothing.
+        private static void TestS1OrangePresetMigratesToVanilla(string root)
+        {
+            const string row = "[1523-S1-ORANGE]";
+            string[] spellings = { "Orange", "orange", "ORANGE" };
+            string[] recolors = { "true", "false", null };
+            int variant = 0;
+            foreach (string spelling in spellings)
+            {
+                foreach (string recolor in recolors)
+                {
+                    string label = $"Color Theme = {spelling}, recolouring {recolor ?? "absent"}";
+                    string recolorBefore = recolor != null ? RecoloringBlock(recolor) : "";
+                    string recolorAfter = recolor != null ? RecoloringBlock("true") : "";
+                    string before = HudThemeFile(
+                        ColorThemeBlock(spelling) + DocumentedHudThemeBlock("Hairline") + recolorBefore);
+                    string expected = HudThemeFile(
+                        ColorThemeBlock("Vanilla") + DocumentedHudThemeBlock("Hairline") + recolorAfter);
+                    AssertOrangeMigrates(Path.Combine(root, "variant-" + variant++), before, expected, row + " " + label);
+                }
+            }
+
+            // A file whose only UI Theme entry is the retired preset: no retired key, no HUD Theme, no bool.
+            AssertOrangeMigrates(Path.Combine(root, "only-color-theme"),
+                HudThemeFile(ColorThemeBlock("Orange")), HudThemeFile(ColorThemeBlock("Vanilla")),
+                row + " a file holding only Color Theme = Orange");
+        }
+
+        private static void AssertOrangeMigrates(string root, string before, string expected, string label)
+        {
+            ConfigFile config = WriteHudThemeConfig(root, before, out string path);
+            Assert(HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource()),
+                label + ": the retired Orange preset must migrate on the first load.");
+            string after = File.ReadAllText(path);
+            Assert(after == expected,
+                label + ": must become Color Theme = Vanilla with the HUD Theme untouched and the bool true if present.");
+            AssertOtherHudThemeSectionsUntouched(before, after);
+            Assert(config.ReloadCount == 1, label + ": the migration must reload the config exactly once.");
+            Assert(!HudThemeConfigMigration.MigrateSafely(config, new ManualLogSource())
+                && File.ReadAllText(path) == after && config.ReloadCount == 1,
+                label + ": a second run must neither write nor reload.");
+        }
+
+        // The whole persisted Color Theme decision table of HudThemeConfigMigration.Rewrite, one
+        // row per (Color Theme, Vanilla UI Recoloring Enabled) pair. Green or Blue survives only with the bool true;
+        // Default (the old stock-colour "off" state), the retired Orange and everything unrecognised
+        // become Vanilla; a second run over the result never writes.
+        private static void TestV2ColorThemeMigrationTable(string root)
+        {
+            // bool: null = the key is absent from the file.
+            var table = new (string Color, string Recolor, string Expected)[]
+            {
+                ("Vanilla", "true", "Vanilla"),
+                ("Vanilla", "false", "Vanilla"),
+                ("Vanilla", null, "Vanilla"),
+                ("vanilla", "true", "Vanilla"),
+                ("Default", "true", "Vanilla"),
+                ("Default", "false", "Vanilla"),
+                ("default", null, "Vanilla"),
+                ("Orange", "true", "Vanilla"),
+                ("orange", "true", "Vanilla"),
+                ("ORANGE", null, "Vanilla"),
+                ("Green", "true", "Green"),
+                ("Blue", "true", "Blue"),
+                ("GREEN", "true", "Green"),
+                ("blue", "True", "Blue"),
+                ("Orange", "false", "Vanilla"),
+                ("Green", "false", "Vanilla"),
+                ("Blue", "false", "Vanilla"),
+                ("Green", null, "Vanilla"),
+                ("Green", "banana", "Vanilla"),
+                ("Purple", "true", "Vanilla"),
+                ("", "true", "Vanilla"),
+            };
+            foreach (var row in table)
+            {
+                string label = $"Color Theme = '{row.Color}', recolouring {(row.Recolor ?? "absent")}";
+                string before = HudThemeFile(
+                    ColorThemeBlock(row.Color) + (row.Recolor != null ? RecoloringBlock(row.Recolor) : ""));
+                string expected = HudThemeFile(
+                    ColorThemeBlock(row.Expected) + (row.Recolor != null ? RecoloringBlock("true") : ""));
+
+                string result = HudThemeConfigMigration.Rewrite(before, out string summary);
+                if (before == expected)
+                {
+                    Assert(result == null && summary == null, "V2: " + label + " is already canonical and must not write.");
+                    continue;
+                }
+
+                Assert(result == expected, $"V2: {label} must become Color Theme = {row.Expected} (bool true if present).");
+                Assert(HudThemeConfigMigration.Rewrite(result, out string again) == null && again == null,
+                    "V2: a second run over the migrated " + label + " must not write.");
+            }
+
+            // No Color Theme key: nothing is written for it (the bind writes the Vanilla default); a stray
+            // recolouring bool alone is still folded to true.
+            Assert(HudThemeConfigMigration.Rewrite(HudThemeFile(""), out _) == null,
+                "V2: a file with no Color Theme and no recolouring key must not write.");
+            Assert(HudThemeConfigMigration.Rewrite(HudThemeFile(RecoloringBlock("true")), out _) == null,
+                "V2: a missing Color Theme key must not be written by the migration.");
+            string aloneFalse = HudThemeConfigMigration.Rewrite(HudThemeFile(RecoloringBlock("false")), out _);
+            Assert(aloneFalse == HudThemeFile(RecoloringBlock("true")) && !aloneFalse.Contains("Color Theme"),
+                "V2: with no Color Theme key only the retired bool is rewritten, and no Color Theme line appears.");
+        }
+
+        // StationHudConfigMigration carries LethalCCTV's [HUD] Hide HUD On CCTV Focus = false into
+        // [Hide HUD] At Stations. That key defaulted to true, so an explicit false there was a player's choice and
+        // carries over. A saved At Stations is the player's choice and always wins. The migration only reads LethalCCTV's
+        // cfg; LethalCCTV drops its own line (CctvConfigSurfaceMigration). A [Visibility] Hide HUD On Terminal entry is
+        // not read or rewritten. The fixtures freeze the entries literally, as BepInEx wrote them.
+        private static string StationUiFile(string visibilityEntries) =>
+            "[01 - General]\n\n" +
+            "## Master plugin toggle.\n# Setting type: Boolean\n# Default value: true\nEnabled = true\n\n" +
+            "[Hide HUD]\n\n" +
+            visibilityEntries +
+            "[07 - Player HUD]\n\n" +
+            "## Scale of the replacement HUD.\n# Setting type: Single\n# Default value: 1\nPlayer HUD Scale = 1.25\n\n" +
+            "[08 - Coverage]\n\n" +
+            "Chat Coverage = Auto\n";
+
+        private static string RetiredTerminalBlock(string value) =>
+            "## Hide the HUD, control tips aside, while you use the ship terminal.\n# Setting type: Boolean\n" +
+            "# Default value: false\nHide HUD On Terminal = " + value + "\n\n";
+
+        private static string StationsBlock(string value) =>
+            "## Hide the HUD while you use the ship terminal, the CCTV station, the ship turret, the facility mainframe " +
+            "or the upgrades menu. Control tips stay.\n# Setting type: Boolean\n# Default value: true\n" +
+            "At Stations = " + value + "\n\n";
+
+        // What the migration writes for a carried value: the bare key line, no generated comment block.
+        private static string CarriedStationsLine(string value) => "At Stations = " + value + "\n\n";
+
+        private static string ShipTransitBlock(string value) =>
+            "## Hide the HUD while the ship lands and takes off.\n# Setting type: Boolean\n" +
+            "# Default value: false\nDuring Landing And Takeoff = " + value + "\n\n";
+
+        private static string RetiredCctvFocusBlock(string value) =>
+            "## Hide the HUD while you use the CCTV station.\n# Setting type: Boolean\n# Default value: true\n" +
+            "Hide HUD On CCTV Focus = " + value + "\n\n";
+
+        private static string CctvStationFile(string hudEntries) =>
+            "[Ship Monitor]\n\n## Seconds each feed shows.\n# Setting type: Single\n# Default value: 8\n" +
+            "[HUD]\n\n" +
+            hudEntries +
+            "[Diagnostics]\n\nLow Light Revision = 1\nMachine Vision Revision = 1\nFeed Quality Revision = 1\n";
+
+        private static void AssertStationSectionsUntouched(string before, string after, string row)
+        {
+            foreach (string header in new[] { "[01 - General]", "[07 - Player HUD]", "[08 - Coverage]" })
+            {
+                string expected = ConfigSectionText(before, header);
+                Assert(expected.Length > 0, "Fixture is missing section " + header);
+                Assert(expected == ConfigSectionText(after, header), row + ": changed section " + header + ".");
+            }
+        }
+
+        private static void AssertRewrites(string ui, string cctv, string expected, string row)
+        {
+            string result = StationHudConfigMigration.Rewrite(ui, cctv, out string summary);
+            Assert(result == expected && summary != null, row + ": rewrote to\n" + result + "\nexpected\n" + expected);
+            string again = StationHudConfigMigration.Rewrite(result, cctv, out string againSummary);
+            Assert(again == null && againSummary == null, row + ": a second run over the result must not write.");
+        }
+
+        private static void AssertNoRewrite(string ui, string cctv, string row)
+        {
+            string result = StationHudConfigMigration.Rewrite(ui, cctv, out string summary);
+            Assert(result == null && summary == null, row + ": nothing may be written, got\n" + result);
+        }
+
+        private static void TestStationHudCctvSavedFalseCarriesOver()
+        {
+            const string row = "CCTV saved false carries to [Hide HUD] At Stations = false (old CCTV default was true, so false was a player choice)";
+            foreach (string saved in new[] { "false", "False", "FALSE" })
+            {
+                string cctv = CctvStationFile(RetiredCctvFocusBlock(saved));
+
+                // The carried line goes right under [Hide HUD].
+                string plain = StationUiFile(ShipTransitBlock("true"));
+                AssertRewrites(plain, cctv,
+                    plain.Replace("[Hide HUD]\n\n", "[Hide HUD]\n" + CarriedStationsLine("false")), row + " (" + saved + ")");
+            }
+
+            // No [Hide HUD] section at all: one is appended after a blank line.
+            AssertRewrites("[01 - General]\n\nEnabled = true\n", CctvStationFile(RetiredCctvFocusBlock("false")),
+                "[01 - General]\n\nEnabled = true\n\n[Hide HUD]\nAt Stations = false\n", row + " without a [Hide HUD] section");
+
+            // An At Stations under another section is not this key.
+            string elsewhere = StationUiFile(ShipTransitBlock("true")) + "\n[Other Mod]\n\nAt Stations = true\n";
+            string carried = StationHudConfigMigration.Rewrite(elsewhere, CctvStationFile(RetiredCctvFocusBlock("false")), out _);
+            Assert(carried == elsewhere.Replace("[Hide HUD]\n\n", "[Hide HUD]\n" + CarriedStationsLine("false")),
+                row + ": an At Stations under another section must not count as the saved choice.");
+        }
+
+        private static void TestStationHudCctvSavedTrueCarriesNothing()
+        {
+            const string row = "CCTV saved true carries nothing: the new default (on) applies";
+            string cctvTrue = CctvStationFile(RetiredCctvFocusBlock("true"));
+            AssertNoRewrite(StationUiFile(ShipTransitBlock("true")), cctvTrue, row);
+
+            // BepInEx keeps the last duplicate, so only a final false is a choice; a value that is no bool reads as the default.
+            AssertNoRewrite(StationUiFile(ShipTransitBlock("true")),
+                CctvStationFile(RetiredCctvFocusBlock("false") + RetiredCctvFocusBlock("true")), row + " (false then true)");
+            AssertNoRewrite(StationUiFile(ShipTransitBlock("true")),
+                CctvStationFile(RetiredCctvFocusBlock("banana")), row + " (not a bool)");
+            Assert(StationHudConfigMigration.Rewrite(StationUiFile(ShipTransitBlock("true")),
+                       CctvStationFile(RetiredCctvFocusBlock("true") + RetiredCctvFocusBlock("false")), out _) != null,
+                row + ": true then false is a saved false and must carry.");
+        }
+
+        private static void TestStationHudMissingCctvKeyAppliesTheDefault(string root)
+        {
+            const string row = "CCTV key or LethalCCTV cfg missing: the new default (on) applies";
+            string ui = StationUiFile(ShipTransitBlock("true"));
+            AssertNoRewrite(ui, null, row + " (no LethalCCTV cfg)");
+            AssertNoRewrite(ui, string.Empty, row + " (empty LethalCCTV cfg)");
+            AssertNoRewrite(ui, CctvStationFile(string.Empty), row + " (no key in LethalCCTV [HUD])");
+            AssertNoRewrite(ui, "[Other Mod]\n\nHide HUD On CCTV Focus = false\n", row + " (key under another section)");
+
+            // Through the file path: with no LethalCCTV cfg beside it, a cfg that needs nothing stays byte-identical.
+            ConfigFile config = WriteHudThemeConfig(root, ui, out string path);
+            string hash = Sha256(path);
+            Assert(!StationHudConfigMigration.MigrateSafely(config, new ManualLogSource())
+                   && hash == Sha256(path) && config.ReloadCount == 0 && !File.Exists(Path.Combine(root, StationHudConfigMigration.CctvConfigFileName)),
+                row + ": MigrateSafely must neither write nor reload, nor create the LethalCCTV cfg.");
+        }
+
+        // A [Visibility] section and its Hide HUD On Terminal are not read, removed or
+        // rewritten, whatever LethalCCTV holds. A carried false still lands under [Hide HUD] beside it.
+        private static void TestStationHudLegacyVisibilitySectionIsLeftAlone()
+        {
+            const string row = "the retired [Visibility] Hide HUD On Terminal is no longer ours";
+            foreach (string saved in new[] { "false", "true" })
+            {
+                string legacy = "[Visibility]\n\n" + RetiredTerminalBlock(saved);
+                string ui = StationUiFile(ShipTransitBlock("true")) + "\n" + legacy;
+
+                foreach (string cctv in new[] { null, CctvStationFile(RetiredCctvFocusBlock("true")), CctvStationFile(string.Empty) })
+                    AssertNoRewrite(ui, cctv, row + " (terminal " + saved + ")");
+
+                string carried = StationHudConfigMigration.Rewrite(ui, CctvStationFile(RetiredCctvFocusBlock("false")), out _);
+                Assert(carried == ui.Replace("[Hide HUD]\n\n", "[Hide HUD]\n" + CarriedStationsLine("false")),
+                    row + ": a carried false must land under [Hide HUD] and leave [Visibility] byte-identical (terminal " + saved + ").");
+            }
+        }
+
+        private static void TestStationHudExistingChoiceWins()
+        {
+            const string row = "existing [Hide HUD] At Stations kept: the player's choice wins";
+            string cctvFalse = CctvStationFile(RetiredCctvFocusBlock("false"));
+            string cctvTrue = CctvStationFile(RetiredCctvFocusBlock("true"));
+            string transit = ShipTransitBlock("true");
+
+            // A saved choice is not flipped by a CCTV false, and a saved false stays false next to a CCTV true.
+            AssertNoRewrite(StationUiFile(StationsBlock("false") + transit), cctvFalse, row + " (saved false, CCTV false)");
+            AssertNoRewrite(StationUiFile(StationsBlock("true") + transit), cctvFalse, row + " (saved true, CCTV false)");
+            AssertNoRewrite(StationUiFile(StationsBlock("false") + transit), cctvTrue, row + " (saved false, CCTV true)");
+            AssertNoRewrite(StationUiFile(transit + StationsBlock("true")), cctvFalse, row + " (saved true after the transit key)");
+        }
+
+        private static void TestStationHudMigrationIsIdempotent()
+        {
+            const string row = "idempotent: a second run changes nothing";
+            string cctvFalse = CctvStationFile(RetiredCctvFocusBlock("false"));
+            string transit = ShipTransitBlock("false");
+            string[] uiInputs =
+            {
+                StationUiFile(transit),
+                "[01 - General]\n\nEnabled = true\n",
+                string.Empty,
+            };
+            foreach (string cctv in new[] { cctvFalse, null })
+            {
+                foreach (string ui in uiInputs)
+                {
+                    string first = StationHudConfigMigration.Rewrite(ui, cctv, out _);
+                    if (first == null)
+                        continue;
+                    Assert(StationHudConfigMigration.Rewrite(first, cctv, out string summary) == null && summary == null,
+                        row + ": a second run over\n" + first + "\nwrote again (LethalCCTV cfg " + (cctv == null ? "absent" : "still holds false") + ").");
+                }
+            }
+        }
+
+        private static void TestStationHudMigrationKeepsOtherEntriesAndLineEndings()
+        {
+            const string row = "surrounding sections and the ship-transit key untouched; CRLF kept";
+            string ui = StationUiFile(ShipTransitBlock("true")).Replace("\n", "\r\n");
+            string cctv = CctvStationFile(RetiredCctvFocusBlock("false")).Replace("\n", "\r\n");
+
+            string result = StationHudConfigMigration.Rewrite(ui, cctv, out string summary);
+
+            Assert(result != null && summary != null, row + ": the CRLF file must migrate.");
+            Assert(result == StationUiFile(ShipTransitBlock("true")).Replace("[Hide HUD]\n\n", "[Hide HUD]\n" + CarriedStationsLine("false")).Replace("\n", "\r\n"),
+                row + ": expected the carried false under [Hide HUD] and everything else byte-identical, got\n" + result);
+            AssertContains(result, "During Landing And Takeoff = true\r\n");
+            AssertStationSectionsUntouched(ui, result, row);
+            AssertDoesNotContain(result.Replace("\r\n", string.Empty), "\n");
+            Assert(result.EndsWith("\r\n", StringComparison.Ordinal), row + ": the file must still end in a newline.");
+
+            // The appended [Hide HUD] section uses the file's own (CRLF) line endings too.
+            string lf = "[01 - General]\n\nEnabled = true\n";
+            string appended = StationHudConfigMigration.Rewrite(lf.Replace("\n", "\r\n"), cctv, out _);
+            Assert(appended == "[01 - General]\r\n\r\nEnabled = true\r\n\r\n[Hide HUD]\r\nAt Stations = false\r\n",
+                row + ": an appended [Hide HUD] section must use the file's own line endings.");
+        }
+
+        private static void TestStationHudMigrateSafelyNeverWritesTheCctvCfg(string root)
+        {
+            const string row = "MigrateSafely never writes the LethalCCTV cfg";
+            Directory.CreateDirectory(root);
+            string uiPath = Path.Combine(root, HudThemeCfgName);
+            string cctvPath = Path.Combine(root, StationHudConfigMigration.CctvConfigFileName);
+            File.WriteAllText(uiPath, StationUiFile(ShipTransitBlock("true")).Replace("\n", "\r\n"));
+            File.WriteAllText(cctvPath, CctvStationFile(RetiredCctvFocusBlock("false")).Replace("\n", "\r\n"));
+            string cctvHash = Sha256(cctvPath);
+            byte[] cctvBytes = File.ReadAllBytes(cctvPath);
+            var config = new ConfigFile { ConfigFilePath = uiPath };
+            var log = new ManualLogSource();
+
+            bool wrote = StationHudConfigMigration.MigrateSafely(config, log);
+
+            Assert(wrote, row + ": the Y4NGZUI cfg needed a rewrite.");
+            Assert(cctvHash == Sha256(cctvPath) && cctvBytes.AsSpan().SequenceEqual(File.ReadAllBytes(cctvPath)),
+                row + ": the LethalCCTV cfg changed; LethalCCTV drops its own retired line.");
+            Assert(Directory.GetFiles(root).Length == 2, row + ": the migration must create no backup or other file beside the two cfgs.");
+            AssertEntries(uiPath,
+                ("01 - General", "Enabled", "true"),
+                ("Hide HUD", "At Stations", "false"),
+                ("Hide HUD", "During Landing And Takeoff", "true"),
+                ("07 - Player HUD", "Player HUD Scale", "1.25"),
+                ("08 - Coverage", "Chat Coverage", "Auto"));
+            Assert(log.Warnings.Count == 0 && log.Errors.Count == 0, row + ": the migration logged a problem.");
+
+            // Nothing to migrate: both cfgs stay byte-identical.
+            string uiHash = Sha256(uiPath);
+            Assert(!StationHudConfigMigration.MigrateSafely(config, new ManualLogSource())
+                   && uiHash == Sha256(uiPath) && cctvHash == Sha256(cctvPath),
+                row + ": a second run must write neither cfg.");
+        }
+
+        private static void TestStationHudMigrateSafelyReloadsOnceAndLeavesTheCarriedFalse(string root)
+        {
+            const string row = "MigrateSafely reloads once; the rewritten cfg holds the carried false that Bind then reads";
+            Directory.CreateDirectory(root);
+            string uiPath = Path.Combine(root, HudThemeCfgName);
+            File.WriteAllText(uiPath, StationUiFile(ShipTransitBlock("true")));
+            File.WriteAllText(Path.Combine(root, StationHudConfigMigration.CctvConfigFileName),
+                CctvStationFile(RetiredCctvFocusBlock("false")));
+            var config = new ConfigFile { ConfigFilePath = uiPath };
+            var log = new ManualLogSource();
+
+            Assert(StationHudConfigMigration.MigrateSafely(config, log), row + ": the first run must write.");
+            Assert(config.ReloadCount == 1, row + ": the first run must reload exactly once, after writing (reloads: " + config.ReloadCount + ").");
+            Assert(ReadEntries(uiPath)[("Hide HUD", "At Stations")] == "false",
+                row + ": the file the reload reads must hold At Stations = false.");
+            Assert(log.Infos.Count == 1 && log.Warnings.Count == 0 && log.Errors.Count == 0,
+                row + ": expected one info line and no warning or error.");
+
+            Assert(!StationHudConfigMigration.MigrateSafely(config, log) && config.ReloadCount == 1,
+                row + ": a second run, with the LethalCCTV false still there, must not write or reload.");
+            Assert(ReadEntries(uiPath)[("Hide HUD", "At Stations")] == "false",
+                row + ": a second run must keep the carried false.");
+        }
+
+        private static void TestStationHudNoUiCfgYetStillCarries(string root)
+        {
+            const string row = "no Y4NGZUI cfg yet: a CCTV false still carries, written on the first run";
+            Directory.CreateDirectory(root);
+            string uiPath = Path.Combine(root, HudThemeCfgName);
+            File.WriteAllText(Path.Combine(root, StationHudConfigMigration.CctvConfigFileName),
+                CctvStationFile(RetiredCctvFocusBlock("false")));
+            var config = new ConfigFile { ConfigFilePath = uiPath };
+
+            Assert(StationHudConfigMigration.MigrateSafely(config, new ManualLogSource()) && config.ReloadCount == 1,
+                row + ": the first run must create the cfg and reload once.");
+            AssertEntries(uiPath, ("Hide HUD", "At Stations", "false"));
+
+            // No cfg and nothing to carry: no file appears.
+            string emptyRoot = root + "-nothing";
+            Directory.CreateDirectory(emptyRoot);
+            string emptyPath = Path.Combine(emptyRoot, HudThemeCfgName);
+            var untouched = new ConfigFile { ConfigFilePath = emptyPath };
+            Assert(!StationHudConfigMigration.MigrateSafely(untouched, new ManualLogSource()) && !File.Exists(emptyPath)
+                   && untouched.ReloadCount == 0,
+                row + ": with nothing to carry no cfg may be created.");
+        }
+
+        private static void TestStationHudMigrateSafelyNeverThrows(string root)
+        {
+            const string row = "MigrateSafely never throws: a failed reload is one warning, a missing config is a no-op";
+            Directory.CreateDirectory(root);
+            string uiPath = Path.Combine(root, HudThemeCfgName);
+            File.WriteAllText(uiPath, StationUiFile(ShipTransitBlock("true")));
+            File.WriteAllText(Path.Combine(root, StationHudConfigMigration.CctvConfigFileName),
+                CctvStationFile(RetiredCctvFocusBlock("false")));
+            var config = new ConfigFile { ConfigFilePath = uiPath, ThrowOnReload = true };
+            var log = new ManualLogSource();
+
+            StationHudConfigMigration.MigrateSafely(config, log);
+
+            Assert(log.Warnings.Count == 1 && log.Errors.Count == 0, row + ": a reload failure must be exactly one warning.");
+            Assert(!StationHudConfigMigration.MigrateSafely(null, log), row + ": a null ConfigFile must be a quiet no-op.");
+            Assert(!StationHudConfigMigration.MigrateSafely(new ConfigFile(), log) && log.Warnings.Count == 1,
+                row + ": a ConfigFile with no path must be a quiet no-op.");
+        }
+
+        private static void TestCctvOrphanLineIsRemovedByItsOwnMigration(string root)
+        {
+            const string row = "CCTV orphan Hide HUD On CCTV Focus line and its comment block removed; other [HUD]/sections untouched; idempotent";
+            Directory.CreateDirectory(root);
+            string path = Path.Combine(root, StationHudConfigMigration.CctvConfigFileName);
+            string before = CctvStationFile(RetiredCctvFocusBlock("false") + "Some Future Key = 3\n\n");
+            File.WriteAllText(path, before);
+            byte[] original = File.ReadAllBytes(path);
+            var config = new ConfigFile { ConfigFilePath = path };
+            var log = new ManualLogSource();
+
+            Bootstrap.CctvConfigSurfaceMigration.Migrate(config, log);
+
+            // LethalCCTV's rewrite re-emits every entry and drops all generated comments, so the proof is the exact
+            // entry set (the unknown [HUD] key and the [Diagnostics] markers survive) and that the retired block is gone.
+            string result = File.ReadAllText(path);
+            AssertEntries(path,
+                ("HUD", "Some Future Key", "3"),
+                ("Diagnostics", "Low Light Revision", "1"),
+                ("Diagnostics", "Machine Vision Revision", "1"),
+                ("Diagnostics", "Feed Quality Revision", "1"));
+            AssertDoesNotContain(result, "Hide HUD On CCTV Focus");
+            AssertDoesNotContain(result, "Hide the HUD while you use the CCTV station");
+            Assert(config.ReloadCount == 1 && log.Warnings.Count == 0 && log.Errors.Count == 0,
+                row + ": expected one reload and no warning or error (reloads: " + config.ReloadCount + ").");
+            Assert(original.AsSpan().SequenceEqual(File.ReadAllBytes(path + ".pre-station-hud.bak")),
+                row + ": the backup must hold the file as it was.");
+
+            string hash = Sha256(path);
+            Bootstrap.CctvConfigSurfaceMigration.Migrate(config, new ManualLogSource());
+            Assert(hash == Sha256(path) && config.ReloadCount == 1, row + ": a second run must not write or reload.");
+
+            // A cfg that never held the key is left alone, backup and all.
+            string cleanRoot = root + "-clean";
+            Directory.CreateDirectory(cleanRoot);
+            string cleanPath = Path.Combine(cleanRoot, StationHudConfigMigration.CctvConfigFileName);
+            File.WriteAllText(cleanPath, CctvStationFile("Some Future Key = 3\n\n"));
+            string cleanHash = Sha256(cleanPath);
+            var cleanConfig = new ConfigFile { ConfigFilePath = cleanPath };
+            Bootstrap.CctvConfigSurfaceMigration.Migrate(cleanConfig, new ManualLogSource());
+            Assert(cleanHash == Sha256(cleanPath) && cleanConfig.ReloadCount == 0 && Directory.GetFiles(cleanRoot).Length == 1,
+                row + ": a cfg without the retired key must stay byte-identical with no backup.");
+        }
 
         private static string Target(string root) => Path.Combine(root, "com.y4ngz.company.cfg");
 
@@ -2185,10 +2503,5 @@ namespace Y4NGZCompany
 
         private static void AssertDoesNotContain(string value, string unexpected) =>
             Assert(!value.Contains(unexpected, StringComparison.Ordinal), "Unexpected text remained: " + unexpected);
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition) throw new InvalidOperationException(message);
-        }
     }
 }

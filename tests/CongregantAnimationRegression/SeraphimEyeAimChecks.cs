@@ -1,5 +1,6 @@
 using System;
 using Y4NGZCompany.Escalations.Congregation;
+using static Checks;
 
 // #1336 S6: the Seraphim's central eye - rate-limited gaze, the attack-start snap, half turns,
 // the cone about the body's facing, Travel/Idle hysteresis, the travel-velocity filter and the
@@ -7,8 +8,6 @@ using Y4NGZCompany.Escalations.Congregation;
 internal static class SeraphimEyeAimChecks
 {
     const float Frame = 1f / 60f;
-
-    static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
 
     internal static void Run()
     {

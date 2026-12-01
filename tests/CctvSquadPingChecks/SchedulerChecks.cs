@@ -17,33 +17,19 @@ public static class CctvRenderSchedulerChecks
         Type scheduler = cctv.GetType(Surveillance + "CctvRenderScheduler", true);
         Type clientType = cctv.GetType(Surveillance + "CctvRenderClient", true);
         Type display = cctv.GetType(Surveillance + "CCTVVanillaMonitorDisplay", true);
-        Type turret = cctv.GetType(Surveillance + "ShipTurretController", true);
-        Type focus = cctv.GetType(Surveillance + "MonitorFocus", true);
-        Type bridge = cctv.GetType(Surveillance + "CCTVShipSystemsBridge", true);
         MethodInfo request = scheduler.GetMethod("Request", All);
         MethodInfo cancel = scheduler.GetMethod("Cancel", All);
         Action pump = (Action)Delegate.CreateDelegate(typeof(Action), scheduler.GetMethod("Pump", All));
         Action cancelAll = (Action)Delegate.CreateDelegate(typeof(Action), scheduler.GetMethod("CancelAll", All));
-        var clients = Enumerable.Range(0, 4).Select(i => Enum.ToObject(clientType, i)).ToArray();
+        var clients = Enumerable.Range(0, 3).Select(i => Enum.ToObject(clientType, i)).ToArray();
         var left = (Camera)Get(display, "_leftCamera");
         var right = (Camera)Get(display, "_rightCamera");
         if (left == null || right == null) throw new InvalidOperationException("contention fixture requires both production compositor cameras");
 
-        var cameraObject = new GameObject("SchedulerFixture_TurretRenderCamera");
-        Camera turretCamera = cameraObject.AddComponent<Camera>();
-        turretCamera.CopyFrom(feed);
-        turretCamera.enabled = false;
-        turretCamera.cullingMask = 0;
-        cameraObject.AddComponent<HDAdditionalCameraData>();
-        var target = new RenderTexture(128, 128, 24);
-        target.Create();
         var throttle = (Behaviour)feed.GetComponent(cctv.GetType("Y4NGZCompany.Facility.Cameras.CCTVCameraThrottle", true));
         bool throttleEnabled = throttle != null && throttle.enabled;
         bool feedEnabled = feed.enabled;
-        object oldCamera = Get(turret, "_camera"), oldTarget = Get(turret, "_renderTexture");
-        object oldPage = Get(focus, "_turretPageActive");
-        object oldUnlocked = Get(bridge, "_cachedHasTurretUpgrade"), oldUntil = Get(bridge, "_turretCacheValidUntil");
-        var cameras = new[] { feed, turretCamera, left, right };
+        var cameras = new[] { feed, left, right };
         var observations = cameras.ToDictionary(camera => camera, camera => new List<float>());
         var frames = new Dictionary<int, int>();
         Action<ScriptableRenderContext, Camera> observe = (context, camera) =>
@@ -58,24 +44,19 @@ public static class CctvRenderSchedulerChecks
             cancelAll();
             if (throttle != null) throttle.enabled = false;
             feed.enabled = false;
-            Set(turret, "_camera", turretCamera);
-            Set(turret, "_renderTexture", target);
-            Set(focus, "_turretPageActive", true);
-            Set(bridge, "_cachedHasTurretUpgrade", true);
-            Set(bridge, "_turretCacheValidUntil", float.MaxValue);
             RenderPipelineManager.beginCameraRendering += observe;
 
             yield return null;
-            // No callback substitution: all four fixed production callbacks render actual cameras.
+            // No callback substitution: all three fixed production callbacks render actual cameras.
             foreach (object client in clients) request.Invoke(null, new[] { client, (object)0f, false });
-            for (int frame = 0; frame < 4; frame++)
+            for (int frame = 0; frame < 3; frame++)
             {
                 pump();
                 pump(); // A second caller in the same Unity frame must not get another render.
                 yield return null;
             }
-            check(observations.Values.All(times => times.Count == 1) && frames.Count == 4 && frames.Values.All(count => count == 1),
-                "four simultaneously eligible production clients each render once in four frames, despite duplicate Pump calls");
+            check(observations.Values.All(times => times.Count == 1) && frames.Count == 3 && frames.Values.All(count => count == 1),
+                "three simultaneously eligible production clients each render once in three frames, despite duplicate Pump calls");
 
             yield return Demand("configured cadence", 0.2f, false, 1.2f, 0.2f);
             yield return Demand("dirty bypass", 1f, true, 0.75f, 1f / 30f);
@@ -95,17 +76,8 @@ public static class CctvRenderSchedulerChecks
         {
             RenderPipelineManager.beginCameraRendering -= observe;
             cancelAll();
-            Set(turret, "_camera", oldCamera);
-            Set(turret, "_renderTexture", oldTarget);
-            Set(focus, "_turretPageActive", oldPage);
-            Set(bridge, "_cachedHasTurretUpgrade", oldUnlocked);
-            Set(bridge, "_turretCacheValidUntil", oldUntil);
             if (throttle != null) throttle.enabled = throttleEnabled;
             feed.enabled = feedEnabled;
-            turretCamera.targetTexture = null;
-            target.Release();
-            UnityEngine.Object.Destroy(target);
-            UnityEngine.Object.Destroy(cameraObject);
         }
 
         IEnumerator Demand(string name, float cadence, bool bypass, float duration, float minimumInterval)

@@ -1,0 +1,24 @@
+{
+"about": "The one style of the immersive theme's surfaces (issue #1954 step 4, final sheet): the second run's strength 2 with the Blue preset's accent, chosen by Lawson. make_surface_sheet.py draws every picture from this file and layout.json and from nothing else. 'style' is what a treated element draws with; a light or flat element draws with the frame's own ink, unchanged ('light'). The frame (compass, clock, weather icon, hotbar) is never drawn here; it comes from the approved frame pictures.",
+"colours": {
+ "frame": {"hex": "#BEE5FB", "use": "The frame, and every line and text of a surface whose role has no colour (light and flat elements always).", "source": "frame-mock/make_frame_mock.py line 40, COLOUR = (190, 229, 251): the approved frame's ink"},
+ "accent": {"hex": "#3AA8FF", "use": "Key values, headers, bars, marks and icons, the selected tile, the ok state.", "source": "src/Y4NGZCore/Experience/UITheme/UiPalette.cs line 43, the Blue preset's accent: the preset of the frame's own hue"},
+ "warning": {"hex": "#FFC21A", "use": "Caution states: escalation, a missing crew member, a failed contract, the quota penalty, the grade, a storm, the autopilot warning.", "source": "UiPalette.cs line 45, the Blue preset's warning"},
+ "danger": {"hex": "#DB211A", "use": "Fatal and loss states: deceased, casualties, the fine total, fired, life support offline.", "source": "UiPalette.cs line 45; the same red in every table (lines 18 and 120)"},
+ "plate": {"hex": "#061119", "use": "Backing plates and filled cells, at the style's plate opacity.", "source": "UiPalette.cs line 44, the Blue preset's backplate"}
+},
+"ink": {"alpha_max": 0.95, "glow_blur_px": 3.5, "glow_gain": 0.55, "glow_mix": 0.6, "stroke_max_px": 3.5,
+ "about": "A coloured layer composites as the frame's ink does (make_frame_mock.py composite(), lines 638-647): alpha = level x alpha_max, plus a glow of the layer blurred by glow_blur_px, times glow_gain, times glow_mix where the layer is not. line_width_scale widens strokes up to stroke_max_px wide; bar fills keep their thickness."},
+"roles": {
+ "body": "running text", "label": "small captions over a value", "header": "a surface's title", "value": "the number, name or status icon the player reads the surface for",
+ "bar": "a meter's tube and fill", "mark": "icons and glyph marks", "line": "rules, corners, brackets, cell outlines", "tile": "a menu tile", "select": "the selected tile",
+ "ok": "a good state (alive, complete, crew on the map)", "warning": "a caution state", "danger": "a fatal or loss state"
+},
+"style": {"name": "final (strength 2, blue)", "plate_opacity": 0.55, "level_lift": 0.2, "line_width_scale": 1.4, "text_stroke_ss": 2,
+ "role_colours": {"value": "accent", "header": "accent", "bar": "accent", "mark": "accent", "ok": "accent", "select": "accent", "warning": "warning", "danger": "danger"}},
+"light": {"name": "frame ink", "plate_opacity": 0.0, "level_lift": 0.0, "line_width_scale": 1.0, "text_stroke_ss": 1, "role_colours": {}},
+"level_rule": "A treated element's line or text level becomes min(1, level + level_lift); text is drawn with a stroke of text_stroke_ss supersampled px (1 = the frame's Light weight).",
+"treated": ["vitals", "weight_battery", "oxygen", "insanity", "utility_slot", "perk_status", "escalation_belt", "contract_card", "minimap",
+ "notifications", "scrap_collected", "quota_banner", "dialogue_box", "desk_sale", "xp_rank", "token_strip", "fines",
+ "report4", "report8", "report12", "fired", "planet_card", "loading", "player_menu", "death"]
+}

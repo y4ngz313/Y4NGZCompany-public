@@ -1,0 +1,8 @@
+# Pins for Y4NGZ313-Y4NGZCompany, written by release/modpack/generate-pins.ps1.
+# Source: Gale profile 'Y4NGZCompany': fixture.
+# Generated: 2026-01-01T00:00:00Z
+BepInEx-BepInExPack-5.4.2100
+TeamXiaolan-DawnLib-0.9.27
+Y4NGZ313-Y4NGZCore-1.2.0
+Y4NGZ313-Y4NGZInteractions-1.0.7
+Y4NGZ313-Y4NGZUI-2.0.0

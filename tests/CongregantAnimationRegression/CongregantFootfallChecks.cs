@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Y4NGZCompany.Escalations.Congregation;
+using static Checks;
 
 // #1336: congregant footsteps step at the clip's own cadence (two per cycle, like vanilla players),
 // whatever GaitRate the animator plays at, and a hitch frame never bursts steps to catch up.
@@ -8,8 +9,6 @@ internal static class CongregantFootfallChecks
 {
     const float Tick = .04f;
     const int SteadyTicks = 250;
-
-    static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
 
     // The production sampler: CongregantAI's 0.04 s visual tick advancing one footfall clock from
     // phase 0. A hitch replaces tick `hitchIndex` with one frame of `hitchSeconds`.

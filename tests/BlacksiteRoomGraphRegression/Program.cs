@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
+using static Checks;
 
 namespace BlacksiteRoomGraphRegression
 {
@@ -698,12 +699,6 @@ namespace BlacksiteRoomGraphRegression
                 _failed++;
                 Console.Error.WriteLine($"FAIL {name}: {ex.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new Exception(message);
         }
 
         private readonly struct TranscribedPick

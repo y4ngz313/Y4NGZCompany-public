@@ -7,7 +7,10 @@
     <LangVersion>latest</LangVersion>
     <!-- #874 S4.2: BlacksiteMotionSample is filled in by the navigator at runtime and only read
          here, so every field it does not use reads as "never assigned" in this project alone. -->
-    <NoWarn>$(NoWarn);CS0649</NoWarn>
+    <!-- CS0436: the BepInEx.Core package (#1741, QuotaMilestoneOptions) brings HarmonyX in, whose
+         HarmonyPatch/Priority types overlap the internal stubs in QuotaRolloverPublisherStubs.cs;
+         the stubs win by design, so the publisher still compiles against them. -->
+    <NoWarn>$(NoWarn);CS0649;CS0436</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <!-- The real Y4NGZCore.Modules sources, not copies: the whole layer is plain BCL for
@@ -18,12 +21,12 @@
     <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRewards.cs" Link="QuotaRewards.cs" />
-    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRolloverNotifications.cs" Link="QuotaRolloverNotifications.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaCreditsRewardProvider.cs" Link="QuotaCreditsRewardProvider.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaRolloverNotifications.cs" Link="QuotaRolloverNotifications.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRolloverOutcomeStaging.cs" Link="QuotaRolloverOutcomeStaging.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRolloverCheck.cs" Link="QuotaRolloverCheck.cs" />
     <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaRolloverPublisher.cs" Link="QuotaRolloverPublisher.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaUnlockContracts.cs" Link="QuotaUnlockContracts.cs" />
-    <Compile Include="..\..\src\Y4NGZCore\Modules\Objectives\ObjectiveContracts.cs" Link="ObjectiveContracts.cs" />
-    <Compile Include="..\..\src\Y4NGZCore\Modules\Objectives\ObjectiveMetricsContracts.cs" Link="ObjectiveMetricsContracts.cs" />
-    <Compile Include="..\..\src\Y4NGZCore\Modules\Presentation\PresentationContracts.cs" Link="PresentationContracts.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Environment\EnvironmentalNoiseContracts.cs" Link="EnvironmentalNoiseContracts.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Sales\SalesCapacityContracts.cs" Link="SalesCapacityContracts.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\ShipSystems\ShipSystemsContracts.cs" Link="ShipSystemsContracts.cs" />
@@ -34,10 +37,48 @@
     <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorArbiter.cs" Link="MonitorArbiter.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutOrders.cs" Link="ShipLayoutOrders.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutNotifications.cs" Link="ShipLayoutNotifications.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\RoundEvents.cs" Link="RoundEvents.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleTickRegistry.cs" Link="ModuleTickRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleHarmonyIds.cs" Link="ModuleHarmonyIds.cs" />
+    <!-- #1760 S6: the per-moon security directory the MOONS page reads. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Security\MoonSecurity.cs" Link="MoonSecurity.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Security\IMoonSecurityDirectory.cs" Link="IMoonSecurityDirectory.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Security\MoonSecurityDirectory.cs" Link="MoonSecurityDirectory.cs" />
     <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\SurveillanceFeedOrder.cs" Link="SurveillanceFeedOrder.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\RadarTargetSelection.cs" Link="RadarTargetSelection.cs" />
     <!-- The monolith's ledger policy, so the quota-ordering cases exercise the same code the
          game runs rather than a re-statement of it. -->
     <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaRewardLedger.cs" Link="QuotaRewardLedger.cs" />
+    <!-- The reward pass, its retry gate, the reward-screen line builder, the screen's budget,
+         layout and wire, and the announcement record, with the token API and the schema
+         migration that owns the legacy token grant. -->
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaProgressionApi.cs" Link="QuotaProgressionApi.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaRewardPass.cs" Link="QuotaRewardPass.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaMilestoneSummary.cs" Link="QuotaMilestoneSummary.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\QuotaRewardScreenLines.cs" Link="QuotaRewardScreenLines.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\QuotaRewardScreen.cs" Link="QuotaRewardScreen.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\QuotaAnnouncementRecord.cs" Link="QuotaAnnouncementRecord.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\MonitorTakeoverConfigSchemaMigration.cs" Link="MonitorTakeoverConfigSchemaMigration.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Configuration\ConfigValuesFile.cs" Link="ConfigValuesFile.cs" />
+    <!-- The MonitorTakeover refresh's pure policy, codec and gate sources, so the rows run the
+         code the game runs: per-quota options and the quota Mode with its effects (real BepInEx
+         ConfigFile, below), grant parsing, deadline arithmetic, the host-replicated period state,
+         the v3 payload codec, the forced-route lock behind the Core finale-route contract, the
+         presentation gate behind the takeover handoff flag, the reward-screen policy, and the
+         next-landing item reward provider. -->
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaMilestoneGrantParser.cs" Link="QuotaMilestoneGrantParser.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaMilestoneOptions.cs" Link="QuotaMilestoneOptions.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaMode.cs" Link="QuotaMode.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaDeadlineMath.cs" Link="QuotaDeadlineMath.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaPeriodState.cs" Link="QuotaPeriodState.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaTakeoverPayload.cs" Link="QuotaTakeoverPayload.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\TakeoverRouteLock.cs" Link="TakeoverRouteLock.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\QuotaPresentationGate.cs" Link="QuotaPresentationGate.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\QuotaUnlockAnnouncementPolicy.cs" Link="QuotaUnlockAnnouncementPolicy.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaTakeoverHandoff.cs" Link="QuotaTakeoverHandoff.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\NextLandingItemRewardProvider.cs" Link="NextLandingItemRewardProvider.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\LogGate.cs" Link="LogGate.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Routes\FinaleRouteContracts.cs" Link="FinaleRouteContracts.cs" />
     <!-- #813: the Blacksite helmet-light power table, with the real tactical-role enum behind it. -->
     <Compile Include="..\..\src\Y4NGZCompany\Escalations\BlacksiteRetrieval\BlacksiteSquadOrder.cs" Link="BlacksiteSquadOrder.cs" />
     <!-- #874 S4.2: BlacksiteSquadOrder now states the arrival contract's settle slack and the
@@ -57,5 +98,28 @@
     <Compile Include="..\..\src\Y4NGZCompany\Escalations\BlacksiteRetrieval\BlacksiteHelmetLightPolicy.cs" Link="BlacksiteHelmetLightPolicy.cs" />
     <!-- #315: the aim overlay / look IK numbers, Unity-free. -->
     <Compile Include="..\..\src\Y4NGZCompany\Escalations\BlacksiteRetrieval\BlacksiteAimPosePolicy.cs" Link="BlacksiteAimPosePolicy.cs" />
-  <!-- #990 S16 D2: BlacksiteMotionPolicy derives the witness pursuit floor from the recovery ladder own definition of moved, so the (Unity-free) ladder compiles beside it. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="RecoveryLadder.cs"/></ItemGroup>
+  <!-- #990 S16 D2: BlacksiteMotionPolicy derives the witness pursuit floor from the recovery ladder own definition of moved, so the (Unity-free) ladder compiles beside it. --><Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRecoveryLadder.cs" Link="RecoveryLadder.cs"/>
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaAudioKeys.cs" Link="QuotaAudioKeys.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\TakeoverAlarmLampPolicy.cs" Link="TakeoverAlarmLampPolicy.cs" />
+    <!-- The YouTube resolver's allow switch; YoutubeSwitchChecks.cs stubs the plugin type it logs through. -->
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\YoutubeVideoResolver.cs" Link="YoutubeVideoResolver.cs" />
+    <!-- The Employee File's quota facts: the reward-screen line split, the facts it feeds and Core's snapshot, so the
+         parity row runs the split on the real Build lines. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaStatusSnapshot.cs" Link="QuotaStatusSnapshot.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\QuotaStatus.cs" Link="QuotaStatus.cs" />
+    <Compile Include="..\..\src\Y4NGZMonitorTakeover\ShipSystems\Takeover\QuotaStatusLines.cs" Link="QuotaStatusLines.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+    <Compile Include="..\_Shared\UnityMathf.cs" Link="_Shared\UnityMathf.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- #1741: QuotaMilestoneOptions binds into the real BepInEx ConfigFile, so key names,
+         defaults and the DeadlineDays range are BepInEx's own. The package's build targets are
+         excluded because they strip BepInEx.dll from the output, which this console needs at run
+         time (same reference BloodFXGibRegression uses). -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+  </ItemGroup>
 </Project>

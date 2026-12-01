@@ -51,9 +51,19 @@ internal static class SideObjectiveChecks
             "each Wesley interior scope has its player-facing name; unknown ids never appear in the header");
 
         SideObjectiveCopy radios = SideObjectiveCopyTable.Lookup(SideObjectiveCopyTable.GrandArmory, "Radios");
-        check(SideObjectiveCopyTable.Lookup(SideObjectiveCopyTable.FracturedComplex, "Pressure").Title
-                != SideObjectiveCopyTable.Lookup(SideObjectiveCopyTable.Greenhouse, "Pressure").Title,
-            "a key two interiors share keeps each interior's own name");
+        // Pressure reads the same in both interiors now (#1684); the lookup must still return each
+        // interior's own row, not the first row with the key.
+        bool ownRows = true;
+        foreach ((string scope, string entry) in new[]
+        {
+            (SideObjectiveCopyTable.FracturedComplex, "Pressure"), (SideObjectiveCopyTable.Greenhouse, "Pressure"),
+            (SideObjectiveCopyTable.AstenLab, "Security"), (SideObjectiveCopyTable.FracturedComplex, "Security"),
+        })
+        {
+            SideObjectiveCopy shared = SideObjectiveCopyTable.Lookup(scope, entry);
+            ownRows &= shared.Scope == scope && shared.Entry == entry;
+        }
+        check(ownRows, "a key two interiors share looks up each interior's own row");
         check(ReferenceEquals(SideObjectiveCopyTable.Lookup(SideObjectiveCopyTable.GrandArmory, "Lasers"), SideObjectiveCopyTable.Fallback)
                 && ReferenceEquals(SideObjectiveCopyTable.Lookup("NewInterior", "Radios"), SideObjectiveCopyTable.Fallback)
                 && ReferenceEquals(SideObjectiveCopyTable.Lookup(null, null), SideObjectiveCopyTable.Fallback),
@@ -195,33 +205,34 @@ internal static class SideObjectiveChecks
         // Publication: revisions also distinguish two objectives whose fallback copy looks identical.
         var publication = new SideObjectivePublication();
         int revision = publication.Revision;
-        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 0, 3))
+        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 0, 3), null)
                 && publication.Revision == revision + 1
                 && publication.Phase == SideObjectivePhase.Hidden && publication.Title.Length == 0 && publication.Row.Text == null,
             "an unrevealed objective stays visually hidden but announces its identity to first-sight policy");
-        check(!publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 1, 3))
+        check(!publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 1, 3), null)
                 && publication.Revision == revision + 1,
             "progress before reveal stays hidden without replaying an identity arrival");
-        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Code"))
+        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Code"), null)
                 && publication.Revision == revision + 2 && publication.Phase == SideObjectivePhase.Hidden,
             "a different hidden objective moves the revision even though both have no visible row");
-        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios"))
+        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios"), null)
                 && publication.Revision == revision + 3,
             "returning to a previously hidden key is a new objective identity");
         int beforeReveal = publication.Revision;
-        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 0, 3, revealed: true))
+        // The moon names only a trial's header; an interior's header is its own scope on any moon.
+        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 0, 3, revealed: true), "328 Crowd")
                 && publication.Revision == beforeReveal + 1
                 && publication.Phase == SideObjectivePhase.Progress && publication.Title == "Grand Armory"
                 && publication.Row.Text == "Tune the frequencies" && publication.Row.Key == SideObjectivePolicy.ProgressKey,
-            "reveal publishes the interior scope in the header and the verb-first action as the row");
-        check(!publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 0, 3, revealed: true))
+            "reveal publishes the interior scope (not the moon) in the header and the verb-first action as the row");
+        check(!publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 0, 3, revealed: true), "328 Crowd")
                 && publication.Revision == beforeReveal + 1,
             "an identical poll is not a change");
-        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 1, 3, revealed: true))
+        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 1, 3, revealed: true), "328 Crowd")
                 && publication.Revision == beforeReveal + 2
                 && publication.Row.Complete == 1,
             "a count change moves the revision");
-        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 3, 3, completed: true, revealed: true))
+        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "Radios", 3, 3, completed: true, revealed: true), "328 Crowd")
                 && publication.Phase == SideObjectivePhase.ClaimReward && publication.Title == "Grand Armory"
                 && publication.Row.Text == "Open the case",
             "the claim step keeps the interior header and its claim verb");
@@ -231,18 +242,18 @@ internal static class SideObjectiveChecks
             "a reset hides the section and moves the revision forward, never back");
         check(!publication.Reset() && publication.Revision == beforeReset + 1,
             "resetting an already hidden section is not a change");
-        check(publication.Apply(Wesley("NewInterior", "Radios", revealed: true))
+        check(publication.Apply(Wesley("NewInterior", "Radios", revealed: true), null)
                 && publication.Title == string.Empty && publication.Row.Text == SideObjectiveCopyTable.FallbackTitle,
             "unknown interior scope leaves the header payload empty without leaking its internal id");
         int beforeIdentity = publication.Revision;
-        check(publication.Apply(Wesley("OtherInterior", "Radios", revealed: true))
+        check(publication.Apply(Wesley("OtherInterior", "Radios", revealed: true), null)
                 && publication.Title == string.Empty && publication.Row.Text == SideObjectiveCopyTable.FallbackTitle
                 && publication.Revision == beforeIdentity + 1,
             "a different objective advances the publication even when the visible fallback header and row match");
-        check(!publication.Apply(Wesley("OtherInterior", "Radios", revealed: true))
+        check(!publication.Apply(Wesley("OtherInterior", "Radios", revealed: true), null)
                 && publication.Revision == beforeIdentity + 1,
             "the same fallback objective does not replay a reveal on a repeated reading");
-        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "NewEntry", revealed: true))
+        check(publication.Apply(Wesley(SideObjectiveCopyTable.GrandArmory, "NewEntry", revealed: true), null)
                 && publication.Title == "Grand Armory" && publication.Row.Text == SideObjectiveCopyTable.FallbackTitle,
             "a known interior keeps its header even when Wesley adds an unknown objective entry");
 

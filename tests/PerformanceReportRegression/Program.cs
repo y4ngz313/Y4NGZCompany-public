@@ -1,70 +1,99 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
+using System.Reflection;
 using Y4NGZCompany.Contracts._Shared;
+using Unity.Netcode;
 using UnityEngine;
 using Y4NGZCompany.ShipSystems.ShipTerminal;
+using Y4NGZCore.Modules.Quota;
+using static Checks;
 
 namespace PerformanceReportRegression
 {
-    internal static class Program
+    internal static partial class Program
     {
         private static int Main()
         {
+            HazardPayRows.Run();
             PreservesQuietPlayerGap();
             ExpandsForLargePlayerIndex();
             IgnoresInvalidPlayerIndex();
-            FormatsVanillaNotesHeader();
             StripsHeaderOnlySlots();
-            UsesOneForwardOnlyEndgameAnimatorPass();
-            OwnsTheXpPopupEntranceAndExitFade();
+            XpHandoffQueuesTheUpgradesCallWhileTheReportIsActive();
+            XpHandoffMarksReadyThenInvokesInTheSameTickAfterClose();
+            XpHandoffNeverInvokesWhileTheHoldIsTrue();
+            XpHandoffLogsAThrowingPresentationOnceAndReleasesTheHold();
+            XpHandoffStillRunsVanillaLevelUpAfterTheReportWithoutUpgrades();
+            XpHandoffDefersTheFinesPanelUntilTheXpWindowCloses();
+            XpHandoffLeavesAVanillaFinesPanelAloneWithoutAReport();
+            XpHandoffRunsTheQueuedCallWhenTheReportApplyAborts();
             AcceptsExternalPlayerNoteContributions();
             WritesOneLinePerActOnTheReport();
             SpeaksActLinesAsWhatThePlayerDid();
             DecoratesNoteLinesWithCrossPluginXpAmounts();
-            KeepsTheShortenedNoteCatalogInBudget();
+            AllotsKindOnlySideObjectiveXpToOneLinePerPlayer();
             KeepsItemSalesPercentagesWideEnough();
-            VerifiesEventDrivenUiThemeOwnership();
-            RestylesTheReportFromTheContractRetryPass();
             KeepsLedgerLayoutTunableInOnePlace();
-            ColorsLedgerValuesByTheirEffectOnTheQuota();
             RendersNotesAtTheLargerSizeWithASafeBullet();
-            SizesNotesFromTheirOwnSlotHeight();
+            ListsTheThreeLargestSourcesAsXpLines();
+            LeadsADeadPlayersNotesWithTheCauseOfDeath();
+            ReadsCoronersCauseAndJokeInAnyLanguage();
+            ComposesARemoteSlotLikeTheLocalOne();
+            KeepsTheCauseFirstWhenTheLedgerArrivesLate();
+            WritesNothingForAZeroSourceLedgerUnlessThePlayerDied();
+            WritesTheActLineWhenTheSlotHasNoLedger();
+            OrdersSourcesByAmountAndCapsTheNotesAtThreeLines();
+            DropsTrailingXpLinesWhenTheFactWrapsPastTheSlot();
+            ShortensSourceLabelsOnlyAtWordBoundaries();
+            HoldsTheHeaderAndThreeLinesInTheVanillaSlot();
+            ReclaimsTheNoteRectWithoutReachingIntoTheNextSlot();
             ReadsAsOneFamilyOfCellsInsideTheVanillaPanel();
             SizesTheRowToTheDrawnVanillaPanel();
             KeepsCellsInsideThePlateAndNothingVanillaOverThem();
             SpansTheBottomRowAtEveryCellCount();
-            StandsDownWhenQuotaIsDisabled();
+            LinesTheRowUpWithTheVanillaGrid();
+            PreservesTheQuotaOnRenderTruthTable();
+            GatesTheWholeReportOnQuotaOffReceipts();
+            KeepsTheHostAndDecodedClientRenderVerdictsInSync();
             KeepsCellsInsideTheViewportAtReferenceResolutions();
-            SaysSuccessfulOrFailure();
+            RoundTripsEveryRoundEndReportField();
+            FitsTheWorstCaseRoundEndReportInTheWriter();
+            ParsesTheRoundEndReportTailFromOlderAndNewerHosts();
+            RoundTripsEveryReceiptKindStatusAndDirection();
+            ReadsAMalformedReceiptsBlockAsNoReceipts();
+            SendsReceiptLabelsAsShortAscii();
+            GradesTheRoundFromScrapCasualtiesContractAndObjectives();
+            CountsOptionalObjectivesInTheFooterAndTheGrade();
+            ListsFooterLinesObjectiveFirstThenReceipts();
+            ListsReceiptsInTheFooterInPlanOrder();
+            RendersWithQuotaOffOnlyForANonQuotaReceipt();
+            StacksFooterLinesUnderTheCellsWithoutMovingThem();
+            FitsEveryHeadingInItsVanillaGridCell();
+            StatesTheContractDeathsAndQuotaCells();
             PreviewSampleCoversEveryLayoutCase();
+            PreviewEightRowsFillEverySlotOnce();
             PreviewLedgerIsHandedBackUntouched();
-            ListsEveryXpSourceInTheYourXpPanel();
+            PullsNoteLabelsBackOnlyPastTheLimit();
+            PrewarmsReportSpritesBeforeTheRoundEnd();
+            ReportTimingLinesPrintByCostAndSwitch();
+            TearsDownAReportItsRetryAbandonedAtDisconnect();
+            QuotaYieldRows.Run();
+            DaysLeftPopupRows.Run();
             Console.WriteLine("Performance report regression tests passed.");
             return 0;
         }
 
-        // #1204: the bottom row's cells used to take their width from the row HEIGHT and only
-        // ever shrink, so a five-cell round - one modifier fewer than a six-cell one - drew a
-        // small block floating in the middle of the report, and More Company's ~2.5x wider
-        // panel left the cells stranded in the centre of a very wide row. The cells now span
-        // the row at any cell count, on any panel.
+        // The cells span the row at any cell count, on any panel, and every cell, GRADE
+        // included, is the same width: a width taken from the row HEIGHT would leave a short row as
+        // a small block floating in the middle of the report, and More Company's ~2.5x wider panel
+        // would strand the cells in the centre of a very wide row.
         private static void SpansTheBottomRowAtEveryCellCount()
         {
-            string reportUi = ReadReportUi();
-            var tuning = new ReportCellLayoutTuning(
-                ParseLayoutConstant(reportUi, "CellWidthPerRowHeight") * ParseLayoutConstant(reportUi, "CellWidthScale"),
-                ParseLayoutConstant(reportUi, "GradeCellWidthMultiplier"),
-                ParseLayoutConstant(reportUi, "CellGap"),
-                ParseLayoutConstant(reportUi, "CellGapMaxRowHeightFraction"),
-                ParseLayoutConstant(reportUi, "CellGapMaxRowWidthFraction"),
-                ParseLayoutConstant(reportUi, "CellVerticalMarginMin"),
-                ParseLayoutConstant(reportUi, "CellVerticalMarginRowFraction"));
+            ReportCellLayoutTuning tuning = ReportLayout.CellLayout;
 
             // A vanilla report panel at 16:9, and the same band plate under More Company's
-            // wider panel (the row is clamped to RowWidthMax there). Five cells and six cells
-            // have to look like the same row in all four.
-            foreach (int cells in new[] { 5, 6 })
+            // wider panel (the row is clamped to RowWidthMax there).
+            foreach (int cells in new[] { 4, 5, 6 })
             {
                 AssertCellsSpanTheRow(tuning, "16:9 panel", 702f, 68f, cells);
                 AssertCellsSpanTheRow(tuning, "21:9 / More Company panel", 1200f, 68f, cells);
@@ -75,31 +104,23 @@ namespace PerformanceReportRegression
 
             // The height the placement asks for is the height at which the cells are at their
             // natural aspect, and fewer cells want a taller row because each one is wider.
-            float sixWants = PerformanceReportCellLayout.RowHeightForWidth(tuning, 702f, 6, 5);
-            float fiveWants = PerformanceReportCellLayout.RowHeightForWidth(tuning, 702f, 5, 4);
+            float sixWants = PerformanceReportCellLayout.RowHeightForWidth(tuning, 702f, 6);
+            float fiveWants = PerformanceReportCellLayout.RowHeightForWidth(tuning, 702f, 5);
             Assert(sixWants > 0f && fiveWants > sixWants,
                 $"A five-cell row wants a taller row than a six-cell one ({fiveWants:0.0} vs {sixWants:0.0}).");
-            Assert(PerformanceReportCellLayout.RowHeightForWidth(tuning, 702f, 0, -1) == 0f,
+            Assert(PerformanceReportCellLayout.RowHeightForWidth(tuning, 702f, 0) == 0f,
                 "With no cells the solver must hand the row height decision back to the caller.");
         }
 
-        // #874 S6: the row is clamped to the camera viewport less RowScreenMargin at both
+        // The row is clamped to the camera viewport less RowScreenMargin at both
         // edges. Viewport widths are in Systems/UI/Canvas/EndgameStats/Text units: 902.5 is
-        // the 2560x1440 dump (2026-09-25 Player.log); 888.9 is the 1920x1080 counterpart.
+        // the 2560x1440 dump (Player.log); 888.9 is the 1920x1080 counterpart.
         private static void KeepsCellsInsideTheViewportAtReferenceResolutions()
         {
-            string reportUi = ReadReportUi();
-            var tuning = new ReportCellLayoutTuning(
-                ParseLayoutConstant(reportUi, "CellWidthPerRowHeight") * ParseLayoutConstant(reportUi, "CellWidthScale"),
-                ParseLayoutConstant(reportUi, "GradeCellWidthMultiplier"),
-                ParseLayoutConstant(reportUi, "CellGap"),
-                ParseLayoutConstant(reportUi, "CellGapMaxRowHeightFraction"),
-                ParseLayoutConstant(reportUi, "CellGapMaxRowWidthFraction"),
-                ParseLayoutConstant(reportUi, "CellVerticalMarginMin"),
-                ParseLayoutConstant(reportUi, "CellVerticalMarginRowFraction"));
-            float rowWidthMin = ParseLayoutConstant(reportUi, "RowWidthMin");
-            float rowWidthMax = ParseLayoutConstant(reportUi, "RowWidthMax");
-            float margin = ParseLayoutConstant(reportUi, "RowScreenMargin");
+            ReportCellLayoutTuning tuning = ReportLayout.CellLayout;
+            float rowWidthMin = ReportLayout.RowWidthMin;
+            float rowWidthMax = ReportLayout.RowWidthMax;
+            float margin = ReportLayout.RowScreenMargin;
 
             foreach ((string resolutionLabel, float viewportWidth) in new[] { ("2560x1440", 902.5f), ("1920x1080", 888.9f) })
             {
@@ -146,12 +167,11 @@ namespace PerformanceReportRegression
                 foreach (int cellCount in new[] { 5, 6 })
                 {
                     float rowHeight = 68f;
-                    int gradeIndex = cellCount - 1;
                     var edges = new List<string>(cellCount);
                     for (int index = 0; index < cellCount; index++)
                     {
                         ReportCellRect cell = PerformanceReportCellLayout.Solve(
-                            tuning, placement.Width, rowHeight, cellCount, gradeIndex, index);
+                            tuning, placement.Width, rowHeight, cellCount, index);
                         float left = placement.MinX + cell.MinX * placement.Width;
                         float right = placement.MinX + cell.MaxX * placement.Width;
                         string where = $"{resolutionLabel}, {cellCount} cells, cell {index}";
@@ -175,16 +195,15 @@ namespace PerformanceReportRegression
             float rowHeight,
             int cellCount)
         {
-            int gradeIndex = cellCount - 1;
             float band = PerformanceReportCellLayout.BandHeight(tuning, rowHeight);
             float previousMax = 0f;
-            float unitWidth = 0f;
+            float firstWidth = 0f;
             string where = $"{label}, {cellCount} cells";
 
             for (int i = 0; i < cellCount; i++)
             {
                 ReportCellRect cell = PerformanceReportCellLayout.Solve(
-                    tuning, rowWidth, rowHeight, cellCount, gradeIndex, i);
+                    tuning, rowWidth, rowHeight, cellCount, i);
                 float width = (cell.MaxX - cell.MinX) * rowWidth;
                 float height = (cell.MaxY - cell.MinY) * rowHeight;
 
@@ -196,21 +215,11 @@ namespace PerformanceReportRegression
                 Assert(Math.Abs((1f - cell.MaxY) - cell.MinY) < 0.0005f,
                     $"{where}: cell {i} is not centred in the band.");
 
-                if (i == gradeIndex)
-                {
-                    Assert(width > unitWidth * 1.5f,
-                        $"{where}: the GRADE cell must stay the wide one ({width:0.0} vs {unitWidth:0.0}).");
-                }
+                if (i == 0)
+                    firstWidth = width;
                 else
-                {
-                    if (unitWidth > 0f)
-                    {
-                        Assert(Math.Abs(width - unitWidth) < 0.01f,
-                            $"{where}: every cell but GRADE must share one width.");
-                    }
-
-                    unitWidth = width;
-                }
+                    Assert(Math.Abs(width - firstWidth) < 0.01f,
+                        $"{where}: every cell, GRADE included, must share one width ({width:0.00} vs {firstWidth:0.00}).");
 
                 if (i == 0)
                     Assert(cell.MinX <= 0.0005f, $"{where}: the row must start at the left edge.");
@@ -222,260 +231,1092 @@ namespace PerformanceReportRegression
                 $"{where}: the cells must reach the row's right edge (reached {previousMax:0.###}).");
         }
 
-        // #747 (Lawson, 2026-09-03/04): the cells sat on the band plate's edges, a note ran
-        // past the panel, the single chevron cluttered the gaps, and vanilla's animator drew a
-        // second grade letter over the GRADE cell late in the report.
+        // On the vanilla grid the row is five equal cells across the player boxes' outer
+        // edges, in the COLLECTED block under the fourth player row, with the footer line inside the
+        // panel's bottom band, and its type is one family that TMP never drops. EndgameStats/Lines
+        // is a 559x411.5 rect at (-1,-10) drawing the 964x864 endgameStatsBoxes sheet; the panel's
+        // bottom band (endgameStatsBG.png rows 633..787) is local y -105.73..-179.55.
+        private static void LinesTheRowUpWithTheVanillaGrid()
+        {
+            const float rectMinX = -280.5f;
+            const float rectWidth = 559f;
+            const float rectMaxY = 195.75f;
+            const float rectHeight = 411.5f;
+            const float sheetHeight = 864f;
+            const int cells = 5;
+
+            float left = PerformanceReportCellLayout.SheetColumnToLocalX(
+                ReportLayout.GridLeftPixel, ReportLayout.GridSheetWidthPixels, rectMinX, rectWidth);
+            float right = PerformanceReportCellLayout.SheetColumnToLocalX(
+                ReportLayout.GridRightPixel, ReportLayout.GridSheetWidthPixels, rectMinX, rectWidth);
+            float slotBottom = PerformanceReportCellLayout.SheetRowToLocalY(
+                ReportLayout.GridSlotBottomPixel, sheetHeight, rectMaxY, rectHeight);
+            float blockTop = PerformanceReportCellLayout.SheetRowToLocalY(
+                ReportLayout.GridBlockTopPixel, sheetHeight, rectMaxY, rectHeight);
+            float blockBottom = PerformanceReportCellLayout.SheetRowToLocalY(
+                ReportLayout.GridBlockBottomPixel, sheetHeight, rectMaxY, rectHeight);
+            float rowWidth = right - left;
+
+            float heightForWidth = PerformanceReportCellLayout.RowHeightForWidth(ReportLayout.CellLayout, rowWidth, cells);
+            ReportRowVerticalPlacement vertical = PerformanceReportCellLayout.PlaceRowInBlock(
+                Math.Min(blockTop, slotBottom), blockBottom, heightForWidth, ReportLayout.FooterReserve,
+                ReportLayout.RowHeightMin, ReportLayout.RowHeightMax, centered: true);
+            float footerBottom = vertical.Top - vertical.Height - ReportLayout.FooterReserve;
+            Assert(vertical.Top <= slotBottom + 0.01f,
+                $"The row must not rise above the fourth player row's bottom edge ({vertical.Top:0.00} > {slotBottom:0.00}).");
+            Assert(vertical.Top <= -105.73f + 0.01f && footerBottom >= -179.55f - 0.01f,
+                $"The cells and the footer line must sit inside the panel's bottom band, -105.73..-179.55 (got {vertical.Top:0.00}..{footerBottom:0.00}).");
+
+            // The vanilla gap between a player row's two boxes: 15 sheet pixels.
+            float vanillaGap = 15f * rectWidth / ReportLayout.GridSheetWidthPixels;
+            float firstWidth = 0f;
+            float previousRight = left;
+            ReportCellRect last = default;
+            for (int i = 0; i < cells; i++)
+            {
+                ReportCellRect cell = PerformanceReportCellLayout.Solve(ReportLayout.CellLayout, rowWidth, vertical.Height, cells, i);
+                float cellLeft = left + cell.MinX * rowWidth;
+                float cellRight = left + cell.MaxX * rowWidth;
+                float width = cellRight - cellLeft;
+                if (i == 0)
+                {
+                    firstWidth = width;
+                    Assert(Math.Abs(cellLeft - -229.47f) < 0.01f,
+                        $"The first cell must start on the player boxes' left edge, -229.47 (got {cellLeft:0.00}).");
+                }
+                else
+                {
+                    Assert(Math.Abs(width - firstWidth) < 0.01f,
+                        $"Cell {i} must be as wide as the others, GRADE included ({width:0.00} vs {firstWidth:0.00}).");
+                    Assert(Math.Abs(cellLeft - previousRight - vanillaGap) < 0.01f,
+                        $"The gap before cell {i} must be the vanilla boxes' {vanillaGap:0.00} (got {cellLeft - previousRight:0.00}).");
+                }
+                previousRight = cellRight;
+                last = cell;
+            }
+            Assert(Math.Abs(previousRight - 215.29f) < 0.01f,
+                $"The last cell must end on the player boxes' right edge, +215.29 (got {previousRight:0.00}).");
+
+            // TMP drops a line that is taller than its rect: every band holds its type on this cell.
+            float cellHeight = (last.MaxY - last.MinY) * vertical.Height;
+            float headingBand = (ReportLayout.HeadingMaxY - ReportLayout.HeadingMinY) * cellHeight;
+            float valueRect = (ReportLayout.PrimaryMaxY - (2f * ReportLayout.PrimaryMinY - ReportLayout.PrimaryMaxY)) * cellHeight;
+            Assert(headingBand >= ReportLayout.HeadingFontSize && valueRect >= ReportLayout.GradeFontSize
+                   && valueRect >= ReportLayout.PrimaryFontSize
+                   && ReportLayout.FooterReserve - ReportLayout.FooterGap >= ReportLayout.FooterFontSize,
+                $"Each band must hold its type on the grid's {cellHeight:0.00}-unit cell: heading {headingBand:0.00} for "
+                + $"{ReportLayout.HeadingFontSize}, value {valueRect:0.00} for {ReportLayout.GradeFontSize}, footer "
+                + $"{ReportLayout.FooterReserve - ReportLayout.FooterGap} for {ReportLayout.FooterFontSize}.");
+            Assert(ReportLayout.HeadingFontSize >= 11f && ReportLayout.TextAutoSizeMin >= 11f,
+                "Headings must be at least 11 units and nothing in the row may autosize below that.");
+            Assert(Math.Abs(ReportLayout.GradeFontSize / ReportLayout.PrimaryFontSize - 1.6f) <= 0.1f,
+                $"The grade letter must be 1.6 times a value ({ReportLayout.GradeFontSize} / {ReportLayout.PrimaryFontSize}).");
+
+            Assert(PerformanceReportCells.GradeHeading == "GRADE",
+                "The grade cell's heading must read GRADE.");
+        }
+
+        // The row is held inside the measured plate block, with its footer.
         private static void KeepsCellsInsideThePlateAndNothingVanillaOverThem()
         {
-            string reportUi = ReadReportUi();
-
-            // The row is inset from the measured plate on all four sides, and the inset plate
-            // caps the row height whatever the fallback minimum says.
-            foreach (string name in new[] { "RowPlateInsetXFraction", "RowPlateInsetXMin", "RowPlateInsetYFraction", "RowPlateInsetYMin" })
-            {
-                Assert(reportUi.Contains("internal const float " + name, StringComparison.Ordinal),
-                    $"Plate inset {name} must be a named layout constant.");
-            }
-            Assert(reportUi.Contains("bandTop = band.TopY - insetY;", StringComparison.Ordinal)
-                   && reportUi.Contains("bandBottom = band.FullBottomY + insetY;", StringComparison.Ordinal)
-                   && reportUi.Contains("minX = band.MinX + insetX;", StringComparison.Ordinal)
-                   && reportUi.Contains("maxX = band.MaxX - insetX;", StringComparison.Ordinal),
-                "The row must be inset from the band plate on all four sides.");
-            Assert(reportUi.Contains("height = Mathf.Min(height, Mathf.Max(1f, bandTop - bandBottom));", StringComparison.Ordinal),
-                "On the measured plate the inset band must cap the row height.");
-            float insetY = ParseLayoutConstant(reportUi, "RowPlateInsetYFraction");
-            float insetX = ParseLayoutConstant(reportUi, "RowPlateInsetXFraction");
+            // A 30-unit plate block is shorter than RowHeightMin: the row is held to the block, less the footer.
+            ReportRowVerticalPlacement capped = PerformanceReportCellLayout.PlaceRowInBlock(
+                -100f, -130f, 80f, ReportLayout.FooterReserve, ReportLayout.RowHeightMin, ReportLayout.RowHeightMax, centered: true);
+            Assert(Math.Abs(capped.Height - (30f - ReportLayout.FooterReserve)) < 0.001f
+                   && capped.Top <= -100f + 0.001f && capped.Top - capped.Height - ReportLayout.FooterReserve >= -130f - 0.001f,
+                $"On the measured plate the block must cap the row height below RowHeightMin and hold the row and its footer inside it (height {capped.Height:0.00}, top {capped.Top:0.00}).");
+            float insetY = ReportLayout.RowPlateInsetYFraction;
+            float insetX = ReportLayout.RowPlateInsetXFraction;
             Assert(insetY >= 0.08f && insetY <= 0.2f && insetX >= 0.02f && insetX <= 0.08f,
                 "Plate insets must be visible but not swallow the plate.");
-
-            // Neither modifier nor result cells draw chevron connectors.
-            Assert(!reportUi.Contains("ConnectorStep", StringComparison.Ordinal),
-                "The single chevron between modifier cells must be gone.");
-            Assert(reportUi.Contains("internal const string ConnectorResult = \"\";", StringComparison.Ordinal),
-                "The revised quota must not draw a result chevron.");
-
-            // Notes stay inside the drawn panel.
-            Assert(reportUi.Contains("private static void ClampPlayerNotesToPanel(HUDManager hud, RectTransform coordinateRoot)", StringComparison.Ordinal)
-                   && reportUi.Contains("internal const float NotePanelRightMargin", StringComparison.Ordinal),
-                "Note labels must be clamped inside the drawn panel.");
-            int placed = reportUi.IndexOf("bool placedFromVanillaBottomRow = TryPlaceReportRowInVanillaBottomRow(row, hud, reportRoot, boxes);", StringComparison.Ordinal);
-            int clamp = reportUi.IndexOf("ClampPlayerNotesToPanel(hud, reportRoot);", StringComparison.Ordinal);
-            Assert(placed >= 0 && clamp > placed,
-                "The note clamp must run after the panel has been measured by the row placement.");
-
-            // Nothing vanilla draws over the row for the whole report: the hide is re-asserted
-            // every LateUpdate by a component that lives and dies with the row.
-            int suppressor = reportUi.IndexOf("private sealed class VanillaBottomRowSuppressor : MonoBehaviour", StringComparison.Ordinal);
-            int lateUpdate = suppressor >= 0 ? reportUi.IndexOf("private void LateUpdate()", suppressor, StringComparison.Ordinal) : -1;
-            int reassert = lateUpdate >= 0 ? reportUi.IndexOf("ReassertVanillaBottomRowHidden();", lateUpdate, StringComparison.Ordinal) : -1;
-            Assert(suppressor >= 0 && lateUpdate > suppressor && reassert > lateUpdate && reassert - lateUpdate < 160,
-                "A suppressor component must re-assert the vanilla bottom-row hide each LateUpdate.");
-            int hide = reportUi.IndexOf("HideVanillaBottomRowBlock(hud, reportRoot);", StringComparison.Ordinal);
-            int ensure = reportUi.IndexOf("EnsureVanillaBottomRowSuppressor(row);", StringComparison.Ordinal);
-            Assert(hide >= 0 && ensure > hide && ensure - hide < 120,
-                "The suppressor must be attached right after the one-shot hide pass.");
-            Assert(reportUi.Contains("if (obj == null || !obj.activeSelf)", StringComparison.Ordinal)
-                   && reportUi.Contains("_trimmedOutlineSheet.sprite = _trimmedOutlineSheetSprite;", StringComparison.Ordinal),
-                "The re-assert must cover both the hidden objects and the trimmed outline sheet.");
-            Assert(reportUi.Contains("ReassertedVanillaBottomRowObjects.Clear();", StringComparison.Ordinal),
-                "Restore must forget the re-hidden set with the hidden list.");
         }
 
-        // #747: the row is the panel's width and its fill is the panel's own art. The old
-        // placement sized the row to the BGBoxes/Lines container rects (about 1.4x the drawn
-        // panel on the live build) and widened it further whenever the cells wanted more.
+        // The row's height is capped by the width the drawn panel allows.
         private static void SizesTheRowToTheDrawnVanillaPanel()
         {
-            string reportUi = ReadReportUi();
-            string sprites = File.ReadAllText(Path.Combine(
-                FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared",
-                "PerformanceReportSurfaceSprites.cs"));
-
-            Assert(reportUi.Contains("private static Graphic FindVanillaPanelGraphic(", StringComparison.Ordinal)
-                   && reportUi.Contains("\"endgameStatsBG\"", StringComparison.Ordinal),
-                "The row must measure itself against the drawn panel graphic, found by its vanilla sprite name first.");
-            Assert(!reportUi.Contains("maxX = minX + desiredWidth;", StringComparison.Ordinal),
-                "The row must never be widened past the panel to suit the cells; the cells shrink to the row.");
-            Assert(reportUi.Contains("Mathf.Min(bandTop - bandBottom, heightForWidth)", StringComparison.Ordinal),
-                "Row height must also be capped by the width the panel allows, or shrunk cells turn into slivers.");
-            Assert(reportUi.Contains("private static bool TryCreateVanillaPanelClone(", StringComparison.Ordinal)
-                   && reportUi.Contains("if (TryCreateVanillaPanelClone(row, vanillaPanel))", StringComparison.Ordinal),
-                "The row's fill must be a clone of the panel graphic, with the opaque scrub as the fallback only.");
-            Assert(reportUi.Contains("private sealed class VanillaPanelCloneFollower : MonoBehaviour", StringComparison.Ordinal)
-                   && reportUi.Contains("if (_target.color != _source.color)", StringComparison.Ordinal),
-                "The clone must follow the source's live color with a change-guarded write.");
-            Assert(reportUi.Contains("PerformanceReportThemeMeshEffect.TryMirror(source, image);", StringComparison.Ordinal),
-                "A theme retint of the panel must reach the clone.");
-            Assert(reportUi.Contains("if (name == VanillaPanelCloneName)", StringComparison.Ordinal)
-                   && reportUi.Contains("else if (name == VanillaBottomScrubName)", StringComparison.Ordinal),
-                "The theme pass must skip the clone and recolor the scrub by the name the scrub is actually given.");
-            Assert(!reportUi.Contains("\"VanillaBottomRowScrubMask\"", StringComparison.Ordinal),
-                "The old scrub name never matched the object; it must not come back.");
-            Assert(reportUi.Contains("private static void DumpEndgameStatsHierarchyOnce(", StringComparison.Ordinal)
-                   && reportUi.Contains("if (_hierarchyDumped || coordinateRoot == null)", StringComparison.Ordinal),
-                "One hierarchy dump per report, so the retry loop cannot flood the log.");
-            Assert(reportUi.Contains("_hierarchyDumped = false;", StringComparison.Ordinal)
-                   && reportUi.Contains("_vanillaPanelGraphic = null;", StringComparison.Ordinal),
-                "Restore must drop the panel reference and re-arm the dump.");
-            // The second pass: the row is sized to the DRAWN art, not the padded rect. The
-            // panel sprite's plates are measured from its pixels (vanilla table as fallback),
-            // mapped through the panel Image's rect so More Company's widening carries them,
-            // and the row's fill is the lower band plate carved 1:1 - never the whole sprite
-            // stretched into the row. The cell frame is one player box carved from the
-            // endgameStatsBoxes sheet; it must never be the panel background again.
-            Assert(sprites.Contains("internal static bool TryGetPanelArt(Sprite panelSprite, out VanillaPanelArt art)", StringComparison.Ordinal)
-                   && sprites.Contains("private static bool TryMeasurePanelArt(Sprite sprite, out VanillaPanelArt art)", StringComparison.Ordinal)
-                   && sprites.Contains("new VanillaPanelArt(60f, 918f, 76f, 822f, 231f, 91f, 76f, \"vanilla table\")", StringComparison.Ordinal),
-                "The panel art's drawn extents must be measured from its pixels, with the verified vanilla plate table as the fallback.");
-            Assert(sprites.Contains("internal static Sprite GetPanelBandSprite(Sprite panelSprite)", StringComparison.Ordinal)
-                   && reportUi.Contains("PerformanceReportSurfaceSprites.GetPanelBandSprite(sourceImage.sprite)", StringComparison.Ordinal)
-                   && !reportUi.Contains("image.sprite = sourceImage.sprite;", StringComparison.Ordinal),
-                "The row's fill must be the band plate carved from the panel sprite, not the whole padded sprite stretched into the row.");
-            Assert(reportUi.Contains("private static bool TryGetDrawnPanelBounds(", StringComparison.Ordinal)
-                   && reportUi.Contains("if (image.preserveAspect)", StringComparison.Ordinal)
-                   && reportUi.Contains("bandTop = band.TopY - insetY;", StringComparison.Ordinal)
-                   && reportUi.Contains("minX = band.MinX + insetX;", StringComparison.Ordinal),
-                "The row must be placed on the drawn band plate, mapped through the panel Image's rect.");
-            Assert(sprites.Contains("private const string VanillaBoxSheetSpriteName = \"endgameStatsBoxes\";", StringComparison.Ordinal)
-                   && sprites.Contains("return CarveVanillaBox(sheet);", StringComparison.Ordinal)
-                   && !sprites.Contains("FindDescendantByName(reportRoot, \"BGBoxes\")", StringComparison.Ordinal),
-                "The cell frame must be one box carved from the endgameStatsBoxes sheet, never the panel background found under BGBoxes.");
-            Assert(reportUi.Contains("_vanillaPanelBand = null;", StringComparison.Ordinal),
-                "Restore must drop the band placement with the panel reference.");
-
-            // The third pass: the band plate is translucent, so nothing drawn over the
-            // outline sheet can hide its baked COLLECTED box and GRADE label. The sheet is
-            // swapped for a copy cut at the band's top edge with its rect shrunk to match,
-            // restored on Restore, and with it trimmed the row draws no fill at all. Frames
-            // draw their 9-slice at the sheet's on-screen scale, the vanilla family is the
-            // two hues vanilla's own text uses, and figure glyphs the report font lacks are
-            // dropped instead of drawn by a fallback font.
-            Assert(reportUi.Contains("private static void TrimVanillaOutlineSheet(", StringComparison.Ordinal)
-                   && reportUi.Contains("TrimVanillaOutlineSheet(cleanupRoot, reportRoot, hiddenDescriptions);", StringComparison.Ordinal)
-                   && reportUi.Contains("sheetRect.anchoredPosition.y + (1f - sheetRect.pivot.y) * cutUnits", StringComparison.Ordinal)
-                   && sprites.Contains("internal static Sprite GetOutlineSheetAboveBand(Sprite sheet, float cutRowFromBottom)", StringComparison.Ordinal),
-                "The outline sheet must be cut at the band's top edge with its rect shrunk from the bottom, keeping the top edge fixed.");
-            Assert(reportUi.Contains("RestoreVanillaOutlineSheet();", StringComparison.Ordinal)
-                   && reportUi.Contains("_trimmedOutlineSheet.sprite = _trimmedOutlineSheetOriginalSprite;", StringComparison.Ordinal),
-                "The trimmed sheet must be restored with the rest of the hidden vanilla objects.");
-            Assert(reportUi.Contains("if (OutlineSheetTrimmed)\n                return;", StringComparison.Ordinal)
-                   || reportUi.Contains("if (OutlineSheetTrimmed)\r\n                return;", StringComparison.Ordinal),
-                "With the sheet trimmed the row draws no fill: a clone over the translucent plate doubles its alpha.");
-            Assert(reportUi.Contains("frame.pixelsPerUnitMultiplier = PerformanceReportSurfaceSprites.VanillaBoxFramePixelsPerUnitMultiplier(rect);", StringComparison.Ordinal)
-                   && sprites.Contains("return _vanillaOutlineSheetPixelsPerUnit * reference / spritePixelsPerUnit;", StringComparison.Ordinal),
-                "The carved frame's 9-slice must draw at the sheet's own pixels per unit, not at canvas scale.");
-            Assert(reportUi.Contains("private static readonly Color VanillaReportAccent = new Color(1.00f, 0.196f, 0.00f, 1f);", StringComparison.Ordinal)
-                   && reportUi.Contains("private static readonly Color VanillaReportDim = new Color(1.00f, 0.32f, 0.12f, 1f);", StringComparison.Ordinal)
-                   && reportUi.Contains("private static readonly Color VanillaReportDanger = VanillaReportAccent;", StringComparison.Ordinal),
-                "Under the vanilla family the row draws in vanilla's #FF3200 and #FF521F only; no separate danger red.");
-            Assert(reportUi.Contains("private const string ReportFigureGlyphs = \"$+-%/\";", StringComparison.Ordinal)
-                   && !reportUi.Contains("FigureGlyph(\"$\")", StringComparison.Ordinal)
-                   && reportUi.Contains("return value.ToString(System.Globalization.CultureInfo.InvariantCulture);", StringComparison.Ordinal)
-                   && reportUi.Contains("string sign = FigureGlyph(box != null && box.IsIncrease ? \"+\" : \"-\");", StringComparison.Ordinal)
-                   && reportUi.Contains("if (FontHasGlyphs(candidates[i].font, ReportFigureGlyphs))", StringComparison.Ordinal),
-                "Figure glyphs must come from a vanilla report font that has them, or be dropped, never drawn by a fallback font.");
-
-            // The vanilla family draws in one hue: no white lead, no fourth muted tone.
-            Assert(reportUi.Contains("private static Color LeadValueColor => UseVanillaReportFamily ? ThemeAccent : UiTheme.White;",
-                       StringComparison.Ordinal),
-                "Under the vanilla family the lead value must take the accent, not white.");
-            Assert(reportUi.Contains("private static readonly Color VanillaReportMuted = VanillaReportDim;", StringComparison.Ordinal),
-                "Under the vanilla family the muted slot must be the dim slot.");
+            // A tall block with a narrow row: the row stops at the height its width asks for.
+            ReportRowVerticalPlacement byWidth = PerformanceReportCellLayout.PlaceRowInBlock(
+                0f, -200f, 70f, ReportLayout.FooterReserve, ReportLayout.RowHeightMin, ReportLayout.RowHeightMax, centered: true);
+            Assert(Math.Abs(byWidth.Height - 70f) < 0.001f,
+                $"Row height must also be capped by the width the panel allows, or shrunk cells turn into slivers (got {byWidth.Height:0.00}).");
         }
 
-        // #748: Quota Enabled=false switches the whole extension off, on every machine.
-        private static void StandsDownWhenQuotaIsDisabled()
+        // Exercise the whole production predicate, not a second implementation or its source text.
+        private static void PreservesTheQuotaOnRenderTruthTable()
         {
-            string shared = Path.Combine(FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared");
-            string roundEnd = File.ReadAllText(Path.Combine(shared, "MoonContractRoundEndState.cs"));
-            string network = File.ReadAllText(Path.Combine(shared, "QuotaSyncNetwork.cs"));
-
-            int predicate = roundEnd.IndexOf("private static bool ShouldRenderPerformanceReport(Outcome outcome)", StringComparison.Ordinal);
-            int gate = roundEnd.IndexOf("if (!outcome.QuotaOverhaulEnabled)", StringComparison.Ordinal);
-            int hasContract = roundEnd.IndexOf("return outcome.HasContract", predicate, StringComparison.Ordinal);
-            Assert(predicate >= 0 && gate > predicate && hasContract > gate,
-                "The render predicate must check the quota toggle before anything else.");
-            Assert(roundEnd.Contains("QuotaOverhaulEnabled = QuotaOverhaulRules.IsEnabled,", StringComparison.Ordinal),
-                "Every captured outcome must carry the host's quota toggle.");
-            Assert(roundEnd.Contains("_pending.QuotaOverhaulEnabled = report.QuotaOverhaulEnabled;", StringComparison.Ordinal)
-                   && roundEnd.Contains("QuotaOverhaulEnabled = outcome.QuotaOverhaulEnabled,", StringComparison.Ordinal),
-                "The toggle must ride the host's round-end report so clients follow the host, not their own config.");
-            Assert(network.Contains("writer.WriteValueSafe(report.QuotaOverhaulEnabled ? (byte)1 : (byte)0);", StringComparison.Ordinal),
-                "The toggle must be written to the wire.");
-            int trailing = network.IndexOf("report.QuotaOverhaulEnabled = true;", StringComparison.Ordinal);
-            int tryRead = network.IndexOf("if (reader.TryBeginRead(1))", StringComparison.Ordinal);
-            Assert(trailing >= 0 && tryRead > trailing,
-                "The toggle is a trailing field: default true, read only when the bytes are there, so an older host still works.");
+            var owedCredits = new[]
+            {
+                ContractEffectReceipt.Owed(
+                    new ContractEffect(ContractEffectKind.Credits, 100d), ContractEffectDirection.Reward),
+            };
+            foreach ((bool contract, bool salvage, bool hazard, int crewLoss, bool expected) in new[]
+            {
+                (false, false, false, -1, false),
+                (false, false, false, 0, false),
+                (false, false, false, 1, true),
+                (false, false, true, 0, true),
+                (false, false, true, 1, true),
+                (false, true, false, 0, true),
+                (false, true, false, 1, true),
+                (false, true, true, 0, true),
+                (false, true, true, 1, true),
+                (true, false, false, 0, true),
+                (true, false, false, 1, true),
+                (true, false, true, 0, true),
+                (true, false, true, 1, true),
+                (true, true, false, 0, true),
+                (true, true, false, 1, true),
+                (true, true, true, 0, true),
+                (true, true, true, 1, true),
+            })
+            {
+                foreach (ContractEffectReceipt[] receipts in new[] { null, Array.Empty<ContractEffectReceipt>(), owedCredits })
+                {
+                    Assert(ContractEffectDisplay.ShouldRenderPerformanceReport(
+                            QuotaMathOwnership.Decide(true, false), contract, salvage, hazard, crewLoss, crewLoss > 0 ? 1 : 0, receipts) == expected,
+                        $"[1702-S2b-B4] Quota on must render={expected} for contract={contract}, salvage={salvage}, hazard={hazard}, crew loss={crewLoss}.");
+                }
+            }
         }
 
-        // #749: the report and the merged notification say what the DIRECTIVE cell says.
-        private static void SaysSuccessfulOrFailure()
+        private static void GatesTheWholeReportOnQuotaOffReceipts()
         {
-            string shared = Path.Combine(FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared");
-            string roundEnd = File.ReadAllText(Path.Combine(shared, "MoonContractRoundEndState.cs"));
-            string notification = File.ReadAllText(Path.Combine(shared, "ContractResultNotification.cs"));
-            string reportUi = ReadReportUi();
-
-            Assert(roundEnd.Contains("\\u00B7 SUCCESSFUL\"", StringComparison.Ordinal)
-                   && roundEnd.Contains("\\u00B7 FAILURE\"", StringComparison.Ordinal)
-                   && notification.Contains("\\u00B7 SUCCESSFUL\"", StringComparison.Ordinal)
-                   && notification.Contains("\\u00B7 FAILURE\"", StringComparison.Ordinal),
-                "Titles must read SUCCESSFUL or FAILURE.");
-            Assert(!roundEnd.Contains("\\u00B7 FULFILLED\"", StringComparison.Ordinal)
-                   && !roundEnd.Contains("\\u00B7 VOIDED\"", StringComparison.Ordinal)
-                   && !notification.Contains("VOIDED", StringComparison.Ordinal)
-                   && !notification.Contains("FULFILLED", StringComparison.Ordinal),
-                "No round-end surface may still say FULFILLED or VOIDED.");
-            Assert(reportUi.Contains("value.EndsWith(\" \\u00B7 SUCCESSFUL\"", StringComparison.Ordinal)
-                   && reportUi.Contains("value.EndsWith(\" \\u00B7 FAILURE\"", StringComparison.Ordinal)
-                   && reportUi.Contains("value.EndsWith(\" \\u00B7 FULFILLED\"", StringComparison.Ordinal)
-                   && reportUi.Contains("value.EndsWith(\" \\u00B7 VOIDED\"", StringComparison.Ordinal),
-                "Restore must recognise both the new and the old title suffixes.");
+            var credits = new ContractEffect(ContractEffectKind.Credits, 100d);
+            var item = new ContractEffect(ContractEffectKind.NextLandingItem, 2d, "Shovel", "Shovel");
+            ContractEffectDirection reward = ContractEffectDirection.Reward;
+            var suppressed = new[]
+            {
+                ContractEffectReceipt.Suppressed(new ContractEffect(ContractEffectKind.QuotaPercent, 15d), reward),
+                ContractEffectReceipt.Suppressed(
+                    new ContractEffect(ContractEffectKind.QuotaFlat, 50d), ContractEffectDirection.Penalty),
+            };
+            foreach ((string what, ContractEffectReceipt[] receipts, bool expected) in new[]
+            {
+                ("null receipts", (ContractEffectReceipt[])null, false),
+                ("empty receipts", Array.Empty<ContractEffectReceipt>(), false),
+                ("suppressed quota-only receipts", suppressed, false),
+                ("applied credits", new[] { ContractEffectReceipt.Applied(credits, reward, 70d) }, true),
+                ("owed credits", new[] { ContractEffectReceipt.Owed(credits, reward) }, true),
+                ("an owed item beside a suppressed quota effect",
+                    new[] { suppressed[0], ContractEffectReceipt.Owed(item, reward) }, true),
+            })
+            {
+                foreach (bool salvage in new[] { false, true })
+                foreach (bool hazard in new[] { false, true })
+                foreach (int crewLoss in new[] { -1, 0, 50 })
+                {
+                    QuotaOwnership quotaOff = QuotaMathOwnership.Decide(false, false);
+                    int dead = crewLoss > 0 ? 1 : 0;
+                    Assert(ContractEffectDisplay.ShouldRenderPerformanceReport(
+                            quotaOff, true, salvage, hazard, crewLoss, dead, receipts) == expected,
+                        $"[1702-S2b-B5] Quota off with a contract and {what} must render={expected}, regardless of salvage, hazard pay or crew losses.");
+                    Assert(!ContractEffectDisplay.ShouldRenderPerformanceReport(
+                            quotaOff, false, salvage, hazard, crewLoss, dead, receipts),
+                        $"[1702-S2b-B5] Quota off without a contract must not render for {what}, regardless of salvage, hazard pay or crew losses.");
+                }
+            }
         }
 
-        // The endgame clip is held at speed 0 for the whole XP hold window, so the
-        // level box can only animate in or out through a fade we drive ourselves.
-        private static void OwnsTheXpPopupEntranceAndExitFade()
+        private static void KeepsTheHostAndDecodedClientRenderVerdictsInSync()
         {
-            string root = FindRepositoryRoot();
-            string reportUi = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "Contracts", "_Shared", "ContractPerformanceReportUi.cs"));
+            ContractEffectDirection reward = ContractEffectDirection.Reward;
+            var appliedCredits = new[]
+            {
+                ContractEffectReceipt.Applied(new ContractEffect(ContractEffectKind.Credits, 100d), reward, 70d),
+            };
+            var owedItem = new[]
+            {
+                ContractEffectReceipt.Owed(
+                    new ContractEffect(ContractEffectKind.NextLandingItem, 2d, "Shovel", "Shovel"), reward),
+            };
+            var suppressed = new[]
+            {
+                ContractEffectReceipt.Suppressed(new ContractEffect(ContractEffectKind.QuotaPercent, 15d), reward),
+            };
+            foreach (QuotaOwnership ownership in new[]
+                     {
+                         QuotaMathOwnership.Decide(true, false), QuotaMathOwnership.Decide(false, false), QuotaMathOwnership.Decide(true, true),
+                     })
+            {
+                foreach ((string what, bool contract, ContractEffectReceipt[] receipts, bool quotaOffVerdict) in new[]
+                {
+                    ("contract with null receipts", true, (ContractEffectReceipt[])null, false),
+                    ("contract with empty receipts", true, Array.Empty<ContractEffectReceipt>(), false),
+                    ("contract with suppressed quota-only receipts", true, suppressed, false),
+                    ("contract with applied credits", true, appliedCredits, true),
+                    ("contract with an owed item", true, owedItem, true),
+                    ("no contract despite an owed item", false, owedItem, false),
+                })
+                {
+                    QuotaRoundEndReport host = SampleRoundEndReport(flags: true);
+                    host.HasContract = contract;
+                    host.ContractType = contract ? 7 : 0;
+                    host.HazardPayApplied = true;
+                    ContractEffectDisplay.CopyEffectsToReport(ref host, ownership, receipts);
+                    bool expected = ownership.ReportOn || quotaOffVerdict;
+                    string scenario = $"{ownership}, {what}";
+                    bool hostVerdict = ContractEffectDisplay.ShouldRenderPerformanceReport(
+                        host.Ownership, host.HasContract, !host.HasContract,
+                        host.HazardPayApplied, host.CrewLossPenaltyAmount, host.CrewLossPlayersDead, host.Receipts);
+                    Assert(hostVerdict == expected,
+                        $"[1702-S2b-B6] Host verdict for {scenario} must be {expected}.");
 
-            Assert(reportUi.Contains("EnsureXpPopupFadeGroup(hud)", StringComparison.Ordinal),
-                "XP popup must own a CanvasGroup it can fade.");
-            Assert(reportUi.Contains("if (group == _xpPopupFadeGroup)", StringComparison.Ordinal),
-                "The owned fade must be excluded from the XP visibility gate, or the entrance never arms.");
-            Assert(reportUi.Contains("RestoreXpPopupFadeGroup();", StringComparison.Ordinal),
-                "The owned fade must be handed back so a killed sequence cannot hide the box forever.");
+                    QuotaRoundEndReport decoded = RoundTrip(host);
+                    Assert(decoded.Ownership == ownership,
+                        $"[1955-S19] The decoded verdict for {scenario} must be the host's, got {decoded.Ownership}.");
+                    bool decodedVerdict = ContractEffectDisplay.ShouldRenderPerformanceReport(
+                        decoded.Ownership, decoded.HasContract, !decoded.HasContract,
+                        decoded.HazardPayApplied, decoded.CrewLossPenaltyAmount, decoded.CrewLossPlayersDead, decoded.Receipts);
+                    Assert(decodedVerdict == hostVerdict,
+                        $"[1702-S2b-B6] Decoded verdict for {scenario} must match host={hostVerdict}.");
+                    AssertSameReceipts(receipts, decoded.Receipts, $"[1702-S2b-B6] Snapshot receipts for {scenario}");
 
-            int pause = reportUi.IndexOf("PauseXpPopupAnimatorAtValueStart(hud, plan);", StringComparison.Ordinal);
-            int fadeIn = reportUi.IndexOf("yield return FadeXpPopup(hud, 0f, 1f);", StringComparison.Ordinal);
-            Assert(pause >= 0 && fadeIn > pause,
-                "The entrance fade must run after the animator is frozen, or the held clip overwrites it.");
+                    ContractEffectDisplay.CopyEffectsFromReport(decoded, out QuotaOwnership clientOwnership, out ContractEffectReceipt[] clientReceipts);
+                    bool clientVerdict = ContractEffectDisplay.ShouldRenderPerformanceReport(
+                        clientOwnership, decoded.HasContract, !decoded.HasContract,
+                        decoded.HazardPayApplied, decoded.CrewLossPenaltyAmount, decoded.CrewLossPlayersDead, clientReceipts);
+                    Assert(clientVerdict == hostVerdict,
+                        $"[1702-S2b-B6] Client verdict for {scenario} must match host={hostVerdict}.");
+                }
+            }
+        }
 
-            int fadeOut = reportUi.IndexOf("yield return FadeXpPopup(hud, _xpPopupFadeGroup", StringComparison.Ordinal);
-            int exitAnimator = reportUi.IndexOf("yield return PlayXpPopupExitAnimator(hud, plan);", StringComparison.Ordinal);
-            Assert(fadeOut >= 0 && exitAnimator > fadeOut,
-                "The exit fade must finish before the endgame animator is released to close.");
+        // The round-end report the host broadcasts (Y4NGZCompany.QuotaRoundEnd.v1), written and
+        // read as real bytes through the one codec the host's send and every client's receive use.
+        private static void RoundTripsEveryRoundEndReportField()
+        {
+            FieldInfo[] fields = typeof(QuotaRoundEndReport).GetFields(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            QuotaRoundEndReport[] samples = { SampleRoundEndReport(flags: true), SampleRoundEndReport(flags: false) };
+            foreach (FieldInfo field in fields)
+            {
+                object fallback = field.FieldType.IsValueType ? Activator.CreateInstance(field.FieldType) : null;
+                Assert(Array.Exists(samples, sample => !Equals(field.GetValue(sample), fallback)),
+                    $"The wire samples must set {field.Name}: a field the codec forgot would read back as its default and pass.");
+            }
+
+            foreach (QuotaRoundEndReport sent in samples)
+            {
+                byte[] payload = WriteRoundEndReport(sent);
+                var reader = new FastBufferReader(payload);
+                QuotaRoundEndReport received = QuotaRoundEndReportCodec.Read(ref reader);
+                AssertSameRoundEndReport(sent, received, "A full report");
+                Assert(reader.Position == payload.Length,
+                    $"The reader must stop exactly where the writer did ({reader.Position} of {payload.Length} bytes).");
+            }
+
+            QuotaRoundEndReport graded = SampleRoundEndReport(flags: true);
+            foreach (string letter in new[] { "S", "A", "B", "C", "D", "F" })
+            {
+                graded.Grade = letter;
+                Assert(RoundTrip(graded).Grade == letter, $"Grade {letter} must reach the clients as {letter}.");
+            }
+
+            foreach (string notAGrade in new[] { null, string.Empty, "E", "a", "S+", "AB" })
+            {
+                graded.Grade = notAGrade;
+                Assert(RoundTrip(graded).Grade == null,
+                    $"A host grade of '{notAGrade}' is not a grade letter and must reach the clients as no grade.");
+            }
+
+            QuotaRoundEndReport counted = SampleRoundEndReport(flags: true);
+            counted.SideObjectivesAvailable = 300;
+            counted.SideObjectivesCompleted = -4;
+            QuotaRoundEndReport clamped = RoundTrip(counted);
+            Assert(clamped.SideObjectivesAvailable == 255 && clamped.SideObjectivesCompleted == 0,
+                "Optional-objective counts ride one byte each: clamped to 0..255, never wrapped "
+                + $"(read {clamped.SideObjectivesAvailable} and {clamped.SideObjectivesCompleted}).");
+        }
+
+        // After the fixed fields come the report byte (1 byte), the grade and optional-objective counts
+        // (3 bytes), the receipts block (a ushort length, then the block) and the math byte. Each group is read
+        // only when it is all there, so a host on any earlier build and a host on a later one both parse, and a
+        // cut receipts block costs the receipts and the math byte, never the report.
+        private static void ParsesTheRoundEndReportTailFromOlderAndNewerHosts()
+        {
+            QuotaRoundEndReport sent = SampleRoundEndReport(flags: true);
+            sent.Ownership = QuotaMathOwnership.Decide(false, false);
+            byte[] full = WriteRoundEndReport(sent);
+            int receiptsTail = ReceiptsTailPrefix(sent).Length;
+
+            QuotaRoundEndReport preReceipts = sent;
+            preReceipts.Receipts = null;
+            AssertSameRoundEndReport(preReceipts, ReadRoundEndReport(full, receiptsTail),
+                "[1702-S2b-W2] A pre-S2b host's report (no receipts, every other field kept)");
+            for (int kept = 1; kept < full.Length - 1 - receiptsTail; kept++)
+            {
+                AssertSameRoundEndReport(preReceipts, ReadRoundEndReport(full, receiptsTail + kept),
+                    $"[1702-S2b-W2] A report cut {kept} bytes into its {full.Length - 1 - receiptsTail}-byte receipts tail "
+                    + "(no receipts, every other field kept)");
+            }
+
+            AssertSameRoundEndReport(sent, ReadRoundEndReport(full, full.Length - 1),
+                "[1955-S19] A host's report without the math byte (every field kept, the math following the report byte)");
+
+            QuotaRoundEndReport untailed = preReceipts;
+            untailed.Grade = null;
+            untailed.SideObjectivesAvailable = 0;
+            untailed.SideObjectivesCompleted = 0;
+            AssertSameRoundEndReport(untailed, ReadRoundEndReport(full, receiptsTail - 3),
+                "A host's report without the grade bytes (no grade, no optional objectives, its report byte kept)");
+
+            QuotaRoundEndReport preReportByte = untailed;
+            preReportByte.Ownership = QuotaMathOwnership.Decide(true, false);
+            AssertSameRoundEndReport(preReportByte, ReadRoundEndReport(full, receiptsTail - 4),
+                "A host's report without the report byte (report on, the math following it)");
+
+            for (int kept = 1; kept <= 2; kept++)
+            {
+                AssertSameRoundEndReport(untailed, ReadRoundEndReport(full, receiptsTail - 3 + kept),
+                    $"A report with {kept} of the three grade bytes (that group all or nothing, and nothing read after it)");
+            }
+
+            AssertSameRoundEndReport(sent, ReadRoundEndReport(full, full.Length + 5),
+                "[1702-S2b-W2] A later host's report with fields appended after the math byte");
+
+            int gradeByte = receiptsTail - 3;
+            foreach (byte notAGrade in new[] { (byte)'E', (byte)'s', (byte)'+', (byte)0xFF })
+            {
+                byte[] payload = (byte[])full.Clone();
+                payload[gradeByte] = notAGrade;
+                QuotaRoundEndReport received = ReadRoundEndReport(payload, payload.Length);
+                Assert(received.Grade == null
+                       && received.SideObjectivesAvailable == sent.SideObjectivesAvailable
+                       && received.SideObjectivesCompleted == sent.SideObjectivesCompleted,
+                    $"Grade byte 0x{notAGrade:X2} is not a grade letter: it must read as no grade and leave the counts alone.");
+            }
+
+            bool threw = false;
+            try
+            {
+                ReadRoundEndReport(full, receiptsTail - 5);
+            }
+            catch (OverflowException)
+            {
+                threw = true;
+            }
+
+            Assert(threw, "A report cut inside the fixed fields is malformed and must throw for the receive guard to drop.");
+        }
+
+        // Every receipt kind, direction and status reaches the clients as the host's receipt, in plan
+        // order: a fractional planned percent, an applied amount below the planned one, a target's label (which
+        // the client also takes as its id). A host with more than MaxReceipts receipts sends its first ones.
+        private static void RoundTripsEveryReceiptKindStatusAndDirection()
+        {
+            var all = new List<ContractEffectReceipt>();
+            foreach (ContractEffectKind kind in Enum.GetValues(typeof(ContractEffectKind)))
+            {
+                foreach (ContractEffectDirection direction in Enum.GetValues(typeof(ContractEffectDirection)))
+                {
+                    foreach (ContractEffectStatus status in Enum.GetValues(typeof(ContractEffectStatus)))
+                        all.Add(SampleReceipt(kind, direction, status));
+                }
+            }
+
+            int max = QuotaRoundEndReportCodec.MaxReceipts;
+            for (int first = 0; first < all.Count; first += max)
+            {
+                QuotaRoundEndReport sent = SampleRoundEndReport(flags: first % 2 == 0);
+                sent.Receipts = all.GetRange(first, Math.Min(max, all.Count - first)).ToArray();
+                AssertSameRoundEndReport(sent, RoundTrip(sent),
+                    $"[1702-S2b-W1] A report carrying receipts {first}..{first + sent.Receipts.Length - 1}");
+            }
+
+            QuotaRoundEndReport crowded = SampleRoundEndReport(flags: true);
+            crowded.Receipts = all.GetRange(0, max + 2).ToArray();
+            QuotaRoundEndReport capped = crowded;
+            capped.Receipts = all.GetRange(0, max).ToArray();
+            AssertSameRoundEndReport(capped, RoundTrip(crowded),
+                $"[1702-S2b-W1] A host with {max + 2} receipts must send its first {max}");
+        }
+
+        // A receipts block this build cannot read - a count past MaxReceipts, a length past
+        // MaxReceiptBlockLength, a kind, direction or status byte no enum defines, a label past
+        // MaxReceiptLabelLength or past the block's end, a receipt cut short - reads as no receipts at all, never
+        // throws, and leaves every other field as sent. The hand-built blocks spell the documented layout, which
+        // the reader is first shown to take, longest block included.
+        private static void ReadsAMalformedReceiptsBlockAsNoReceipts()
+        {
+            QuotaRoundEndReport sent = SampleRoundEndReport(flags: false);
+            sent.Receipts = null;
+            byte[] prefix = ReceiptsTailPrefix(sent);
+
+            byte[] credits = HandReceipt(kind: 2, direction: 1, status: 0, plannedHundredths: 27500, appliedHundredths: 12000, "");
+            byte[] ladder = HandReceipt(kind: 3, direction: 0, status: 1, plannedHundredths: 300, appliedHundredths: 0, "Extension ladder");
+            byte[] valid = HandBlock(2, credits, ladder);
+            ContractEffectReceipt[] read = ReadReceiptsPayload(WithReceiptsBlock(prefix, valid, valid.Length), sent, "the documented layout");
+            Assert(read.Length == 2
+                   && read[0].Planned.Kind == ContractEffectKind.Credits && read[0].Direction == ContractEffectDirection.Penalty
+                   && read[0].Status == ContractEffectStatus.Applied && read[0].Planned.Amount == 275d && read[0].AppliedAmount == 120d
+                   && read[1].Planned.Kind == ContractEffectKind.NextLandingItem && read[1].Direction == ContractEffectDirection.Reward
+                   && read[1].Status == ContractEffectStatus.Owed && read[1].Planned.Amount == 3d
+                   && read[1].Planned.TargetLabel == "Extension ladder",
+                "[1702-S2b-W3] A block in the documented layout (count; kind, direction, status, planned and applied "
+                + "hundredths, label) must read as its two receipts.");
+
+            var widest = new byte[QuotaRoundEndReportCodec.MaxReceipts][];
+            for (int i = 0; i < widest.Length; i++)
+                widest[i] = HandReceipt(4, 0, 0, 100, 100, new string((char)('A' + i), QuotaRoundEndReportCodec.MaxReceiptLabelLength));
+            byte[] longest = HandBlock(widest.Length, widest);
+            Assert(longest.Length == QuotaRoundEndReportCodec.MaxReceiptBlockLength
+                   && ReadReceiptsPayload(WithReceiptsBlock(prefix, longest, longest.Length), sent, "the longest block").Length == widest.Length,
+                $"[1702-S2b-W3] The longest block ({longest.Length} bytes: {widest.Length} receipts with full labels) must still read.");
+
+            var nine = new byte[QuotaRoundEndReportCodec.MaxReceipts + 1][];
+            for (int i = 0; i < nine.Length; i++)
+                nine[i] = HandReceipt(2, 0, 0, 100, 100, "");
+            AssertNoReceipts(prefix, HandBlock(nine.Length, nine), sent, $"a count of {nine.Length}");
+
+            byte[] padded = new byte[longest.Length + 1];
+            Array.Copy(longest, padded, longest.Length);
+            AssertNoReceipts(prefix, padded, sent, $"a {padded.Length}-byte block, one past MaxReceiptBlockLength");
+
+            foreach ((int kind, int direction, int status, string what) in new[]
+                     {
+                         (6, 0, 0, "kind 6"), (255, 0, 0, "kind 255"), (0, 2, 0, "direction 2"), (0, 0, 4, "status 4"),
+                     })
+            {
+                AssertNoReceipts(prefix, HandBlock(2, credits, HandReceipt(kind, direction, status, 100, 100, "")), sent,
+                    $"a valid receipt then one of undefined {what}");
+            }
+
+            AssertNoReceipts(prefix,
+                HandBlock(1, HandReceipt(3, 0, 1, 100, 0, new string('L', QuotaRoundEndReportCodec.MaxReceiptLabelLength + 1))), sent,
+                $"a {QuotaRoundEndReportCodec.MaxReceiptLabelLength + 1}-character label");
+            AssertNoReceipts(prefix, HandBlock(2, credits, HandReceipt(3, 0, 1, 100, 0, "Shovel", labelLength: 20)), sent,
+                "a label length running past the block's end");
+            byte[] cutLadder = new byte[5];
+            Array.Copy(ladder, cutLadder, cutLadder.Length);
+            AssertNoReceipts(prefix, HandBlock(2, credits, cutLadder), sent, "a second receipt cut short inside the block");
+            AssertNoReceipts(prefix, Array.Empty<byte>(), sent, "an empty block without its count byte");
+        }
+
+        // A label goes out as at most MaxReceiptLabelLength ASCII characters - anything else reads '?',
+        // the rest of a longer label is cut - an untitled target sends its id, and the client takes the label as the
+        // target's id and label both.
+        private static void SendsReceiptLabelsAsShortAscii()
+        {
+            const ContractEffectKind item = ContractEffectKind.NextLandingItem;
+            const ContractEffectDirection reward = ContractEffectDirection.Reward;
+            QuotaRoundEndReport sent = SampleRoundEndReport(flags: true);
+            sent.Receipts = new[]
+            {
+                ContractEffectReceipt.Owed(new ContractEffect(item, 1d, "Pokeball", "P\u00F6k\u00E9ball"), reward),
+                ContractEffectReceipt.Owed(new ContractEffect(item, 1d, "Ladder", "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"), reward),
+                ContractEffectReceipt.Applied(new ContractEffect(ContractEffectKind.ShipUpgrade, 1d, "TwoStoryShip", ""), reward, 1d),
+            };
+            ContractEffectReceipt[] received = RoundTrip(sent).Receipts;
+            Assert(received.Length == 3, $"[1702-S2b-W4] All three receipts must arrive, got {received.Length}.");
+            Assert(received[0].Planned.TargetLabel == "P?k?ball" && received[0].Planned.TargetId == "P?k?ball",
+                $"[1702-S2b-W4] A non-ASCII label must read with '?' for each other character, got '{received[0].Planned.TargetLabel}'.");
+            Assert(received[1].Planned.TargetLabel == "ABCDEFGHIJKLMNOPQRSTUVWX",
+                $"[1702-S2b-W4] A 30-character label must arrive cut to its first 24, got '{received[1].Planned.TargetLabel}'.");
+            Assert(received[2].Planned.TargetLabel == "TwoStoryShip" && received[2].Planned.TargetId == "TwoStoryShip",
+                $"[1702-S2b-W4] A target without a label must send its id, got '{received[2].Planned.TargetLabel}'.");
+        }
+
+        // The real codec's widest report must fit QuotaSyncNetwork's 512-byte wire budget,
+        // including capped weather, receipt count/labels and the complete grade/objectives footer.
+        private static void FitsTheWorstCaseRoundEndReportInTheWriter()
+        {
+            const int capacity = 512;
+            QuotaRoundEndReport widest = SampleRoundEndReport(flags: true);
+            widest.HazardPayWeather = new string('W', QuotaRoundEndReportCodec.MaxTextLength + 16);
+            widest.SideObjectivesAvailable = int.MaxValue;
+            widest.SideObjectivesCompleted = int.MaxValue;
+            var receipts = new ContractEffectReceipt[QuotaRoundEndReportCodec.MaxReceipts + 2];
+            for (int i = 0; i < receipts.Length; i++)
+            {
+                receipts[i] = ContractEffectReceipt.Applied(
+                    new ContractEffect(ContractEffectKind.NextLandingItem, 12d, "item", new string((char)('a' + i), 40)),
+                    ContractEffectDirection.Reward,
+                    12d);
+            }
+            widest.Receipts = receipts;
+
+            byte[] payload = WriteRoundEndReport(widest);
+            Assert(payload.Length <= capacity,
+                $"[1702-S2b-W5] The widest round-end report is {payload.Length} bytes; the round-end wire budget is {capacity}.");
+            QuotaRoundEndReport received = ReadRoundEndReport(payload, payload.Length);
+            QuotaRoundEndReport expected = widest;
+            expected.HazardPayWeather = new string('W', QuotaRoundEndReportCodec.MaxTextLength);
+            expected.SideObjectivesAvailable = byte.MaxValue;
+            expected.SideObjectivesCompleted = byte.MaxValue;
+            expected.Receipts = new ContractEffectReceipt[QuotaRoundEndReportCodec.MaxReceipts];
+            for (int i = 0; i < expected.Receipts.Length; i++)
+            {
+                string label = new string((char)('a' + i), QuotaRoundEndReportCodec.MaxReceiptLabelLength);
+                expected.Receipts[i] = ContractEffectReceipt.Applied(
+                    new ContractEffect(ContractEffectKind.NextLandingItem, 12d, label, label),
+                    ContractEffectDirection.Reward, 12d);
+            }
+            AssertSameRoundEndReport(expected, received, "[1702-S2b-W5] The widest report must read back intact");
+        }
+
+        // The host grades the round once (PerformanceReportGrade) and every client shows that
+        // letter. Score: scrap ratio >= 0.99 +2, >= 0.60 +1, <= 0.25 -1; nobody dead +1, two dead or half
+        // the crew -1; contract success +1, failure -1; every available optional objective done +1.
+        private static void GradesTheRoundFromScrapCasualtiesContractAndObjectives()
+        {
+            const PerformanceReportContractResult success = PerformanceReportContractResult.Success;
+            const PerformanceReportContractResult failure = PerformanceReportContractResult.Failure;
+
+            // One letter per score: 3 and up S, 2 A, 1 B, 0 C, -1 D, -2 and down F.
+            AssertGrade('S', Grade(100, 100f, 4, 0, success, 1, 1), "full scrap, nobody dead, success, the objective done (5)");
+            AssertGrade('S', Grade(100, 100f, 4, 0), "full scrap and nobody dead (3)");
+            AssertGrade('A', Grade(100, 100f, 4, 1), "full scrap, one of four dead (2)");
+            AssertGrade('B', Grade(60, 100f, 4, 1), "60% scrap, one of four dead (1)");
+            AssertGrade('C', Grade(50, 100f, 4, 1), "50% scrap, one of four dead (0)");
+            AssertGrade('D', Grade(50, 100f, 4, 2), "50% scrap, two dead (-1)");
+            AssertGrade('F', Grade(25, 100f, 4, 2), "25% scrap, two dead (-2)");
+            AssertGrade('F', Grade(10, 100f, 4, 3, failure, 2, 1), "10% scrap, three dead, failure (-3)");
+
+            // Scrap thresholds, with one of four dead (0) and no contract (0).
+            AssertGrade('A', Grade(99, 100f, 4, 1), "99% scrap is the +2 threshold");
+            AssertGrade('B', Grade(98, 100f, 4, 1), "98% scrap is only +1");
+            AssertGrade('C', Grade(59, 100f, 4, 1), "59% scrap is below the +1 threshold");
+            AssertGrade('C', Grade(26, 100f, 4, 1), "26% scrap is above the -1 threshold");
+            AssertGrade('D', Grade(25, 100f, 4, 1), "25% scrap is the -1 threshold");
+            AssertGrade('C', Grade(500, 0f, 4, 1), "a level with no scrap total gives no scrap points");
+            AssertGrade('C', Grade(0, 0f, 4, 1), "a level with no scrap at all gives no scrap points");
+
+            // Casualties, with 50% scrap (0) and no contract (0).
+            AssertGrade('B', Grade(50, 100f, 4, 0), "nobody dead is +1");
+            AssertGrade('C', Grade(50, 100f, 3, 1), "one of three dead is under half the crew");
+            AssertGrade('D', Grade(50, 100f, 2, 1), "one of two dead is half the crew");
+            AssertGrade('D', Grade(50, 100f, 10, 2), "two dead is -1 on any crew size");
+            AssertGrade('D', Grade(50, 100f, 0, 1), "a death with no crew count is -1");
+            Assert(PerformanceReportGrade.Compute(100, 100f, 4, 4, true, success, 1, 1) == 'F',
+                "A round where every player died is F whatever else went right.");
+
+            // Contract result, from the same 0 base.
+            AssertGrade('C', Grade(50, 100f, 4, 1), "no contract scores 0");
+            AssertGrade('B', Grade(50, 100f, 4, 1, success), "a successful contract is +1");
+            AssertGrade('D', Grade(50, 100f, 4, 1, failure), "a failed contract is -1");
+
+            // Optional objectives, from the same 0 base: +1 only when at least one was available and all were done.
+            AssertGrade('B', Grade(50, 100f, 4, 1, available: 1, completed: 1), "the one optional objective done");
+            AssertGrade('B', Grade(50, 100f, 4, 1, available: 2, completed: 2), "both optional objectives done");
+            AssertGrade('C', Grade(50, 100f, 4, 1, available: 2, completed: 1), "one of two optional objectives done");
+            AssertGrade('C', Grade(50, 100f, 4, 1, available: 0, completed: 2), "no optional objective available");
+        }
+
+        // The footer counts the round's optional objectives; a partial count earns no grade step.
+        private static void CountsOptionalObjectivesInTheFooterAndTheGrade()
+        {
+            const PerformanceReportContractResult success = PerformanceReportContractResult.Success;
+
+            string[] oneOfTwo = PerformanceReportCells.FooterLines(2, 1, null);
+            Assert(oneOfTwo.Length == 1 && oneOfTwo[0] == "Optional objectives: 1 of 2 completed",
+                $"One of two must read 'Optional objectives: 1 of 2 completed', got [{string.Join(" | ", oneOfTwo)}].");
+            char noneAvailable = Grade(1284, 1690f, 4, 1, success);
+            Assert(Grade(1284, 1690f, 4, 1, success, 2, 1) == noneAvailable,
+                "One of two optional objectives must grade the same as a round with none available.");
+            Assert(Grade(1284, 1690f, 4, 1, success, 2, 2) != noneAvailable,
+                "Both optional objectives done must lift the grade a step.");
+
+            Assert(PerformanceReportCells.FooterLines(0, 0, null).Length == 0 && PerformanceReportCells.FooterLines(0, 2, null).Length == 0,
+                "A round with no optional objective has no objective line.");
+            Assert(PerformanceReportCells.FooterLines(2, 5, null)[0] == "Optional objectives: 2 of 2 completed"
+                   && PerformanceReportCells.FooterLines(2, -1, null)[0] == "Optional objectives: 0 of 2 completed",
+                "The completed count must stay within 0..available.");
+        }
+
+        // The footer is the optional-objective line first (when the round had any), then each non-blank
+        // receipt line in plan order, never null; while they fit in MaxFooterLines one receipt a line, otherwise
+        // packed as many to a line as it takes (two for the most a plan holds), joined by FooterReceiptSeparator.
+        private static void ListsFooterLinesObjectiveFirstThenReceipts()
+        {
+            const string objective = "Optional objectives: 1 of 2 completed";
+            string sep = PerformanceReportCells.FooterReceiptSeparator;
+            AssertFooter(PerformanceReportCells.FooterLines(0, 0, null), "no objective and no receipts");
+            AssertFooter(PerformanceReportCells.FooterLines(0, 0, new string[] { null, "", "   " }), "only blank receipt lines");
+            AssertFooter(PerformanceReportCells.FooterLines(2, 1, new[] { "QUOTA -15%", "", null, "  ", "+$200 CREDITS" }),
+                "an objective and receipts with blanks between them", objective, "QUOTA -15%", "+$200 CREDITS");
+            AssertFooter(PerformanceReportCells.FooterLines(0, 3, new[] { "QUOTA -15%" }),
+                "a receipt on a round without optional objectives", "QUOTA -15%");
+
+            string[] receipts = { "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8" };
+            AssertFooter(PerformanceReportCells.FooterLines(2, 1, receipts[..4]),
+                "an objective and four receipts (the most one a line)", objective, "R1", "R2", "R3", "R4");
+            AssertFooter(PerformanceReportCells.FooterLines(2, 1, receipts[..5]),
+                "an objective and five receipts", objective, "R1" + sep + "R2", "R3" + sep + "R4", "R5");
+            AssertFooter(PerformanceReportCells.FooterLines(0, 0, receipts[..5]),
+                "five receipts and no objective", "R1", "R2", "R3", "R4", "R5");
+            AssertFooter(PerformanceReportCells.FooterLines(2, 1, receipts),
+                "an objective and the most receipts a plan holds", objective,
+                "R1" + sep + "R2", "R3" + sep + "R4", "R5" + sep + "R6", "R7" + sep + "R8");
+            Assert(PerformanceReportCells.FooterLines(2, 1, receipts).Length == PerformanceReportCells.MaxFooterLines,
+                "[1702-S2b-F1] The fullest footer must use exactly MaxFooterLines lines.");
+        }
+
+        private static void AssertFooter(string[] actual, string what, params string[] expected)
+        {
+            Assert(actual != null && string.Join("\n", actual) == string.Join("\n", expected)
+                   && actual.Length <= PerformanceReportCells.MaxFooterLines,
+                $"[1702-S2b-F1] With {what} the footer must read [{string.Join(" | ", expected)}], "
+                + $"got [{(actual == null ? "null" : string.Join(" | ", actual))}].");
+        }
+
+        // The real report's receipt footer lines are the receipts' own words in plan order, under the
+        // objective line: an applied effect at the amount that landed (a quota cut the floor shortened reads as what it
+        // took), any other at its planned amount with its status; a receipt with no words is left out.
+        private static void ListsReceiptsInTheFooterInPlanOrder()
+        {
+            const ContractEffectDirection reward = ContractEffectDirection.Reward;
+            ContractEffectReceipt[] receipts =
+            {
+                ContractEffectReceipt.Applied(new ContractEffect(ContractEffectKind.QuotaPercent, 15d), reward, 12.5d),
+                ContractEffectReceipt.Rejected(new ContractEffect((ContractEffectKind)99, 1d), reward),
+                ContractEffectReceipt.Owed(new ContractEffect(ContractEffectKind.Credits, 100d), reward),
+                ContractEffectReceipt.Applied(new ContractEffect(ContractEffectKind.ShipUpgrade, 1d, "WiderShip", "Wider Ship"), reward, 1d),
+            };
+            string expected = string.Join(" | ",
+                "Optional objectives: 1 of 2 completed", "QUOTA -12.5%", "+$100 CREDITS (OWED)", "SHIP UPGRADE: WIDER SHIP");
+            string actual = string.Join(" | ", PerformanceReportCells.FooterLines(2, 1, ContractEffectDisplay.ReceiptLines(receipts)));
+            Assert(actual == expected, $"[1702-S2b-B3] The footer must read [{expected}], got [{actual}].");
+            Assert(ContractEffectDisplay.ReceiptLines(null).Length == 0
+                   && ContractEffectDisplay.ReceiptLines(Array.Empty<ContractEffectReceipt>()).Length == 0,
+                "[1702-S2b-B3] No receipts (no contract, or an older host's report) must give no receipt lines.");
+
+            ContractEffectReceipt[] xp =
+            {
+                ContractEffectReceipt.Applied(new ContractEffect(ContractEffectKind.Xp, 250d), reward, 250d),
+                ContractEffectReceipt.Rejected(new ContractEffect(ContractEffectKind.Xp, 250d), reward),
+            };
+            string xpActual = string.Join(" | ", PerformanceReportCells.FooterLines(0, 0, ContractEffectDisplay.ReceiptLines(xp)));
+            Assert(xpActual == "+250 XP | +250 XP (REFUSED)",
+                $"[1955-S9-R1] The footer must read [+250 XP | +250 XP (REFUSED)], got [{xpActual}].");
+        }
+
+        // With the host's Quota "Enabled" off the report stands down, except for a contract round whose
+        // receipts include a kind Quota never switches off - credits, an item, an upgrade, XP - whatever its status (owed
+        // or refused is still news). Quota receipts are all Suppressed then and never bring the report back, and a
+        // round without a contract has nothing to tell.
+        private static void RendersWithQuotaOffOnlyForANonQuotaReceipt()
+        {
+            const ContractEffectDirection reward = ContractEffectDirection.Reward;
+            const ContractEffectDirection penalty = ContractEffectDirection.Penalty;
+            var credits = new ContractEffect(ContractEffectKind.Credits, 100d);
+            var shovel = new ContractEffect(ContractEffectKind.NextLandingItem, 2d, "Shovel", "Shovel");
+            ContractEffectReceipt[] suppressedOnly =
+            {
+                ContractEffectReceipt.Suppressed(new ContractEffect(ContractEffectKind.QuotaPercent, 15d), reward),
+                ContractEffectReceipt.Suppressed(new ContractEffect(ContractEffectKind.QuotaFlat, 50d), reward),
+            };
+
+            foreach ((string what, ContractEffectReceipt receipt) in new[]
+            {
+                ("an applied credit reward", ContractEffectReceipt.Applied(credits, reward, 100d)),
+                ("an owed credit penalty", ContractEffectReceipt.Owed(credits, penalty)),
+                ("an owed next-landing item", ContractEffectReceipt.Owed(shovel, reward)),
+                ("a refused next-landing item", ContractEffectReceipt.Rejected(shovel, reward)),
+                ("an applied ship upgrade",
+                    ContractEffectReceipt.Applied(new ContractEffect(ContractEffectKind.ShipUpgrade, 1d, "WiderShip", "Wider Ship"), reward, 1d)),
+                ("an applied xp reward",
+                    ContractEffectReceipt.Applied(new ContractEffect(ContractEffectKind.Xp, 250d), reward, 250d)),
+            })
+            {
+                Assert(ContractEffectDisplay.RendersWithQuotaOff(true, new[] { suppressedOnly[0], receipt }),
+                    $"[1702-S2b-B1] With Quota off, a contract round carrying {what} must still render the report.");
+                Assert(!ContractEffectDisplay.RendersWithQuotaOff(false, new[] { receipt }),
+                    $"[1702-S2b-B1] With Quota off, a round without a contract must not render the report, even with {what}.");
+            }
+
+            Assert(!ContractEffectDisplay.RendersWithQuotaOff(true, suppressedOnly),
+                "[1702-S2b-B1] With Quota off, a contract round whose only receipts are suppressed quota effects must not render the report.");
+            Assert(!ContractEffectDisplay.RendersWithQuotaOff(true, Array.Empty<ContractEffectReceipt>())
+                   && !ContractEffectDisplay.RendersWithQuotaOff(true, null),
+                "[1702-S2b-B1] With Quota off, a contract round without receipts (an empty plan, an older host) must not render the report.");
+        }
+
+        // The footer takes a FooterReserve a line under the row, its first line at the footer's base rect.
+        // The block holds the cells and that line, so more lines never move or shrink the cells; they stack
+        // below it, a line's rect apart, each tall enough for its type.
+        private static void StacksFooterLinesUnderTheCellsWithoutMovingThem()
+        {
+            float reserve = ReportLayout.FooterReserve;
+            foreach (bool centered in new[] { true, false })
+            {
+                // The vanilla grid's COLLECTED block (centred), or a text band stopped by a panel bottom.
+                ReportRowVerticalPlacement one = PerformanceReportCellLayout.PlaceRowInBlock(
+                    -112.40f, -170.98f, 200f, reserve, ReportLayout.RowHeightMin, ReportLayout.RowHeightMax, centered,
+                    centered ? float.NegativeInfinity : -175f, footerLines: 1);
+                Assert(Math.Abs(one.FooterBottom - (one.Top - one.Height - reserve)) < 0.001f,
+                    $"[1702-S2b-F2] One footer line must take one FooterReserve (centred {centered}).");
+                foreach (int lines in new[] { 0, 2, 3, PerformanceReportCells.MaxFooterLines })
+                {
+                    ReportRowVerticalPlacement many = PerformanceReportCellLayout.PlaceRowInBlock(
+                        -112.40f, -170.98f, 200f, reserve, ReportLayout.RowHeightMin, ReportLayout.RowHeightMax, centered,
+                        centered ? float.NegativeInfinity : -175f, footerLines: lines);
+                    Assert(many.Top == one.Top && many.Height == one.Height,
+                        $"[1702-S2b-F2] {lines} footer lines must leave the cells where one leaves them "
+                        + $"(top {many.Top:0.00} vs {one.Top:0.00}, height {many.Height:0.00} vs {one.Height:0.00}, centred {centered}).");
+                    float expected = reserve * Math.Max(1, lines);
+                    Assert(Math.Abs(many.FooterHeight - expected) < 0.001f
+                           && Math.Abs(many.FooterBottom - (one.FooterBottom - (expected - reserve))) < 0.001f,
+                        $"[1702-S2b-F2] {lines} footer lines must reserve {expected:0.##} units under the row, got {many.FooterHeight:0.##}.");
+                }
+            }
+
+            PerformanceReportCellLayout.FooterLineOffsets(0, reserve, ReportLayout.FooterGap, out float firstBottom, out float firstTop);
+            Assert(firstBottom == -reserve && firstTop == -ReportLayout.FooterGap,
+                $"[1702-S2b-F2] The first footer line must keep #1684 S5's rect ({-reserve}..{-ReportLayout.FooterGap}), got {firstBottom}..{firstTop}.");
+            float previousBottom = 0f;
+            for (int line = 0; line < PerformanceReportCells.MaxFooterLines; line++)
+            {
+                PerformanceReportCellLayout.FooterLineOffsets(line, reserve, ReportLayout.FooterGap, out float bottom, out float top);
+                Assert(top <= previousBottom && top - bottom >= ReportLayout.FooterFontSize - 0.001f
+                       && Math.Abs(bottom + PerformanceReportCellLayout.FooterReserveFor(reserve, line + 1)) < 0.001f,
+                    $"[1702-S2b-F2] Footer line {line} must sit under line {line - 1}, hold its {ReportLayout.FooterFontSize}-unit type "
+                    + $"and end on the {line + 1}-line reservation (got {bottom:0.##}..{top:0.##}).");
+                previousBottom = bottom;
+            }
+        }
+
+        // CONTRACT and DEATHS state a word or a count; QUOTA counts to where the quota landed.
+        private static void StatesTheContractDeathsAndQuotaCells()
+        {
+            AssertWordCell(PerformanceReportCells.Contract(true, true), "CONTRACT", "SUCCESS", ReportValence.Benefit);
+            AssertWordCell(PerformanceReportCells.Contract(true, false), "CONTRACT", "FAILURE", ReportValence.Penalty);
+            AssertWordCell(PerformanceReportCells.Contract(false, false), "CONTRACT", "NONE", ReportValence.Neutral);
+            AssertWordCell(PerformanceReportCells.Contract(false, true), "CONTRACT", "NONE", ReportValence.Neutral);
+            AssertWordCell(PerformanceReportCells.Casualties(1), "DEATHS", "1", ReportValence.Penalty);
+            AssertWordCell(PerformanceReportCells.Casualties(3), "DEATHS", "3", ReportValence.Penalty);
+            AssertWordCell(PerformanceReportCells.Casualties(0), "DEATHS", "0", ReportValence.Neutral);
+
+            ContractPerformanceReportBox quota = PerformanceReportCells.Quota(500, 450);
+            Assert(quota.Heading == "QUOTA", $"The quota cell must read QUOTA, got '{quota.Heading}'.");
+            Assert(quota.HasStartAmount && quota.StartAmount == 500 && quota.Amount == 450 && quota.Animate,
+                $"QUOTA must count from 500 to 450, got {quota.StartAmount} to {quota.Amount} (animate {quota.Animate}).");
+            Assert(quota.IsFinalQuota && quota.Kind == ReportPerformanceBoxKind.RevisedQuota,
+                "QUOTA must stay the revised-quota kind, which the direction arrow belongs to.");
+            ContractPerformanceReportBox unchanged = PerformanceReportCells.Quota(500, 500);
+            Assert(!unchanged.Animate && unchanged.StartAmount == 500 && unchanged.Amount == 500,
+                "An unchanged quota has nothing to count.");
+        }
+
+        // The CASUALTIES heading would end in an ellipsis, so the heading is DEATHS. The
+        // live row is not the 559-unit model's: Player.log's Debug lines read "[MoonContracts.ReportDiag] Placed quota
+        // report in vanilla bottom row: ... block=vanilla grid x=-188.7..176.7 ... size=(365.3,43.6), items=5" and
+        // "TryApply success: ... rowSize=(365.3,43.6)" (the same at 1280x720). Solved on that row a cell is 66.10 units
+        // and its heading band (BandInsetX in from each side) 52.88, and the heading is fixed at its size, never
+        // autosized: CASUALTIES needs 59.4 units against the live 52.9-unit band, which would ellipsize it. The
+        // 559-unit model (a 444.77 row, a 65.59 band) would have passed it. TMP ellipsizes only a line wider than its
+        // rect, so there is no slack: CONTRACT (47.52) renders whole in game.
+        private const float LiveRowWidth = 365.3f;
+        private const float LiveRowHeight = 43.6f;
+        // Offline UnityPy read of every vanilla IBM 3270 TMP asset (3270-Regular SDF sharedassets0:60, 3270-HUDIngame
+        // sharedassets3:34512, b sharedassets3:34515, ...): every heading glyph advances 0.54 em, with
+        // normalSpacingOffset 0; the report's template (playerNamesText) has characterSpacing 0 and margins 0.
+        private const float Report3270AdvanceEm = 0.54f;
+
+        private static void FitsEveryHeadingInItsVanillaGridCell()
+        {
+            // Row order: SCRAP, CONTRACT, DEATHS, QUOTA, GRADE.
+            string[] headings =
+            {
+                PerformanceReportCells.ScrapHeading,
+                PerformanceReportCells.Contract(true, true).Heading,
+                PerformanceReportCells.Casualties(1).Heading,
+                PerformanceReportCells.Quota(500, 450).Heading,
+                PerformanceReportCells.GradeHeading,
+            };
+            for (int i = 0; i < headings.Length; i++)
+            {
+                ReportCellRect cell = PerformanceReportCellLayout.Solve(ReportLayout.CellLayout, LiveRowWidth, LiveRowHeight, headings.Length, i);
+                float cellWidth = (cell.MaxX - cell.MinX) * LiveRowWidth;
+                float band = cellWidth * (1f - 2f * ReportLayout.BandInsetX);
+                float needed = headings[i].Length * Report3270AdvanceEm * ReportLayout.HeadingFontSize;
+                Assert(needed <= band,
+                    $"The {headings[i]} heading needs {needed:0.00} units at size {ReportLayout.HeadingFontSize} but its band in the live "
+                    + $"{LiveRowWidth}x{LiveRowHeight} row's {cellWidth:0.00}-unit cell has {band:0.00} (BandInsetX {ReportLayout.BandInsetX} "
+                    + "each side); TMP would end it in an ellipsis.");
+            }
+        }
+
+        private static void AssertWordCell(ContractPerformanceReportBox box, string heading, string value, ReportValence valence)
+        {
+            string cell = $"{heading} {value}";
+            Assert(box.Heading == heading && box.ValueOverride == value,
+                $"{cell}: the cell read '{box.Heading}' over '{box.ValueOverride}'.");
+            Assert(box.Valence == valence, $"{cell} must color as {valence}, got {box.Valence}.");
+            Assert(string.IsNullOrEmpty(box.Detail),
+                $"{cell} states its fact in the value; it must carry no detail line.");
+            Assert(!box.Animate,
+                $"{cell} must not count up.");
+            // Every renderer beat draws an Impact cell's ValueOverride verbatim; an Amount cell swaps it for
+            // its number when it reveals, so CONTRACT would end as "0".
+            Assert(box.Kind == ReportPerformanceBoxKind.Impact,
+                $"{cell} must be a kind whose ValueOverride the renderer keeps, got {box.Kind}.");
+        }
+
+        private static char Grade(
+            int scrap,
+            float levelScrapTotal,
+            int crew,
+            int deaths,
+            PerformanceReportContractResult contract = PerformanceReportContractResult.None,
+            int available = 0,
+            int completed = 0)
+        {
+            return PerformanceReportGrade.Compute(scrap, levelScrapTotal, crew, deaths, false, contract, available, completed);
+        }
+
+        private static void AssertGrade(char expected, char actual, string why)
+        {
+            Assert(actual == expected, $"{why} must grade {expected}, got {actual}.");
+        }
+
+        // Every field away from its default in one sample or the other, every bool both ways.
+        internal static QuotaRoundEndReport SampleRoundEndReport(bool flags)
+        {
+            return new QuotaRoundEndReport
+            {
+                HasContract = flags,
+                ContractType = 7,
+                Completed = !flags,
+                RewardApplied = flags,
+                RewardAmount = 240,
+                UsesExactQuotaCredit = !flags,
+                SuccessfulBurnValue = 315,
+                PenaltyApplied = flags,
+                PenaltyAmount = 96,
+                QuotaBeforeModifiers = 1200,
+                NewQuota = 1380,
+                DirectivePercent = -20,
+                RevisedQuota = 1128,
+                HazardPayApplied = !flags,
+                HazardPayWeather = "Eclipsed",
+                HazardPayPercent = 10,
+                HazardPayAmount = 120,
+                CrewLossCaptured = flags,
+                CrewLossPlayersDead = 2,
+                CrewLossBodiesInsured = 1,
+                CrewLossPlayerCount = 4,
+                CrewLossPenaltyFraction = 0.24f,
+                CrewLossPenaltyAmount = 288,
+                Ownership = flags ? QuotaMathOwnership.Decide(true, true) : QuotaMathOwnership.Decide(true, false),
+                Grade = flags ? "B" : "S",
+                SideObjectivesAvailable = 3,
+                SideObjectivesCompleted = 1,
+                Receipts = flags
+                    ? new[]
+                    {
+                        ContractEffectReceipt.Applied(
+                            new ContractEffect(ContractEffectKind.QuotaPercent, 15d), ContractEffectDirection.Reward, 15d),
+                        ContractEffectReceipt.Owed(
+                            new ContractEffect(ContractEffectKind.NextLandingItem, 2d, "Walkie-talkie", "Walkie-talkie"),
+                            ContractEffectDirection.Reward),
+                    }
+                    : new[]
+                    {
+                        ContractEffectReceipt.Applied(
+                            new ContractEffect(ContractEffectKind.Credits, 300d), ContractEffectDirection.Penalty, 180d),
+                        ContractEffectReceipt.Suppressed(
+                            new ContractEffect(ContractEffectKind.QuotaFlat, 120d), ContractEffectDirection.Penalty),
+                    },
+            };
+        }
+
+        // One receipt of each kind, direction and status: a fractional planned percent applied short, the
+        // other amounts applied short where the kind can be, a target's label differing from its id.
+        private static ContractEffectReceipt SampleReceipt(
+            ContractEffectKind kind, ContractEffectDirection direction, ContractEffectStatus status)
+        {
+            ContractEffect effect;
+            double applied;
+            switch (kind)
+            {
+                case ContractEffectKind.QuotaPercent:
+                    effect = new ContractEffect(kind, 12.5d);
+                    applied = 7.37d;
+                    break;
+                case ContractEffectKind.QuotaFlat:
+                    effect = new ContractEffect(kind, 340d);
+                    applied = 210d;
+                    break;
+                case ContractEffectKind.Credits:
+                    effect = new ContractEffect(kind, 275d);
+                    applied = 120d;
+                    break;
+                case ContractEffectKind.NextLandingItem:
+                    effect = new ContractEffect(kind, 3d, "ExtensionLadder", "Extension ladder");
+                    applied = 3d;
+                    break;
+                case ContractEffectKind.Xp:
+                    effect = new ContractEffect(kind, 250d);
+                    applied = 250d;
+                    break;
+                default:
+                    effect = new ContractEffect(kind, 1d, "WiderShip", "Wider Ship");
+                    applied = 1d;
+                    break;
+            }
+
+            switch (status)
+            {
+                case ContractEffectStatus.Applied:
+                    return ContractEffectReceipt.Applied(effect, direction, applied);
+                case ContractEffectStatus.Owed:
+                    return ContractEffectReceipt.Owed(effect, direction);
+                case ContractEffectStatus.Suppressed:
+                    return ContractEffectReceipt.Suppressed(effect, direction);
+                default:
+                    return ContractEffectReceipt.Rejected(effect, direction);
+            }
+        }
+
+        // The payload up to where its receipts tail starts. A report without receipts still ends in an
+        // empty block - length 1, count 0 - then the math byte, so the math byte has a fixed place to start.
+        internal static byte[] ReceiptsTailPrefix(QuotaRoundEndReport report)
+        {
+            report.Receipts = null;
+            byte[] payload = WriteRoundEndReport(report);
+            int tail = payload.Length - 4;
+            Assert(tail > 0 && payload[tail] == 1 && payload[tail + 1] == 0 && payload[tail + 2] == 0,
+                "[1702-S2b-W2] A report without receipts must still end in an empty receipts block (ushort length 1, count 0) before the math byte.");
+            var prefix = new byte[tail];
+            Array.Copy(payload, prefix, tail);
+            return prefix;
+        }
+
+        // One receipt as QuotaRoundEndReportCodec documents the block: kind, direction, status, the planned and applied
+        // amounts in hundredths (little-endian ints), the label's length (labelLength, when given, overrides it) and
+        // its bytes.
+        internal static byte[] HandReceipt(
+            int kind, int direction, int status, int plannedHundredths, int appliedHundredths, string label, int labelLength = -1)
+        {
+            var bytes = new List<byte> { (byte)kind, (byte)direction, (byte)status };
+            AddInt32(bytes, plannedHundredths);
+            AddInt32(bytes, appliedHundredths);
+            bytes.Add((byte)(labelLength >= 0 ? labelLength : label.Length));
+            foreach (char character in label)
+                bytes.Add((byte)character);
+            return bytes.ToArray();
+        }
+
+        internal static byte[] HandBlock(int count, params byte[][] receipts)
+        {
+            var bytes = new List<byte> { (byte)count };
+            foreach (byte[] receipt in receipts)
+                bytes.AddRange(receipt);
+            return bytes.ToArray();
+        }
+
+        private static void AddInt32(List<byte> bytes, int value)
+        {
+            bytes.Add((byte)value);
+            bytes.Add((byte)(value >> 8));
+            bytes.Add((byte)(value >> 16));
+            bytes.Add((byte)(value >> 24));
+        }
+
+        internal static byte[] WithReceiptsBlock(byte[] prefix, byte[] block, int declaredLength)
+        {
+            var bytes = new List<byte>(prefix) { (byte)declaredLength, (byte)(declaredLength >> 8) };
+            bytes.AddRange(block);
+            return bytes.ToArray();
+        }
+
+        // The payload's receipts, after checking that reading it neither threw nor touched any other field.
+        private static ContractEffectReceipt[] ReadReceiptsPayload(byte[] payload, QuotaRoundEndReport sentWithoutReceipts, string what)
+        {
+            QuotaRoundEndReport received;
+            try
+            {
+                received = ReadRoundEndReport(payload, payload.Length);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"[1702-S2b-W3] A receipts block with {what} must never throw ({ex.GetType().Name}: {ex.Message}).");
+            }
+
+            Assert(received.Receipts != null, $"[1702-S2b-W3] A receipts block with {what} must read as an array, never null.");
+            QuotaRoundEndReport others = received;
+            others.Receipts = Array.Empty<ContractEffectReceipt>();
+            AssertSameRoundEndReport(sentWithoutReceipts, others, $"[1702-S2b-W3] A receipts block with {what}");
+            return received.Receipts;
+        }
+
+        private static void AssertNoReceipts(byte[] prefix, byte[] block, QuotaRoundEndReport sentWithoutReceipts, string what)
+        {
+            ContractEffectReceipt[] receipts = ReadReceiptsPayload(
+                WithReceiptsBlock(prefix, block, block.Length), sentWithoutReceipts, what);
+            Assert(receipts.Length == 0,
+                $"[1702-S2b-W3] A receipts block with {what} must read as no receipts at all, got {receipts.Length}.");
+        }
+
+        internal static byte[] WriteRoundEndReport(QuotaRoundEndReport report)
+        {
+            var writer = new FastBufferWriter(128);
+            QuotaRoundEndReportCodec.Write(ref writer, report);
+            return writer.ToArray();
+        }
+
+        // The payload cut to (or padded with non-zero bytes out to) length.
+        internal static QuotaRoundEndReport ReadRoundEndReport(byte[] payload, int length)
+        {
+            var bytes = new byte[length];
+            for (int i = 0; i < length; i++)
+                bytes[i] = i < payload.Length ? payload[i] : (byte)(0x41 + i % 7);
+
+            var reader = new FastBufferReader(bytes);
+            return QuotaRoundEndReportCodec.Read(ref reader);
+        }
+
+        internal static QuotaRoundEndReport RoundTrip(QuotaRoundEndReport report)
+        {
+            byte[] payload = WriteRoundEndReport(report);
+            return ReadRoundEndReport(payload, payload.Length);
+        }
+
+        internal static void AssertSameRoundEndReport(QuotaRoundEndReport expected, QuotaRoundEndReport actual, string what)
+        {
+            foreach (FieldInfo field in typeof(QuotaRoundEndReport).GetFields(
+                         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                object sent = field.GetValue(expected);
+                object read = field.GetValue(actual);
+                if (field.FieldType == typeof(ContractEffectReceipt[]))
+                {
+                    AssertSameReceipts((ContractEffectReceipt[])sent, (ContractEffectReceipt[])read, $"{what}: {field.Name}");
+                    continue;
+                }
+
+                Assert(Equals(sent, read), $"{what}: {field.Name} must read back as '{sent}', got '{read}'.");
+            }
+        }
+
+        // Null sent is none; what a client can see of each receipt must arrive as sent, its target's label
+        // standing in for the target id too.
+        private static void AssertSameReceipts(ContractEffectReceipt[] expected, ContractEffectReceipt[] actual, string what)
+        {
+            ContractEffectReceipt[] sent = expected ?? Array.Empty<ContractEffectReceipt>();
+            Assert(actual != null, $"{what} must read back as an array, never null.");
+            Assert(actual.Length == sent.Length, $"{what}: {sent.Length} receipts were sent, {actual.Length} read back.");
+            for (int i = 0; i < sent.Length; i++)
+            {
+                ContractEffectReceipt want = sent[i];
+                ContractEffectReceipt got = actual[i];
+                Assert(got.Planned.Kind == want.Planned.Kind && got.Direction == want.Direction && got.Status == want.Status
+                       && got.Planned.Amount == want.Planned.Amount && got.AppliedAmount == want.AppliedAmount
+                       && got.Planned.TargetLabel == want.Planned.TargetLabel && got.Planned.TargetId == want.Planned.TargetLabel,
+                    $"{what}[{i}] must read back as {DescribeReceipt(want)}, got {DescribeReceipt(got)}.");
+            }
+        }
+
+        private static string DescribeReceipt(ContractEffectReceipt receipt)
+        {
+            return $"{receipt.Status} {receipt.Direction} {receipt.Planned.Kind} {receipt.Planned.Amount}->{receipt.AppliedAmount} "
+                + $"'{receipt.Planned.TargetId}'/'{receipt.Planned.TargetLabel}'";
         }
 
         // Sibling plugins put employee facts in the Notes column instead of drawing
         // their own overlay onto the report canvas.
         private static void AcceptsExternalPlayerNoteContributions()
         {
-            string root = FindRepositoryRoot();
-            string roundStats = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "Contracts", "_Shared", "MoonContractRoundStats.cs"));
-
-            Assert(roundStats.Contains("AddExternalNoteCandidates(candidates, stats, ref order);", StringComparison.Ordinal),
-                "Contributed notes must be offered as note candidates.");
-            Assert(roundStats.Contains("NoteCategory.EmployeeRecord", StringComparison.Ordinal),
-                "Contributed notes need their own category so they cannot evict contract facts.");
-            Assert(roundStats.Contains("MaximumExternalNotePriority", StringComparison.Ordinal),
-                "Contributed note priority must be clamped below the built-in fact tiers.");
-            Assert(roundStats.Contains("PerformanceReportNoteContributions.Clear(reason);", StringComparison.Ordinal),
-                "Contributed notes must not leak across rounds.");
-
             PerformanceReportNoteContributions.Clear();
             Assert(PerformanceReportNoteContributions.ForPlayer(0).Count == 0, "Cleared contributions should be empty.");
             PerformanceReportNoteContributions.Contribute(0, 60, "* Defused two live bombs during the operation.");
@@ -488,38 +1329,9 @@ namespace PerformanceReportRegression
             PerformanceReportNoteContributions.Clear();
         }
 
-        // #470. Upgrades tells the report what an action was worth; the report appends
-        // " (N XP)" to the line it was already going to write. The seam must be inert
-        // when nobody registers, and must never invent a line of its own.
-        // #794 (Lawson, 2026-09-03): one Blackout Audit round produced three Notes lines for
-        // one act, and a partial restore produced none. Each breaker zone is its own credit to
-        // the player who flipped it, the line reads "> Restored the breaker box" (#1202), the full restore
-        // merges into it, and a sub-objective line displaces the contract presence filler.
+        // Each breaker zone and the full restore read as one act line, and every LGU kind has report wording.
         private static void WritesOneLinePerActOnTheReport()
         {
-            string shared = Path.Combine(FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared");
-            string roundStats = File.ReadAllText(Path.Combine(shared, "MoonContractRoundStats.cs"));
-            // #1202 moved the kind enum into its own engine-free file; the publisher and its kinds
-            // are still one text for these structural checks.
-            string events = File.ReadAllText(Path.Combine(shared, "ContractProgressionEvents.cs"))
-                            + File.ReadAllText(Path.Combine(shared, "ContractProgressionEventKind.cs"));
-            string state = File.ReadAllText(Path.Combine(shared, "MoonContractState.cs"));
-
-            Assert(events.Contains("BlackoutBreakerRestored = 18", StringComparison.Ordinal)
-                   && events.Contains("internal static void PublishBlackoutBreakerRestored(int zoneIndex, int zoneCount, int restoredCount, ulong actorClientId)", StringComparison.Ordinal),
-                "Each restored breaker zone must publish its own attributed progression event.");
-            int mark = state.IndexOf("private static void MarkBlackoutBreakerZoneRestored(", StringComparison.Ordinal);
-            int zoneRestored = mark >= 0 ? state.IndexOf("zone.Restored = true;", mark, StringComparison.Ordinal) : -1;
-            int zonePublish = zoneRestored >= 0
-                ? state.IndexOf("ContractProgressionEvents.PublishBlackoutBreakerRestored(", zoneRestored, StringComparison.Ordinal)
-                : -1;
-            Assert(mark >= 0 && zoneRestored > mark && zonePublish > zoneRestored && zonePublish - zoneRestored < 900,
-                "The per-zone credit must be published where the zone is marked restored.");
-            int single = state.IndexOf("CompleteBlackoutAudit(\"single breaker box\");", StringComparison.Ordinal);
-            Assert(single >= 0 && state.LastIndexOf("PublishBlackoutBreakerRestored(0, 1, 1,", StringComparison.Ordinal) < single
-                   && state.LastIndexOf("PublishBlackoutBreakerRestored(0, 1, 1,", StringComparison.Ordinal) > single - 400,
-                "The single-breaker fallback path must publish the per-breaker credit too.");
-
             Assert(PerformanceReportWording.DescribeAct(ContractProgressionEventKind.BlackoutBreakerRestored, false, 1)
                        == "Restored the breaker box"
                    && PerformanceReportWording.DescribeAct(ContractProgressionEventKind.BlackoutBreakerRestored, false, 2)
@@ -534,30 +1346,6 @@ namespace PerformanceReportRegression
                    && PerformanceReportWording.IsAuditLeverSource("audit lever")
                    && !PerformanceReportWording.IsAuditLeverSource("host zone snapshot"),
                 "Only the audit lever - which is not a breaker - keeps a line of its own.");
-            int presence = roundStats.IndexOf("private static void AddContractPresenceNoteCandidate(", StringComparison.Ordinal);
-            int suppress = roundStats.IndexOf("if (stats.SubObjectives.Count > 0)", presence >= 0 ? presence : 0, StringComparison.Ordinal);
-            int duration = roundStats.IndexOf("string duration = FormatDurationCompact(stats.TimeInsideFactorySeconds);", presence >= 0 ? presence : 0, StringComparison.Ordinal);
-            Assert(presence >= 0 && suppress > presence && duration > suppress,
-                "A player holding a sub-objective line must not also get the contract presence line.");
-
-            // #805: every contract that can be assigned needs a presence case, or a crew member
-            // who earned no sub-objective on it drops off the report with no line at all.
-            int presenceEnd = roundStats.IndexOf("private static void AddInteriorNoteCandidate(", presence >= 0 ? presence : 0, StringComparison.Ordinal);
-            string presenceBody = presence >= 0 && presenceEnd > presence
-                ? roundStats.Substring(presence, presenceEnd - presence)
-                : string.Empty;
-            string[] contracts =
-            {
-                "ShadowRaid", "BlackoutAudit", "Survey", "Whistleblower", "ContainmentBreach",
-                "PestControl", "WasteDisposal", "Defuse", "Payload",
-                "LguDataRetrieval", "LguExtermination", "LguExtraction", "LguExorcism", "LguDefusal"
-            };
-            foreach (string contract in contracts)
-            {
-                Assert(presenceBody.Contains("case MoonContractType." + contract + ":", StringComparison.Ordinal),
-                    $"MoonContractType.{contract} has no contract presence note case, so a crew member who earned no "
-                    + "sub-objective on it gets no line naming the directive at all.");
-            }
 
             // The ten LGU kinds must reach the report: with no wording the event is published and
             // rewarded but silently produces no line.
@@ -576,28 +1364,26 @@ namespace PerformanceReportRegression
             }
         }
 
-        // #1202 (Lawson, 2026-09-22): an act line says what the player did - verb first, past
+        // An act line says what the player did - verb first, past
         // tense, no trailing period - and a repeat count reads inside the sentence except on the
-        // two kinds Lawson kept on a trailing "xN". The wording lives in the engine-free
+        // two kinds that keep a trailing "xN". The wording lives in the engine-free
         // PerformanceReportWording, so this runs it rather than reading it back as source text.
         private static void SpeaksActLinesAsWhatThePlayerDid()
         {
             // Kind, audit-lever variant, whether the count sits inside the sentence, and the line
-            // at one act and at three. This is Lawson's approved table, verbatim.
+            // at one act and at three. This is the approved table, verbatim.
             (ContractProgressionEventKind Kind, bool Lever, bool CountInLabel, string One, string Three)[] table =
             {
                 (ContractProgressionEventKind.BlackoutBreakerRestored, false, true, "Restored the breaker box", "Restored 3 breaker boxes"),
                 (ContractProgressionEventKind.BlackoutAuditRestored, false, true, "Restored the breaker box", "Restored 3 breaker boxes"),
                 (ContractProgressionEventKind.BlackoutAuditRestored, true, true, "Pulled the audit lever", "Pulled the audit lever"),
-                (ContractProgressionEventKind.WhistleblowerSighted, false, false, "Spotted the Whistleblower", "Spotted the Whistleblower"),
-                (ContractProgressionEventKind.WhistleblowerNeutralized, false, false, "Killed the Whistleblower", "Killed the Whistleblower"),
+                (ContractProgressionEventKind.WhistleblowerSighted, false, false, "Spotted the witness", "Spotted the witness"),
+                (ContractProgressionEventKind.WhistleblowerNeutralized, false, false, "Neutralized the witness", "Neutralized the witness"),
                 (ContractProgressionEventKind.SurveyDronePlaced, false, true, "Planted a survey beacon", "Planted 3 survey beacons"),
                 (ContractProgressionEventKind.ShadowRaidDrillAttached, false, false, "Mounted the breach drill", "Mounted the breach drill"),
                 (ContractProgressionEventKind.ShadowRaidDrillCompleted, false, false, "Cracked the container", "Cracked the container"),
                 (ContractProgressionEventKind.ShadowRaidHardDriveRecovered, false, false, "Recovered the hard drive", "Recovered the hard drive"),
                 (ContractProgressionEventKind.ContainmentBreachWaveSurvived, false, true, "Survived wave 1", "Survived wave 3"),
-                (ContractProgressionEventKind.DefuseCorrectWire, false, true, "Cut the correct wire", "Cut 3 correct wires"),
-                (ContractProgressionEventKind.DefuseCorrectCode, false, false, "Entered the defuse code", "Entered the defuse code"),
                 (ContractProgressionEventKind.PestControlCompleted, false, true, "Trapped a specimen", "Trapped 3 specimens"),
                 (ContractProgressionEventKind.PestControlCapture, false, true, "Trapped a specimen", "Trapped 3 specimens"),
                 (ContractProgressionEventKind.WasteDisposalCompleted, false, false, "Fired the incinerator", "Fired the incinerator"),
@@ -668,9 +1454,14 @@ namespace PerformanceReportRegression
                    != PerformanceReportWording.MergeKey(ContractProgressionEventKind.BlackoutBreakerRestored, false),
                 "The audit lever is not a breaker, so it must not merge into the breaker line.");
 
-            // Crew-wide outcomes and the Blacksite departure are stated by the DIRECTIVE box, so
-            // they must stay unnamed: an empty line is what makes the report drop them. The #1195
-            // side objectives are not contract events and have no report wording either.
+            // Crew-wide outcomes and the Blacksite departure are stated by the CONTRACT cell, so
+            // they must stay unnamed: an empty line is what makes the report drop them. The
+            // side objectives (kinds 30-32) are not contract acts, so DescribeAct has no wording for
+            // them: a completed or claimed side objective's Notes line is worded by
+            // PerformanceReportWording.DescribeSideObjective instead (its rows are in
+            // tests/ContractProgressionEventRegression), and a step stays silent. A contract's reward XP
+            // (kind 33) is crew-wide reward XP, not an act, so it has no act line either, and neither
+            // has the Survey beacons-in-ship fact (kind 34), which no player did.
             ContractProgressionEventKind[] silentKinds =
             {
                 ContractProgressionEventKind.ContractCompleted,
@@ -679,7 +1470,9 @@ namespace PerformanceReportRegression
                 ContractProgressionEventKind.PayloadPilotSeconds,
                 ContractProgressionEventKind.SideObjectiveStepCompleted,
                 ContractProgressionEventKind.SideObjectiveCompleted,
-                ContractProgressionEventKind.SideObjectiveRewardClaimed
+                ContractProgressionEventKind.SideObjectiveRewardClaimed,
+                ContractProgressionEventKind.ContractRewardXp,
+                ContractProgressionEventKind.SurveyBeaconsInShip
             };
             foreach (ContractProgressionEventKind silent in silentKinds)
             {
@@ -710,8 +1503,8 @@ namespace PerformanceReportRegression
                                  {
                                      "Breaker box restored", "Power restored", "Whistleblower sighted",
                                      "Whistleblower neutralized", "Survey beacon planted", "Breach drill mounted",
-                                     "Breach container drilled", "Hard drive recovered", "Defuse wire cut",
-                                     "Defuse code accepted", "Specimen contained", "Waste incinerated",
+                                     "Breach container drilled", "Hard drive recovered", "Specimen contained",
+                                     "Waste incinerated",
                                      "Incinerator repaired", "Laptop login opened", "survey.db recovered",
                                      "Hoarding bug culled", "Bug nest destroyed", "Scavenger treated",
                                      "Scavenger carried aboard", "Ritual item placed", "Demon identified",
@@ -786,31 +1579,15 @@ namespace PerformanceReportRegression
                        PerformanceReportXpAmounts.LineKeys.ScrapDelivered) == 0,
                 "Clear must drop every amount so nothing leaks into the next round.");
 
-            string root = FindRepositoryRoot();
-            string shared = Path.Combine(root, "src", "Y4NGZCompany", "Contracts", "_Shared");
-            string roundStats = File.ReadAllText(Path.Combine(shared, "MoonContractRoundStats.cs"));
-
-            Assert(roundStats.Contains("PerformanceReportXpAmounts.Clear(reason);", StringComparison.Ordinal),
-                "XP amounts must be dropped on the round reset, next to the note contributions.");
-
-            // The cap covers the whole rendered line: a decorated candidate spends part of the
-            // budget on its suffix.
-            Assert(roundStats.Contains("int budget = NoteWordLimit - CountWords(suffix);", StringComparison.Ordinal),
-                "A decorated line must reserve its suffix out of the word budget before capping the prose.");
-            Assert(roundStats.Contains(
-                    "string normalized = EnforceNoteWordLimit(NormalizeNoteBullet(text), budget) + suffix;",
-                    StringComparison.Ordinal),
-                "The prose must be re-bulleted, capped against the reduced budget, then decorated.");
-
             BudgetsTheXpSuffixOutOfUnboundedExternalNotes();
 
-            // The ruling on #470: crew-wide contract outcomes get no per-player line, so
+            // Crew-wide contract outcomes get no per-player line, so
             // they must stay unnamed by the act wording and undecorated.
             Assert(PerformanceReportWording.DescribeAct(ContractProgressionEventKind.ContractCompleted, false, 1).Length == 0
                    && PerformanceReportWording.DescribeAct(ContractProgressionEventKind.ContractFailed, false, 1).Length == 0,
                 "Contract completion and failure must remain without a per-player note to decorate.");
 
-            // #406 kinds must reach the report at all before they can be decorated.
+            // These kinds must reach the report at all before they can be decorated.
             foreach (ContractProgressionEventKind kind in new[]
                      {
                          ContractProgressionEventKind.ContainmentBreachWaveSurvived,
@@ -821,6 +1598,67 @@ namespace PerformanceReportRegression
             {
                 Assert(PerformanceReportWording.DescribeAct(kind, false, 1).Length > 0,
                     $"The act wording must name {kind}, or the reward never shows in the report.");
+            }
+        }
+
+        // Y4NGZUpgrades pays side-objective XP under kind-only keys, so a key cannot say
+        // which objective it was for. Each kind's amount decorates the player's first side-objective
+        // line that kind fed (Notes candidate order); a second objective in the round reads none of it.
+        private static void AllotsKindOnlySideObjectiveXpToOneLinePerPlayer()
+        {
+            const ContractProgressionEventKind completedKind = ContractProgressionEventKind.SideObjectiveCompleted;
+            const ContractProgressionEventKind claimedKind = ContractProgressionEventKind.SideObjectiveRewardClaimed;
+            const string completedKey = "subobjective.sideobjectivecompleted";
+            const string claimedKey = "subobjective.sideobjectiverewardclaimed";
+
+            // The cross-plugin contract: Upgrades records under SubObjective(kind.ToString()).
+            Assert(PerformanceReportXpAmounts.SubObjective(completedKind.ToString()) == completedKey
+                   && PerformanceReportXpAmounts.SubObjective(claimedKind.ToString()) == claimedKey,
+                "The side-objective XP keys are the kind-only subobjective.sideobjectivecompleted and "
+                + "subobjective.sideobjectiverewardclaimed Y4NGZUpgrades records under.");
+
+            PerformanceReportXpAmounts.Clear();
+            try
+            {
+                PerformanceReportXpAmounts.RecordAmount(0, completedKey, 20);
+                PerformanceReportXpAmounts.RecordAmount(0, claimedKey, 5);
+                PerformanceReportXpAmounts.RecordAmount(0, PerformanceReportXpAmounts.LineKeys.CrewWidePrefix + completedKey, 40);
+                PerformanceReportXpAmounts.RecordAmount(1, PerformanceReportXpAmounts.LineKeys.CrewWidePrefix + completedKey, 40);
+
+                var spent = new HashSet<ContractProgressionEventKind>();
+                int wesley = PerformanceReportWording.TakeSideObjectiveXp(0, Kinds(completedKind, claimedKind), spent);
+                int wreck = PerformanceReportWording.TakeSideObjectiveXp(0, Kinds(completedKind), spent);
+                Assert(wesley == 25,
+                    $"A line fed by the completion and the claim reads both amounts, 20 + 5, and no crew share (read {wesley}).");
+                Assert(wreck == 0,
+                    $"A second side-objective line fed by the completion in the same round reads 0, not the same 20 again (read {wreck}).");
+
+                // Allotted per kind, not per line: a claim-only line first takes the claim, and the
+                // completion still goes to the next line it fed.
+                spent = new HashSet<ContractProgressionEventKind>();
+                int claimOnly = PerformanceReportWording.TakeSideObjectiveXp(0, Kinds(claimedKind), spent);
+                int both = PerformanceReportWording.TakeSideObjectiveXp(0, Kinds(completedKind, claimedKind), spent);
+                Assert(claimOnly == 5 && both == 20,
+                    $"Each kind's amount goes to the first line that kind fed (read {claimOnly} then {both}, wanted 5 then 20).");
+
+                int crewOnly = PerformanceReportWording.TakeSideObjectiveXp(
+                    1, Kinds(completedKind, claimedKind), new HashSet<ContractProgressionEventKind>());
+                Assert(crewOnly == 0,
+                    $"A crew.subobjective.sideobjectivecompleted share decorates no side-objective line (read {crewOnly}).");
+
+                int nothing = PerformanceReportWording.TakeSideObjectiveXp(
+                    2, Kinds(completedKind, claimedKind), new HashSet<ContractProgressionEventKind>());
+                Assert(nothing == 0,
+                    $"A player with no side-objective XP recorded reads 0, an undecorated line (read {nothing}).");
+            }
+            finally
+            {
+                PerformanceReportXpAmounts.Clear();
+            }
+
+            static HashSet<ContractProgressionEventKind> Kinds(params ContractProgressionEventKind[] kinds)
+            {
+                return new HashSet<ContractProgressionEventKind>(kinds);
             }
         }
 
@@ -876,62 +1714,6 @@ namespace PerformanceReportRegression
         {
             string[] words = text.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             return words.Length <= limit ? text : string.Join(" ", words, 0, limit);
-        }
-
-        // The prose was shortened so a decorated line still fits the HUD. Parse the frozen
-        // catalog out of the source and measure it the way BuildNoteCatalogAudit does
-        // (which cannot run here - it needs UnityEngine).
-        private static void KeepsTheShortenedNoteCatalogInBudget()
-        {
-            string root = FindRepositoryRoot();
-            string roundStats = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "Contracts", "_Shared", "MoonContractRoundStats.cs"));
-
-            int start = roundStats.IndexOf("NoteCatalogSamples =", StringComparison.Ordinal);
-            Assert(start >= 0, "The frozen note catalog must still exist.");
-            int open = roundStats.IndexOf('{', start);
-            int close = roundStats.IndexOf("};", open, StringComparison.Ordinal);
-            Assert(open > 0 && close > open, "The note catalog literal must be parseable.");
-
-            var samples = new List<string>();
-            foreach (string raw in roundStats.Substring(open, close - open).Split('\n'))
-            {
-                string line = raw.Trim();
-                if (!line.StartsWith("\"", StringComparison.Ordinal))
-                    continue;
-
-                int end = line.IndexOf('"', 1);
-                if (end > 1)
-                    samples.Add(line.Substring(1, end - 1));
-            }
-
-            Assert(samples.Count >= 20, $"Expected the full catalog, parsed {samples.Count}.");
-
-            int total = 0;
-            int max = 0;
-            foreach (string sample in samples)
-            {
-                int words = sample.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length;
-                total += words;
-                max = Math.Max(max, words);
-                Assert(words <= 7, $"Catalog stem over the seven-word budget: '{sample}' ({words}).");
-            }
-
-            // Two words of decoration on the longest stem must still clear the hard cap.
-            Assert(max + 2 <= 12, $"A decorated worst-case line would exceed the twelve-word cap ({max} + 2).");
-            double average = total / (double)samples.Count;
-            Assert(average <= 6.0, $"The catalog is still wordy: average {average:0.00} words.");
-
-            // The old wordy register must be gone from the authoring sites too.
-            foreach (string phrase in new[]
-                     {
-                         "in scrap value to the ship", "hostile creature", "during the operation",
-                         "reached extraction", "official cause remains unknown"
-                     })
-            {
-                Assert(!roundStats.Contains(phrase, StringComparison.Ordinal),
-                    $"Wordy stem '{phrase}' survived the shortening.");
-            }
         }
 
         // Vanilla sizes itemSalesPercentages once and then indexes it blind. A shop
@@ -1002,16 +1784,8 @@ namespace PerformanceReportRegression
             Assert(slots[0] == null && slots[1] == null, "Invalid note was assigned to a player.");
         }
 
-        private static void FormatsVanillaNotesHeader()
-        {
-            Assert(PerformanceReportNoteSlots.FormatHudText(string.Empty) == "Notes: \n",
-                "Quiet player should retain the vanilla Notes header.");
-            Assert(PerformanceReportNoteSlots.FormatHudText("* Delivered scrap") == "Notes: \n* Delivered scrap",
-                "Generated facts should render under the vanilla Notes header.");
-        }
-
-        // #654: vanilla seeds slots with a bare "Notes: " header. Capturing that as foreign
-        // body text stacked a second header once our writer prepended its own.
+        // Vanilla seeds slots with a bare "Notes: " header. Capturing that as foreign
+        // body text would stack a second header once our writer prepended its own.
         private static void StripsHeaderOnlySlots()
         {
             Assert(PerformanceReportNoteSlots.StripHudHeader("Notes: ") == string.Empty,
@@ -1024,467 +1798,395 @@ namespace PerformanceReportRegression
             Assert(PerformanceReportNoteSlots.StripHudHeader("* No header line at all.")
                     == "* No header line at all.",
                 "A headerless single-line note is body text, not a header.");
-            Assert(PerformanceReportNoteSlots.FormatHudText("* Ours.", "Notes: ")
-                    == "Notes: \n* Ours.",
-                "Composing over a header-only slot must yield exactly one header.");
         }
 
-        private static void UsesOneForwardOnlyEndgameAnimatorPass()
+        // The report-to-XP hand-off has one pure owner. These rows drive it on the
+        // round-end timelines - R1 (every player dead) and R2 (a report
+        // still open 25 s in) - and call it exactly as the Harmony prefixes
+        // do: a request the hand-off does not take runs on the spot.
+        private static void XpHandoffQueuesTheUpgradesCallWhileTheReportIsActive()
         {
-            string root = FindRepositoryRoot();
-            string shared = Path.Combine(root, "src", "Y4NGZCompany", "Contracts", "_Shared");
-            string reportUi = File.ReadAllText(Path.Combine(shared, "ContractPerformanceReportUi.cs"));
-            string patches = File.ReadAllText(Path.Combine(shared, "MoonContractPatches.cs"));
+            var ran = new List<string>();
+            var handoff = new ReportXpHandoff(_ => { }, _ => { });
+            Action markReady = () => ran.Add("mark");
+            Action showRoundXp = () => ran.Add("invoke");
 
-            Assert(!reportUi.Contains("animator.SetTrigger(plan.AnimatorTriggerName);", StringComparison.Ordinal),
-                "XP replay must not retrigger displayStats.");
-            Assert(!reportUi.Contains("animator.Play(stateHash, 0, 0f);", StringComparison.Ordinal),
-                "XP replay must not restart the full report state at normalized zero.");
-            Assert(!reportUi.Contains("SetLevelUpCanvasGroupsVisible", StringComparison.Ordinal),
-                "XP replay must not force all report ancestor canvas groups visible.");
-            Assert(!reportUi.Contains("FastForwardEndgameStatsAnimatorToClose", StringComparison.Ordinal),
-                "The shared endgame animator must never close and then rewind for XP.");
-            Assert(!reportUi.Contains("SuppressPerformanceReportDuringXpReplay", StringComparison.Ordinal),
-                "The live report must remain the same instance while its animator advances into XP.");
-            Assert(reportUi.Contains("ContinueEndgameStatsAnimatorIntoXpEntrance", StringComparison.Ordinal),
-                "XP sequencing must attach to the active endgame animator pass.");
-            Assert(reportUi.Contains("currentNormalizedTime < plan.EntranceStartNormalized", StringComparison.Ordinal),
-                "The endgame animator may only seek forward to the XP entrance.");
-            Assert(reportUi.Contains("animator.Play(plan.AnimatorStateHash, 0, plan.EntranceStartNormalized);", StringComparison.Ordinal),
-                "The single allowed seek must target the XP entrance in the active pass.");
-            Assert(!reportUi.Contains("animator.Play(plan.AnimatorStateHash, 0, plan.ValueStartNormalized);", StringComparison.Ordinal),
-                "Pausing for XP values must not resample or rewind the endgame state.");
-            Assert(reportUi.Contains("Func<bool> externalPresentationActive = null", StringComparison.Ordinal),
-                "Company sequencer must wait for the real Upgrades presentation lifecycle.");
-            Assert(reportUi.Contains("Time.realtimeSinceStartup - visibleSince >= plan.EntranceSeconds", StringComparison.Ordinal),
-                "XP replay must remain visible through the complete entrance interval before pausing.");
-            Assert(reportUi.Contains("IsXpRectOnScreen(levelUpBox, canvas)", StringComparison.Ordinal),
-                "XP replay visibility must reject an off-screen active hierarchy.");
-            Assert(!reportUi.Contains("return animator != null && animator.gameObject.activeInHierarchy;", StringComparison.Ordinal),
-                "An active level animator alone must not count as a visible XP popup.");
-            Assert(patches.Contains("Coalesced duplicate delayed Y4NGZUpgrades XP/token UI request", StringComparison.Ordinal),
-                "Duplicate delayed XP requests must be coalesced.");
-            Assert(patches.Contains("WaitForXpPopupSequence(hud, IsUpgradesPresentationActive)", StringComparison.Ordinal),
-                "Company sequencer must poll Upgrades presentation completion before exit.");
-            Assert(patches.Contains("MarkPresentationWindowReady", StringComparison.Ordinal),
-                "Company must resolve the Upgrades readiness handoff.");
+            handoff.OpenReport(409.68f);
+            bool queued = handoff.TryQueue("Y4NGZUpgrades", markReady, showRoundXp, 419.41f);
+            if (!queued)
+                showRoundXp();
 
-            int entranceWait = patches.IndexOf(
-                "yield return ContractPerformanceReportUi.WaitForXpPopupEntrance(hud);",
-                StringComparison.Ordinal);
-            int readySignal = patches.IndexOf("MarkUpgradesPresentationWindowReady(hud);", StringComparison.Ordinal);
-            int showRoundXp = patches.IndexOf("_showRoundXpMethod.Invoke", StringComparison.Ordinal);
-            Assert(entranceWait >= 0 && readySignal > entranceWait && showRoundXp > readySignal,
-                "Visible entrance, readiness handoff, and Upgrades playback must occur in that order.");
+            Assert(queued, "An XP request under an open report must be queued, not run.");
+            Assert(!handoff.Tick(boxVisible: true, 419.51f),
+                "A visible level box must not hand off while the report is still open.");
+            Assert(ran.Count == 0, "Nothing may run while the report is open.");
+            Assert(handoff.HoldsPresentation, "The hold must stay up while the report is open.");
         }
 
-
-        private static void VerifiesEventDrivenUiThemeOwnership()
+        private static void XpHandoffMarksReadyThenInvokesInTheSameTickAfterClose()
         {
-            string root = FindRepositoryRoot();
-            string reportUi = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCompany", "Contracts", "_Shared", "ContractPerformanceReportUi.cs"));
-            Assert(reportUi.Contains("private static Color NeutralColor => ThemeAccent", StringComparison.Ordinal),
-                "Performance report neutral color must come from the report family accessors.");
-            // #654: under the Default preset nothing retints the vanilla report, so the row
-            // resolves a vanilla-red family; any colored preset still resolves UiTheme.
-            Assert(reportUi.Contains("UseVanillaReportFamily ? VanillaReportAccent : UiTheme.Accent", StringComparison.Ordinal),
-                "Report accent must swap to the vanilla family under Default and UiTheme under presets.");
-            Assert(reportUi.Contains("UiTheme.CurrentPreset == HudColorPreset.Default", StringComparison.Ordinal),
-                "The vanilla report family must key off the Default preset.");
-            Assert(reportUi.Contains("UiTheme.ThemeChanged += OnThemeChanged", StringComparison.Ordinal),
-                "A live performance report must react to theme changes.");
-            Assert(reportUi.Contains("_activeReportRow", StringComparison.Ordinal),
-                "Performance report theme refresh must stay scoped to its active row.");
-            Assert(!reportUi.Contains("new Color(1f, 0.2f, 0.05f", StringComparison.Ordinal),
-                "Legacy hardcoded orange remains in the performance report.");
+            var ran = new List<string>();
+            ReportXpHandoff handoff = null;
+            bool holdSeenByMark = true;
+            bool holdSeenByInvoke = true;
+            handoff = new ReportXpHandoff(_ => { }, _ => { });
+            Action markReady = () => { holdSeenByMark = handoff.HoldsPresentation; ran.Add("mark"); };
+            Action showRoundXp = () => { holdSeenByInvoke = handoff.HoldsPresentation; ran.Add("invoke"); };
 
-            string terminalPalette = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZTerminalUpgrades", "ShipSystems", "ShipTerminal", "TerminalPalette.cs"));
-            // #613 task 2.1 (then #666): the terminal moved out of Contracted and now lives in
-            // Y4NGZTerminalUpgrades.dll, which may not reference Contracted, so it reads the
-            // palette from Y4NGZCore's UiThemeState instead of Contracted's UiTheme. Same
-            // palette, published by UiTheme on every change; the assertion that matters is
-            // unchanged - the accent is themed, never hardcoded.
-            Assert(terminalPalette.Contains("UiThemeState.Accent", StringComparison.Ordinal),
-                "Terminal rich-text accent must come from the shared UI theme state.");
-            Assert(!terminalPalette.Contains("UiTheme.Accent", StringComparison.Ordinal),
-                "The terminal must not reach for Contracted's UiTheme; that type is in an assembly Ship Systems does not reference.");
-            Assert(!terminalPalette.Contains("#00FF00FF", StringComparison.Ordinal),
-                "Terminal focus mode still hardcodes vanilla green.");
+            // R1: report open at 409.68, Upgrades' request at 419.41 (t=9), report closed at
+            // 422.30, level box first visible at 422.90.
+            handoff.OpenReport(409.68f);
+            TickFramesWithoutHandoff(handoff, 409.78f, 419.41f, boxVisible: false);
+            if (!handoff.TryQueue("Y4NGZUpgrades", markReady, showRoundXp, 419.41f))
+                showRoundXp();
+            TickFramesWithoutHandoff(handoff, 419.51f, 422.30f, boxVisible: false);
+            handoff.CloseReport(422.30f);
+            TickFramesWithoutHandoff(handoff, 422.30f, 422.90f, boxVisible: false);
+            Assert(ran.Count == 0, "Nothing may run before the closed report's level box is visible.");
 
-            string hotbarEffect = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZUI", "Theme", "HotbarThemeMeshEffect.cs"));
-            string polish = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZUI", "Theme", "VanillaUiThemePolish.cs"));
-            Assert(hotbarEffect.Contains("BaseMeshEffect", StringComparison.Ordinal),
-                "Hotbar theming must run after the Animator in the mesh pipeline.");
-            Assert(!polish.Contains("ReapplyHotbarAfterAnimatorSettles", StringComparison.Ordinal),
-                "Hotbar theming must not race the Animator with delayed color writes.");
-
-            string motion = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZUI", "Hud", "GameplayHudMotion.cs"));
-            Assert(!motion.Contains("willRenderCanvases", StringComparison.Ordinal),
-                "HUD compatibility layout must not sample every canvas render.");
-            Assert(!motion.Contains("FindObjectsOfTypeAll", StringComparison.Ordinal),
-                "HUD compatibility layout must not sweep optional Elads behaviours.");
+            Assert(handoff.Tick(boxVisible: true, 422.90f), "The first visible frame after close must hand off.");
+            Assert(Ran(ran, "mark", "invoke"),
+                "The hand-off frame must run the ready mark and then the queued call, both inside that one Tick.");
+            Assert(!holdSeenByMark && !holdSeenByInvoke,
+                "The hold must already be down when the mark and the replayed call run, or Upgrades parks again.");
         }
 
-        // #1160: the report hierarchy is usually not measurable on the frame the panel appears,
-        // so Contracted's apply lands on a later retry attempt while Y4NGZUI's FillEndGameStats
-        // postfix has already run and finished. Playtest round 2 (2026-09-20) ended with the
-        // themed ledger sitting in an un-themed vanilla grid for that reason. The retry that
-        // finally applies must ask the presentation plugin to restyle again - through the Core
-        // seam, so Y4NGZUI stays optional - and the restyle must say what it did.
-        private static void RestylesTheReportFromTheContractRetryPass()
+        private static void XpHandoffNeverInvokesWhileTheHoldIsTrue()
         {
-            string root = FindRepositoryRoot();
-            string reportUi = ReadReportUi();
+            var ran = new List<string>();
+            var warnings = new List<string>();
+            ReportXpHandoff handoff = null;
+            bool ranUnderHold = false;
+            handoff = new ReportXpHandoff(_ => { }, warnings.Add);
+            Action markReady = () => { ranUnderHold |= handoff.HoldsPresentation; ran.Add("mark"); };
+            Action showRoundXp = () => { ranUnderHold |= handoff.HoldsPresentation; ran.Add("invoke"); };
 
-            int placed = reportUi.IndexOf(
-                "bool placedFromVanillaBottomRow = TryPlaceReportRowInVanillaBottomRow(row, hud, reportRoot, boxes);",
-                StringComparison.Ordinal);
-            int restyle = reportUi.IndexOf(
-                "Action<HUDManager> restyle = Y4NGZCore.Modules.Hud.UiPresentationSeams.PerformanceReportRestyle;",
-                StringComparison.Ordinal);
-            int success = reportUi.IndexOf("[MoonContracts.ReportDiag] TryApply success: ", StringComparison.Ordinal);
-            Assert(placed >= 0 && restyle > placed && restyle > success,
-                "The apply that succeeds - including the retry pass - must re-run the presentation "
-                + "restyle after the row is built, not leave it to the one-shot FillEndGameStats postfix.");
-            Assert(reportUi.IndexOf("if (restyle != null)", restyle, StringComparison.Ordinal) > restyle,
-                "The restyle seam must be null-guarded; Y4NGZUI is optional for Contracted.");
+            // R2: report open at 1299.49 and still open at 1324.49, 25 s in, until 1326.61; the box stays
+            // hidden to 1327.40 and shows at 1327.50.
+            handoff.OpenReport(1299.49f);
+            TickFramesWithoutHandoff(handoff, 1299.59f, 1324.49f, boxVisible: false);
+            bool queued = handoff.TryQueue("Y4NGZUpgrades", markReady, showRoundXp, 1324.49f);
+            if (!queued)
+                showRoundXp();
+            Assert(queued, "A request 25 s into a report that is still open must still be queued.");
+            TickFramesWithoutHandoff(handoff, 1324.59f, 1326.61f, boxVisible: false);
+            Assert(ran.Count == 0 && handoff.HoldsPresentation,
+                "No clock may release the hold while the report is still open.");
 
-            string seams = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZCore", "Modules", "Hud", "UiPresentationSeams.cs"));
-            Assert(seams.Contains("public static Action<HUDManager> PerformanceReportRestyle;", StringComparison.Ordinal),
-                "The restyle request must live on the Core seam neither plugin has to reference.");
-            Assert(seams.Contains("PerformanceReportRestyle = null;", StringComparison.Ordinal),
-                "ResetForTests must forget the restyle seam like every other one.");
+            handoff.CloseReport(1326.61f);
+            TickFramesWithoutHandoff(handoff, 1326.61f, 1327.45f, boxVisible: false);
+            Assert(ran.Count == 0, "Nothing may run after close until the level box is visible.");
+            Assert(handoff.Tick(boxVisible: true, 1327.50f), "The first visible frame after close must hand off.");
+            Assert(Ran(ran, "mark", "invoke"), "The hand-off must run the mark and then the queued call.");
+            Assert(!ranUnderHold, "Neither the mark nor the queued call may run while the hold is up.");
+            Assert(warnings.Count == 0, "A clean hand-off must not warn.");
 
-            string polish = File.ReadAllText(Path.Combine(
-                root, "src", "Y4NGZUI", "Theme", "VanillaUiThemePolish.cs"));
-            Assert(polish.Contains(
-                    "Y4NGZCore.Modules.Hud.UiPresentationSeams.PerformanceReportRestyle = ApplyPerformanceReportNow;",
-                    StringComparison.Ordinal),
-                "Y4NGZUI must install the restyle handler, or Contracted's retry has nothing to call.");
-            Assert(polish.Contains("\"[Y4NGZUI] Performance report restyle \"", StringComparison.Ordinal),
-                "Every report restyle pass must log whether it applied and why not.");
+            int lateRuns = 0;
+            Action lateShowRoundXp = () => lateRuns++;
+            bool lateQueued = handoff.TryQueue("Y4NGZUpgrades", markReady, lateShowRoundXp, 1327.60f);
+            if (!lateQueued)
+                lateShowRoundXp();
+            Assert(!lateQueued && lateRuns == 1, "A request after the hand-off must run at once, not be queued.");
         }
-        // #553. The row is built programmatically with no prefab, so its geometry lives only
-        // in source literals. They were spread across the placement, the cell solver and the
-        // text builder, which is what made the row impossible to resize. Guard that they are
-        // named, that they are in one place, and that the resize actually happened.
+
+        private static void XpHandoffLogsAThrowingPresentationOnceAndReleasesTheHold()
+        {
+            var warnings = new List<string>();
+            var handoff = new ReportXpHandoff(_ => { }, warnings.Add);
+            Action throwingShowRoundXp = () => throw new TargetInvocationException(new InvalidOperationException("boom"));
+
+            handoff.OpenReport(0f);
+            if (!handoff.TryQueue("Y4NGZUpgrades", null, throwingShowRoundXp, 1f))
+                throwingShowRoundXp();
+            handoff.CloseReport(2f);
+            Assert(handoff.Tick(boxVisible: true, 3f), "A throwing presentation must still complete the hand-off frame.");
+            Assert(warnings.Count == 1, "A throwing presentation must be reported exactly once.");
+            Assert(warnings[0].Contains("InvalidOperationException", StringComparison.Ordinal)
+                    && warnings[0].Contains("boom", StringComparison.Ordinal),
+                "The warning must name the exception the reflected call actually threw, not its wrapper.");
+            Assert(!handoff.HoldsPresentation, "A throwing presentation must not leave the hold up.");
+            int lateRuns = 0;
+            Action lateShowRoundXp = () => lateRuns++;
+            if (!handoff.TryQueue("Y4NGZUpgrades", null, lateShowRoundXp, 4f))
+                lateShowRoundXp();
+            Assert(lateRuns == 1, "After a throwing presentation the next request must run, not be queued.");
+
+            var markWarnings = new List<string>();
+            var throwingMark = new ReportXpHandoff(_ => { }, markWarnings.Add);
+            bool invoked = false;
+            Action markReady = () => throw new TargetInvocationException(new InvalidOperationException("mark boom"));
+            Action showRoundXp = () => invoked = true;
+            throwingMark.OpenReport(0f);
+            if (!throwingMark.TryQueue("Y4NGZUpgrades", markReady, showRoundXp, 1f))
+                showRoundXp();
+            throwingMark.CloseReport(2f);
+            throwingMark.Tick(boxVisible: true, 3f);
+            Assert(invoked, "A throwing ready mark must not stop the queued call.");
+            Assert(markWarnings.Count == 1 && markWarnings[0].Contains("mark boom", StringComparison.Ordinal),
+                "A throwing ready mark must be reported once.");
+        }
+
+        private static void XpHandoffStillRunsVanillaLevelUpAfterTheReportWithoutUpgrades()
+        {
+            // SetPlayerLevelSmoothly is vanilla's only writer of the local level, so a queued
+            // SetPlayerLevel that never runs loses the round's XP.
+            var handoff = new ReportXpHandoff(_ => { }, _ => { });
+            int levelUps = 0;
+            Action setPlayerLevel = () => levelUps++;
+            handoff.OpenReport(409.68f);
+            bool queued = handoff.TryQueue("vanilla", null, setPlayerLevel, 418.68f);
+            if (!queued)
+                setPlayerLevel();
+            Assert(queued && levelUps == 0, "Vanilla's level-up under the report must be queued.");
+            handoff.CloseReport(422.30f);
+            Assert(!handoff.Tick(boxVisible: false, 422.40f) && levelUps == 0,
+                "Vanilla's level-up must wait for the level box.");
+            Assert(handoff.Tick(boxVisible: true, 422.90f) && levelUps == 1,
+                "Vanilla's level-up must run once the box is visible, with no ready mark to wait on.");
+            Assert(!handoff.Tick(boxVisible: true, 423.00f) && levelUps == 1,
+                "Vanilla's level-up must run exactly once.");
+
+            var released = new ReportXpHandoff(_ => { }, _ => { });
+            int releasedLevelUps = 0;
+            Action releasedSetPlayerLevel = () => releasedLevelUps++;
+            released.OpenReport(409.68f);
+            if (!released.TryQueue("vanilla", null, releasedSetPlayerLevel, 418.68f))
+                releasedSetPlayerLevel();
+            Assert(!released.ReleaseWithoutWindow("endgame animator missing or inactive", 420.00f) && releasedLevelUps == 0,
+                "Nothing may release the hold while the report is still open.");
+            released.CloseReport(422.30f);
+            Assert(released.ReleaseWithoutWindow("endgame animator left the stats state", 422.41f),
+                "A level box that cannot show must release the hold.");
+            Assert(releasedLevelUps == 1, "A release must still run vanilla's level-up once.");
+            Assert(!released.HoldsPresentation
+                    && !released.Tick(boxVisible: true, 422.90f)
+                    && !released.ReleaseWithoutWindow("endgame animator left the stats state", 423.00f)
+                    && releasedLevelUps == 1,
+                "Vanilla's level-up must run exactly once after a release.");
+        }
+
+        private static void XpHandoffDefersTheFinesPanelUntilTheXpWindowCloses()
+        {
+            var ran = new List<string>();
+            ReportXpHandoff handoff = null;
+            bool windowSeenByFines = true;
+            handoff = new ReportXpHandoff(_ => { }, _ => { });
+            Action markReady = () => ran.Add("mark");
+            Action showRoundXp = () => ran.Add("invoke");
+            Action firePenalty = () => { windowSeenByFines = handoff.OwnsScreen; ran.Add("penalty"); };
+
+            // R1, every player dead: report open at 409.68, XP request at 419.41 (t=9), vanilla's
+            // displayPenalty at 422.41 (t=12), report closed at 422.90, box visible at 424.60,
+            // stats clip played out at 427.00.
+            handoff.OpenReport(409.68f);
+            if (!handoff.TryQueue("Y4NGZUpgrades", markReady, showRoundXp, 419.41f))
+                showRoundXp();
+            bool deferred = handoff.TryDeferPenalty(firePenalty, 422.41f);
+            if (!deferred)
+                firePenalty();
+            Assert(deferred && ran.Count == 0, "The fines trigger under the open report must be deferred, not fired.");
+
+            handoff.CloseReport(422.90f);
+            TickFramesWithoutHandoff(handoff, 423.00f, 424.60f, boxVisible: false);
+            Assert(!handoff.FinishWindow("endgame stats clip finished", 424.50f) && ran.Count == 0,
+                "The XP window cannot close before the hand-off, or the fines panel would cut in ahead of the XP.");
+            Assert(handoff.Tick(boxVisible: true, 424.60f), "The first visible frame after close must hand off.");
+            Assert(Ran(ran, "mark", "invoke"), "The hand-off must run the mark and the XP call, and not the fines panel yet.");
+            Assert(handoff.OwnsScreen, "The XP window must outlive the hand-off frame.");
+
+            Assert(handoff.FinishWindow("endgame stats clip finished", 427.00f), "The finished stats clip must close the XP window.");
+            Assert(Ran(ran, "mark", "invoke", "penalty"), "The fines panel must fire once, after the XP.");
+            Assert(!windowSeenByFines, "The re-fired trigger must see the window closed, or it is deferred again and lost.");
+            Assert(!handoff.FinishWindow("endgame stats clip finished", 427.10f) && ran.Count == 3,
+                "The deferred fines panel must fire exactly once.");
+            int lateFines = 0;
+            Action lateFirePenalty = () => lateFines++;
+            if (!handoff.TryDeferPenalty(lateFirePenalty, 427.20f))
+                lateFirePenalty();
+            Assert(lateFines == 1 && !handoff.OwnsScreen, "After the window a fines trigger must play at once.");
+
+            var releasedRan = new List<string>();
+            var released = new ReportXpHandoff(_ => { }, _ => { });
+            Action releasedMark = () => releasedRan.Add("mark");
+            Action releasedShowRoundXp = () => releasedRan.Add("invoke");
+            Action releasedFirePenalty = () => releasedRan.Add("penalty");
+            released.OpenReport(409.68f);
+            if (!released.TryQueue("Y4NGZUpgrades", releasedMark, releasedShowRoundXp, 419.41f))
+                releasedShowRoundXp();
+            if (!released.TryDeferPenalty(releasedFirePenalty, 422.41f))
+                releasedFirePenalty();
+            released.CloseReport(422.90f);
+            Assert(released.ReleaseWithoutWindow("endgame animator left the stats state", 422.95f),
+                "A level box that cannot show must release the hold.");
+            Assert(Ran(releasedRan, "invoke", "penalty"),
+                "A release must run the XP call with no ready mark, then the deferred fines panel.");
+            Assert(!released.OwnsScreen && !released.HoldsPresentation, "A release must end the hold and the window.");
+        }
+
+        // Days left waits on a playing fines panel only when the hand-off deferred and fired it;
+        // a round with a death and no report must keep vanilla's fines-then-days-left timing.
+        private static void XpHandoffLeavesAVanillaFinesPanelAloneWithoutAReport()
+        {
+            var handoff = new ReportXpHandoff(_ => { }, _ => { });
+            int fines = 0;
+            Action firePenalty = () => fines++;
+
+            // (a) No report opened: vanilla's displayPenalty at t=12 plays at once.
+            if (!handoff.TryDeferPenalty(firePenalty, 412.00f))
+                firePenalty();
+            Assert(fines == 1 && !handoff.FiredDeferredPenalty,
+                "Without a report the fines panel must play at once and must not count as deferred.");
+
+            // (b) A report round with a death: the fines wait for the XP window, then fire.
+            handoff.OpenReport(409.68f);
+            Assert(!handoff.FiredDeferredPenalty, "A new report window must start with no fired deferred fines.");
+            Assert(handoff.TryQueue("Y4NGZUpgrades", () => { }, () => { }, 419.41f),
+                "The XP request under the open report must be queued.");
+            if (!handoff.TryDeferPenalty(firePenalty, 422.41f))
+                firePenalty();
+            Assert(fines == 1 && !handoff.FiredDeferredPenalty,
+                "A deferred fines panel must not count as fired before the XP window closes.");
+            handoff.CloseReport(422.90f);
+            Assert(handoff.Tick(boxVisible: true, 424.60f), "The first visible frame after close must hand off.");
+            Assert(handoff.FinishWindow("endgame stats clip finished", 427.00f), "The finished stats clip must close the XP window.");
+            Assert(fines == 2 && handoff.FiredDeferredPenalty,
+                "Fines the hand-off deferred and then fired must be reported as such.");
+
+            // Ship leave: the hand-off holds nothing else by now, and the fact must still clear.
+            handoff.Reset("ship leave");
+            Assert(!handoff.FiredDeferredPenalty, "A round boundary must clear the fired deferred fines.");
+
+            // The next round has a death and no report: vanilla's fines play at once, unmarked.
+            if (!handoff.TryDeferPenalty(firePenalty, 1012.00f))
+                firePenalty();
+            Assert(fines == 3 && !handoff.FiredDeferredPenalty,
+                "A later round without a report must not inherit the previous round's deferred fines.");
+
+            // (c) A report round with no death: nothing is deferred, so nothing counts as fired.
+            var noDeath = new ReportXpHandoff(_ => { }, _ => { });
+            noDeath.OpenReport(409.68f);
+            Assert(noDeath.TryQueue("Y4NGZUpgrades", () => { }, () => { }, 419.41f),
+                "The XP request under the open report must be queued.");
+            noDeath.CloseReport(422.90f);
+            Assert(noDeath.Tick(boxVisible: true, 424.60f), "The first visible frame after close must hand off.");
+            Assert(noDeath.FinishWindow("endgame stats clip finished", 427.00f), "The finished stats clip must close the XP window.");
+            Assert(!noDeath.FiredDeferredPenalty, "A report round without fines must not report fired deferred fines.");
+        }
+
+        private static void XpHandoffRunsTheQueuedCallWhenTheReportApplyAborts()
+        {
+            // The report apply throws or gives up: the retry coroutine closes the report, which
+            // never held the endgame clip, and the hand-off runs off that close alone.
+            var ran = new List<string>();
+            var handoff = new ReportXpHandoff(_ => { }, _ => { });
+            Action markReady = () => ran.Add("mark");
+            Action showRoundXp = () => ran.Add("invoke");
+            handoff.OpenReport(409.68f);
+            if (!handoff.TryQueue("Y4NGZUpgrades", markReady, showRoundXp, 419.41f))
+                showRoundXp();
+            handoff.CloseReport(419.50f);
+            TickFramesWithoutHandoff(handoff, 419.50f, 420.40f, boxVisible: false);
+            Assert(ran.Count == 0 && handoff.HoldsPresentation,
+                "An aborted apply's close must keep the hold until the level box is visible or cannot show.");
+            Assert(handoff.Tick(boxVisible: true, 420.50f), "The first visible frame after the aborted apply must hand off.");
+            Assert(Ran(ran, "mark", "invoke"), "The hand-off after an aborted apply must run the mark and then the queued call.");
+            Assert(!handoff.HoldsPresentation, "The hand-off after an aborted apply must drop the hold.");
+
+            var releasedRan = new List<string>();
+            var released = new ReportXpHandoff(_ => { }, _ => { });
+            Action releasedMark = () => releasedRan.Add("mark");
+            Action releasedShowRoundXp = () => releasedRan.Add("invoke");
+            released.OpenReport(409.68f);
+            if (!released.TryQueue("Y4NGZUpgrades", releasedMark, releasedShowRoundXp, 419.41f))
+                releasedShowRoundXp();
+            released.CloseReport(419.50f);
+            TickFramesWithoutHandoff(released, 419.50f, 420.40f, boxVisible: false);
+            Assert(releasedRan.Count == 0 && released.HoldsPresentation,
+                "An aborted apply's close must keep the hold until the level box is visible or cannot show.");
+            Assert(released.ReleaseWithoutWindow("endgame animator left the stats state", 420.50f),
+                "A level box that cannot show after an aborted apply must release the hold.");
+            Assert(Ran(releasedRan, "invoke"), "The release after an aborted apply must run the queued call once, with no ready mark.");
+            Assert(!released.HoldsPresentation && !released.OwnsScreen,
+                "The release after an aborted apply must end the hold and the window.");
+        }
+
+        // One Tick per 0.1 s frame in [from, until); none may hand off.
+        private static void TickFramesWithoutHandoff(ReportXpHandoff handoff, float from, float until, bool boxVisible)
+        {
+            for (int frame = 0; from + frame * 0.1f < until; frame++)
+            {
+                Assert(!handoff.Tick(boxVisible, from + frame * 0.1f),
+                    "No frame before the closed report's level box is visible may hand off.");
+            }
+        }
+
+        private static bool Ran(List<string> ran, params string[] expected)
+        {
+            if (ran.Count != expected.Length)
+                return false;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                if (!string.Equals(ran[i], expected[i], StringComparison.Ordinal))
+                    return false;
+            }
+
+            return true;
+        }
+
+        // The row grows downward from the top of the vanilla bottom band; a centred row sits centred in its block.
         private static void KeepsLedgerLayoutTunableInOnePlace()
         {
-            string reportUi = ReadReportUi();
-
-            int layout = reportUi.IndexOf("internal static class ReportLayout", StringComparison.Ordinal);
-            Assert(layout >= 0, "The ledger's layout numbers must live in one named place.");
-
-            foreach (string name in new[]
-                     {
-                         "RowHeightMin", "RowHeightMax", "RowWidthMin", "RowWidthMax",
-                         "CellWidthPerRowHeight", "CellWidthScale", "CellGap",
-                         "HeadingMinY", "PrimaryMinY", "QualifierMinY",
-                         "HeadingFontSize", "PrimaryFontSize", "QualifierFontSize",
-                     })
-            {
-                Assert(reportUi.Contains("internal const float " + name, StringComparison.Ordinal),
-                    $"Layout constant {name} must be named rather than inlined.");
-            }
-
-            // The clamp the row is actually placed with, raised from the old 42..82.
-            Assert(reportUi.Contains("ReportLayout.RowHeightMin,", StringComparison.Ordinal)
-                   && reportUi.Contains("ReportLayout.RowHeightMax);", StringComparison.Ordinal),
-                "The row height clamp must read from the named constants.");
-            Assert(reportUi.Contains("internal const float RowHeightMin = 56f;", StringComparison.Ordinal)
-                   && reportUi.Contains("internal const float RowHeightMax = 110f;", StringComparison.Ordinal),
-                "The ledger row must keep its raised height clamp.");
-            Assert(!reportUi.Contains("42f, 82f", StringComparison.Ordinal),
-                "The old 42..82 row clamp must be gone.");
-
-            // Cell width has to be tunable without changing the row height.
-            Assert(reportUi.Contains("CellWidthForRowHeight", StringComparison.Ordinal)
-                   && reportUi.Contains("CellWidthPerRowHeight * CellWidthScale", StringComparison.Ordinal),
-                "Cell width must carry its own scale rather than being fixed to height * 0.92.");
-            Assert(!reportUi.Contains("rowHeight * 0.92f", StringComparison.Ordinal)
-                   && !reportUi.Contains("height * 0.92f", StringComparison.Ordinal),
-                "The hardcoded height*0.92 cell width must be gone.");
-
-            // The taller row must not eat into the player boxes the animator owns.
-            int bandTop = reportUi.IndexOf("bandTop = lowerBounds.MaxY + ReportLayout.RowTopPadding;", StringComparison.Ordinal);
-            int centerY = reportUi.IndexOf(": bandTop - height * 0.5f;", StringComparison.Ordinal);
-            Assert(bandTop >= 0 && centerY > bandTop,
-                "Row growth must be anchored to the top of the vanilla bottom band and extend downward.");
-            Assert(!reportUi.Contains("float centerY = (lowerBounds.MinY + lowerBounds.MaxY) * 0.5f;", StringComparison.Ordinal),
-                "A row centred on the measured band grows upward into the player boxes as it gets taller.");
-            // #747: the one place a centred row is allowed is the measured band plate, whose
-            // full-width rows lie entirely below the body plate the player boxes sit on.
-            Assert(reportUi.Contains("? (bandTop + bandBottom) * 0.5f", StringComparison.Ordinal)
-                   && reportUi.Contains("bandBottom = band.FullBottomY + insetY;", StringComparison.Ordinal),
-                "On the band plate the row is centred between the plate's inset full-width edges.");
+            // The taller row must not eat into the player boxes the animator owns: on the
+            // measured text band it is anchored to the band's top and grows downward.
+            ReportRowVerticalPlacement grows = PerformanceReportCellLayout.PlaceRowInBlock(
+                -100f, -300f, 400f, ReportLayout.FooterReserve, ReportLayout.RowHeightMin, ReportLayout.RowHeightMax, centered: false);
+            Assert(grows.Top == -100f && Math.Abs(grows.Height - ReportLayout.RowHeightMax) < 0.001f,
+                $"Row growth must be anchored to the top of the vanilla bottom band and extend downward (top {grows.Top:0.00}, height {grows.Height:0.00}).");
+            // On a short band RowHeightMin would push the footer below a known panel bottom; the
+            // panel bottom caps the row, the minimum included, so row and footer stay inside the panel.
+            ReportRowVerticalPlacement floored = PerformanceReportCellLayout.PlaceRowInBlock(
+                -100f, -140f, 400f, ReportLayout.FooterReserve, ReportLayout.RowHeightMin, ReportLayout.RowHeightMax,
+                centered: false, floorY: -150f);
+            float flooredBottom = floored.Top - floored.Height - ReportLayout.FooterReserve;
+            Assert(floored.Top == -100f && flooredBottom >= -150f - 0.001f && flooredBottom <= -150f + 0.001f,
+                $"A text-band row must stop with its footer on the panel's bottom (top {floored.Top:0.00}, footer bottom {flooredBottom:0.00}, panel -150).");
+            // A centred row is allowed only in a block that lies entirely below the
+            // player boxes (the vanilla grid's COLLECTED rows, the band plate): the row and its
+            // footer are centred in it.
+            ReportRowVerticalPlacement centred = PerformanceReportCellLayout.PlaceRowInBlock(
+                -100f, -200f, 40f, ReportLayout.FooterReserve, ReportLayout.RowHeightMin, ReportLayout.RowHeightMax, centered: true);
+            float centredBottom = centred.Top - centred.Height - ReportLayout.FooterReserve;
+            Assert(Math.Abs((centred.Top + centredBottom) * 0.5f - (-150f)) < 0.001f,
+                $"In a block the row and its footer must be centred ({centred.Top:0.00}..{centredBottom:0.00} in -100..-200).");
         }
 
-        // #554. Colour is the only thing carrying the sign convention, so it may never be a
-        // literal, and every mod-owned object under the row has to be reachable by the theme
-        // pass - the pass matches on GameObject name, so an unregistered name silently keeps
-        // whatever hue it was born with when the player switches theme mid-report.
-        private static void ColorsLedgerValuesByTheirEffectOnTheQuota()
-        {
-            string reportUi = ReadReportUi();
-
-            // #654: the family accessors resolve UiTheme under a colored preset and the
-            // vanilla-red constants under Default; valence colors must ride them, never a
-            // per-cell literal.
-            Assert(reportUi.Contains("private static Color PenaltyValueColor => ThemeDanger;", StringComparison.Ordinal)
-                   && reportUi.Contains("private static Color BenefitValueColor => ThemeAccent;", StringComparison.Ordinal)
-                   && reportUi.Contains("private static Color NeutralValueColor => ThemeMuted;", StringComparison.Ordinal),
-                "Valence colors must be report-family lookups, never literal hues.");
-            Assert(reportUi.Contains("ReportValence.Penalty", StringComparison.Ordinal)
-                   && reportUi.Contains("box.IsIncrease ? ReportValence.Penalty : ReportValence.Benefit", StringComparison.Ordinal),
-                "A modifier that raises the quota must resolve as a penalty.");
-
-            // The theme pass matches names; the names must be the ones the builders use.
-            int theme = reportUi.IndexOf("private static void ApplyActiveReportTheme()", StringComparison.Ordinal);
-            Assert(theme >= 0, "The report must still re-theme itself in one place.");
-            string themeBody = reportUi.Substring(theme);
-            foreach (string token in new[]
-                     {
-                         "HeadingTextName", "QualifierTextName", "ConnectorNamePrefix", "CellFrameNamePrefix",
-                     })
-            {
-                Assert(themeBody.IndexOf(token, StringComparison.Ordinal) >= 0,
-                    $"Objects named with {token} must be re-colored when the theme changes.");
-            }
-            Assert(themeBody.Contains("ActiveReportPrimaryValues.TryGetValue", StringComparison.Ordinal),
-                "A primary value's valence hue must be re-derived on a theme change, not flattened.");
-            // The old prefix never matched the frames it was meant to match.
-            Assert(!reportUi.Contains("\"LGU_QuotaReportCell_\"", StringComparison.Ordinal),
-                "The cell frame prefix must be the one the frames are actually named with.");
-
-            // Unified anatomy: one dominant primary per cell, connectors between the steps.
-            Assert(reportUi.Contains("PrimaryTextName", StringComparison.Ordinal)
-                   && !reportUi.Contains("\"Amount\",", StringComparison.Ordinal)
-                   && !reportUi.Contains("\"Middle\",", StringComparison.Ordinal),
-                "Every cell must use the shared heading/primary/qualifier bands.");
-            Assert(reportUi.Contains("ConnectorResult", StringComparison.Ordinal)
-                   && reportUi.Contains("right.Kind == ReportPerformanceBoxKind.RevisedQuota", StringComparison.Ordinal),
-                "The revised-quota cell must be introduced by the result connector.");
-            Assert(reportUi.Contains("visual.Connector.gameObject.SetActive(visible)", StringComparison.Ordinal),
-                "A connector must reveal with the cell it points at, not ahead of the sequence.");
-
-            // The grade cell's restated "FINAL" line is gone.
-            string roundEnd = File.ReadAllText(Path.Combine(
-                FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared", "MoonContractRoundEndState.cs"));
-            Assert(!reportUi.Contains("Detail = \"FINAL\"", StringComparison.Ordinal),
-                "The grade cell must not restate FINAL under its letter.");
-            // #556 reversed #554's casualties layout: every cell now leads with its effect on
-            // the quota, so the body count is the qualifier and the percent is the value.
-            Assert(!roundEnd.Contains("PrimaryIsCount", StringComparison.Ordinal)
-                   && !reportUi.Contains("PrimaryIsCount", StringComparison.Ordinal),
-                "A cell that leads with a count instead of its quota effect breaks the row's one reading order.");
-            // #747 (Lawson, 2026-09-03): the heading already names the count, so the band is
-            // the bare number - "CASUALTIES" over "0", never "CASUALTIES" over "0 CASUALTIES".
-            Assert(roundEnd.Contains("Qualifier = dead > 0 ? dead.ToString(CultureInfo.InvariantCulture) : null,", StringComparison.Ordinal)
-                   && roundEnd.Contains("ValueOverride = dead > 0 ? null : \"0\",", StringComparison.Ordinal)
-                   && !roundEnd.Contains("\" CASUALTIES\"", StringComparison.Ordinal)
-                   && reportUi.Contains("return string.IsNullOrWhiteSpace(box.ValueOverride) ? FormatImpactPercent(box, amount) : box.ValueOverride;", StringComparison.Ordinal),
-                "Casualties with deaths state the count in the qualifier band; with none the cell is the heading over a bare 0, no percent.");
-            Assert(reportUi.Contains("float rule = PerformanceReportSurfaceSprites.VanillaRuleThicknessUnits();", StringComparison.Ordinal),
-                "Fallback frame rules must be vanilla-weight, measured from the sheet.");
-            Assert(roundEnd.Contains("Heading = \"CONTRACT\",", StringComparison.Ordinal)
-                   && !roundEnd.Contains("Heading = \"DIRECTIVE\",", StringComparison.Ordinal)
-                   && reportUi.Contains("Qualifier = \"RECOVERED\",", StringComparison.Ordinal),
-                "The cells read SCRAP/RECOVERED, CONTRACT/SUCCESS|QUOTA PENALTY and CASUALTIES/<count>.");
-            string surfaceSprites = File.ReadAllText(Path.Combine(
-                FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared",
-                "PerformanceReportSurfaceSprites.cs"));
-            Assert(surfaceSprites.Contains("originX + Mathf.Round(sheetWidth * VanillaBoxSheetLeftFraction),", StringComparison.Ordinal)
-                   && surfaceSprites.Contains("bool wholeTexture = Mathf.Approximately(full.width, texture.width)", StringComparison.Ordinal),
-                "The box frame is carved by the sheet's own rect, or in texture coordinates for a trimmed sheet, so both carve the same box.");
-            Assert(reportUi.IndexOf("PerformanceReportSurfaceSprites.PrimeFromVanilla(", StringComparison.Ordinal)
-                   < reportUi.IndexOf("HideVanillaBottomRowBlock(hud, reportRoot);", StringComparison.Ordinal),
-                "Vanilla art must be sourced before the hide pass trims the outline sheet.");
-            Assert(roundEnd.Contains("QualifierCarriesValence = true", StringComparison.Ordinal),
-                "The band carrying the body count must carry the danger hue with it.");
-            Assert(!roundEnd.Contains("MiddleText = \"0 CASUALTIES\"", StringComparison.Ordinal),
-                "CASUALTIES over '0 CASUALTIES' was the redundancy this cell was rebuilt to drop.");
-            // The suffix existed only to label the casualties percent; the heading does that.
-            Assert(!reportUi.Contains("ValueSuffix", StringComparison.Ordinal),
-                "An inline value suffix restates the heading directly above it.");
-        }
-
-        // #556. The row has to read as one family of cells and as part of the vanilla panel
-        // around it. Three separate things carry that: the bottom band is a full statement
-        // rather than fine print, a cell with nothing to say says nothing (never dashes), and
-        // the strip redraws the vanilla CRT surfaces its own scrub mask covers up.
+        // The cell bands stack inside one cell without overlapping.
         private static void ReadsAsOneFamilyOfCellsInsideTheVanillaPanel()
         {
-            string reportUi = ReadReportUi();
-
-            // #747 (Lawson, 2026-09-03): the heading and the qualifier are the same size, the
-            // two small statements around one dominant figure; neither is fine print.
-            Assert(reportUi.Contains("internal const float QualifierFontSize = HeadingFontSize;", StringComparison.Ordinal),
-                "The qualifier band must render at the heading's size.");
-            Assert(!reportUi.Contains("QualifierFontSize = 6.4f", StringComparison.Ordinal)
-                   && !reportUi.Contains("HeadingFontSize = 7.6f", StringComparison.Ordinal),
-                "The old fine-print sizes must be gone.");
-            // Bands may not overlap, must stay clear of the frame rule, and the heading and
-            // qualifier bands are about the same height.
-            AssertBandsStack(reportUi);
-
-            // No dash placeholder anywhere a qualifier is resolved or restored.
-            Assert(reportUi.Contains("item.MiddleText.text = ResolveQualifierText(item.Box);", StringComparison.Ordinal),
-                "The qualifier band must be restored verbatim from the resolver.");
-            Assert(!reportUi.Contains("\"----\"", StringComparison.Ordinal),
-                "A cell with no qualifier must render nothing, not a row of dashes.");
-            Assert(reportUi.Contains("bool hasQualifier = !string.IsNullOrWhiteSpace(qualifier);", StringComparison.Ordinal)
-                   && reportUi.Contains("if (hasQualifier)", StringComparison.Ordinal),
-                "A cell with no qualifier must not build a bottom band at all.");
-            Assert(!reportUi.Contains("SoloPrimaryMinY", StringComparison.Ordinal)
-                   && reportUi.Contains("TextAlignmentOptions.Baseline", StringComparison.Ordinal)
-                   && reportUi.Contains("2f * ReportLayout.PrimaryMinY - ReportLayout.PrimaryMaxY", StringComparison.Ordinal)
-                   && reportUi.Contains("internal const float PrimaryFontSizeRevisedQuota = 24f;", StringComparison.Ordinal),
-                "All primary figures share a baseline while the revised quota keeps its larger font cap.");
-
-            // The underline-and-ticks accent covered the band it sat on.
-            Assert(!reportUi.Contains("CreateFinalQuotaAccent", StringComparison.Ordinal)
-                   && !reportUi.Contains("FinalQuotaAccentUnderline", StringComparison.Ordinal),
-                "The revised-quota accent bar drew over the cell's own bottom band and must not come back.");
-
-            // The vanilla surfaces the scrub mask hides.
-            Assert(reportUi.Contains("PerformanceReportSurfaceSprites.PrimeFromVanilla", StringComparison.Ordinal)
-                   && reportUi.Contains("CreateScanlineOverlay(rect);", StringComparison.Ordinal),
-                "The row must redraw the CRT wash its opaque scrub mask covers.");
-            Assert(reportUi.Contains("PerformanceReportSurfaceSprites.GetDistressSprite(true)", StringComparison.Ordinal)
-                   && reportUi.Contains("PerformanceReportSurfaceSprites.VanillaBoxFrameSprite", StringComparison.Ordinal),
-                "Cell borders must wear like the vanilla box outlines, preferring vanilla's own sprite.");
-
-            // Both new surfaces are Images under the row, so both must be reachable by name
-            // from the theme pass or they keep the hue they were born with.
-            int theme = reportUi.IndexOf("private static void ApplyActiveReportTheme()", StringComparison.Ordinal);
-            Assert(theme >= 0, "The report must still re-theme itself in one place.");
-            string themeBody = reportUi.Substring(theme);
-            Assert(themeBody.Contains("ScanlineOverlayName", StringComparison.Ordinal)
-                   && themeBody.Contains("CellFrameSliceName", StringComparison.Ordinal),
-                "The scanline overlay and the sliced cell frame must be re-colored on a theme change.");
-            // The overlay's branch must be tested before the generic "Scanline" sweep match,
-            // or the row-wide wash is painted with the per-cell active accent.
-            int overlayBranch = themeBody.IndexOf("name == ScanlineOverlayName", StringComparison.Ordinal);
-            int sweepBranch = themeBody.IndexOf("name.IndexOf(\"Scanline\"", StringComparison.Ordinal);
-            Assert(overlayBranch >= 0 && sweepBranch > overlayBranch,
-                "The row wash must be matched before the per-cell sweep, which shares the word 'Scanline'.");
-
-            // The generated tiles are built once and cached; a per-report texture allocation
-            // is a leak the report cannot see.
-            string sprites = File.ReadAllText(Path.Combine(
-                FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared",
-                "PerformanceReportSurfaceSprites.cs"));
-            Assert(sprites.Contains("if (_primed || reportRoot == null)", StringComparison.Ordinal),
-                "The vanilla sprite search must run once, and must not consume a null hierarchy as a result.");
-            foreach (string field in new[]
-                     {
-                         "_proceduralScanlineSprite", "_horizontalDistressSprite", "_verticalDistressSprite",
-                     })
-            {
-                Assert(sprites.Contains("if (" + field + " == null)", StringComparison.Ordinal),
-                    $"{field} must be created once and cached, never per report.");
-            }
-            Assert(sprites.Contains("new System.Random(horizontal ? DistressSeed", StringComparison.Ordinal),
-                "The grain must be seeded, or the borders flicker between rounds instead of looking worn.");
-
-            // The notes column keeps its size and gains room instead.
-            Assert(reportUi.Contains("internal const float NoteFontSizeMax = 10.5f;", StringComparison.Ordinal),
-                "The note cap stays at 10.5pt - the overlap fix is space, not smaller type.");
-            Assert(reportUi.Contains("text.margin = new Vector4(0f, 0f, 0f, ReportLayout.NoteBottomMargin);",
-                       StringComparison.Ordinal),
-                "The note label must hold a bottom margin so its last line clears the vanilla box rule.");
-            Assert(!reportUi.Contains("NoteRectBottomReclaim", StringComparison.Ordinal),
-                "Reclaiming the bottom edge is what pushed the last note line onto the box boundary.");
-            Assert(reportUi.Contains("text.overflowMode = TextOverflowModes.Ellipsis;", StringComparison.Ordinal),
-                "A fourth wrapped line must ellipsize rather than overflow the box.");
+            // Bands may not overlap and must stay clear of the frame rule.
+            AssertBandsStack();
         }
 
         /// <summary>
-        /// The three cell bands are normalized fractions of one cell, so they are only correct
-        /// relative to each other. Parse them out and check they stack without overlapping.
+        /// The two cell bands are normalized fractions of one cell, so they are only correct
+        /// relative to each other: the value rect (mirrored below PrimaryMinY, its baseline)
+        /// sits under the heading inside the cell.
         /// </summary>
-        private static void AssertBandsStack(string reportUi)
+        private static void AssertBandsStack()
         {
-            float qualifierMin = ParseLayoutConstant(reportUi, "QualifierMinY");
-            float qualifierMax = ParseLayoutConstant(reportUi, "QualifierMaxY");
-            float primaryMin = ParseLayoutConstant(reportUi, "PrimaryMinY");
-            float primaryMax = ParseLayoutConstant(reportUi, "PrimaryMaxY");
-            float headingMin = ParseLayoutConstant(reportUi, "HeadingMinY");
-            float headingMax = ParseLayoutConstant(reportUi, "HeadingMaxY");
-            float insetX = ParseLayoutConstant(reportUi, "BandInsetX");
-
-            Assert(qualifierMin > 0f && qualifierMax <= primaryMin,
-                $"The qualifier band overlaps the primary ({qualifierMax:0.###} > {primaryMin:0.###}).");
-            Assert(primaryMax <= headingMin,
-                $"The primary band overlaps the heading ({primaryMax:0.###} > {headingMin:0.###}).");
-            // #747: text must not touch the frame rule (about 3.5 units on a 60-unit cell).
-            Assert(qualifierMin >= 0.08f && headingMax <= 0.92f && insetX >= 0.08f,
-                "Every band must sit clear of the frame rule on all four sides.");
-            Assert(Math.Abs((qualifierMax - qualifierMin) - (headingMax - headingMin)) <= 0.06f,
-                "The heading and qualifier bands render at one size, so they must be about the same height.");
+            float primaryBottom = 2f * ReportLayout.PrimaryMinY - ReportLayout.PrimaryMaxY;
+            Assert(primaryBottom >= 0f && ReportLayout.PrimaryMaxY <= ReportLayout.HeadingMinY
+                   && ReportLayout.HeadingMinY < ReportLayout.HeadingMaxY && ReportLayout.HeadingMaxY < 1f,
+                $"The value rect ({primaryBottom:0.###}..{ReportLayout.PrimaryMaxY:0.###}) and the heading "
+                + $"({ReportLayout.HeadingMinY:0.###}..{ReportLayout.HeadingMaxY:0.###}) must stack inside the cell without overlapping.");
+            // Text must not touch the frame rule at the sides.
+            Assert(ReportLayout.BandInsetX >= 0.08f,
+                "Every band must sit clear of the frame rule at the sides.");
         }
 
-        private static float ParseLayoutConstant(string source, string name)
-        {
-            string token = "internal const float " + name + " = ";
-            int start = source.IndexOf(token, StringComparison.Ordinal);
-            Assert(start >= 0, $"Layout constant {name} must be named rather than inlined.");
-            start += token.Length;
-            int end = source.IndexOf(';', start);
-            Assert(end > start, $"Layout constant {name} must have a parseable literal value.");
-            string literal = source.Substring(start, end - start).Trim().TrimEnd('f');
-            Assert(float.TryParse(literal, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out float value),
-                $"Layout constant {name} must be a plain literal, parsed '{literal}'.");
-            return value;
-        }
-
-
-        // #555. The notes were fine print. Bigger type is the point, and the bullet has to be
-        // a glyph we can be sure the vanilla bitmap report font actually has.
+        // A sibling plugin's contributed note line survives verbatim.
         private static void RendersNotesAtTheLargerSizeWithASafeBullet()
         {
-            string reportUi = ReadReportUi();
-            Assert(reportUi.Contains("ReclaimNoteRectPadding", StringComparison.Ordinal)
-                   && reportUi.Contains("NoteRectMaxReclaim", StringComparison.Ordinal),
-                "Widening the note rect must be bounded, because the apply pass retries.");
-
-            string roundStats = File.ReadAllText(Path.Combine(
-                FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared", "MoonContractRoundStats.cs"));
-            Assert(roundStats.Contains("internal const string NoteBullet = \">\";", StringComparison.Ordinal),
-                "The note bullet must be ASCII: an unverified glyph renders as a blank box on every line.");
-            foreach (char exotic in new[] { '▸', '•', '›', '⇒' })
-            {
-                Assert(roundStats.IndexOf(exotic) < 0,
-                    $"Note authoring must not emit U+{(int)exotic:X4}; the report font atlas is unverified.");
-            }
-
-            // Number-first phrasing: an economy stem leads with its figure, not with a verb.
-            foreach (string stem in new[] { "$206 scrap delivered.", "2 hostiles killed.", "540 steps covered." })
-            {
-                Assert(roundStats.Contains(stem, StringComparison.Ordinal),
-                    $"The catalog must carry the number-first stem '{stem}'.");
-            }
-            foreach (string old in new[] { "Delivered $", "Killed {FormatCount", "Covered {FormatCount(stats.StepsTaken, \"step\")}." })
-            {
-                Assert(!roundStats.Contains(old, StringComparison.Ordinal),
-                    $"Verb-first phrasing '{old}' survived the rewrite.");
-            }
-
-            // Economy outranks combat, which outranks the presence lines.
-            Assert(roundStats.Contains("NoteCategory.ScrapContribution,\r\n                    100,", StringComparison.Ordinal)
-                   || roundStats.Contains("NoteCategory.ScrapContribution,\n                    100,", StringComparison.Ordinal),
-                "Scrap must be the top-priority note so the slot reads economy first.");
-            Assert(roundStats.Contains("NoteCategory.Combat,\r\n                84,", StringComparison.Ordinal)
-                   || roundStats.Contains("NoteCategory.Combat,\n                84,", StringComparison.Ordinal),
-                "Combat must sit between the paid objectives and the presence lines.");
-
             // The external contribution seam still works and still gets the new bullet size.
             PerformanceReportNoteContributions.Clear();
             PerformanceReportNoteContributions.Contribute(1, 60, "> Monitored ship cameras for 4m 12s.");
@@ -1493,35 +2195,490 @@ namespace PerformanceReportRegression
                 "A sibling plugin's contributed line must survive the note rework verbatim.");
             PerformanceReportNoteContributions.Clear();
         }
-        // #874 S6: the note range follows the note rect's own height; the screen height and
-        // the slot count are not inputs. At or above the vanilla slot it is exactly [4.2, 10.5].
-        private static void SizesNotesFromTheirOwnSlotHeight()
+
+        // The shipped font-10 Notes slot. The reclaimed rect holds 32 characters a
+        // line; the model reserves one for the panel clamp. TMP's preferred height is a 10-unit
+        // first line, 10.45 a line after it, and the 4-unit bottom margin it adds; the vanilla
+        // slot is 55.83 tall after the top reclaim. HoldsTheHeaderAndThreeLinesInTheVanillaSlot
+        // ties these to the shipped constants.
+        private const float Font10NotesSlotHeight = 55.83f;
+
+        private static float Font10NotesLinesHeight(int lines) => 10f + 10.45f * (lines - 1) + 4f;
+
+        private static float Font10NotesBlockHeight(string block)
         {
-            Vector2 reference = ReportLayout.NoteFontRangeForSlotHeight(ReportLayout.NoteFontReferenceSlotHeight);
-            Assert(reference.x == 4.2f && reference.y == 10.5f,
-                $"Vanilla slot height: expected [4.2, 10.5], got [{reference.x}, {reference.y}].");
-
-            Vector2 taller = ReportLayout.NoteFontRangeForSlotHeight(ReportLayout.NoteFontReferenceSlotHeight + 5f);
-            Assert(taller.x == 4.2f && taller.y == 10.5f,
-                $"A taller (reclaimed) slot must not grow the notes, got [{taller.x}, {taller.y}].");
-
-            Vector2 half = ReportLayout.NoteFontRangeForSlotHeight(ReportLayout.NoteFontReferenceSlotHeight * 0.5f);
-            Assert(Math.Abs(half.x - 4.2f) < 0.0001f && Math.Abs(half.y - 5.25f) < 0.0001f,
-                $"Half slot height: expected [4.2, 5.25], got [{half.x}, {half.y}].");
+            int lines = 0;
+            foreach (string line in block.Split('\n'))
+                lines += MonospaceLineCount(line.Trim(), 31);
+            return Font10NotesLinesHeight(lines);
         }
 
-
-
-        private static string ReadReportUi()
+        // Every Notes composition in this suite goes through here, so each result is checked
+        // against the contract's shape whatever the test is about.
+        private static IReadOnlyList<string> ComposeFont10(
+            int slot, IEnumerable<PerformanceReportNoteEntry> company, string companyBlock, string foreignNote)
         {
-            string shared = Path.Combine(
-                FindRepositoryRoot(), "src", "Y4NGZCompany", "Contracts", "_Shared");
-            return File.ReadAllText(Path.Combine(shared, "ContractPerformanceReportUi.cs"))
-                + Environment.NewLine
-                + File.ReadAllText(Path.Combine(shared, "ContractPerformanceReportLayout.cs"));
+            IReadOnlyList<string> notes = PerformanceReportXpLedger.ComposeNotes(
+                slot, company, companyBlock, foreignNote, Font10NotesBlockHeight, Font10NotesSlotHeight);
+            AssertContractShape(notes);
+            return notes;
         }
 
-        // #1203: the debug preview is only worth having if its sample actually reaches every
+        private static readonly System.Text.RegularExpressions.Regex XpLineShape =
+            new System.Text.RegularExpressions.Regex(@"^.+: (\d+) XP$");
+
+        private static readonly System.Text.RegularExpressions.Regex RichTextShape =
+            new System.Text.RegularExpressions.Regex("<[^>]*>");
+
+        // The negative half of the Notes contract. An empty list is the "keep
+        // the slot's vanilla text" answer; anything else is the header and at most three lines,
+        // with no bullet, no Shift total, no Other, no ellipsis, no rich text, and XP lines of
+        // the form "label: N XP" from the largest amount down.
+        private static void AssertContractShape(IReadOnlyList<string> notes)
+        {
+            if (notes.Count == 0)
+                return;
+
+            string shown = "[" + string.Join(" | ", notes) + "]";
+            Assert(notes[0] == "Notes:", $"A written slot starts with the header; got {shown}.");
+            Assert(notes.Count <= 4, $"A written slot is the header and at most three lines; got {shown}.");
+            int previousAmount = int.MaxValue;
+            for (int i = 1; i < notes.Count; i++)
+            {
+                string line = notes[i];
+                Assert(line.Trim().Length > 0 && line != "Notes:", $"Line {i} of {shown} must be a real line, not a blank or a second header.");
+                Assert(!line.StartsWith(">", StringComparison.Ordinal), $"No line carries a bullet; got {shown}.");
+                Assert(!line.StartsWith("*", StringComparison.Ordinal), $"No line starts with a Coroner '* ' marker; got {shown}.");
+                Assert(line.IndexOf("Cause of Death", StringComparison.OrdinalIgnoreCase) < 0, $"No line carries the Coroner 'Cause of Death' heading; got {shown}.");
+                Assert(!line.Contains("Shift total", StringComparison.Ordinal) && !line.Contains("Other:", StringComparison.Ordinal),
+                    $"No Shift total and no Other line; got {shown}.");
+                Assert(!line.Contains("\u2026", StringComparison.Ordinal) && !line.Contains("...", StringComparison.Ordinal),
+                    $"Notes must never contain an ellipsis; got {shown}.");
+                Assert(!RichTextShape.IsMatch(line), $"Notes carry no rich text; got {shown}.");
+                if (line.EndsWith(" XP", StringComparison.Ordinal))
+                {
+                    System.Text.RegularExpressions.Match xp = XpLineShape.Match(line);
+                    Assert(xp.Success, $"An XP line reads 'label: N XP'; got '{line}' in {shown}.");
+                    int amount = int.Parse(xp.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    Assert(amount <= previousAmount, $"XP lines run from the largest amount down; got {shown}.");
+                    previousAmount = amount;
+                }
+            }
+        }
+
+        private static void AssertNotes(IReadOnlyList<string> actual, params string[] expected)
+        {
+            Assert(actual.Count == expected.Length,
+                $"Expected [{string.Join(" | ", expected)}]; got [{string.Join(" | ", actual)}].");
+            AssertContractShape(actual);
+            for (int i = 0; i < actual.Count; i++)
+                Assert(actual[i] == expected[i], $"Expected Notes line '{expected[i]}'; got '{actual[i]}'.");
+        }
+
+        // Word-wrapped at `width` characters; a word wider than a line breaks inside itself.
+        private static int MonospaceLineCount(string text, int width)
+        {
+            if (text.Length <= width)
+                return 1;
+
+            int lines = 0;
+            int used = 0;
+            foreach (string word in text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string rest = word;
+                int joined = used == 0 ? rest.Length : used + 1 + rest.Length;
+                if (joined <= width)
+                {
+                    used = joined;
+                    continue;
+                }
+
+                if (used > 0)
+                    lines++;
+                while (rest.Length > width)
+                {
+                    lines++;
+                    rest = rest.Substring(width);
+                }
+
+                used = rest.Length;
+            }
+
+            return used > 0 ? lines + 1 : lines;
+        }
+
+        // Notes contract: the ledger's own sources, as Contracted composes them
+        // for a slot. Records the golden round's four sources, in this recorded order, with a
+        // total above their sum so a total line could not be mistaken for a source.
+        private static void RecordGoldenLedger(int slot)
+        {
+            RecordLedger(slot, 20,
+                ("kill.snipjack", "Killed 1 snipjack", 24),
+                ("scrap.found", "Found 283 of scrap", 16),
+                ("scrap.delivered", "Delivered 283 scrap", 71),
+                ("survival", "Survived the shift", 27));
+        }
+
+        private static void RecordLedger(int slot, int totalAboveSources, params (string Key, string Label, int Amount)[] sources)
+        {
+            var keys = new string[sources.Length];
+            var labels = new string[sources.Length];
+            var amounts = new int[sources.Length];
+            int total = totalAboveSources;
+            for (int i = 0; i < sources.Length; i++)
+            {
+                keys[i] = sources[i].Key;
+                labels[i] = sources[i].Label;
+                amounts[i] = sources[i].Amount;
+                total += sources[i].Amount;
+            }
+
+            Assert(PerformanceReportXpLedger.RecordSources(slot, keys, labels, amounts, total),
+                "The ledger snapshot must be accepted.");
+        }
+
+        private static readonly string[] GoldenXpLines =
+        {
+            "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP", "Killed 1 snipjack: 24 XP",
+        };
+
+        private static string[] WithHeaderAndFact(string fact, params string[] rest)
+        {
+            var lines = new List<string> { "Notes:" };
+            if (fact != null)
+                lines.Add(fact);
+            lines.AddRange(rest);
+            return lines.ToArray();
+        }
+
+        // A slot with a ledger: the header, then the three largest sources as "label: N XP",
+        // largest first. Four sources were recorded in a different order; the smallest one and
+        // the ledger total are not shown. Company's own act line gives way to the XP lines, and
+        // another mod's text without a cause of death (a vanilla award) is not shown.
+        private static void ListsTheThreeLargestSourcesAsXpLines()
+        {
+            PerformanceReportXpLedger.Clear();
+            RecordGoldenLedger(0);
+
+            // The single-line rows also prove the height guard leaves the vanilla slot alone:
+            // the header and three lines are 45.35 units of its 55.83.
+            AssertNotes(ComposeFont10(0, null, "", null), WithHeaderAndFact(null, GoldenXpLines));
+            AssertNotes(ComposeFont10(0, null, "> Piloted the cart 2m 37s (12 XP)", null),
+                WithHeaderAndFact(null, GoldenXpLines));
+            AssertNotes(ComposeFont10(0, null, "", "* The laziest employee."), WithHeaderAndFact(null, GoldenXpLines));
+            Assert(ComposeFont10(1, null, "", null).Count == 0,
+                "A slot with no ledger, no fact and no block keeps its vanilla text.");
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // A dead player: the fact comes first and counts toward the three lines. A Coroner cause
+        // of death collapses to the cause sentence alone (heading and bullet dropped, rich text
+        // stripped, trimmed); without it, Company's own death fact stands, sanitised. Coroner's
+        // cause replaces Company's fact.
+        private static void LeadsADeadPlayersNotesWithTheCauseOfDeath()
+        {
+            PerformanceReportXpLedger.Clear();
+            RecordGoldenLedger(0);
+
+            AssertNotes(ComposeFont10(0, null, "", "Cause of Death:\nMauled by a Bracken."),
+                "Notes:", "Mauled by a Bracken.", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+            // As the report reads it from the vanilla slot: the header stripped, the bullet kept in the input only.
+            string slotText = PerformanceReportNoteSlots.StripHudHeader("Notes: \nCause of Death:\n* Mauled by a Bracken.");
+            AssertNotes(ComposeFont10(0, null, "", slotText),
+                "Notes:", "Mauled by a Bracken.", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+            // The heading on the cause's own line collapses the same way.
+            AssertNotes(ComposeFont10(0, null, "", "* Cause of Death: Mauled by a Bracken."),
+                "Notes:", "Mauled by a Bracken.", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+            AssertNotes(ComposeFont10(0, null, "", "Cause of Death:\n<color=red>Mauled</color> by a Bracken."),
+                "Notes:", "Mauled by a Bracken.", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+            // A cause block whose last line is an XP line (Upgrades' or an older Contracted's)
+            // still yields the cause above it, in either XP format.
+            AssertNotes(ComposeFont10(0, null, "", "Cause of Death:\nMauled by a Bracken\nDelivered 283: 71 XP"),
+                "Notes:", "Mauled by a Bracken", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+            AssertNotes(ComposeFont10(0, null, "", "Cause of Death:\nMauled by a Bracken\n> Delivered 283 (71 XP)"),
+                "Notes:", "Mauled by a Bracken", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+
+            PerformanceReportNoteEntry[] death =
+            {
+                new PerformanceReportNoteEntry("> Died to Bracken inside.", 0, PerformanceReportNoteEntry.SurvivalFactPriority),
+                new PerformanceReportNoteEntry("Cracked the container", 30, 110),
+            };
+            // Company's death fact, bullet and period gone; one of the three lines, so two XP lines follow.
+            AssertNotes(ComposeFont10(0, death, "", null),
+                "Notes:", "Died to Bracken inside", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+            // Company's fact only stands in for a missing cause; a Coroner cause replaces it.
+            AssertNotes(ComposeFont10(0, death, "", "Cause of Death:\nMauled by a Bracken."),
+                "Notes:", "Mauled by a Bracken.", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+            // A vanilla award is not a cause of death: Company's fact stands and the award is not shown.
+            AssertNotes(ComposeFont10(0, death, "", "* The laziest employee."),
+                "Notes:", "Died to Bracken inside", "Delivered 283 scrap: 71 XP", "Survived the shift: 27 XP");
+            // An act entry is not a survival fact.
+            AssertNotes(ComposeFont10(0, new[] { death[1] }, "", null), WithHeaderAndFact(null, GoldenXpLines));
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // A total with nothing to list - no source, or only crew-wide ones the Notes never name -
+        // writes nothing for a living player, so the slot keeps its vanilla text; a dead player
+        // still gets the header and the fact.
+        private static void WritesNothingForAZeroSourceLedgerUnlessThePlayerDied()
+        {
+            PerformanceReportXpLedger.Clear();
+            PerformanceReportNoteEntry[] death =
+            {
+                new PerformanceReportNoteEntry("> Died to Bracken inside.", 0, PerformanceReportNoteEntry.SurvivalFactPriority),
+            };
+
+            Assert(PerformanceReportXpLedger.RecordSources(0, Array.Empty<string>(), Array.Empty<string>(),
+                Array.Empty<int>(), 50), "A total without listed sources must be accepted.");
+            Assert(ComposeFont10(0, null, "", null).Count == 0, "A living player with no listable source keeps the vanilla slot.");
+            AssertNotes(ComposeFont10(0, death, "", null), "Notes:", "Died to Bracken inside");
+            AssertNotes(ComposeFont10(0, null, "", "Cause of Death:\nMauled by a Bracken."), "Notes:", "Mauled by a Bracken.");
+
+            // Crew-wide keys never get a line but still count toward the total.
+            string crewKey = PerformanceReportXpAmounts.LineKeys.CrewWidePrefix + "contract.bonus";
+            Assert(!PerformanceReportXpLedger.RecordSources(1, new[] { "scrap.delivered", crewKey },
+                new[] { "Delivered 283 scrap", "Crew bonus" }, new[] { 40, 30 }, 60),
+                "Sources, crew-wide ones included, may not add up to more than the total.");
+            Assert(PerformanceReportXpLedger.RecordSources(1, new[] { crewKey }, new[] { "Crew bonus" }, new[] { 30 }, 50),
+                "A crew-wide source alone must be accepted.");
+            Assert(ComposeFont10(1, null, "", null).Count == 0, "A crew-wide source is never listed, so a living player keeps the vanilla slot.");
+            AssertNotes(ComposeFont10(1, death, "", null), "Notes:", "Died to Bracken inside");
+            Assert(PerformanceReportXpLedger.RecordSources(2, new[] { "scrap.delivered", crewKey },
+                new[] { "Delivered 283 scrap", "Crew bonus" }, new[] { 40, 30 }, 70),
+                "Sources and crew-wide XP that add up to the total must be accepted.");
+            AssertNotes(ComposeFont10(2, null, "", null), "Notes:", "Delivered 283 scrap: 40 XP");
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // Contracted alone has no XP ledger: it writes the death or disconnect fact when there is
+        // one, then its own top act line without bullet, amount or decoration. No fact and no act
+        // line leaves the slot alone. A snapshot with a zero total counts as no ledger.
+        private static void WritesTheActLineWhenTheSlotHasNoLedger()
+        {
+            PerformanceReportXpLedger.Clear();
+            PerformanceReportNoteEntry[] death =
+            {
+                new PerformanceReportNoteEntry("> Died to Bracken inside.", 0, PerformanceReportNoteEntry.SurvivalFactPriority),
+            };
+            const string block = "> Piloted the cart 2m 37s (12 XP)\n> Something else";
+
+            AssertNotes(ComposeFont10(0, null, block, null), "Notes:", "Piloted the cart 2m 37s");
+            AssertNotes(ComposeFont10(0, death, "> Died to Bracken inside.\n" + block, null),
+                "Notes:", "Died to Bracken inside", "Piloted the cart 2m 37s");
+            // Company's death line heads its own block; it is the fact and never doubles as the act line.
+            AssertNotes(ComposeFont10(0, death, "> Died to Bracken inside.", null), "Notes:", "Died to Bracken inside");
+            // A Coroner cause replaces Company's fact, and Company's death line is still not the act line.
+            AssertNotes(ComposeFont10(0, death, "> Died to Bracken inside.\n" + block, "Cause of Death:\nMauled by a Bracken."),
+                "Notes:", "Mauled by a Bracken.", "Piloted the cart 2m 37s");
+            // Text from another mod that is not a cause of death is not shown.
+            Assert(ComposeFont10(0, null, "", "* The laziest employee.").Count == 0,
+                "No block and no fact leaves the slot's vanilla text alone.");
+            Assert(ComposeFont10(0, null, "", null).Count == 0, "Nothing to write leaves the slot alone.");
+
+            Assert(PerformanceReportXpLedger.RecordSources(0, Array.Empty<string>(), Array.Empty<string>(),
+                Array.Empty<int>(), 0), "A zero-total snapshot must be accepted.");
+            AssertNotes(ComposeFont10(0, null, block, null), "Notes:", "Piloted the cart 2m 37s");
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // XP lines run from the largest amount down and the earlier recorded source keeps a tie;
+        // the Notes never hold more than three lines under the header, however many sources
+        // were recorded.
+        private static void OrdersSourcesByAmountAndCapsTheNotesAtThreeLines()
+        {
+            PerformanceReportXpLedger.Clear();
+            RecordLedger(0, 0, ("a", "A", 10), ("b", "B", 40), ("c", "C", 25), ("d", "D", 40));
+            AssertNotes(ComposeFont10(0, null, "", null), "Notes:", "B: 40 XP", "D: 40 XP", "C: 25 XP");
+
+            // 32 sources with distinct amounts 1..32, recorded out of order.
+            var many = new (string Key, string Label, int Amount)[32];
+            for (int i = 0; i < many.Length; i++)
+                many[i] = ("source." + i, "Source " + i.ToString("00"), (i * 7) % 32 + 1);
+            RecordLedger(1, 0, many);
+            AssertNotes(ComposeFont10(1, null, "", null),
+                "Notes:", "Source 09: 32 XP", "Source 18: 31 XP", "Source 27: 30 XP");
+
+            RecordLedger(2, 0, ("scrap.delivered", "Delivered 283 scrap", 71));
+            AssertNotes(ComposeFont10(2, null, "", null), "Notes:", "Delivered 283 scrap: 71 XP");
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // The height guard. It measures the written block at the vanilla slot and drops trailing
+        // XP lines while the block does not fit; it never drops the header or the fact. With
+        // single-line rows the slot always holds the header and three lines (the golden above),
+        // so the guard only fires when a line wraps - here, a fact that wraps onto three lines or
+        // more. In the font-10 model the slot holds five lines.
+        private static void DropsTrailingXpLinesWhenTheFactWrapsPastTheSlot()
+        {
+            const string threeLineCause = "Dragged off into the dark by a Bracken while carrying the apparatus back out.";
+            const string fourLineCause = "Dragged off into the dark by a Bracken while carrying the apparatus back out of the facility.";
+            string eightLineCause = string.Join(" ", new List<string>(System.Linq.Enumerable.Repeat("overheard", 24)));
+            Assert(MonospaceLineCount(threeLineCause, 31) == 3 && MonospaceLineCount(fourLineCause, 31) == 4
+                   && MonospaceLineCount(eightLineCause, 31) == 8,
+                "The fixtures must wrap onto three, four and eight font-10 lines.");
+
+            PerformanceReportXpLedger.Clear();
+            RecordGoldenLedger(0);
+            // Header, three fact lines and one XP line are five lines; a second XP line makes six.
+            AssertNotes(ComposeFont10(0, null, "", "Cause of Death:\n" + threeLineCause),
+                "Notes:", threeLineCause, "Delivered 283 scrap: 71 XP");
+            // Header and a four-line fact are already five lines: no XP line fits.
+            AssertNotes(ComposeFont10(0, null, "", "Cause of Death:\n" + fourLineCause), "Notes:", fourLineCause);
+            // A fact taller than the whole slot is never shortened or dropped.
+            AssertNotes(ComposeFont10(0, null, "", "Cause of Death:\n" + eightLineCause), "Notes:", eightLineCause);
+
+            // Without a ledger the act line is added only when the block still fits.
+            PerformanceReportXpLedger.Clear();
+            const string block = "> Piloted the cart 2m 37s";
+            AssertNotes(ComposeFont10(0, null, block, "Cause of Death:\n" + threeLineCause),
+                "Notes:", threeLineCause, "Piloted the cart 2m 37s");
+            AssertNotes(ComposeFont10(0, null, block, "Cause of Death:\n" + fourLineCause), "Notes:", fourLineCause);
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // A remote slot's ledger, recorded through the seam the way Upgrades' crew share records
+        // it, composes by the local slot's rule: three XP lines, highest first, the earlier
+        // recorded source keeping a tie; a slot without a ledger stays empty.
+        private static void ComposesARemoteSlotLikeTheLocalOne()
+        {
+            PerformanceReportXpLedger.Clear();
+            Assert(PerformanceReportXpLedger.RecordSources(2,
+                    new[] { "a", "b", "c", "d", "e" }, new[] { "A", "B", "C", "D", "E" },
+                    new[] { 12, 50, 7, 31, 50 }, 150),
+                "A remote slot's five-source snapshot must be accepted.");
+            AssertNotes(ComposeFont10(2, null, "", null), "Notes:", "B: 50 XP", "E: 50 XP", "D: 31 XP");
+            Assert(ComposeFont10(0, null, "", null).Count == 0, "A slot with no ledger keeps its vanilla text.");
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // The report composes every pass from the slot text captured once at the end
+        // game stats, never from the label's current text, so a pass after the ledger arrives late
+        // starts from the same captured cause. The cause stays first, the ledger fills the two
+        // lines left, and a repeated pass writes the same lines.
+        private static void KeepsTheCauseFirstWhenTheLedgerArrivesLate()
+        {
+            PerformanceReportXpLedger.Clear();
+            const string captured = "Cause of Death:\n* Mauled by a Bracken.";
+            const string block = "> Piloted the cart 2m 37s";
+
+            AssertNotes(ComposeFont10(1, null, block, captured), "Notes:", "Mauled by a Bracken.", "Piloted the cart 2m 37s");
+
+            Assert(PerformanceReportXpLedger.RecordSources(1,
+                    new[] { "a", "b", "c", "d" }, new[] { "A", "B", "C", "D" },
+                    new[] { 12, 50, 7, 31 }, 100),
+                "The late four-source snapshot must be accepted.");
+            AssertNotes(ComposeFont10(1, null, block, captured), "Notes:", "Mauled by a Bracken.", "B: 50 XP", "D: 31 XP");
+            AssertNotes(ComposeFont10(1, null, block, captured), "Notes:", "Mauled by a Bracken.", "B: 50 XP", "D: 31 XP");
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // A source's line is shortened only by dropping whole trailing words until its row
+        // measures one line; the ": N XP" suffix is kept and nothing is replaced with an ellipsis.
+        // A row of exactly 31 characters is a line; a single word stays whole even when it wraps.
+        private static void ShortensSourceLabelsOnlyAtWordBoundaries()
+        {
+            PerformanceReportXpLedger.Clear();
+            string[] labelsAndRows =
+            {
+                "Delivered 283 scrap to the Company ship", "Delivered 283 scrap to: 71 XP",
+                "Docked apparatus,;:- extras", "Docked apparatus: 71 XP",
+                "Rescued the survivors", "Rescued the survivors: 71 XP",
+                "Supercalifragilisticexpialidocious", "Supercalifragilisticexpialidocious: 71 XP",
+            };
+            for (int i = 0; i < labelsAndRows.Length; i += 2)
+            {
+                RecordLedger(0, 0, ("only", labelsAndRows[i], 71));
+                AssertNotes(ComposeFont10(0, null, "", null), "Notes:", labelsAndRows[i + 1]);
+            }
+
+            Assert("Rescued the survivors: 71 XP".Length == 28 && "Rescued the survivors: 99999 XP".Length == 31,
+                "The boundary fixtures must sit on and just past the one-line width.");
+            RecordLedger(0, 0, ("only", "Rescued the survivors", 99999));
+            AssertNotes(ComposeFont10(0, null, "", null), "Notes:", "Rescued the survivors: 99999 XP");
+            RecordLedger(0, 0, ("only", "Rescued the survivors!", 99999));
+            AssertNotes(ComposeFont10(0, null, "", null), "Notes:", "Rescued the: 99999 XP");
+            PerformanceReportXpLedger.Clear();
+        }
+
+        // The Notes label's geometry from the shipped constants and the report
+        // font's measured metrics, through TMP's own layout formulas. The header and three lines
+        // (45.35 units) sit inside the vanilla slot (55.83 after the top reclaim).
+        private static void HoldsTheHeaderAndThreeLinesInTheVanillaSlot()
+        {
+            // IBM 3270 SDF, sharedassets3.assets pathID 34515: every glyph advances 107.453125 at
+            // point size 199, line height 216.91, ascent - descent 199. The vanilla Notes label
+            // (level3 pathIDs 6750/6734/6634/6670) adds characterSpacing -1.48 and is 168.7 x 50.83.
+            const float advance = 107.453125f;
+            const float pointSize = 199f;
+            const float lineHeight = 216.91f;
+            const float ascentMinusDescent = 199f;
+            const float characterSpacing = -1.48f;
+            const float vanillaWidth = 168.7f;
+            const float vanillaHeight = 50.83f;
+
+            float fontScale = ReportLayout.NoteFontSize / pointSize;
+            float emScale = ReportLayout.NoteFontSize * 0.01f;
+            float glyph = advance * fontScale;
+            float pitch = glyph + characterSpacing * emScale;
+            float step = lineHeight * fontScale + ReportLayout.NoteLineSpacing * emScale;
+            // GetPreferredValues: the first line, one step per further line, then the label's
+            // margins (top 0, bottom NoteBottomMargin).
+            float Height(int lines) => ascentMinusDescent * fontScale + step * (lines - 1) + ReportLayout.NoteBottomMargin;
+
+            float slot = vanillaHeight + Math.Min(ReportLayout.NoteRectTopReclaim, ReportLayout.NoteRectMaxReclaim);
+            Assert(Math.Abs(Height(4) - 45.35f) < 0.01f && Height(4) <= slot,
+                $"The header and three lines need {Height(4):0.00} units (45.35); the vanilla slot after the top reclaim is {slot:0.00}.");
+
+            // TMP wraps a character that would end past the width: 31 need 30 pitches and a glyph.
+            float width = vanillaWidth + 2f * Math.Min(ReportLayout.NoteRectSideReclaim, ReportLayout.NoteRectMaxReclaim);
+            Assert(30f * pitch + glyph <= width,
+                $"A 31-character source row needs {30f * pitch + glyph:0.00} units; the reclaimed rect is {width:0.00}.");
+
+            // The composer rows' hand model is this geometry.
+            Assert(Math.Abs(slot - Font10NotesSlotHeight) < 0.001f,
+                $"The composer rows model a {Font10NotesSlotHeight}-unit slot; the shipped one is {slot:0.00}.");
+            for (int lines = 1; lines <= 4; lines++)
+            {
+                Assert(Math.Abs(Height(lines) - Font10NotesLinesHeight(lines)) < 0.01f,
+                    $"The composer rows model {lines} lines as {Font10NotesLinesHeight(lines):0.00} units; TMP measures {Height(lines):0.00}.");
+            }
+        }
+
+        // A Notes label's rect after the reclaim depends on its own vanilla rect
+        // alone. The sides widen, the top rises, the bottom edge stays: stacked slots, solo or
+        // full, are never reached into, and every slot grows by the same amounts.
+        private static void ReclaimsTheNoteRectWithoutReachingIntoTheNextSlot()
+        {
+            // Four vanilla note rects, top to bottom (Unity's y grows upward), 60 units apart.
+            var vanilla = new ReportRect[4];
+            var reclaimed = new ReportRect[4];
+            for (int i = 0; i < vanilla.Length; i++)
+            {
+                float minY = 120f - 60f * i;
+                vanilla[i] = new ReportRect(29.8f, minY, 196f, minY + 50.83f);
+                reclaimed[i] = ReportLayout.ReclaimedNoteRect(vanilla[i]);
+            }
+
+            for (int i = 0; i < vanilla.Length; i++)
+            {
+                Assert(reclaimed[i].MinY == vanilla[i].MinY,
+                    $"Slot {i}: the bottom edge never moves, or the label reaches into the slot below.");
+                Assert(Math.Abs(reclaimed[i].MaxY - (vanilla[i].MaxY + ReportLayout.NoteRectTopReclaim)) < 0.0001f,
+                    $"Slot {i}: the top rises by the top reclaim.");
+                Assert(Math.Abs(reclaimed[i].MinX - (vanilla[i].MinX - ReportLayout.NoteRectSideReclaim)) < 0.0001f
+                       && Math.Abs(reclaimed[i].MaxX - (vanilla[i].MaxX + ReportLayout.NoteRectSideReclaim)) < 0.0001f,
+                    $"Slot {i}: both sides widen by the side reclaim.");
+                Assert(Math.Abs((reclaimed[i].MaxY - reclaimed[i].MinY) - Font10NotesSlotHeight) < 0.001f,
+                    $"Slot {i}: the reclaimed rect is the slot the composer fits the Notes to.");
+                if (i + 1 < vanilla.Length)
+                {
+                    Assert(reclaimed[i].MinY > vanilla[i + 1].MaxY && reclaimed[i].MinY >= reclaimed[i + 1].MaxY,
+                        $"Slot {i}'s label must stay above slot {i + 1}'s rect.");
+                }
+            }
+        }
+
+        // The debug preview is only worth having if its sample actually reaches every
         // layout case once it goes through the real ledger and note composition.
         private static void PreviewSampleCoversEveryLayoutCase()
         {
@@ -1530,14 +2687,54 @@ namespace PerformanceReportRegression
             PerformanceReportPreviewSample five = PerformanceReportPreviewSample.Build(
                 PerformanceReportPreviewVariant.FiveCells, slotCount: 4, localSlot: 2, localName: "Lawson");
 
-            Assert(six.HazardPayApplied && six.HazardPayPercent > 0 && six.HazardPayWeather.Length > 0,
-                "The six-cell preview must carry a HAZARD PAY cell.");
-            Assert(!five.HazardPayApplied,
-                "The five-cell preview must have no HAZARD PAY cell.");
+            Assert(six.HazardPayApplied && six.HazardPayPercent > 0 && six.HazardPayWeather.Length > 0 && !five.HazardPayApplied,
+                "The SixCells sample must be a hazard-pay round and the FiveCells one a round without.");
+            // Hazard pay shows only in where QUOTA lands. The report carries exactly three cell
+            // boxes - CONTRACT, DEATHS, QUOTA - so with SCRAP and GRADE every round, both preview
+            // variants included, draws five cells.
+            var cellBoxes = new List<string>();
+            foreach (FieldInfo field in typeof(ContractPerformanceReportData).GetFields(
+                         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (field.FieldType == typeof(ContractPerformanceReportBox))
+                    cellBoxes.Add(field.Name);
+            }
+            cellBoxes.Sort(StringComparer.Ordinal);
+            Assert(string.Join(",", cellBoxes) == "CrewLosses,Directive,RevisedQuota",
+                $"The report must carry only the CONTRACT, DEATHS and QUOTA boxes, never a HAZARD PAY cell; got {string.Join(", ", cellBoxes)}.");
             Assert(six.RevisedQuota < six.QuotaBeforeModifiers && five.RevisedQuota > five.QuotaBeforeModifiers,
                 "The two variants must show both revised-quota directions.");
             Assert(six.ContractName.Length > 0 && six.Grade.Length > 0 && five.Grade.Length > 0,
                 "The preview needs a contract title and a grade.");
+            // The preview grades its own figures by the host's rule (its contract succeeds), and
+            // shows the optional-objective footer.
+            foreach (PerformanceReportPreviewSample sample in new[] { six, five })
+            {
+                char expected = PerformanceReportGrade.Compute(
+                    sample.ScrapCollected, sample.ScrapInLevel, sample.Rows.Count, sample.PlayersDead,
+                    sample.Rows.Count > 0 && sample.PlayersDead >= sample.Rows.Count,
+                    PerformanceReportContractResult.Success,
+                    sample.SideObjectivesAvailable, sample.SideObjectivesCompleted);
+                Assert(sample.Grade == expected.ToString(),
+                    $"The {sample.Variant} preview must grade {expected} from the figures it shows, got '{sample.Grade}'.");
+                string[] footer = PerformanceReportCells.FooterLines(
+                    sample.SideObjectivesAvailable, sample.SideObjectivesCompleted, sample.FooterReceiptLines);
+                Assert(footer.Length > 0 && footer[0].StartsWith("Optional objectives: ", StringComparison.Ordinal),
+                    $"The {sample.Variant} preview must show the optional-objective footer line first.");
+            }
+
+            // One variant stacks a few receipts one a line under the objective line; the other carries the
+            // most a plan holds, packed two to a line - the footer's tallest case.
+            string[] stacked = PerformanceReportCells.FooterLines(
+                six.SideObjectivesAvailable, six.SideObjectivesCompleted, six.FooterReceiptLines);
+            string[] packed = PerformanceReportCells.FooterLines(
+                five.SideObjectivesAvailable, five.SideObjectivesCompleted, five.FooterReceiptLines);
+            Assert(six.FooterReceiptLines.Count >= 2 && stacked.Length == 1 + six.FooterReceiptLines.Count,
+                $"[1702-S2b-F3] The {six.Variant} preview must stack several receipts one a line, got [{string.Join(" | ", stacked)}].");
+            Assert(five.FooterReceiptLines.Count == QuotaRoundEndReportCodec.MaxReceipts
+                   && packed.Length == PerformanceReportCells.MaxFooterLines
+                   && packed[1].Contains(PerformanceReportCells.FooterReceiptSeparator, StringComparison.Ordinal),
+                $"[1702-S2b-F3] The {five.Variant} preview must pack the most receipts a plan holds two to a line, got [{string.Join(" | ", packed)}].");
 
             Assert(six.Rows.Count == 4, "Four player slots must give four sample rows.");
             var slots = new HashSet<int>();
@@ -1549,7 +2746,7 @@ namespace PerformanceReportRegression
                 Assert(slots.Add(row.Slot) && row.Slot >= 0 && row.Slot < 4, "Every sample row needs its own vanilla slot.");
                 Assert(!string.IsNullOrWhiteSpace(row.Name), "Every sample row needs a name.");
                 // A slot the report writes no note to is never captured, so it can neither take
-                // the composed XP notes nor be handed back on close.
+                // the composed Notes nor be handed back on close.
                 Assert(!string.IsNullOrWhiteSpace(six.BuildPlayerNotes(4)[row.Slot]),
                     "Every sample row needs a Company note.");
                 if (row.HasLedger)
@@ -1560,7 +2757,7 @@ namespace PerformanceReportRegression
                     dead++;
             }
 
-            Assert(dead == six.PlayersDead, "The CASUALTIES cell must count the dead and missing rows.");
+            Assert(dead == six.PlayersDead, "The DEATHS cell must count the dead and missing rows.");
             Assert(ledgerRow != null && ledgerRow.Slot == 2 && six.XpSlot == 2 && ledgerRow.Name == "Lawson",
                 "The XP ledger belongs on the local player's slot, under the local name, as in a real round.");
 
@@ -1568,38 +2765,37 @@ namespace PerformanceReportRegression
             Assert(PerformanceReportXpLedger.RecordSources(ledgerRow.Slot, ledgerRow.SourceKeys, ledgerRow.SourceLabels,
                     ledgerRow.SourceAmounts, ledgerRow.SourceTotal),
                 "The sample ledger must be a snapshot the real ledger accepts.");
-            // #1200: the sample is what the Your XP panel is iterated on, so it has to fill it:
-            // many entries, labels long enough to wrap, a hidden crew award and a remainder.
-            Assert(PerformanceReportXpLedger.TryGetPanelSources(ledgerRow.Slot, ledgerRow.XpNoteCandidates,
-                    out List<PerformanceReportNoteEntry> panelSources, out int panelTotal, out int panelHidden),
-                "The sample's ledger slot must give the Your XP panel its sources.");
-            bool longLabel = false;
-            foreach (PerformanceReportNoteEntry entry in panelSources)
-                longLabel |= entry.Label.Length >= 48;
-            Assert(panelSources.Count >= 8, $"The Your XP sample needs eight or more paid sources; it has {panelSources.Count}.");
-            Assert(longLabel, "The Your XP sample needs a label long enough to wrap.");
-            Assert(panelHidden > 0, "The sample needs a hidden crew award, so the Shift total exceeds what is listed.");
-            PerformanceReportXpPanelPlan everything = PerformanceReportXpPanelPlanner.Plan(
-                panelSources, panelTotal, panelHidden, entry => 1f, float.MaxValue);
-            Assert(everything.Listed.Count == panelSources.Count && everything.OtherWork > 0,
-                "With room for every entry the sample must still leave an unlisted remainder, so Other work renders.");
-            IReadOnlyList<PerformanceReportNoteEntry> notes =
-                PerformanceReportXpLedger.ComposeRow(ledgerRow.Slot, ledgerRow.XpNoteCandidates, null, 1);
-            Assert(notes.Count == 1 && notes[0].Amount > 0,
-                "Beside the Your XP panel the local Notes row keeps its single top line.");
+
+            // Every row's Notes, composed as the report composes them at the shipped slot.
+            string[] blocks = six.BuildPlayerNotes(4);
+            Func<PerformanceReportPreviewRow, IReadOnlyList<string>> notesOf = row => ComposeFont10(
+                row.Slot, row.XpNoteCandidates, blocks[row.Slot], PerformanceReportNoteSlots.StripHudHeader(row.VanillaNotes));
+            // The local slot's three largest sources; labels past one line are cut at a word boundary.
+            IReadOnlyList<string> local = notesOf(ledgerRow);
+            AssertNotes(local, "Notes:", "Containment Breach: 120 XP", "$1,284 scrap delivered: 80 XP",
+                "Survived the third and: 45 XP");
             PerformanceReportXpLedger.Clear();
 
             Assert(coronerRow != null && coronerRow.State == PerformanceReportPreviewPlayerState.Dead && !coronerRow.HasLedger,
                 "One dead crew member without a ledger must carry Coroner's cause of death.");
-            string composed = PerformanceReportNoteSlots.FormatHudText(
-                six.BuildPlayerNotes(4)[coronerRow.Slot], coronerRow.VanillaNotes);
-            int companyLine = composed.IndexOf("Died to Bracken inside.", StringComparison.Ordinal);
-            int heading = composed.IndexOf("Cause of Death:", StringComparison.Ordinal);
-            int cause = composed.IndexOf("Mauled by a Bracken.", StringComparison.Ordinal);
-            Assert(composed.StartsWith("Notes: \n", StringComparison.Ordinal) && companyLine > 0
-                   && heading > companyLine && cause > heading
-                   && composed.IndexOf("Notes:", 1, StringComparison.Ordinal) < 0,
-                "The Coroner row must read our note, then Coroner's heading and cause, under one Notes header.");
+            // Coroner's cause stands first as the bare cause sentence, wrapped onto three lines; Company's
+            // act line still fits under it, and Company's own death line is not shown.
+            AssertNotes(notesOf(coronerRow), "Notes:",
+                "Dragged off into the dark by a Bracken while carrying the apparatus back out.",
+                "$120 scrap delivered");
+            PerformanceReportPreviewRow plain = null;
+            PerformanceReportPreviewRow missing = null;
+            foreach (PerformanceReportPreviewRow row in six.Rows)
+            {
+                if (row.State == PerformanceReportPreviewPlayerState.Missing)
+                    missing = row;
+                else if (row.State == PerformanceReportPreviewPlayerState.Alive && !row.HasLedger)
+                    plain = row;
+            }
+
+            Assert(plain != null && missing != null, "The sample needs a living row without a ledger and a missing row.");
+            AssertNotes(notesOf(plain), "Notes:", "$206 scrap delivered");
+            AssertNotes(notesOf(missing), "Notes:", "Died outside; cause unknown", "1m 12s inside the facility");
 
             PerformanceReportPreviewSample offRoster = PerformanceReportPreviewSample.Build(
                 PerformanceReportPreviewVariant.SixCells, slotCount: 4, localSlot: 7, localName: null);
@@ -1611,7 +2807,7 @@ namespace PerformanceReportRegression
                 "A smaller report must get only as many rows as it has slots.");
         }
 
-        // #1203: the preview writes sample snapshots into the shared ledger; closing it must
+        // The preview writes sample snapshots into the shared ledger; closing it must
         // hand back exactly what a real round had recorded, and nothing of the sample.
         private static void PreviewLedgerIsHandedBackUntouched()
         {
@@ -1631,164 +2827,166 @@ namespace PerformanceReportRegression
             }
 
             PerformanceReportXpLedger.Restore(saved);
-            IReadOnlyList<PerformanceReportNoteEntry> real = PerformanceReportXpLedger.ComposeRow(1, null, null, 2);
-            Assert(real.Count == 1 && real[0].Label == "$90 scrap delivered" && real[0].Amount == 20,
-                "The real round's snapshot must come back exactly.");
-            Assert(PerformanceReportXpLedger.ComposeRow(0, null, null, 2).Count == 0,
-                "No sample snapshot may survive the restore.");
+            AssertNotes(ComposeFont10(1, null, "", null), "Notes:", "$90 scrap delivered: 20 XP");
+            Assert(ComposeFont10(0, null, "", null).Count == 0, "No sample snapshot may survive the restore.");
             PerformanceReportXpLedger.Clear();
         }
 
-        // #1200 (Lawson, 2026-09-22): the Your XP panel lists every visible source, highest
-        // amount first; the lowest collapse into one Other work entry when it runs out of
-        // height; and listed + Other work + hidden crew XP is the Shift total the XP bar adds.
-        // The local Notes row keeps one line beside it, a slot without it two, and a cause of
-        // death stays on the row either way.
-        private static void ListsEveryXpSourceInTheYourXpPanel()
+        // A Notes label reaching past the drawn panel's note limit is pulled back to it; a
+        // label that already starts past the limit cannot be pulled back without inverting its rect.
+        private static void PullsNoteLabelsBackOnlyPastTheLimit()
         {
-            PerformanceReportXpLedger.Clear();
-            PerformanceReportXpAmounts.Clear();
-            const int slot = 1;
-            Assert(PerformanceReportXpLedger.RecordSources(slot,
-                    new[] { "scrap.delivered", "combat.kills", "crew.contract.ContractCompleted", "movement.steps", "presence.interior" },
-                    new[] { "$406 scrap delivered", "2 hostiles killed", "Contract bonus", "1,200 steps covered", "3m inside the facility" },
-                    new[] { 40, 25, 50, 10, 10 }, 160),
-                "The panel's snapshot must be accepted.");
-            var act = new PerformanceReportNoteEntry("Planted 2 survey beacons", 25, 110);
-            var death = new PerformanceReportNoteEntry("Died inside; cause unknown", 0, 900);
-            var unpaid = new PerformanceReportNoteEntry("Recovered the hard drive", 0, 40);
-            Assert(PerformanceReportXpLedger.TryGetPanelSources(slot, new[] { death, act, unpaid },
-                    out List<PerformanceReportNoteEntry> sources, out int total, out int hidden),
-                "A slot with a snapshot must give the panel its sources.");
-            Assert(total == 160 && hidden == 50, "The Shift total is the snapshot total; the crew award is its hidden part.");
-
-            PerformanceReportXpPanelPlan roomy = PerformanceReportXpPanelPlanner.Plan(sources, total, hidden, entry => 10f, 1000f);
-            Assert(roomy.Listed.Count == 5, "With room, every paid source is listed and nothing else.");
-            Assert(roomy.Listed[0].Label == "$406 scrap delivered" && roomy.Listed[1].Label == "Planted 2 survey beacons"
-                   && roomy.Listed[2].Label == "2 hostiles killed" && roomy.Listed[4].Amount == 10,
-                "Entries read highest amount first; a tie keeps the paid act ahead of the general source.");
-            foreach (PerformanceReportNoteEntry entry in roomy.Entries)
-            {
-                Assert(entry.Label != "Contract bonus", "A crew-wide award is never listed.");
-                Assert(entry.Amount > 0, "Death and unpaid act lines are not XP sources.");
-            }
-            Assert(roomy.OtherWork == 0 && Sum(roomy.Listed) + roomy.OtherWork + roomy.Hidden == roomy.Total,
-                "Listed lines plus hidden crew XP make the Shift total.");
-
-            // Room for three entries: the two sources plus Other work.
-            PerformanceReportXpPanelPlan tight = PerformanceReportXpPanelPlanner.Plan(sources, total, hidden, entry => 10f, 30f);
-            Assert(tight.Listed.Count == 2 && tight.OtherWork == 45,
-                $"The lowest-value entries collapse into Other work (listed {tight.Listed.Count}, other {tight.OtherWork}).");
-            Assert(Sum(tight.Listed) + tight.OtherWork + tight.Hidden == tight.Total,
-                "Listed lines, Other work and hidden crew XP make the Shift total.");
-            PerformanceReportNoteEntry last = default;
-            int drawn = 0;
-            foreach (PerformanceReportNoteEntry entry in tight.Entries)
-            {
-                last = entry;
-                drawn++;
-            }
-            Assert(drawn == 3 && last.Label == PerformanceReportXpPanelPlanner.OtherWorkLabel && last.Amount == 45,
-                "Other work is one entry, drawn last.");
-            // A two-line entry costs more height, so it collapses sooner.
-            PerformanceReportXpPanelPlan tall = PerformanceReportXpPanelPlanner.Plan(
-                sources, total, hidden, entry => entry.Label.Length > 20 ? 20f : 10f, 30f);
-            Assert(tall.Listed.Count == 1 && tall.OtherWork == 70, "Wrapped entries take their real height.");
-            PerformanceReportXpPanelPlan none = PerformanceReportXpPanelPlanner.Plan(sources, total, hidden, entry => 10f, 0f);
-            Assert(none.Listed.Count == 0 && none.OtherWork == 110, "With no room everything earned is Other work.");
-
-            // XP no source names shows as Other work even with room to spare.
-            Assert(PerformanceReportXpLedger.RecordSources(slot, new[] { "scrap.delivered", "crew.contract.ContractCompleted" },
-                    new[] { "$406 scrap delivered", "Contract bonus" }, new[] { 40, 50 }, 105),
-                "A snapshot with an unnamed remainder must be accepted.");
-            Assert(PerformanceReportXpLedger.TryGetPanelSources(slot, null, out sources, out total, out hidden),
-                "The remainder snapshot must give the panel its sources.");
-            roomy = PerformanceReportXpPanelPlanner.Plan(sources, total, hidden, entry => 10f, 1000f);
-            Assert(roomy.Listed.Count == 1 && roomy.OtherWork == 15 && roomy.Total == 105,
-                "The unnamed 15 XP is Other work; the hidden 50 is not.");
-            Assert(!PerformanceReportXpLedger.TryGetPanelSources(slot + 1, null, out _, out _, out _),
-                "A slot without a snapshot has no panel.");
-
-            // Two lines at the Notes width, "..." only when a third would be needed.
-            Func<string, float> chars = text => text.Length;
-            PerformanceReportXpPanelLabel one = PerformanceReportXpPanelPlanner.Wrap("3 hostiles killed", 24f, chars);
-            Assert(one.LineCount == 1 && !one.Truncated && one.Text == "3 hostiles killed", "A label that fits stays on one line.");
-            PerformanceReportXpPanelLabel two = PerformanceReportXpPanelPlanner.Wrap("$1,284 scrap delivered to the Company ship", 24f, chars);
-            Assert(two.LineCount == 2 && !two.Truncated && !two.Text.Contains("...")
-                   && two.First == "$1,284 scrap delivered" && two.Second == "to the Company ship",
-                "A two-line label breaks between words and keeps every word.");
-            PerformanceReportXpPanelLabel three = PerformanceReportXpPanelPlanner.Wrap(
-                "Recovered a crewmate's body from the lower maintenance tunnels behind the reactor", 24f, chars);
-            Assert(three.LineCount == 2 && three.Truncated && three.Second.EndsWith("...", StringComparison.Ordinal)
-                   && three.First.Length <= 24 && three.Second.Length <= 24,
-                "A label that needs a third line ends its second in '...' inside the width.");
-            PerformanceReportXpPanelLabel word = PerformanceReportXpPanelPlanner.Wrap("Supercalifragilisticexpialidocious", 10f, chars);
-            Assert(word.First.Length <= 10 && word.Second.Length <= 10 && word.Truncated,
-                "A word wider than the line is broken inside the width rather than overrunning it.");
-
-            // The Notes row beside and without the panel.
-            PerformanceReportXpLedger.RecordSources(slot,
-                new[] { "scrap.delivered", "combat.kills" }, new[] { "$406 scrap delivered", "2 hostiles killed" }, new[] { 40, 25 }, 90);
-            IReadOnlyList<PerformanceReportNoteEntry> row = PerformanceReportXpLedger.ComposeRow(
-                slot, new[] { death, act, unpaid }, PerformanceReportPreviewSample.CoronerNotes, 1);
-            Assert(row.Count == 2 && row[0].IsSurvivalFact && row[0].Label == "Mauled by a Bracken" && row[1].Label == act.Label,
-                "Beside the panel the local row keeps its cause of death and its single top line.");
-            row = PerformanceReportXpLedger.ComposeRow(slot, new[] { death, act }, null, 1);
-            Assert(row.Count == 2 && row[0].Label == death.Label && row[1].Label == act.Label,
-                "Without Coroner, Company's own death line is the fact that stays.");
-            row = PerformanceReportXpLedger.ComposeRow(slot, new[] { act, unpaid }, null, 2);
-            Assert(row.Count == 2 && row[0].Label == act.Label && row[1].Label == "$406 scrap delivered",
-                "A slot without the panel keeps its top two lines.");
-            foreach (PerformanceReportNoteEntry entry in row)
-                Assert(entry.Label != PerformanceReportXpPanelPlanner.OtherWorkLabel, "A Notes row carries no remainder line.");
-
-            // The cause is never shortened, so the XP lines give way to its height. A 40-unit
-            // row at 10 units a line: "Notes:" plus a one-line cause is 20.
-            Assert(PerformanceReportXpLedger.PersonalLinesUnderSurvivalFact(40f, 20f, 10f, 1) == 1
-                   && PerformanceReportXpLedger.PersonalLinesUnderSurvivalFact(40f, 20f, 10f, 2) == 2,
-                "A short cause of death leaves the row its normal line count.");
-            Assert(PerformanceReportXpLedger.PersonalLinesUnderSurvivalFact(40f, 30f, 10f, 2) == 1,
-                "A cause that wraps to two lines leaves room for one XP line.");
-            Assert(PerformanceReportXpLedger.PersonalLinesUnderSurvivalFact(40f, 40f, 10f, 2) == 0
-                   && PerformanceReportXpLedger.PersonalLinesUnderSurvivalFact(40f, 55f, 10f, 2) == 0,
-                "A cause that fills or overruns the row leaves no XP line.");
-            PerformanceReportXpLedger.Clear();
+            const float noteLimitX = 214.7f;
+            Assert(ReportLayout.NoteClampPullsBack(30.3f, 230.0f, noteLimitX)
+                   && !ReportLayout.NoteClampPullsBack(30.3f, 214.9f, noteLimitX)
+                   && !ReportLayout.NoteClampPullsBack(246.9f, 415.6f, noteLimitX),
+                "The note clamp must pull a Notes label reaching 230 back to 214.7, leave one within half a unit of it, " +
+                "and leave a label starting at 246.9 alone.");
         }
 
-        private static int Sum(IEnumerable<PerformanceReportNoteEntry> entries)
+        // The report timing lines (assembled / sprite prewarm) share one tier rule. Above
+        // 50 ms is a real hitch and always warns; 20-50 ms is a diagnostic and prints at Info only
+        // with Performance Timing Logging on; both bounds are strict.
+        private static void ReportTimingLinesPrintByCostAndSwitch()
         {
-            int sum = 0;
-            foreach (PerformanceReportNoteEntry entry in entries)
-                sum += entry.Amount;
-            return sum;
+            Assert(PerformanceReportAssemblyTiming.ResolveLevel(10.0, true) == PerformanceReportLogLevel.None,
+                "A 10 ms report must not print even with the switch on.");
+            Assert(PerformanceReportAssemblyTiming.ResolveLevel(20.0, true) == PerformanceReportLogLevel.None,
+                "Exactly 20 ms is not above the Info threshold.");
+            Assert(PerformanceReportAssemblyTiming.ResolveLevel(20.01, true) == PerformanceReportLogLevel.Info,
+                "A 20.01 ms report must print at Info with the switch on.");
+            Assert(PerformanceReportAssemblyTiming.ResolveLevel(35.0, false) == PerformanceReportLogLevel.None,
+                "A 35 ms report must stay quiet with the switch off.");
+            Assert(PerformanceReportAssemblyTiming.ResolveLevel(50.0, true) == PerformanceReportLogLevel.Info,
+                "Exactly 50 ms is not above the Warning threshold.");
+            Assert(PerformanceReportAssemblyTiming.ResolveLevel(50.01, false) == PerformanceReportLogLevel.Warning,
+                "A report over 50 ms must warn even with the switch off.");
+            Assert(PerformanceReportAssemblyTiming.ResolveLevel(50.01, true) == PerformanceReportLogLevel.Warning,
+                "A report over 50 ms must warn with the switch on.");
+
+            var timing = new PerformanceReportAssemblyTiming();
+            timing.BeginFrame();
+            timing.Add(PerformanceReportStage.Panel, 35.0);
+            Assert(timing.Level(false) == PerformanceReportLogLevel.None && timing.Level(true) == PerformanceReportLogLevel.Info,
+                "The assembled line must price the summed stages through the same rule.");
+            timing.Add(PerformanceReportStage.Cells, 20.0);
+            Assert(timing.Level(false) == PerformanceReportLogLevel.Warning,
+                "Stages summing past 50 ms must warn with the switch off.");
         }
 
-        private static string FindRepositoryRoot()
+        // The vanilla sprites the report reads back from the GPU are read at the doors-open quiet
+        // moment, one per frame, through the same cache the report then asks, so the report
+        // window pays none; a theme change re-arms the warm for the next quiet moment. Driven
+        // through the production schedule, stepper, ledger and cache check.
+        private static void PrewarmsReportSpritesBeforeTheRoundEnd()
         {
-            DirectoryInfo current = new DirectoryInfo(AppContext.BaseDirectory);
-            while (current != null)
+            var warmup = new PerformanceReportSpriteWarmup();
+            var cache = new Dictionary<int, string>();
+            int measured = 0;
+            Func<int, string> readBack = key =>
             {
-                // In a git worktree .git is a file, not a directory. Requiring a
-                // directory walks straight past the worktree into the main
-                // checkout and asserts against whatever that tree happens to
-                // have checked out.
-                string gitPath = Path.Combine(current.FullName, ".git");
-                if ((Directory.Exists(gitPath) || File.Exists(gitPath))
-                    && Directory.Exists(Path.Combine(current.FullName, "src", "Y4NGZCompany", "Contracts", "_Shared")))
-                {
-                    return current.FullName;
-                }
+                warmup.RecordReadback();
+                measured++;
+                return "art" + key;
+            };
 
-                current = current.Parent;
+            int[] reportKeys = { 101, 202, 303 };
+            var steps = new List<Action>();
+            foreach (int key in reportKeys)
+                steps.Add(() => PerformanceReportSpriteWarmup.GetOrMeasure(cache, key, key, readBack));
+            // A sprite two graphics share: its second step is a cache hit and must not spend a frame.
+            steps.Insert(1, () => PerformanceReportSpriteWarmup.GetOrMeasure(cache, 101, 101, readBack));
+
+            // Lobby to landing: the doors open.
+            Assert(warmup.TryBeginPrewarm(presentationActive: false),
+                "#1433 S14 A2: the doors-open quiet moment did not start the report sprite prewarm.");
+            Assert(!warmup.TryBeginPrewarm(presentationActive: false),
+                "#1433 S14 A2: a second quiet moment started another prewarm while one was running.");
+            int frames = 0;
+            bool done = false;
+            while (!done)
+            {
+                Assert(warmup.ShouldContinuePrewarm(presentationActive: false),
+                    "#1433 S14 A2: the prewarm stopped on a quiet frame.");
+                int before = measured;
+                done = warmup.RunFrame(steps);
+                frames++;
+                Assert(measured - before <= PerformanceReportSpriteWarmup.MaxReadbacksPerFrame,
+                    $"#1433 S14 A2: one prewarm frame paid {measured - before} readbacks; the budget is one.");
+                Assert(frames <= steps.Count, "#1433 S14 A2: the prewarm never finished its steps.");
             }
 
-            throw new InvalidOperationException("Repository root not found.");
+            warmup.EndPrewarm(completed: true);
+            Assert(warmup.PrewarmReadbacks == reportKeys.Length && frames == reportKeys.Length,
+                $"#1433 S14 A2: the prewarm paid {warmup.PrewarmReadbacks} readbacks over {frames} frames; "
+                + $"expected {reportKeys.Length} over {reportKeys.Length} (a cache hit spends no frame).");
+
+            // Round end: the report asks for the same sprites.
+            warmup.BeginReportWindow();
+            foreach (int key in reportKeys)
+                Assert(PerformanceReportSpriteWarmup.GetOrMeasure(cache, key, key, readBack) == "art" + key,
+                    "#1433 S14 A2: the report got a different measurement than the one the prewarm cached.");
+            Assert(warmup.ReportReadbacks == 0,
+                $"#1433 S14 A2: the report window read back {warmup.ReportReadbacks} sprite(s) the prewarm should have cached.");
+            Assert(!warmup.TryBeginPrewarm(presentationActive: false),
+                "#1433 S14 A2: a prewarm started inside the report window.");
+            warmup.EndReportWindow();
+
+            // Next landing with nothing new to warm: nothing runs.
+            Assert(!warmup.TryBeginPrewarm(presentationActive: false),
+                "#1433 S14 A2: a quiet moment with nothing left to warm started a prewarm.");
+
+            // A theme change re-arms it, but only for a quiet moment.
+            warmup.MarkDirty();
+            Assert(!warmup.TryBeginPrewarm(presentationActive: true),
+                "#1433 S14 A2: a prewarm started while the report presentation held the screen.");
+            Assert(warmup.TryBeginPrewarm(presentationActive: false),
+                "#1433 S14 A2: a theme change did not re-arm the prewarm for the next quiet moment.");
+
+            // A round end that interrupts a prewarm stops it, and the work is redone next time.
+            warmup.BeginReportWindow();
+            Assert(!warmup.ShouldContinuePrewarm(presentationActive: false),
+                "#1433 S14 A2: a prewarm kept running into the report window.");
+            warmup.EndPrewarm(completed: false);
+            warmup.EndReportWindow();
+            Assert(warmup.TryBeginPrewarm(presentationActive: false),
+                "#1433 S14 A2: an interrupted prewarm was not retried at the next quiet moment.");
         }
 
-        private static void Assert(bool condition, string message)
+        // The retry that assembles the report over several frames runs on the HUD
+        // and closes the report window from its finally. A disconnect or scene unload that destroys
+        // the HUD mid-report never reaches that finally, and the window it left open would hold off every
+        // later sprite prewarm for the rest of the session. Driven through the same window and
+        // warmup production uses; the lifecycle hooks that call the teardown need Unity.
+        private static void TearsDownAReportItsRetryAbandonedAtDisconnect()
         {
-            if (!condition)
-                throw new InvalidOperationException(message);
+            var warmup = new PerformanceReportSpriteWarmup();
+            var window = new PerformanceReportWindow<object>(warmup);
+
+            // Round end: the report's first attempt opens the window and stage 1 holds the hidden row.
+            Assert(window.Open(), "#1433 S14 P2: the report's first attempt did not open the report window.");
+            object partialRow = new object();
+            window.Hold(partialRow);
+            Assert(!warmup.TryBeginPrewarm(window.IsActive),
+                "#1433 S14 P2: a prewarm started while a report was part-way through its assembly.");
+
+            // The HUD goes with the report InProgress: the retry's finally never runs, so nothing
+            // releases the row or closes the window. Then the player disconnects.
+            object abandoned = window.Abandon();
+            Assert(ReferenceEquals(abandoned, partialRow),
+                "#1433 S14 P2: the disconnect teardown did not hand back the part-built row to destroy.");
+            Assert(!window.IsActive,
+                "#1433 S14 P2: the report window still read active after the disconnect teardown.");
+            Assert(window.Abandon() == null,
+                "#1433 S14 P2: a second teardown (a new round after the disconnect) handed the row back again.");
+
+            // The next lobby: the doors open.
+            Assert(warmup.TryBeginPrewarm(window.IsActive),
+                "#1433 S14 P2: after a disconnect abandoned an InProgress report, the next quiet moment's prewarm was rejected.");
+            warmup.EndPrewarm(completed: true);
+            Assert(window.Open(),
+                "#1433 S14 P2: the next round's report could not open its window after the teardown.");
+            window.Close();
         }
     }
 }

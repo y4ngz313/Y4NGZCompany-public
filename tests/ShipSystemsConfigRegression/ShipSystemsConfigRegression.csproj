@@ -1,1 +1,49 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipSystemsConfigSchema.cs" /><Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryAttackerNames.cs" /><Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelLandingDoorSequence.cs" /></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <NoWarn>CS0649</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Keep the real ConfigFile serializer at runtime; BepInEx's build assets suppress copying it. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+    <PackageReference Include="HarmonyX" Version="2.10.2" />
+    <Compile Include="../../src/Y4NGZShipSystems/Bootstrap/ShipSystemsBootstrap.cs" Link="ShipSystemsBootstrap.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/Bootstrap/ShipSystemsBootstrap.Config.cs" Link="ShipSystemsBootstrap.Config.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/Bootstrap/ShipSystemsConfigPrune.cs" Link="ShipSystemsConfigPrune.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Configuration/ConfigValuesFile.cs" Link="ConfigValuesFile.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeId.cs" Link="ShipUpgradeId.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeDefinition.cs" Link="ShipUpgradeDefinition.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/BatteryShield/BatteryShieldConfig.cs" Link="BatteryShieldConfig.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/BatteryShield/BatteryShieldSettings.cs" Link="BatteryShieldSettings.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/FlashlightShelf/FlashlightShelfConfig.cs" Link="FlashlightShelfConfig.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/Beacon/BeaconConfig.cs" Link="BeaconConfig.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/Beacon/BeaconRules.cs" Link="BeaconRules.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Turret/ShipTurretConfig.cs" Link="ShipTurretConfig.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipLayoutModIntegration.Guids.cs" Link="ShipLayoutModIntegration.Guids.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipSystemsController.FuelReplication.cs" Link="ShipSystemsController.FuelReplication.cs" />
+    <!-- #1904 D7: the replicated Fuel Only Travel flag goes through the real policy. -->
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelOnlyTravelPolicy.cs" Link="FuelOnlyTravelPolicy.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryAttackerNames.cs" Link="BatteryAttackerNames.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryAttackerEligibility.cs" Link="BatteryAttackerEligibility.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryExteriorPlacement.cs" Link="BatteryExteriorPlacement.cs" />
+    <!-- #1560: exercise the actual placement constants in the config binding. -->
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryFurniturePose.cs" Link="BatteryFurniturePose.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatteryHullMount.cs" Link="BatteryHullMount.cs" />
+    <!-- #1904 S2: the battery mount picks its spec by layout and Wider hull side. -->
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipLayoutType.cs" Link="ShipLayoutType.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/WiderShipSide.cs" Link="WiderShipSide.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
+    <Compile Include="../_Shared/UnityBounds.cs" Link="_Shared/UnityBounds.cs" />
+    <Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
+    <Compile Include="../_Shared/UnityQuaternion.cs" Link="_Shared/UnityQuaternion.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Power/BatterySabotageDirector.cs" Link="BatterySabotageDirector.cs" />
+    <!-- #1560 F6: the director's after-break lines read the real Core mob-ignore bridge (no Debug Tools: nobody ignored). -->
+    <Compile Include="../../src/Y4NGZCore/Core/Compat/MobIgnoreBridge.cs" Link="MobIgnoreBridge.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Compat/MobIgnoreBridge.Players.cs" Link="MobIgnoreBridge.Players.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelLandingDoorSequence.cs" Link="FuelLandingDoorSequence.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Net/NetworkRole.cs" Link="NetworkRole.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Net/NamedMessages.cs" Link="NamedMessages.cs" />
+  </ItemGroup>
+</Project>

@@ -1,5 +1,6 @@
 using System;
 using Y4NGZCompany.ShipSystems.Surveillance;
+using static Checks;
 
 /// <summary>
 /// #1082: the focus input-lock stash/restore and self-heal decision. The
@@ -65,6 +66,4 @@ internal static class FocusInputLockChecks
 
     private static bool Stale(bool look, bool move, bool interact, bool blockingUi = false, bool otherOwner = false)
         => CctvFocusInputLockPolicy.LooksLikeStaleLock(look, move, interact, blockingUi, otherOwner);
-
-    private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 }

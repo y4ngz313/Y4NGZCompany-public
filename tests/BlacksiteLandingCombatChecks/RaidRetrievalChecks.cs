@@ -114,6 +114,17 @@ public static class RaidRetrievalChecks
             ? obj.GetComponent("ShadowRaidCargoCrate") : null;
         return false;
     }
+    // The identity is written into the NetworkObject itself as well as into the map the getter
+    // prefixes above read, so both routes agree. A production getter JITted by an earlier row of the
+    // All chain carries NGO's auto-property getter inlined, and an inlined getter never reaches a
+    // prefix patched after it: in All, BreachContainerController.NetworkId read 0 for container 6453
+    // through the map alone while the patched getter read 6453; the focused Raid group JITs it later.
+    private static void Identify(NetworkObject network, ulong id)
+    {
+        NetworkIds[network] = id;
+        AccessTools.Property(typeof(NetworkObject), "NetworkObjectId").SetValue(network, id);
+        AccessTools.Property(typeof(NetworkObject), "IsSpawned").SetValue(network, true);
+    }
     private static bool ContainedItem(ref GameObject __result) { __result = _containedItem; return false; }
     private static bool GrantReservation(object __0, ref Vector3 __1, ref bool __result)
     {
@@ -314,7 +325,7 @@ public static class RaidRetrievalChecks
             itemAnchor.transform.localPosition = Vector3.up * ItemAnchorHeight;
             var crateNetwork = crateRoot.AddComponent<NetworkObject>();
             var cache = crateRoot.AddComponent(crateType);
-            NetworkIds[crateNetwork] = CacheObjectId;
+            Identify(crateNetwork, CacheObjectId);
             Spawned[CacheObjectId] = crateNetwork;
             Set(cache, "_networkObject", crateNetwork);
             Set(cache, "_itemAnchor", itemAnchor.transform);
@@ -332,7 +343,7 @@ public static class RaidRetrievalChecks
             var driveNetwork = driveRoot.AddComponent<NetworkObject>();
             var prop = driveRoot.AddComponent<FixtureDriveProp>();
             var drive = driveRoot.AddComponent(driveType);
-            NetworkIds[driveNetwork] = DriveObjectId;
+            Identify(driveNetwork, DriveObjectId);
             Spawned[DriveObjectId] = driveNetwork;
             Set(drive, "_prop", prop);
             _containedItem = driveRoot;
@@ -345,7 +356,7 @@ public static class RaidRetrievalChecks
             Vector3 spawn = Field + Vector3.forward * 9f;
             operatorRoot.transform.position = spawn;
             var operatorNetwork = operatorRoot.AddComponent<NetworkObject>();
-            NetworkIds[operatorNetwork] = OperatorObjectId;
+            Identify(operatorNetwork, OperatorObjectId);
             Spawned[OperatorObjectId] = operatorNetwork;
             var soldier = (EnemyAI)operatorRoot.AddComponent(soldierType);
             var agent = operatorRoot.AddComponent<NavMeshAgent>();
@@ -636,7 +647,7 @@ public static class RaidRetrievalChecks
                 secondCrate.transform.localPosition = CacheLocal;
                 var secondNetwork = secondCrate.AddComponent<NetworkObject>();
                 var secondCache = secondCrate.AddComponent(crateType);
-                NetworkIds[secondNetwork] = CacheObjectId + 1UL;
+                Identify(secondNetwork, CacheObjectId + 1UL);
                 Set(secondCache, "_networkObject", secondNetwork);
                 Set(secondCache, "_roundToken", AccessTools.Property(roundRegistryType, "CurrentRound").GetValue(null));
                 Check(!(bool)AccessTools.Method(crateType, "TryOpenFromBlacksiteOverrideServer")
@@ -688,7 +699,7 @@ public static class RaidRetrievalChecks
     /// same tick with the survivor inside working the Payload (log 4178, 4918, 6210-6212).
     ///
     /// PRODUCTION: RequestGuardBackup, EndGuardBackup, UpdateRaidState, the planner's NoteStalled
-    /// (the monitor's stalled signal, whose answer for a holder releases its job) and ReleaseJob, on
+    /// (the monitor's stalled signal, whose answer for a holder releases its job) and Release, on
     /// the mission and records this fixture already stands up. FIXTURE BOUNDARIES: the members are
     /// unspawned actors with a configured spawn state, the list's dirty marking and enumeration, and
     /// the captured diagnostic lines.
@@ -733,7 +744,7 @@ public static class RaidRetrievalChecks
                 actors.Add(go);
                 go.transform.position = at;
                 var network = go.AddComponent<NetworkObject>();
-                NetworkIds[network] = id; Spawned[id] = network;
+                Identify(network, id); Spawned[id] = network;
                 var s = (EnemyAI)go.AddComponent(soldierType);
                 AccessTools.Property(typeof(NetworkBehaviour), "NetworkObjectId").SetValue(s, id);
                 var spawn = Get(s, "_spawnState"); var state = Prop(spawn, "Value");
@@ -869,7 +880,7 @@ public static class RaidRetrievalChecks
     /// PRODUCTION: BlacksiteNavigator.SetDestinationThrottled (the order executor's walk), the motion
     /// owner's flood refusal and LastRefusedRoute, the director's BlacksiteMotionMonitor.Tick, the
     /// planner's NoteStalled, the manifest's ReconcileObjectiveClaims, AnswerStalledRecord and
-    /// ReleaseJob, on the mission and records the raid fixture stands up. FIXTURE BOUNDARIES: the
+    /// Release, on the mission and records the raid fixture stands up. FIXTURE BOUNDARIES: the
     /// reservation is opened with the manifest's own BeginAttempt as RunWithdrawalDeferral does; the
     /// flood is a FixtureTimeOfDay on an inactive object (MineshaftOracleChecks.RunFlood's bridge);
     /// the member is an unspawned, disabled soldier with a bound agent; the list the director would
@@ -949,7 +960,7 @@ public static class RaidRetrievalChecks
             var body = new GameObject("RefusedLegMember"); owned.Add(body);
             body.transform.position = start;
             network = body.AddComponent<NetworkObject>();
-            NetworkIds[network] = RefusedLegMemberId; Spawned[RefusedLegMemberId] = network;
+            Identify(network, RefusedLegMemberId); Spawned[RefusedLegMemberId] = network;
             member = (EnemyAI)body.AddComponent(soldierType);
             member.enabled = false;
             AccessTools.Property(typeof(NetworkBehaviour), "NetworkObjectId").SetValue(member, RefusedLegMemberId);
@@ -1011,7 +1022,7 @@ public static class RaidRetrievalChecks
                 Row + ": the job is closed within the tick - the record has no carrier, saw phase="
                 + Get(after, "Phase") + ", carrier=" + Get(after, "CarrierId") + ": " + Lines());
             object job = jobs[RefusedLegObjectId];
-            // ReleaseJob's own line (the [Objective] event=closed line is diagnostics-gated, off here):
+            // Release's own line (the [Objective] event=closed line is diagnostics-gated, off here):
             // the stall answer's reason, a Failed outcome and the attempt's Invalidated result.
             string released = RaidLines.Find(line => line.StartsWith("[Job] object=" + RefusedLegObjectId + ", owner=6, reason=stalled path="));
             Check(!(bool)Prop(job, "AttemptOpen") && Prop(job, "Result").ToString() == "Invalidated"
@@ -1071,7 +1082,7 @@ public static class RaidRetrievalChecks
     /// closes with a re-reserve between leave the drive Available.
     ///
     /// PRODUCTION: the planner's NoteStalled (the monitor's stalled signal), AnswerStalledRecord,
-    /// ReleaseJob and WithdrawalCause, on the mission and records the raid fixture stands up. FIXTURE
+    /// Release and WithdrawalCause, on the mission and records the raid fixture stands up. FIXTURE
     /// BOUNDARIES: the islands are baked boxes; the reservation is opened with the manifest's own
     /// BeginAttempt as RunWithdrawalDeferral does, and re-opened that way between the two closes (the
     /// log's re-reserve); the holder is an unspawned soldier without an agent (the stall answer never
@@ -1141,7 +1152,7 @@ public static class RaidRetrievalChecks
                 var go = new GameObject(name); owned.Add(go);
                 go.transform.position = at;
                 var network = go.AddComponent<NetworkObject>(); networks.Add(network);
-                NetworkIds[network] = id; Spawned[id] = network;
+                Identify(network, id); Spawned[id] = network;
                 var s = (EnemyAI)go.AddComponent(soldierType);
                 AccessTools.Property(typeof(NetworkBehaviour), "NetworkObjectId").SetValue(s, id);
                 var spawn = Get(s, "_spawnState"); var state = Prop(spawn, "Value");
@@ -1231,7 +1242,7 @@ public static class RaidRetrievalChecks
     /// route at all from where he stands (on no navmesh, Unsupported) is not written off at the first
     /// close and is, once, at the second (UnsupportedWriteOffFailures = 2).
     ///
-    /// PRODUCTION: the planner's NoteStalled, AnswerStalledRecord, ReleaseJob and HolderReach on the
+    /// PRODUCTION: the planner's NoteStalled, AnswerStalledRecord, Release and HolderReach on the
     /// route service (BlacksiteReachability.Route across the car's native landings), WithdrawalCause, the
     /// write-off and EscalateUnreachable, on the mission and records the raid fixture stands up. FIXTURE
     /// BOUNDARIES: the storeys are baked boxes at the log's coordinates, a slab ramp standing in for the
@@ -1343,7 +1354,7 @@ public static class RaidRetrievalChecks
                 var go = new GameObject(name); owned.Add(go);
                 go.transform.position = at;
                 var network = go.AddComponent<NetworkObject>(); networks.Add(network);
-                NetworkIds[network] = id; Spawned[id] = network;
+                Identify(network, id); Spawned[id] = network;
                 var s = (EnemyAI)go.AddComponent(soldierType);
                 AccessTools.Property(typeof(NetworkBehaviour), "NetworkObjectId").SetValue(s, id);
                 var spawn = Get(s, "_spawnState"); var state = Prop(spawn, "Value");
@@ -1464,7 +1475,7 @@ public static class RaidRetrievalChecks
     /// (the written-off apparatus never selected again), and one board pass gives every raider his own.
     ///
     /// PRODUCTION: TryPickupApproach (the ring refusing on the support floor), the planner's
-    /// NoteStalled, AnswerStalledRecord, ReleaseJob and HolderReach, WithdrawalCause, the write-off,
+    /// NoteStalled, AnswerStalledRecord, Release and HolderReach, WithdrawalCause, the write-off,
     /// EscalateUnreachable, Discover and DiscoverFallbackObjectives (its gate, the apparatus selection,
     /// the Route gate, AliveRaiders, Add), AssignReservations and SelectOperator. FIXTURE BOUNDARIES: the
     /// room is a baked box and the support floor a box collider with no navmesh on it; the apparatus is a
@@ -1508,7 +1519,7 @@ public static class RaidRetrievalChecks
             var go = new GameObject(name); owned.Add(go);
             go.transform.position = at;
             var network = go.AddComponent<NetworkObject>(); networks.Add(network);
-            NetworkIds[network] = id; Spawned[id] = network; spawnedIds.Add(id);
+            Identify(network, id); Spawned[id] = network; spawnedIds.Add(id);
             return go;
         }
         try
@@ -1699,10 +1710,10 @@ public static class RaidRetrievalChecks
     /// at 34697 (t=1634.34, longestWait=85.82): while member 2 held drive 651 the three record-less raiders
     /// queued on the board and no salvage was ever registered. D17: exactly one escort (the first-ranked
     /// record-less raider, member 0) supports the holder; every other raider takes one salvage item, in
-    /// parallel, and a raider with nothing left to carry sweeps. (g) 651 released (ReleaseJob) into its retry window: no salvage for its holder or escort.
+    /// parallel, and a raider with nothing left to carry sweeps. (g) 651 released (Release, HolderLost) into its retry window: no salvage for its holder or escort.
     ///
     /// PRODUCTION: Discover and AssignReservations (the manifest's own order), their salvage registration
-    /// (Add), SelectOperator, the board lane, ReleaseJob (g) and ResolveSquadFocus. FIXTURE BOUNDARIES: the storey is one
+    /// (Add), SelectOperator, the board lane, Release (g) and ResolveSquadFocus. FIXTURE BOUNDARIES: the storey is one
     /// baked box (see above); the drive is a record with no object, Reserved to member 2 and opened with
     /// BeginAttempt and ReconcileObjectiveClaims as RunRefusedOutsideLeg does; no ring is resolved, so no
     /// stand refusal is recorded (32643's ring refusal is G1's row); the raiders are unspawned baton
@@ -1749,7 +1760,7 @@ public static class RaidRetrievalChecks
             var go = new GameObject(name); owned.Add(go);
             go.transform.position = at;
             var network = go.AddComponent<NetworkObject>(); networks.Add(network);
-            NetworkIds[network] = id; Spawned[id] = network; spawnedIds.Add(id);
+            Identify(network, id); Spawned[id] = network; spawnedIds.Add(id);
             return go;
         }
         try
@@ -1908,18 +1919,23 @@ public static class RaidRetrievalChecks
                 Row + ": member 0 is still the escort after member 1's delivery, saw " + FocusText(escort));
 
             // (g) a third salvage item is left over (production Add, registered after the batch), then 651 is
-            // released by ShouldTransfer's handover (ReleaseJob: Available, _retryAt now+1 s). Its former
-            // holder (2) and escort (0) must stay free for its retry, so the leftover item stays Available.
+            // released by ShouldTransfer's handover (#1305 J2: Release(HolderLost) - Available, _retryAt now+2 s). Its
+            // former holder (2) and escort (0) must stay free for its retry, so the leftover item stays Available.
             ulong leftoverId = HeldScrapBaseId + (ulong)HeldScrap.Length;
             Call(manifest, "Add", Scrap(HeldScrap.Length, new Vector3(30f, HeldStorey + .1f, 985f)), Enum.Parse(kindType, "Salvage"));
-            object[] release = { Record(0), raiders[2], false, "fixture handover",
-                Enum.Parse(assembly.GetType(ns + "BlacksiteObjectiveCloseCause", true), "Reassigned"),
-                Enum.Parse(assembly.GetType(ns + "BlacksiteAttemptOutcome", true), "Interrupted") };
-            AccessTools.Method(manifest.GetType(), "ReleaseJob").Invoke(manifest, release);
-            nativeItem.SetValue(nativeRecords, release[0], new object[] { 0 });
+            var causeType = assembly.GetType(ns + "BlacksiteReleaseCause", true);
+            var releaseMethod = AccessTools.Method(manifest.GetType(), "Release",
+                new[] { typeof(int), causeType, typeof(string), typeof(bool?), typeof(bool), typeof(Vector3?), phaseType,
+                    assembly.GetType("Y4NGZCompany.Contracts.Payload.PayloadCartBlocker", true) });
+            Check(releaseMethod != null, Row + " setup: the manifest's one release door (Release) must be reachable");
+            var releaseParameters = releaseMethod.GetParameters();
+            var release = new object[releaseParameters.Length];
+            for (int i = 0; i < release.Length; i++) release[i] = releaseParameters[i].HasDefaultValue ? releaseParameters[i].DefaultValue : null;
+            release[0] = 0; release[1] = Enum.Parse(causeType, "HolderLost"); release[2] = "fixture handover";
+            releaseMethod.Invoke(manifest, release);
             var retryAt = (IDictionary)Get(manifest, "_retryAt");
             Check(Get(Record(0), "Phase").ToString() == "Available" && retryAt.Contains(HeldDriveId) && Time.time < (float)retryAt[HeldDriveId],
-                Row + " setup: ReleaseJob puts drive 651 Available inside its retry window, saw " + Get(Record(0), "Phase")
+                Row + " setup: Release(HolderLost) puts drive 651 Available inside its retry window, saw " + Get(Record(0), "Phase")
                 + ", retryAt=" + (retryAt.Contains(HeldDriveId) ? retryAt[HeldDriveId] : "none") + " at t=" + Time.time + ": " + Lines());
             RaidLines.Clear();
             AccessTools.Method(manifest.GetType(), "AssignReservations").Invoke(manifest, null);
@@ -2004,7 +2020,7 @@ public static class RaidRetrievalChecks
     private static void WireContainer(Type breachType, object container, GameObject root, ulong id, IList active)
     {
         var network = root.AddComponent<NetworkObject>();
-        NetworkIds[network] = id;
+        Identify(network, id);
         Spawned[id] = network;
         var blocker = root.transform.Find("RuntimeShell/DoorBlocker").GetComponent<BoxCollider>();
         AccessTools.Field(breachType, "_networkObject").SetValue(container, network);

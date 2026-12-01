@@ -2,37 +2,37 @@ using System;
 using GameNetcodeStuff;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.InputSystem;
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Core.Compat;
+using Y4NGZCore.Bindings;
 
 namespace Y4NGZCompany.ShipSystems.Surveillance
 {
     /// <summary>
-    /// Takes over the two vanilla buttons on the lower-left map monitor bezel
-    /// (2026-07-02 spec):
-    /// - RED (vanilla power toggle, onInteract -> mapScreen.SwitchScreenButton):
-    ///   power toggle removed entirely; becomes the CCTV entry point.
-    /// - GREY (vanilla radar target switch, onInteract -> SwitchRadarTargetForward):
-    ///   becomes the vanilla&lt;-&gt;CCTV feed cycle; inert while unpurchased or
-    ///   while an operator holds the claim. The terminal "switch" command keeps
-    ///   its vanilla target-cycling behaviour untouched.
+    /// Takes over the two vanilla map-monitor bezel buttons only after purchase:
+    /// - RED toggles vanilla/CCTV feed while unoccupied and landed. If the access
+    ///   clone is missing it remains the entry fallback; GI retains its power
+    ///   listener while CCTV does not own GI's map screen.
+    /// - GREY cycles vanilla radar targets while unoccupied on the vanilla feed,
+    ///   including in orbit. It is silent on CCTV or during an operator claim.
+    /// The terminal "switch" command keeps its vanilla behaviour untouched.
     ///
     /// The buttons are anonymous "Cube (2)" objects on the ship's MonitorWall,
     /// so they are located by scanning that subtree's InteractTriggers for
     /// persistent onInteract calls that target StartOfRound.mapScreen — stable
-    /// across game updates that rename or move the objects, without the
-    /// scene-wide FindObjectsOfType the first version used (#501).
+    /// across game updates that rename or move the objects, without a
+    /// scene-wide FindObjectsOfType.
     /// </summary>
     internal static class CCTVVanillaMonitorButtons
     {
-        // #716 E7: "[LMB]" is the vanilla interact placeholder the game rewrites to the
-        // player's bound interact key when it renders a hover tip. A hard-coded "[E]" told
-        // rebound players the wrong key.
-        private const string RedHoverTip = "View cameras : [LMB]";
-        private const string GreyHoverTip = "Switch monitor feed : [LMB]";
-        // #501 — the probe used to be a 1 Hz scene-wide FindObjectsOfType
-        // (18.94 ms/pass) that never stopped retrying when a button failed to
-        // resolve. It is now scoped to the ship subtree and backs off
-        // geometrically on failure, resetting when the ship/mapScreen changes.
+        // Vanilla rewrites a hover tip's "[LMB]" to a fixed "[E]" on keyboard, so the tips carry the
+        // player's bound Interact key instead; they are recomposed when that label changes.
+        private const string EntryHoverAction = "View cameras : ";
+        private const string RedHoverAction = "Switch feed : ";
+        private const string GreyHoverAction = "Switch radar target : ";
+        // The probe is scoped to the ship subtree and backs off geometrically on
+        // failure, resetting when the ship/mapScreen changes.
         private static readonly float[] ProbeBackoffSeconds = { 1.0f, 5.0f, 15.0f };
         private const float TipRefreshIntervalSeconds = 0.2f;
         private const float PressSfxVolume = 0.9f;
@@ -43,7 +43,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             internal string OriginalHoverTip;
             internal string OriginalDisabledHoverTip;
             internal bool OriginalInteractable;
-            internal UnityAction<PlayerControllerB> Listener;
+            internal InteractEvent OriginalOnInteract;
             internal AudioSource Audio;
         }
 
@@ -56,25 +56,46 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         private static bool _loggedProbeExhausted;
         private static float _nextTipRefreshAt;
         private static bool _loggedTakeover;
-        // #597 — true while the red bezel button has been handed back to vanilla so it can
-        // act as GeneralImprovements' monitor-group power switch. See
-        // SetRedButtonVanillaPowerMode.
-        private static bool _redButtonVanillaPowerMode;
-        private static bool _loggedRedButtonVanillaPowerMode;
+        private static InputAction _interactAction;
+        private static string _hoverToken;
+        private static string _entryHoverTip;
+        private static string _redHoverTip;
+        private static string _greyHoverTip;
+
+        /// <summary>The entry hover tip, shared with the access button, naming the bound Interact key.</summary>
+        internal static string EntryHoverTip
+        {
+            get
+            {
+                RefreshHoverTips();
+                return _entryHoverTip;
+            }
+        }
 
         internal static Transform RedButtonTransform =>
             _redButton != null && _redButton.Trigger != null ? _redButton.Trigger.transform : null;
 
         internal static void Tick()
         {
+            // Before entitlement, do not even discover/take over the serialized
+            // vanilla listeners. Restore their exact event if entitlement is lost.
+            if (!CCTVTerminalUnlockable.IsPurchased())
+            {
+                if (_redButton != null || _greyButton != null)
+                    Shutdown();
+                return;
+            }
+
             if (!EnsureButtons())
                 return;
 
             if (Time.unscaledTime >= _nextTipRefreshAt)
             {
                 _nextTipRefreshAt = Time.unscaledTime + TipRefreshIntervalSeconds;
-                RefreshRedButtonState();
-                RefreshGreyButtonState();
+                BezelButtonActions actions = ResolveActions();
+                RefreshHoverTips();
+                RefreshRedButtonState(actions.Red);
+                RefreshGreyButtonState(actions.Grey);
             }
         }
 
@@ -82,12 +103,25 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
         {
             Release(ref _redButton);
             Release(ref _greyButton);
-            _redButtonVanillaPowerMode = false;
-            _loggedRedButtonVanillaPowerMode = false;
+            _nextTipRefreshAt = 0f;
             _loggedTakeover = false;
             _probeScopeOwner = null;
             _probeScopeMapScreen = null;
             ResetProbeBackoff();
+        }
+
+        // InputSystem.actions is the one asset for the whole session, so the action is kept once found.
+        private static void RefreshHoverTips()
+        {
+            _interactAction ??= BindingLabel.Vanilla("Interact");
+            string token = BindingLabel.Token(_interactAction);
+            if (ReferenceEquals(token, _hoverToken))
+                return;
+
+            _hoverToken = token;
+            _entryHoverTip = EntryHoverAction + token;
+            _redHoverTip = RedHoverAction + token;
+            _greyHoverTip = GreyHoverAction + token;
         }
 
         private static bool EnsureButtons()
@@ -101,7 +135,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             if (_redButton != null && !redAlive)
             {
                 _redButton = null;
-                _redButtonVanillaPowerMode = false;
             }
             if (_greyButton != null && !greyAlive) _greyButton = null;
 
@@ -143,7 +176,6 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 if (_redButton == null && HasPersistentCall(trigger.onInteract, mapScreen, "SwitchScreenButton"))
                 {
                     _redButton = TakeOver(trigger, OnRedPressed, "red/power");
-                    _redButtonVanillaPowerMode = false;
                     continue;
                 }
                 if (_greyButton == null && HasPersistentCall(trigger.onInteract, mapScreen, "SwitchRadarTargetForward"))
@@ -181,7 +213,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             Transform ship = sor != null ? sor.elevatorTransform : null;
             if (ship != null)
             {
-                Transform monitorWall = ship.Find("ShipModels2b/MonitorWall");
+                Transform monitorWall = ship.Find(MonitorWallLookup.WallShipPath);
                 if (monitorWall != null)
                     return monitorWall;
                 return ship;
@@ -234,14 +266,13 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
                 OriginalHoverTip = trigger.hoverTip,
                 OriginalDisabledHoverTip = trigger.disabledHoverTip,
                 OriginalInteractable = trigger.interactable,
-                Listener = listener,
+                OriginalOnInteract = trigger.onInteract,
             };
 
-            // Silence every serialized call (the vanilla power/radar handler) but
-            // keep the trigger itself alive for our runtime listener.
-            int count = trigger.onInteract.GetPersistentEventCount();
-            for (int i = 0; i < count; i++)
-                trigger.onInteract.SetPersistentListenerState(i, UnityEventCallState.Off);
+            // Keep the original event and its serialized listener states intact.
+            // GI power forwards to it only after the live press policy allows it;
+            // release restores the very same event, including runtime listeners.
+            trigger.onInteract = new InteractEvent();
             trigger.onInteract.AddListener(listener);
 
             taken.Audio = trigger.GetComponent<AudioSource>();
@@ -266,11 +297,7 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             InteractTrigger trigger = button.Trigger;
             if (trigger != null)
             {
-                if (button.Listener != null && trigger.onInteract != null)
-                    trigger.onInteract.RemoveListener(button.Listener);
-                int count = trigger.onInteract != null ? trigger.onInteract.GetPersistentEventCount() : 0;
-                for (int i = 0; i < count; i++)
-                    trigger.onInteract.SetPersistentListenerState(i, UnityEventCallState.RuntimeOnly);
+                trigger.onInteract = button.OriginalOnInteract;
                 trigger.hoverTip = button.OriginalHoverTip;
                 trigger.disabledHoverTip = button.OriginalDisabledHoverTip;
                 trigger.interactable = button.OriginalInteractable;
@@ -279,126 +306,100 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             button = null;
         }
 
-        private static void RefreshRedButtonState()
+        private static bool RestoreVanillaPressIfUnpurchased(TakenOverButton button, PlayerControllerB player)
+        {
+            if (CCTVTerminalUnlockable.IsPurchased())
+                return false;
+
+            // Entitlement may have changed since Tick. Hand this press back to
+            // the unchanged vanilla event rather than running a stale takeover.
+            InteractEvent original = button?.OriginalOnInteract;
+            Shutdown();
+            original?.Invoke(player);
+            return true;
+        }
+
+        private static BezelButtonActions ResolveActions()
+        {
+            var state = new BezelButtonState(
+                purchased: CCTVTerminalUnlockable.IsPurchased(),
+                operatorSeated: CCTVMonitorFeedSync.HasOperator || MonitorFocus.IsFocused,
+                claimInFlight: CCTVMonitorFeedSync.IsClaimPending || MonitorFocus.IsEntryPoseSettleActive,
+                feedIsCctv: CCTVMonitorFeedSync.IsFeedCctv,
+                landed: CCTVMonitorFeedSync.IsShipLandedForCctv(),
+                accessButtonLive: CCTVAccessButton.IsAvailable,
+                giOwnsForeignScreen: CCTVVanillaMonitorDisplay.IsGeneralImprovementsMonitorWallActive() &&
+                    !CCTVVanillaMonitorDisplay.OwnsGeneralImprovementsMapScreen());
+            return CctvBezelButtonPolicy.Resolve(in state);
+        }
+
+        private static void RefreshRedButtonState(BezelButtonAction action)
         {
             if (_redButton == null || _redButton.Trigger == null)
                 return;
 
             InteractTrigger trigger = _redButton.Trigger;
-
-            // #597 — with GeneralImprovements' better monitors the red bezel button is no
-            // longer "the lower-left map monitor's power": GI turns it into the power switch
-            // for its entire replacement monitor group. Give it back to vanilla whenever the
-            // physical CCTV access button is alive to own entry, which is the normal state
-            // once the upgrade is purchased. If that clone is missing the bezel button stays
-            // the CCTV entry fallback, so entry can never become unreachable.
-            //
-            // #600 — except while CCTV owns GI's MAP screen, which is now the default feed
-            // target. GI's power switch repaints exactly that surface
-            // (SwitchScreenOn -> Monitors.UpdateMapMaterial), so handing the button back
-            // there would wire a press straight into blanking the live feed. The
-            // SwitchScreenButton prefix already swallows that press; keeping the button out
-            // of vanilla power mode as well means the two mechanisms agree instead of one
-            // relying on the other, and the bezel button behaves exactly as it does on the
-            // vanilla wall for as long as CCTV owns the map. GI gets the switch back the
-            // moment the feed returns to vanilla and the binding releases.
-            SetRedButtonVanillaPowerMode(
-                CCTVVanillaMonitorDisplay.IsGeneralImprovementsMonitorWallActive() &&
-                !CCTVVanillaMonitorDisplay.OwnsGeneralImprovementsMapScreen() &&
-                CCTVAccessButton.IsAvailable);
-            if (_redButtonVanillaPowerMode)
+            switch (action)
             {
-                trigger.interactable = _redButton.OriginalInteractable;
-                trigger.hoverTip = _redButton.OriginalHoverTip;
-                trigger.disabledHoverTip = _redButton.OriginalDisabledHoverTip;
-                return;
-            }
-
-            if (CCTVAccessButton.IsAvailable)
-            {
-                // The external access button owns entry; the bezel button goes
-                // silently inert (same policy as the unpurchased grey button)
-                // but stays wired as the fallback if the clone ever dies.
-                trigger.interactable = false;
-                trigger.disabledHoverTip = string.Empty;
-            }
-            else if (CCTVMonitorFeedSync.IsEntryAvailable(out string reason))
-            {
-                trigger.interactable = true;
-                trigger.hoverTip = RedHoverTip;
-            }
-            else
-            {
-                trigger.interactable = false;
-                trigger.disabledHoverTip = reason ?? string.Empty;
+                case BezelButtonAction.GiPower:
+                    trigger.interactable = _redButton.OriginalInteractable;
+                    trigger.hoverTip = _redButton.OriginalHoverTip;
+                    trigger.disabledHoverTip = _redButton.OriginalDisabledHoverTip;
+                    break;
+                case BezelButtonAction.ToggleFeed:
+                    trigger.interactable = true;
+                    trigger.hoverTip = _redHoverTip;
+                    trigger.disabledHoverTip = string.Empty;
+                    break;
+                case BezelButtonAction.EnterCctv:
+                    trigger.interactable = true;
+                    trigger.hoverTip = _entryHoverTip;
+                    trigger.disabledHoverTip = string.Empty;
+                    break;
+                default:
+                    trigger.interactable = false;
+                    trigger.disabledHoverTip = string.Empty;
+                    break;
             }
         }
 
-        /// <summary>
-        /// Flips the red bezel button between the CCTV entry takeover and its serialized
-        /// vanilla behaviour (<c>mapScreen.SwitchScreenButton</c>, which under
-        /// GeneralImprovements powers the whole replacement monitor group). Idempotent, and
-        /// deliberately symmetric with <see cref="TakeOver"/>/<see cref="Release"/>: exactly
-        /// one of the persistent call and our runtime listener is ever live, so a press can
-        /// never both toggle monitor power and open CCTV.
-        /// </summary>
-        private static void SetRedButtonVanillaPowerMode(bool vanillaPower)
-        {
-            TakenOverButton button = _redButton;
-            if (button == null || button.Trigger == null || button.Trigger.onInteract == null)
-                return;
-            if (_redButtonVanillaPowerMode == vanillaPower)
-                return;
-
-            _redButtonVanillaPowerMode = vanillaPower;
-
-            var onInteract = button.Trigger.onInteract;
-            int count = onInteract.GetPersistentEventCount();
-            for (int i = 0; i < count; i++)
-            {
-                onInteract.SetPersistentListenerState(
-                    i,
-                    vanillaPower ? UnityEventCallState.RuntimeOnly : UnityEventCallState.Off);
-            }
-
-            if (button.Listener != null)
-            {
-                onInteract.RemoveListener(button.Listener);
-                if (!vanillaPower)
-                    onInteract.AddListener(button.Listener);
-            }
-
-            if (vanillaPower && !_loggedRedButtonVanillaPowerMode)
-            {
-                _loggedRedButtonVanillaPowerMode = true;
-                SurveillanceBootstrap.Log?.LogInfo(
-                    "[LethalCCTV] GeneralImprovements better monitors are active; the red bezel button keeps its " +
-                    "vanilla monitor-power behaviour and the physical CCTV access button owns entry.");
-            }
-        }
-
-        private static void RefreshGreyButtonState()
+        private static void RefreshGreyButtonState(BezelButtonAction action)
         {
             if (_greyButton == null || _greyButton.Trigger == null)
                 return;
 
             InteractTrigger trigger = _greyButton.Trigger;
-            if (CCTVMonitorFeedSync.IsFeedToggleAvailable())
-            {
-                trigger.interactable = true;
-                trigger.hoverTip = GreyHoverTip;
-            }
-            else
-            {
-                // Spec: does nothing while unpurchased / occupied — stay silent.
-                trigger.interactable = false;
-                trigger.disabledHoverTip = string.Empty;
-            }
+            trigger.interactable = action == BezelButtonAction.CycleRadar;
+            trigger.hoverTip = _greyHoverTip;
+            trigger.disabledHoverTip = string.Empty;
         }
 
         private static void OnRedPressed(PlayerControllerB player)
         {
-            RequestEntry(player);
+            if (RestoreVanillaPressIfUnpurchased(_redButton, player))
+                return;
+
+            PlayerControllerB local = GameNetworkManager.Instance != null
+                ? GameNetworkManager.Instance.localPlayerController
+                : null;
+            if (local == null || (player != null && player != local))
+                return;
+
+            // Re-resolve at contact: the claim, access clone or GI ownership can
+            // change between the throttled hover refresh and this press.
+            switch (ResolveActions().Red)
+            {
+                case BezelButtonAction.EnterCctv:
+                    RequestEntry(local);
+                    break;
+                case BezelButtonAction.GiPower:
+                    _redButton?.OriginalOnInteract?.Invoke(local);
+                    break;
+                case BezelButtonAction.ToggleFeed:
+                    PlayPressSfx(_redButton);
+                    CCTVMonitorFeedSync.RequestFeedToggle(local);
+                    break;
+            }
         }
 
         /// <summary>
@@ -448,6 +449,9 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
 
         private static void OnGreyPressed(PlayerControllerB player)
         {
+            if (RestoreVanillaPressIfUnpurchased(_greyButton, player))
+                return;
+
             PlayerControllerB local = GameNetworkManager.Instance != null
                 ? GameNetworkManager.Instance.localPlayerController
                 : null;
@@ -456,11 +460,15 @@ namespace Y4NGZCompany.ShipSystems.Surveillance
             if (player != null && player != local)
                 return;
 
-            if (!CCTVMonitorFeedSync.IsFeedToggleAvailable())
+            if (ResolveActions().Grey != BezelButtonAction.CycleRadar)
+                return;
+
+            StartOfRound sor = StartOfRound.Instance;
+            if (sor == null || sor.mapScreen == null)
                 return;
 
             PlayPressSfx(_greyButton);
-            CCTVMonitorFeedSync.RequestFeedToggle(local);
+            sor.mapScreen.SwitchRadarTargetForward(true);
         }
 
         /// <summary>Red button click, fired by MonitorFocus at the enter animation's press contact.</summary>

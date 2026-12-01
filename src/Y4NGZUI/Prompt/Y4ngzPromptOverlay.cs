@@ -24,16 +24,15 @@ namespace Y4NGZUI
         private static readonly Vector2 PromptPivot = new Vector2(1f, 1f);
 
         private const int MaxPromptLines = 12;
-        private const float PromptRight = 24f;
+        private const float PromptRight = PromptPresentationPolicy.RightMargin;
 
         // The authored resting position. Prompts live here whenever the space
         // above them is free; the shared stack only ever pushes them further
         // down, never up into the contract card's region.
-        private const float PromptBaseTop = 224f;
-        // E12: the guideline's authored column (docs/UI_PRESENTATION_GUIDELINES.md: "24-point
-        // text, a 460-unit maximum line width"). Lines used to run off the left edge instead of
-        // wrapping inside it; they now soft-wrap at exactly this width.
-        private const float PromptWidth = 460f;
+        private const float PromptBaseTop = PromptPresentationPolicy.BaseTop;
+        // Keep the column inside x1460..1920 at 1080 reference height, with the stock 24-unit
+        // right margin. Contracted reserves the top edge.
+        private const float PromptWidth = PromptPresentationPolicy.ColumnWidth;
         private const float PromptHeight = 26f;
         private const float PromptSpacing = 27f;
         // The authored gap between two rows, preserved when a wrapped row grows taller than one.
@@ -41,14 +40,6 @@ namespace Y4NGZUI
         private const float TickInterval = 0.1f;
         private const float InitialFadeDelay = 0.35f;
         private const float InitialFadeDuration = 1.65f;
-        // E12. The inactivity fade exists so ambient control hints stop competing with the world
-        // once the player has read them. It used to fade an interaction prompt out from under a
-        // still-available action, because "no change for three seconds" was read as "stale".
-        // The stack now distinguishes the two: an actionable line (a cursor/interaction prompt,
-        // a registered persistent prompt, or a producer block) holds the overlay open for as long
-        // as it is offered, and only the ambient vanilla control tips fade on this timer.
-        private const float InactivityDelay = 3f;
-        private const float InactivityFadeDuration = 0.55f;
         private const float StackLayoutSmoothTime = 0.16f;
         private const float ExternalSourceInitialScanInterval = 0.75f;
         private const float ExternalSourceStableScanInterval = 5f;
@@ -82,6 +73,15 @@ namespace Y4NGZUI
         private static readonly Dictionary<string, string[]> _postPlayerMenuPromptBlocks =
             new Dictionary<string, string[]>();
         private static readonly string[] _cachedPromptLines = new string[MaxPromptLines];
+        // Each composed line split for a view that draws key pictures, in step with _cachedPromptLines.
+        private static readonly ControlTipRow[] _cachedPromptRows = new ControlTipRow[MaxPromptLines];
+        private static readonly PromptComposer Composer = new PromptComposer(MaxPromptLines,
+            NormalizePromptText, IsHeldWeaponPrompt, RewriteRawControlTip);
+        // What vanilla's control-tip writers last put in each line, so a line a mod wrote itself keeps its own keys.
+        private static readonly ControlTipProvenance TipProvenance = new ControlTipProvenance();
+        private static readonly Func<string> PlayerMenuPrompt = ResolvePlayerMenuPrompt;
+        private static readonly Dictionary<string, string> _normalizedPromptText =
+            new Dictionary<string, string>(StringComparer.Ordinal);
         private static string _cursorTipOverride;
         private static TMP_FontAsset _fontCache;
         private static float _nextTickAt;
@@ -91,6 +91,9 @@ namespace Y4NGZUI
         private static Vector2 _lastAppliedPromptRootPosition;
         private static bool _promptRootPositionApplied;
         private static float _lastAppliedCanvasAlpha = -1f;
+        // The entrance and inactivity fades of the last SetPromptCanvasAlpha, kept apart for a view that drops one of them.
+        private static float _entranceAlpha;
+        private static float _idleAlpha;
         private static bool _playerMenuPromptProviderFaulted;
         private static int _lastPromptSignature = int.MinValue;
         private static int _lastSourceSignature = int.MinValue;
@@ -104,11 +107,49 @@ namespace Y4NGZUI
         private static FieldInfo _poltergeistControllerInstanceField;
         private static FieldInfo _poltergeistControlsTextField;
         private static TextMeshProUGUI _activePoltergeistPromptSource;
-        private static HUDManager _lastStyledHud;
-        private static TextMeshProUGUI[] _lastStyledControlTipLines;
+        private static readonly PromptStockPresentation StockPresentation = new PromptStockPresentation();
+        // #1631 (SB1): the Vanilla theme's [Elements] Control Tip Style over the stock lines, wrapped around the ControlTips
+        // ownership step (SyncControlTipOwnership) so a themed claim never records a posed line as stock.
+        private static readonly VanillaTooltipPresentation VanillaTips = new VanillaTooltipPresentation(ResolveVanillaTipsHost);
+        private static readonly Action<HUDManager> ThemedControlTipOwnership = SyncThemedControlTipOwnership;
+        private static readonly HoldRingRenderer HoldRing = new HoldRingRenderer();
+        private static bool _ownsControlTips;
+        // #1614 (S2): while ControlTips is Stock the stack draws no row of its own; its producer lines go into vanilla's
+        // own column through this ledger, from _stockColumnLines (composed with the rows, synced every local frame).
+        private static readonly PromptStockTipLines StockTipLines = new PromptStockTipLines(MaxPromptLines);
+        private static readonly string[] _stockColumnLines = new string[MaxPromptLines];
+        private static int _stockColumnLineCount;
+        private static bool _usesStockColumn;
+        // #1614 (S2): under the same Stock owner, vanilla's lines move down (position only) to clear Contracted's card.
+        private static readonly PromptStockColumnOffset StockColumnOffset = new PromptStockColumnOffset();
+        private static bool _presentationVisible = true;
+        // #1614 (S2): the cursor tip's and the spectator controls' own look, captured before the overlay first restyles one.
+        private static readonly PromptSourceStyles SourceStyles = new PromptSourceStyles();
+        // The ControlTips theme slot, bound to the prompt host only while Y4NGZUI owns ControlTips and a theme renders it.
+        private static readonly HudSurfaceSlot ThemeSlot = new HudSurfaceSlot(HudSurface.ControlTips);
         private static TextMeshProUGUI _lastStyledCursorTip;
-        private static Color _lastStyledHudAccent;
         private static Color _lastStyledCursorAccent;
+        // #1523 (S10): a ControlTips prefab on the theme slot (an IHudControlTipsView) draws the stack, the
+        // cursor and the hold ring itself, under _prefabHost: the prompt's stand-in on the gameplay host's
+        // ControlTips prefab layer, outside the prompt host the prefab hides. The overlay moves the host down by
+        // the prefab column's own push and compaction (_prefabColumnTop, canvas units below the 16:9 box's
+        // top) and hides vanilla's cursor icon and hold outline while the prefab draws (CursorSuppression).
+        private static readonly PromptCursorSuppression CursorSuppression = new PromptCursorSuppression();
+        private static RectTransform _prefabHost;
+        private static float _prefabColumnTop = PromptPrefabReplay.LinesTop;
+        private static float _prefabColumnVelocity;
+        private static bool _prefabColumnInitialized;
+        private static float _appliedPrefabHostOffset = float.NaN;
+        private static Vector2 _prefabCursorPoint;
+        // What the prefab replay remembers of each line's wrapped rows, for the view it last drew into.
+        private static readonly PromptPrefabReplay.RowMemory PrefabLineRows = new PromptPrefabReplay.RowMemory();
+        // #1882 (R2b): the view ReplayPrefabView last drew into, whose instance's lines carry HUD opacity (OpacityLines).
+        private static IHudControlTipsView _opacityView;
+        // The Idle Fade "Control tips" row on the replayed lines, stepped once a replay, and the composed lines it last saw.
+        private static readonly ControlTipIdle IdleRow = new ControlTipIdle();
+        private static int _idleRowSignature = int.MinValue;
+        private static int _cachedPromptLineCount;
+        private static string _cursorText;
         private static int _fadeSceneHandle = -1;
         private static float _fadeStartedAt = -1f;
         private static float _lastActivityAt = -1f;
@@ -119,6 +160,7 @@ namespace Y4NGZUI
         private static bool _motionSubscribed;
         private static bool _layoutSubscribed;
         private static bool _themeSubscribed;
+        private static bool _controlTipsSubscribed;
         // E2. Insets derived from Screen.safeArea, in canvas units, mirroring
         // ContractHUDManager.GetSettledPosition so the card and the prompt stack agree on where
         // the usable top-right corner is. Recomputed only when the screen or the safe area moves.
@@ -133,6 +175,9 @@ namespace Y4NGZUI
         private static bool _stackHasAvailableAction;
         private static Vector2 _motionOffset;
         private static float _currentStackTop = PromptBaseTop;
+        // #1631 (SB1): the height of the rows LayoutPromptLines last laid out, gaps included; Vanilla's Minimal
+        // tooltip labels start this far below the stack top.
+        private static float _promptStackHeight;
         private static float _stackTopVelocity;
         private static bool _stackLayoutInitialized;
         private static Func<string> _playerMenuPromptProvider;
@@ -140,28 +185,39 @@ namespace Y4NGZUI
 
         internal static void Apply(HUDManager hud)
         {
-            if (hud == null || hud.controlTipLines == null)
+            EnsureSubscriptions();
+            SyncControlTipOwnership(hud);
+            if (hud == null)
                 return;
-
-            ApplyHudSourceStyleIfNeeded(hud, force: true);
 
             bool visible = GameplayUiVisibility.IsVisible;
             SetPresentationVisible(visible);
+            // #1614 (S2): right after vanilla's writer or HUD Start, the producer lines go back below vanilla's tips,
+            // before the idle fade reads the column, so lines it already showed are no news to it.
+            SyncStockTipLines(hud, vanillaWrite: true);
+            HudIdleFade.ObserveControlTips(hud);
             if (!visible)
                 return;
 
             UpdateHeldItemState(ResolveLocalPlayer());
-            _promptDirty = true;
+            if (_ownsControlTips)
+                _promptDirty = true;
         }
 
         internal static void Apply(PlayerControllerB player)
         {
+            EnsureSubscriptions();
+            SyncControlTipOwnership(HUDManager.Instance);
             if (player == null || player.cursorTip == null)
                 return;
 
             TextMeshProUGUI source = player.cursorTip;
-            ApplyCursorSourceStyleIfNeeded(source, HUDManager.Instance, force: true);
-            source.enabled = false;
+            // #1614 (S2): under a Stock owner the cursor tip stays vanilla's: no restyle, no hide.
+            if (!_usesStockColumn)
+            {
+                ApplyCursorSourceStyleIfNeeded(source, HUDManager.Instance, force: true);
+                source.enabled = false;
+            }
             bool visible = GameplayUiVisibility.IsVisible;
             SetPresentationVisible(visible);
             if (!visible)
@@ -169,6 +225,7 @@ namespace Y4NGZUI
 
             bool itemChanged = UpdateHeldItemState(player);
             string cursorText = ResolveCursorText(source.text);
+            _cursorText = cursorText;
             if (ObservePromptActivity(HUDManager.Instance, cursorText) || itemChanged)
             {
                 _promptDirty = true;
@@ -178,19 +235,17 @@ namespace Y4NGZUI
 
         public static void RefreshTheme()
         {
-            _lastStyledHud = null;
-            _lastStyledControlTipLines = null;
             _lastStyledCursorTip = null;
-            _lastStyledHudAccent = default(Color);
+            _lastPromptSignature = int.MinValue;
             _lastStyledCursorAccent = default(Color);
 
             HUDManager hud = HUDManager.Instance;
-            ApplyHudSourceStyleIfNeeded(hud, force: true);
+            SyncControlTipOwnership(hud);
 
             PlayerControllerB player = GameNetworkManager.Instance != null
                 ? GameNetworkManager.Instance.localPlayerController
                 : null;
-            if (player != null && player.cursorTip != null)
+            if (player != null && player.cursorTip != null && !_usesStockColumn)
                 ApplyCursorSourceStyleIfNeeded(player.cursorTip, hud, force: true);
 
             if (_promptLines != null)
@@ -201,37 +256,77 @@ namespace Y4NGZUI
                         ApplyPromptLineStyleIfNeeded(_promptLines[i]);
                 }
             }
+            LayoutPromptLines();
 
             _promptDirty = true;
         }
 
         internal static void Tick()
         {
+            EnsureSubscriptions();
+            HUDManager hud = HUDManager.Instance;
+            SyncControlTipOwnership(hud);
+            // #1631 (SB1): every local frame, hidden HUD included, so the Never hold re-asserts against vanilla's lerp.
+            ControlTipsNeverHold.Sync(hud != null ? hud.Tooltips : null);
             bool visible = GameplayUiVisibility.IsVisible;
             SetPresentationVisible(visible);
+            // #1614 (S2): every local frame, hidden HUD included (no producer lines then), before the throttle below.
+            // A line placed or taken out is Control Tips activity, as a vanilla write is.
+            if (SyncStockTipLines(hud, vanillaWrite: false))
+                HudIdleFade.ObserveControlTips(hud);
+            // #1614 (S2): every local frame, hidden HUD included, after the ownership step above handed back or posed
+            // the lines, so the column's absolute position is the last write this frame.
+            SyncStockColumnOffset(hud);
             if (!visible)
+            {
+                IdleRow.Clear();
+                VanillaTips.Tick(hud, false, VanillaTips.Mirrors ? ResolveVanillaTipsTop() : 0f);
+                HoldRing.Hide();
+                CursorSuppression.Sync(PromptPrefabView != null, ResolveLocalPlayer(), hud);
                 return;
+            }
+
+            if (_ownsControlTips)
+                EnsurePromptOverlay();
+            SyncThemeSlot();
+            PlayerControllerB localPlayer = ResolveLocalPlayer();
+            // #1523 (S10): claimed after the slot attached, so a theme switch's next attachment never finds them.
+            bool prefabDraws = PromptPrefabView != null;
+            CursorSuppression.Sync(prefabDraws, localPlayer, hud);
+            if (prefabDraws)
+                HoldRing.Hide();
+            else
+                HoldRing.Tick(_promptCanvasObject != null ? _promptCanvasObject.transform : null,
+                    hud, _ownsControlTips, visible, _ownsControlTips
+                        ? StockPresentation.HoldSourceAlpha(hud, _hostCanvas != null ? _hostCanvas.transform : null)
+                        : 0f);
 
             if (Time.unscaledTime >= _nextTickAt)
             {
                 _nextTickAt = Time.unscaledTime + TickInterval;
+                RefreshBindings();
                 string cursorText = null;
                 PlayerControllerB player = ResolveLocalPlayer();
 
                 if (player != null && player.cursorTip != null)
                 {
                     cursorText = ResolveCursorText(player.cursorTip.text);
-                    ApplyCursorSourceStyleIfNeeded(player.cursorTip, HUDManager.Instance);
-                    if (player.cursorTip.enabled)
-                        player.cursorTip.enabled = false;
+                    // #1614 (S2): under a Stock owner the cursor tip stays vanilla's.
+                    if (!_usesStockColumn)
+                    {
+                        ApplyCursorSourceStyleIfNeeded(player.cursorTip, HUDManager.Instance);
+                        if (player.cursorTip.enabled)
+                            player.cursorTip.enabled = false;
+                    }
                 }
+                _cursorText = cursorText;
 
-                HUDManager hud = HUDManager.Instance;
-                ApplyHudSourceStyleIfNeeded(hud);
                 KeepHostBeneathPauseMenu();
                 RefreshHostScaleIfNeeded();
 
-                RefreshExternalPromptSources();
+                // #1614 (S2): under a Stock owner the spectator controls stay their producer's: no scan, restyle or hide.
+                if (!_usesStockColumn)
+                    RefreshExternalPromptSources();
                 UpdateHeldItemState(player);
                 ObservePromptActivity(hud, cursorText);
                 int sourceSignature = BuildSourceSignature(hud, cursorText);
@@ -244,10 +339,13 @@ namespace Y4NGZUI
             }
 
             UpdatePresentationFrame();
+            VanillaTips.Tick(hud, true, VanillaTips.Mirrors ? ResolveVanillaTipsTop() : 0f);
+            ReplayPrefabView(hud, localPlayer);
         }
 
         public static void SetPresentationVisible(bool visible)
         {
+            _presentationVisible = visible;
             bool changed = _promptCanvasObject != null && _promptCanvasObject.activeSelf != visible;
             if (changed)
                 _promptCanvasObject.SetActive(visible);
@@ -290,6 +388,27 @@ namespace Y4NGZUI
         /// </summary>
         internal static void ResetForSession()
         {
+            // #1523 (H1): the theme lets go first, while the stock claims and the host still exist.
+            ThemeSlot.Unbind();
+            CursorSuppression.Release();
+            _prefabColumnInitialized = false;
+            _prefabColumnVelocity = 0f;
+            _appliedPrefabHostOffset = float.NaN;
+            _cursorText = null;
+            StockPresentation.Reset();
+            VanillaTips.Release();
+            // #1631 (SB1): only the Never hold's own claim goes; another holder keeps the Tooltips group.
+            ControlTipsNeverHold.ResetForSession();
+            HoldRing.Reset();
+            ControlTipBindingGlyphs.Shutdown();
+            // #1614 (S2): the producer lines leave vanilla's column while it still exists (a gone HUD only forgets
+            // them), and the cursor tip and spectator controls get their own look back.
+            ReleaseStockColumn(HUDManager.Instance);
+            _usesStockColumn = false;
+            RestoreSourceStyles();
+            _ownsControlTips = false;
+            _normalizedPromptText.Clear();
+            Composer.ClearCache();
             _externalPromptSources.Clear();
             _persistentPromptLines.Clear();
             _postPlayerMenuPromptKeys.Clear();
@@ -313,19 +432,18 @@ namespace Y4NGZUI
             _nextExternalSourceScanAt = 0f;
             _externalSourceStableScans = 0;
             _lastActivityAt = -1f;
+            IdleRow.Clear();
             // The entrance fade is per playthrough: the next lobby must play it again.
             _fadeSceneHandle = -1;
             _fadeStartedAt = -1f;
 
             // The captured vanilla sources belong to the destroyed HUDManager.
-            _lastStyledHud = null;
-            _lastStyledControlTipLines = null;
             _lastStyledCursorTip = null;
-            _lastStyledHudAccent = default(Color);
             _lastStyledCursorAccent = default(Color);
 
             _safeAreaValid = false;
             _stackLayoutInitialized = false;
+            _promptStackHeight = 0f;
             _stackTopVelocity = 0f;
             _currentStackTop = EffectivePromptBaseTop;
             _promptRootPositionApplied = false;
@@ -346,6 +464,8 @@ namespace Y4NGZUI
 
             for (int i = 0; i < _cachedPromptLines.Length; i++)
                 _cachedPromptLines[i] = string.Empty;
+            Array.Clear(_cachedPromptRows, 0, _cachedPromptRows.Length);
+            _cachedPromptLineCount = 0;
 
             if (_promptCanvasGroup != null)
                 _promptCanvasGroup.alpha = 0f;
@@ -366,26 +486,44 @@ namespace Y4NGZUI
             if (_themeSubscribed)
             {
                 UiTheme.ThemeChanged -= OnThemeChanged;
+                HudSurfaceOwnership.OwnershipChanged -= OnOwnershipChanged;
+                HudThemePackages.Changed -= OnHudThemePackagesChanged;
                 _themeSubscribed = false;
             }
-
-
-            if (_lastStyledControlTipLines != null)
+            if (_controlTipsSubscribed)
             {
-                for (int i = 0; i < _lastStyledControlTipLines.Length; i++)
-                {
-                    if (_lastStyledControlTipLines[i] != null)
-                        _lastStyledControlTipLines[i].enabled = true;
-                }
+                HudCriticalPrompt.Changed -= OnControlTipsVisibilityChanged;
+                ControlTipsVisibility.SettingsChanged -= OnControlTipsVisibilityChanged;
+                _controlTipsSubscribed = false;
             }
+            // #1631 (SB1): before the host goes, the Never hold lets go of the Tooltips group.
+            ControlTipsNeverHold.Shutdown();
 
-            if (_lastStyledCursorTip != null)
-                _lastStyledCursorTip.enabled = true;
-            for (int i = 0; i < _externalPromptSources.Count; i++)
-            {
-                if (_externalPromptSources[i] != null)
-                    _externalPromptSources[i].enabled = true;
-            }
+            // #1523 (H1): the theme lets go before the stock claims are released and the host destroyed.
+            ThemeSlot.Unbind();
+            CursorSuppression.Release();
+            if (_prefabHost != null)
+                UnityEngine.Object.Destroy(_prefabHost.gameObject);
+            _prefabHost = null;
+            _prefabColumnInitialized = false;
+            _prefabColumnVelocity = 0f;
+            _appliedPrefabHostOffset = float.NaN;
+            _cachedPromptLineCount = 0;
+            _cursorText = null;
+            StockPresentation.Reset();
+            // #1631 (SB1): the stock lines get their authored pose back and the labels go before the host does.
+            VanillaTips.Release();
+            HoldRing.Reset();
+            ControlTipBindingGlyphs.Shutdown();
+            // #1614 (S2): the producer lines leave vanilla's column while it still exists.
+            ReleaseStockColumn(HUDManager.Instance);
+            _usesStockColumn = false;
+            _ownsControlTips = false;
+            _normalizedPromptText.Clear();
+            Composer.ClearCache();
+
+            // #1614 (S2): restore each source's captured look and own visibility before forgetting it.
+            RestoreSourceStyles();
 
             if (_promptCanvasObject != null)
                 UnityEngine.Object.Destroy(_promptCanvasObject);
@@ -405,8 +543,6 @@ namespace Y4NGZUI
             _cursorTipOverride = null;
             _playerMenuPromptProvider = null;
             _heldItemPromptSuppressionProbe = null;
-            _lastStyledHud = null;
-            _lastStyledControlTipLines = null;
             _lastStyledCursorTip = null;
             _activePoltergeistPromptSource = null;
             _heldWeapon = null;
@@ -415,6 +551,7 @@ namespace Y4NGZUI
             _lastSourceSignature = int.MinValue;
             _lastActivitySignature = int.MinValue;
             _promptDirty = true;
+            IdleRow.Clear();
             _stackLayoutInitialized = false;
             _promptRootPositionApplied = false;
             _lastAppliedCanvasAlpha = -1f;
@@ -424,6 +561,7 @@ namespace Y4NGZUI
             _fadeSceneHandle = -1;
             _fadeStartedAt = -1f;
             _safeAreaValid = false;
+            _promptStackHeight = 0f;
             _safeAreaRightInset = 0f;
             _safeAreaTopInset = 0f;
             _stackHasAvailableAction = false;
@@ -448,27 +586,18 @@ namespace Y4NGZUI
                 : Mathf.Clamp01(entranceElapsed / InitialFadeDuration);
             float entranceAlpha = Mathf.SmoothStep(0f, 1f, entranceProgress);
 
-            float inactiveFor = _lastActivityAt < 0f
-                ? 0f
-                : Mathf.Max(0f, Time.unscaledTime - _lastActivityAt);
+            float inactiveFor = PromptPrefabReplay.QuietSeconds(_lastActivityAt, Time.unscaledTime);
             if (_heldWeapon != null
                 && !_weaponPromptsSuppressed
                 && _weaponPromptShownAt >= 0f
-                && Time.unscaledTime - _weaponPromptShownAt >= InactivityDelay)
+                && Time.unscaledTime - _weaponPromptShownAt >= PromptPrefabReplay.InactivityDelay)
                 _weaponPromptsSuppressed = true;
 
-            // E12: an action the player can still take never fades out from under them. Only an
-            // ambient control-tip stack — nothing hovered, nothing registered — is timed out.
-            if (_stackHasAvailableAction)
-                inactiveFor = 0f;
-
-            float inactivityProgress = InactivityFadeDuration <= 0f
-                ? (inactiveFor >= InactivityDelay ? 1f : 0f)
-                : Mathf.Clamp01((inactiveFor - InactivityDelay) / InactivityFadeDuration);
-            float inactivityAlpha = 1f - Mathf.SmoothStep(0f, 1f, inactivityProgress);
+            // An action the player can still take, [Elements] Control Tips = Always or a critical prompt up never times the stack out.
+            float inactivityAlpha = PromptPrefabReplay.IdleAlpha(inactiveFor, _stackHasAvailableAction, ControlTipsVisibility.Pinned);
             // Settled alpha is the common case (fully faded in, or fully faded out on inactivity);
             // a repeated CanvasGroup write dirties every graphic under it for nothing.
-            SetPromptCanvasAlpha(entranceAlpha * inactivityAlpha);
+            SetPromptCanvasAlpha(entranceAlpha, inactivityAlpha);
         }
 
         private static bool BeginInitialFadeForCurrentSceneIfNeeded()
@@ -487,7 +616,7 @@ namespace Y4NGZUI
                 ?? StartOfRound.Instance?.localPlayerController;
             if (player == null || !player.isPlayerControlled || HUDManager.Instance == null)
             {
-                SetPromptCanvasAlpha(0f);
+                SetPromptCanvasAlpha(0f, 1f);
                 return false;
             }
 
@@ -496,17 +625,21 @@ namespace Y4NGZUI
             _lastActivitySignature = int.MinValue;
             _activitySignatureInitialized = false;
             WakePromptPresentation();
-            SetPromptCanvasAlpha(0f);
+            SetPromptCanvasAlpha(0f, 1f);
             return true;
         }
 
         /// <summary>
-        /// Single writer for the overlay canvas alpha so the change guard can never go stale.
+        /// Single writer for the overlay canvas alpha, the product of the entrance and inactivity fades, so the change
+        /// guard can never go stale. Each call keeps the two fades, written or not.
         /// </summary>
-        private static void SetPromptCanvasAlpha(float alpha)
+        private static void SetPromptCanvasAlpha(float entrance, float idle)
         {
             if (_promptCanvasGroup == null)
                 return;
+            _entranceAlpha = entrance;
+            _idleAlpha = idle;
+            float alpha = entrance * idle;
             if (Mathf.Approximately(_lastAppliedCanvasAlpha, alpha))
                 return;
 
@@ -722,7 +855,8 @@ namespace Y4NGZUI
 
         private static string ResolveCursorText(string rawCursorText)
         {
-            if (_cursorTipOverride == null || string.IsNullOrWhiteSpace(rawCursorText))
+            // #1614 (S2): a Stock owner keeps vanilla's cursor tip; the stored override applies again under another owner.
+            if (_cursorTipOverride == null || _usesStockColumn || string.IsNullOrWhiteSpace(rawCursorText))
                 return rawCursorText;
 
             return _cursorTipOverride;
@@ -768,14 +902,27 @@ namespace Y4NGZUI
         private static void RefreshPromptOverlay(string cursorText)
         {
             EnsurePromptOverlay();
+            RefreshBindings();
+            // #1614 (S2): vanilla's column recomposes with the rows, whether or not the host exists.
+            ComposeStockColumn();
             if (_promptLines == null)
                 return;
 
             int lineCount = BuildPromptLines(cursorText, _cachedPromptLines);
+            _cachedPromptLineCount = lineCount;
+            for (int i = 0; i < _cachedPromptRows.Length; i++)
+                _cachedPromptRows[i] = ControlTipBindingGlyphs.Describe(_cachedPromptLines[i]);
+            if (Composer.CursorLine)
+                _cachedPromptRows[0] = _cachedPromptRows[0].AsCursor();
             int signature = BuildPromptSignature(_cachedPromptLines, lineCount);
             bool textChanged = signature != _lastPromptSignature;
             if (textChanged)
                 _lastPromptSignature = signature;
+            if (signature != _idleRowSignature)
+            {
+                _idleRowSignature = signature;
+                IdleRow.Wake();
+            }
 
             bool visibleSetChanged = false;
             for (int i = 0; i < _promptLines.Length; i++)
@@ -808,121 +955,118 @@ namespace Y4NGZUI
 
         private static int BuildPromptLines(string cursorText, string[] output)
         {
-            for (int i = 0; i < output.Length; i++)
-                output[i] = string.Empty;
+            PruneExternalPromptSources();
+            PromptCompositionInput input = BuildCompositionInput(cursorText);
+            return Composer.Compose(in input, output, out _stackHasAvailableAction);
+        }
 
-            int count = 0;
-            // E12: reset per build; every branch below that contributes an actionable line sets it.
-            _stackHasAvailableAction = false;
-
-            string cursor = NormalizePromptText(cursorText);
-            if (!string.IsNullOrWhiteSpace(cursor))
-            {
-                // The vanilla cursor tip is written only while something interactable is under the
-                // crosshair, so its presence *is* "the action is still available".
-                _stackHasAvailableAction = true;
-                AddPromptLine(output, ref count, cursor);
-            }
-
-            // Poltergeist's expanded spectator controls contain eleven meaningful lines.
-            // Keep them ahead of generic control-tip producers so the twelve-line budget can
-            // always hold the interaction cursor plus the complete active control set.
-            AppendExternalPromptLines(output, ref count);
-
+        // #1614 (S2): the rows and the stock column compose from one input, so both read the same sources.
+        private static PromptCompositionInput BuildCompositionInput(string cursorText)
+        {
             HUDManager hud = HUDManager.Instance;
-            if (hud != null && hud.controlTipLines != null)
+            return new PromptCompositionInput
             {
-                for (int i = 0; i < hud.controlTipLines.Length && count < MaxPromptLines; i++)
-                {
-                    TextMeshProUGUI controlLine = hud.controlTipLines[i];
-                    if (controlLine == null)
-                        continue;
-
-                    string text = NormalizePromptText(controlLine.text);
-                    if (string.IsNullOrWhiteSpace(text))
-                        continue;
-                    if (_weaponPromptsSuppressed && IsHeldWeaponPrompt(text))
-                        continue;
-                    if (!string.IsNullOrWhiteSpace(text))
-                        AddPromptLine(output, ref count, text);
-                }
-            }
-
-            int beforePersistent = count;
-            AppendPersistentPromptLines(output, ref count);
-            // A persistent prompt is registered by its producer while the action is offered and
-            // cleared the moment it is not, so anything it contributed is still available.
-            if (count > beforePersistent)
-                _stackHasAvailableAction = true;
-
-            string optionalPlayerMenuPrompt = null;
-            if (_playerMenuPromptProvider != null)
-            {
-                try { optionalPlayerMenuPrompt = _playerMenuPromptProvider(); }
-                catch (Exception e)
-                {
-                    // A throwing provider still must not break the prompt stack, but a silent
-                    // per-tick swallow hid real faults; report it once per provider install.
-                    if (!_playerMenuPromptProviderFaulted)
-                    {
-                        _playerMenuPromptProviderFaulted = true;
-                        UiPlugin.Log?.LogDebug(
-                            $"Player-menu prompt provider threw and is being ignored: {e.Message}");
-                    }
-                }
-            }
-            if (!string.IsNullOrWhiteSpace(optionalPlayerMenuPrompt))
-            {
-                _stackHasAvailableAction = true;
-                AddPromptLine(output, ref count, optionalPlayerMenuPrompt);
-            }
-
-            int beforePostPlayerMenu = count;
-            AppendPostPlayerMenuPromptLines(output, ref count);
-            // Producer blocks are registered and unregistered around the state they describe, on
-            // the same contract as a persistent prompt.
-            if (count > beforePostPlayerMenu)
-                _stackHasAvailableAction = true;
-
-            return count;
+                Owner = HudSurfaceOwnership.OwnerOf(HudSurface.ControlTips),
+                Cursor = cursorText,
+                External = _externalPromptSources,
+                Raw = hud != null ? hud.controlTipLines : null,
+                Provenance = TipProvenance,
+                Frame = Time.frameCount,
+                Persistent = _persistentPromptLines,
+                PlayerMenu = PlayerMenuPrompt,
+                PostKeys = _postPlayerMenuPromptKeys,
+                PostBlocks = _postPlayerMenuPromptBlocks,
+                SuppressWeaponPrompts = _weaponPromptsSuppressed,
+                HideRawControlTips = ControlTipsVisibility.HidesTips,
+            };
         }
 
-        private static void AppendPersistentPromptLines(string[] lines, ref int count)
+        /// <summary>
+        /// #1614 (S2): the producer lines for vanilla's own column while ControlTips is Stock (none under any other
+        /// owner), on the rows' own recomposition triggers. <see cref="SyncStockTipLines"/> places them.
+        /// </summary>
+        private static void ComposeStockColumn()
         {
-            if (_persistentPromptLines.Count == 0 || count >= MaxPromptLines)
-                return;
-
-            foreach (KeyValuePair<string, string> pair in _persistentPromptLines)
-            {
-                if (count >= MaxPromptLines)
-                    return;
-
-                if (!string.IsNullOrWhiteSpace(pair.Value))
-                    AddPromptLine(lines, ref count, pair.Value);
-            }
+            PromptCompositionInput input = BuildCompositionInput(null);
+            _stockColumnLineCount = Composer.ComposeStockColumn(in input, _stockColumnLines);
         }
 
-        private static void AppendPostPlayerMenuPromptLines(string[] lines, ref int count)
+        /// <summary>
+        /// #1614 (S2): keeps the composed producer lines in vanilla's column while ControlTips is Stock, none while the
+        /// presentation is hidden. <paramref name="vanillaWrite"/>: called right after vanilla's control-tip writer or
+        /// HUD Start. Every local frame: allocation-free, and write-free once the lines are in place. True when it wrote.
+        /// </summary>
+        private static bool SyncStockTipLines(HUDManager hud, bool vanillaWrite)
         {
-            if (_postPlayerMenuPromptKeys.Count == 0 || count >= MaxPromptLines)
-                return;
+            if (!_usesStockColumn)
+                return false;
+            return StockTipLines.Sync(hud != null ? hud.controlTipLines : null, _stockColumnLines,
+                _presentationVisible ? _stockColumnLineCount : 0, vanillaWrite);
+        }
 
-            for (int k = 0; k < _postPlayerMenuPromptKeys.Count; k++)
+        /// <summary>
+        /// #1614 (S2): keeps vanilla's stock lines clear of Contracted's reserved edge while ControlTips is Stock and
+        /// they show (not under Minimal); authored positions under every other owner or type. Every local frame,
+        /// allocation-free, write-free once settled.
+        /// </summary>
+        private static void SyncStockColumnOffset(HUDManager hud)
+        {
+            bool applies = PromptStockColumnPolicy.Applies(HudSurfaceOwnership.OwnerOf(HudSurface.ControlTips),
+                VanillaTooltipSettings.Current, UiThemeState.CurrentHudTheme);
+            StockColumnOffset.Tick(hud != null ? hud.controlTipLines : null, applies,
+                applies ? ContractHudLayoutBridge.GetStackedPromptTop() : 0f);
+        }
+
+        /// <summary>
+        /// #1614 (S2): the producer lines leave vanilla's column and its lines get their authored positions back while
+        /// they are alive; a gone HUD only forgets them.
+        /// </summary>
+        private static void ReleaseStockColumn(HUDManager hud)
+        {
+            TextMeshProUGUI[] lines = hud != null ? hud.controlTipLines : null;
+            if (lines != null)
+                StockTipLines.Release(lines);
+            else
+                StockTipLines.Forget();
+            StockColumnOffset.Release(lines);
+            _stockColumnLineCount = 0;
+        }
+
+        /// <summary>
+        /// #1614 (S2): hands the source texts back as they were before the overlay restyled them: the cursor tip's and
+        /// each spectator-controls text's captured look and own visibility, with the held list emptied.
+        /// The next restyle (under another owner) captures again before it writes.
+        /// </summary>
+        private static void RestoreSourceStyles()
+        {
+            SourceStyles.RestoreAll();
+            _externalPromptSources.Clear();
+            _activePoltergeistPromptSource = null;
+            _lastStyledCursorTip = null;
+            _lastStyledCursorAccent = default(Color);
+        }
+
+        private static string ResolvePlayerMenuPrompt()
+        {
+            if (_playerMenuPromptProvider == null)
+                return null;
+            try { return _playerMenuPromptProvider(); }
+            catch (Exception e)
             {
-                if (count >= MaxPromptLines)
-                    return;
-                if (!_postPlayerMenuPromptBlocks.TryGetValue(_postPlayerMenuPromptKeys[k], out string[] block))
-                    continue;
-
-                for (int i = 0; i < block.Length; i++)
+                // A throwing optional provider must not break the stack; report once per install.
+                if (!_playerMenuPromptProviderFaulted)
                 {
-                    if (count >= MaxPromptLines)
-                        return;
-
-                    AddPromptLine(lines, ref count, block[i]);
+                    _playerMenuPromptProviderFaulted = true;
+                    UiPlugin.Log?.LogDebug(
+                        $"Player-menu prompt provider threw and is being ignored: {e.Message}");
                 }
+                return null;
             }
         }
+
+        // #1523 (H1): the stack writes bindings as vanilla does, with no key caps, themed or not.
+        private static string RewriteRawControlTip(string text)
+            => ControlTipBindingGlyphs.Rewrite(text);
 
         private static void RefreshExternalPromptSources()
         {
@@ -943,6 +1087,8 @@ namespace Y4NGZUI
                     _promptDirty = true;
                 }
 
+                // #1614 (S2): its own look is captured before the first restyle.
+                SourceStyles.Capture(poltergeistSource);
                 ApplyTextStyle(poltergeistSource, HUDManager.Instance, TextAlignmentOptions.TopRight, flatten: false);
                 if (poltergeistSource.enabled)
                     poltergeistSource.enabled = false;
@@ -1002,6 +1148,8 @@ namespace Y4NGZUI
                 if (!IsExternalPromptSource(text))
                     continue;
 
+                // #1614 (S2): its own look is captured before the first restyle.
+                SourceStyles.Capture(text);
                 ApplyTextStyle(text, HUDManager.Instance, TextAlignmentOptions.TopRight, flatten: false);
                 text.enabled = false;
                 _externalPromptSources.Add(text);
@@ -1094,12 +1242,9 @@ namespace Y4NGZUI
             return player != null && player.isPlayerDead;
         }
 
-        private static void AppendExternalPromptLines(string[] lines, ref int count)
+        private static void PruneExternalPromptSources()
         {
-            if (_externalPromptSources.Count == 0 || count >= MaxPromptLines)
-                return;
-
-            for (int i = _externalPromptSources.Count - 1; i >= 0 && count < MaxPromptLines; i--)
+            for (int i = _externalPromptSources.Count - 1; i >= 0; i--)
             {
                 TextMeshProUGUI source = _externalPromptSources[i];
                 if (!IsExternalPromptSource(source))
@@ -1108,28 +1253,12 @@ namespace Y4NGZUI
                     _promptDirty = true;
                     continue;
                 }
-
                 if (source.enabled)
                     source.enabled = false;
-
-                string text = source.text;
-                if (string.IsNullOrWhiteSpace(text))
-                    continue;
-
-                string[] sourceLines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-                foreach (string sourceLine in sourceLines)
-                {
-                    if (count >= MaxPromptLines)
-                        break;
-
-                    string normalized = NormalizePromptText(sourceLine);
-                    if (!string.IsNullOrWhiteSpace(normalized))
-                        AddPromptLine(lines, ref count, normalized);
-                }
             }
         }
 
-        private static void EnsurePromptOverlay()
+        private static void EnsureSubscriptions()
         {
             if (!_motionSubscribed)
             {
@@ -1148,11 +1277,28 @@ namespace Y4NGZUI
             if (!_themeSubscribed)
             {
                 UiTheme.ThemeChanged += OnThemeChanged;
+                HudSurfaceOwnership.OwnershipChanged += OnOwnershipChanged;
+                HudThemePackages.Changed += OnHudThemePackagesChanged;
                 _themeSubscribed = true;
             }
+            if (!_controlTipsSubscribed)
+            {
+                HudCriticalPrompt.Changed += OnControlTipsVisibilityChanged;
+                ControlTipsVisibility.SettingsChanged += OnControlTipsVisibilityChanged;
+                _controlTipsSubscribed = true;
+            }
+            ControlTipsNeverHold.Initialize();
+            ControlTipBindingGlyphs.Initialize();
+        }
 
-            if (_promptLines != null)
+        private static void EnsurePromptOverlay()
+        {
+            EnsureSubscriptions();
+
+            if (_promptLines != null && _promptCanvasObject != null)
                 return;
+            _promptLines = null;
+            _lastPromptSignature = int.MinValue;
 
             if (_promptCanvasObject == null)
             {
@@ -1183,14 +1329,19 @@ namespace Y4NGZUI
                 _safeAreaValid = false;
                 RefreshSafeAreaIfNeeded();
 
-                _promptCanvasGroup = _promptCanvasObject.AddComponent<CanvasGroup>();
-                _promptCanvasGroup.interactable = false;
-                _promptCanvasGroup.blocksRaycasts = false;
+                // Preserve a host group for external dimmers; only the text-root group carries
+                // prompt inactivity/entrance fades, so a live hold never fades with ambient tips.
+                CanvasGroup hostGroup = _promptCanvasObject.AddComponent<CanvasGroup>();
+                hostGroup.interactable = false;
+                hostGroup.blocksRaycasts = false;
 
                 var rootObject = new GameObject("PromptMotionRoot", typeof(RectTransform));
                 rootObject.layer = _promptCanvasObject.layer;
                 rootObject.transform.SetParent(_promptCanvasObject.transform, false);
                 _promptRoot = rootObject.GetComponent<RectTransform>();
+                _promptCanvasGroup = rootObject.AddComponent<CanvasGroup>();
+                _promptCanvasGroup.interactable = false;
+                _promptCanvasGroup.blocksRaycasts = false;
                 _promptRoot.anchorMin = Vector2.zero;
                 _promptRoot.anchorMax = Vector2.one;
                 // Keep the top-right screen anchor fixed while scaling the authored layout.
@@ -1233,9 +1384,343 @@ namespace Y4NGZUI
             ApplyPromptRootPosition();
         }
 
+        internal static bool BlocksPresetTint(Graphic graphic)
+        {
+            if (graphic == null)
+                return false;
+            bool promptSubtree = _promptCanvasObject != null
+                && graphic.transform.IsChildOf(_promptCanvasObject.transform);
+            HUDManager hud = HUDManager.Instance;
+            bool controlTipTarget = hud != null && graphic == hud.holdInteractionFillAmount;
+            TextMeshProUGUI[] tips = hud != null ? hud.controlTipLines : null;
+            if (!promptSubtree && !controlTipTarget && tips != null)
+            {
+                for (int i = 0; i < tips.Length; i++)
+                {
+                    if (graphic != tips[i])
+                        continue;
+                    controlTipTarget = true;
+                    break;
+                }
+            }
+            return PromptPresentationPolicy.BlocksPresetTint(promptSubtree, controlTipTarget,
+                HudSurfaceOwnership.OwnerOf(HudSurface.ControlTips));
+        }
+
         private static void OnThemeChanged(HudColorPreset ignored)
         {
             RefreshTheme();
+        }
+
+        private static void OnOwnershipChanged()
+        {
+            SyncControlTipOwnership(HUDManager.Instance);
+            if (_promptLines != null)
+            {
+                PlayerControllerB player = ResolveLocalPlayer();
+                RefreshPromptOverlay(player != null && player.cursorTip != null
+                    ? ResolveCursorText(player.cursorTip.text) : null);
+            }
+        }
+
+        /// <summary>
+        /// Control Tips changed what the stack shows: the mode, or a critical prompt going up or down, which lifts Never
+        /// and holds the inactivity fade. Recomposed on the next tick, as activity, so the quiet time starts over when the
+        /// prompt ends.
+        /// </summary>
+        private static void OnControlTipsVisibilityChanged()
+        {
+            _promptDirty = true;
+            WakePromptPresentation();
+        }
+
+        /// <summary>
+        /// #1631 (SB1): the ControlTips ownership step inside the Vanilla tooltip pose, which hands the stock lines
+        /// back before it (Vanilla to a theme: before the stock claim and the theme slot bind) and poses them
+        /// after it (a theme to Vanilla: once the themed view released).
+        /// </summary>
+        private static void SyncControlTipOwnership(HUDManager hud)
+        {
+            VanillaTips.Sync(hud, ThemedControlTipOwnership);
+        }
+
+        private static void SyncThemedControlTipOwnership(HUDManager hud)
+        {
+            HudSurfaceOwner owner = HudSurfaceOwnership.OwnerOf(HudSurface.ControlTips);
+            // #1614 (S2): the Stock edge first, so the producer lines leave vanilla's column before the stock claims, a
+            // theme or the stack read it, and the source texts are vanilla's again before a Stock frame runs.
+            SyncStockColumnOwnership(hud, PromptPresentationPolicy.UsesStockColumn(owner));
+            bool owned = PromptPresentationPolicy.IncludesRawControlTips(owner);
+            // #1523 (H1): ownership loss releases the theme before the stock claims are released.
+            if (!owned)
+            {
+                ThemeSlot.Unbind();
+                CursorSuppression.Release();
+            }
+            StockPresentation.Sync(hud, owned);
+            if (owned == _ownsControlTips)
+                return;
+            _ownsControlTips = owned;
+            _lastPromptSignature = int.MinValue;
+            _lastSourceSignature = int.MinValue;
+            _lastActivitySignature = int.MinValue;
+            _activitySignatureInitialized = false;
+            _promptDirty = true;
+            if (!owned)
+                HoldRing.Hide();
+        }
+
+        /// <summary>
+        /// #1614 (S2): the Stock edge of ControlTips. Turning Stock hands the cursor tip and the spectator controls back
+        /// with their own look and drops the stack's available action; leaving Stock takes the producer lines out of
+        /// vanilla's column and puts its lines back at their authored positions (after the tooltip pose handed its
+        /// snapshot back, before the stock claims) before the new owner composes or mirrors it. Either edge recomposes
+        /// on this tick.
+        /// </summary>
+        private static void SyncStockColumnOwnership(HUDManager hud, bool stock)
+        {
+            if (stock == _usesStockColumn)
+                return;
+            _usesStockColumn = stock;
+            if (stock)
+            {
+                RestoreSourceStyles();
+                _wasDeadOrSpectating = false;
+                _externalSourceStableScans = 0;
+                _nextExternalSourceScanAt = 0f;
+                _stackHasAvailableAction = false;
+            }
+            else
+            {
+                ReleaseStockColumn(hud);
+            }
+            _lastPromptSignature = int.MinValue;
+            _lastSourceSignature = int.MinValue;
+            _promptDirty = true;
+            _nextTickAt = 0f;
+        }
+
+        /// <summary>
+        /// #1523 (H1): binds the ControlTips theme slot to the prompt host while Y4NGZUI owns
+        /// ControlTips, the host exists and the active package renders ControlTips; unbinds otherwise.
+        /// Per frame: reference and int compares only while settled.
+        /// </summary>
+        private static void SyncThemeSlot()
+        {
+            // #1523 (S10): a theme switch hands vanilla's cursor icon and hold outline back before the next
+            // theme attaches, so its own CanvasGroups can go on them in this same call.
+            CursorSuppression.ReleaseOnThemeSwitch();
+            Transform host = _promptCanvasObject != null ? _promptCanvasObject.transform : null;
+            if (!PromptPresentationPolicy.BindsThemeSlot(HudSurfaceOwnership.OwnerOf(HudSurface.ControlTips),
+                    host != null, HudThemePackages.RendererFor(HudSurface.ControlTips) != null))
+            {
+                ThemeSlot.Unbind();
+                CursorSuppression.Release();
+                return;
+            }
+
+            if (!ReferenceEquals(ThemeSlot.Root, host))
+            {
+                // #1631 (SB1): the bind point. The stock lines carry their authored pose before a view binds.
+                VanillaTips.StandDown();
+                ThemeSlot.Bind(host);
+            }
+            else
+                ThemeSlot.SyncIfChanged();
+        }
+
+        private static void OnHudThemePackagesChanged()
+        {
+            SyncThemeSlot();
+            if (!ThemeSlot.IsThemed)
+                RefreshTheme();
+        }
+
+        /// <summary>#1523 (H1): true for the prompt host the ControlTips slot binds.</summary>
+        internal static bool IsPromptHost(Transform root) =>
+            root != null && _promptCanvasObject != null && root == _promptCanvasObject.transform;
+
+        /// <summary>#1523 (S10): the ControlTips prefab on the theme slot; null while no prefab draws the stack.</summary>
+        private static IHudControlTipsView PromptPrefabView => ThemeSlot.Attachment as IHudControlTipsView;
+
+        /// <summary>
+        /// #1523 (S10): the parent a ControlTips prefab goes under in place of the prompt host, which its stock
+        /// claim hides: one host stretched over <paramref name="layer"/> (the gameplay host's ControlTips prefab
+        /// layer over the 16:9 box), made again for a new layer; null while there is no layer.
+        /// </summary>
+        internal static Transform PrefabHost(Transform layer)
+        {
+            if (layer == null)
+                return null;
+            if (_prefabHost != null && _prefabHost.parent == layer)
+                return _prefabHost;
+
+            if (_prefabHost != null)
+                UnityEngine.Object.Destroy(_prefabHost.gameObject);
+            var hostObject = new GameObject("Y4NGZUI_PromptPrefabHost", typeof(RectTransform));
+            hostObject.layer = layer.gameObject.layer;
+            _prefabHost = hostObject.GetComponent<RectTransform>();
+            _prefabHost.SetParent(layer, false);
+            VanillaHudCanvasHost.Stretch(_prefabHost);
+            _prefabColumnInitialized = false;
+            _prefabColumnVelocity = 0f;
+            _appliedPrefabHostOffset = float.NaN;
+            return _prefabHost;
+        }
+
+        /// <summary>
+        /// #1882 (R2b): the ControlTips prefab instance whose lines <see cref="ReplayPrefabView"/> writes with HUD opacity,
+        /// from its first replay of the bound view on (the host's last child, where the renderer puts a fresh one), for HUD
+        /// opacity's rescale of the lines and of what a holder saved for them; null otherwise. Never makes a host.
+        /// </summary>
+        internal static Transform OpacityLines
+        {
+            get
+            {
+                IHudControlTipsView view = PromptPrefabView;
+                if (view == null || !ReferenceEquals(view, _opacityView) || _prefabHost == null)
+                    return null;
+                int count = _prefabHost.childCount;
+                return count > 0 ? _prefabHost.GetChild(count - 1) : null;
+            }
+        }
+
+        /// <summary>
+        /// #1523 (S10): the one replay into a ControlTips prefab on the theme slot, every visible frame once
+        /// the presentation frame settled the overlay's alpha: the composed lines whose wrapped rows fit the row
+        /// budget, with the entrance and inactivity alpha as the Idle Fade "Control tips" row shows them (stepped here on
+        /// the seconds since the overlay's last activity, woken when the composed lines change, cleared while no view
+        /// draws, on a new view and while the HUD is hidden), those seconds, the cursor at vanilla's icon, its hold sample
+        /// and the cursor text.
+        /// Allocation-free.
+        /// </summary>
+        private static void ReplayPrefabView(HUDManager hud, PlayerControllerB player)
+        {
+            IHudControlTipsView view = PromptPrefabView;
+            if (view == null)
+            {
+                IdleRow.Clear();
+                return;
+            }
+
+            // #1882 (R2b): a bound view's first replay starts the drive of its instance's lines, which may have waited for
+            // it (a theme switch binds outside Tick, and Tick does not replay while the HUD is hidden): their alphas and
+            // what a hold saved for them carried no HUD opacity until now.
+            if (!ReferenceEquals(view, _opacityView))
+            {
+                _opacityView = view;
+                HudOpacity.BeginCarryingLines(OpacityLines);
+                IdleRow.Clear();
+            }
+
+            RectTransform host = _prefabHost != null ? _prefabHost : null;
+            float boxHeight = PromptPrefabReplay.AuthoredBoxHeight;
+            if (host != null)
+            {
+                boxHeight = host.rect.height;
+                UpdatePrefabColumn(host);
+            }
+            int budget = PromptPrefabReplay.RowBudget(_prefabColumnTop, boxHeight);
+
+            Image icon = player != null ? player.cursorIcon : null;
+            PromptCursorState cursor = PromptCursorState.Hidden;
+            if (icon != null)
+            {
+                InteractTrigger trigger = player.hoveringOverTrigger;
+                bool hovering = trigger != null;
+                cursor = PromptPresentationPolicy.CursorState(
+                    icon.isActiveAndEnabled,
+                    CombatReticleHud.SuppressesVanillaCursor,
+                    hovering,
+                    hovering && trigger.interactable,
+                    hovering && icon.sprite == trigger.disabledHoverIcon);
+                if (cursor != PromptCursorState.Hidden && host != null)
+                {
+                    // The prefab root is stretched over the host with its Cursor anchored at the centre, so the
+                    // icon's centre in the host's space, from the host's centre, is the Cursor's anchored point;
+                    // the host's column offset is in that transform already.
+                    RectTransform source = icon.rectTransform;
+                    Vector3 local = host.InverseTransformPoint(source.TransformPoint(source.rect.center));
+                    _prefabCursorPoint = new Vector2(local.x, local.y) - host.rect.center;
+                }
+            }
+
+            HoldRingSample hold = HoldRingSource.Sample(hud, _ownsControlTips, true,
+                StockPresentation.HoldSourceAlpha(hud, _hostCanvas != null ? _hostCanvas.transform : null));
+            // The lines take HUD opacity, once, over the two fades as the Idle Fade "Control tips" row shows them; the cursor
+            // tip and the hold ring take neither. Until the canvas alpha's first write (-1) both fades read 0, so the lines
+            // stay hidden.
+            bool written = _lastAppliedCanvasAlpha >= 0f;
+            float entrance = written ? _entranceAlpha : 0f;
+            float idle = written ? _idleAlpha : 0f;
+            float quiet = PromptPrefabReplay.QuietSeconds(_lastActivityAt, Time.unscaledTime);
+            IdleRow.Step(Time.unscaledDeltaTime, quiet, TipsLayerAlpha(), _cachedPromptLineCount);
+            PromptPrefabReplay.Replay(view, PrefabLineRows, _cachedPromptLines, _cachedPromptRows, _cachedPromptLineCount,
+                budget, PromptPrefabReplay.LineAlpha(entrance, idle, IdleRow), entrance, idle, quiet, cursor,
+                _prefabCursorPoint, hold, _cursorText);
+        }
+
+        /// <summary>The ControlTips prefab layer's alpha, the gate a theme's tips hide and show by; 1 without the layer.</summary>
+        internal static float TipsLayerAlpha()
+        {
+            CanvasGroup layer = GameplayHudHost.PrefabLayerGroup(HudSurface.ControlTips);
+            return layer != null ? layer.alpha : 1f;
+        }
+
+        /// <summary>
+        /// #1523 (S10): moves the prefab host down so <c>Lines</c> starts at the prefab column's top: its
+        /// authored top, or the shared stack's reservation below it, pushed down at once and compacted eased,
+        /// as the overlay's own column. Writes only on a change.
+        /// </summary>
+        private static void UpdatePrefabColumn(RectTransform host)
+        {
+            float target = PromptPrefabReplay.ColumnTop(ContractHudLayoutBridge.GetStackedPromptTop(),
+                VanillaHudCanvasHost.ReferenceScaleRatio(_hostCanvas), PrefabBoxTopInset(host));
+            if (!_prefabColumnInitialized)
+            {
+                _prefabColumnTop = target;
+                _prefabColumnVelocity = 0f;
+                _prefabColumnInitialized = true;
+            }
+            else
+            {
+                StepStackTop(ref _prefabColumnTop, ref _prefabColumnVelocity, target);
+            }
+
+            float offset = _prefabColumnTop - PromptPrefabReplay.LinesTop;
+            if (Mathf.Abs(offset - _appliedPrefabHostOffset) <= 0.0001f)
+                return;
+            _appliedPrefabHostOffset = offset;
+            host.anchoredPosition = new Vector2(0f, -offset);
+        }
+
+        // How far the 16:9 box (the host's parent layer) starts below the canvas's top, in canvas units, as the box
+        // lays out without the HUD scale: 0 unless a narrower screen letter-boxes it. #1882 (R2b): Contracted's card
+        // shrinks with the stock HUD box, so its reservation is a place in the box; with the inset the box had at
+        // scale 1, the column keeps that same place in the prefab layer the HUD scale shrinks with it.
+        private static float PrefabBoxTopInset(RectTransform host)
+        {
+            RectTransform box = host.parent as RectTransform;
+            RectTransform canvas = _hostCanvas != null ? _hostCanvas.transform as RectTransform : null;
+            if (box == null || canvas == null)
+                return 0f;
+            Rect rect = box.rect;
+            Vector3 top = canvas.InverseTransformPoint(box.TransformPoint(new Vector3(rect.center.x, rect.yMax, 0f)));
+            return HudScaleGeometry.LayoutTopInset(canvas.rect.yMax - top.y, rect.yMax, HudScale.PrefabLayerScale);
+        }
+
+        private static void RefreshBindings()
+        {
+            IngamePlayerSettings settings = IngamePlayerSettings.Instance;
+            bool controller = StartOfRound.Instance != null
+                && StartOfRound.Instance.localPlayerUsingController;
+            if (ControlTipBindingGlyphs.Refresh(
+                settings != null && settings.playerInput != null ? settings.playerInput.actions : null,
+                controller))
+            {
+                _promptDirty = true;
+                _lastPromptSignature = int.MinValue;
+            }
         }
 
         private static void UpdateStackLayoutFrame()
@@ -1256,25 +1741,30 @@ namespace Y4NGZUI
                 _stackTopVelocity = 0f;
                 _stackLayoutInitialized = true;
             }
-            else if (targetTop > _currentStackTop)
-            {
-                // Follow downward growth directly so the stack gap can never
-                // collapse. Upward compaction remains eased below.
-                _currentStackTop = targetTop;
-                _stackTopVelocity = 0f;
-            }
             else
             {
-                _currentStackTop = Mathf.SmoothDamp(
-                    _currentStackTop,
-                    targetTop,
-                    ref _stackTopVelocity,
-                    StackLayoutSmoothTime,
-                    Mathf.Infinity,
-                    Mathf.Max(0.0001f, Time.unscaledDeltaTime));
+                StepStackTop(ref _currentStackTop, ref _stackTopVelocity, targetTop);
             }
 
             ApplyPromptRootPosition();
+        }
+
+        // Follow downward growth directly so the stack gap can never collapse; upward compaction is eased.
+        private static void StepStackTop(ref float current, ref float velocity, float target)
+        {
+            if (target > current)
+            {
+                current = target;
+                velocity = 0f;
+                return;
+            }
+            current = Mathf.SmoothDamp(
+                current,
+                target,
+                ref velocity,
+                StackLayoutSmoothTime,
+                Mathf.Infinity,
+                Mathf.Max(0.0001f, Time.unscaledDeltaTime));
         }
 
         /// <summary>
@@ -1324,6 +1814,8 @@ namespace Y4NGZUI
                 LayoutPromptLines();
 
             ApplyPromptRootPosition();
+            // #1523 (H1): the theme re-measures its hairline strokes for the new canvas.
+            ThemeSlot.Refresh();
         }
 
         /// <summary>#822: the host must stay before the pause menu's node even if something else
@@ -1356,6 +1848,7 @@ namespace Y4NGZUI
             _promptRoot.localScale = Vector3.one * ratio;
             _promptRootPositionApplied = false;
             ApplyPromptRootPosition();
+            ThemeSlot.Refresh();
         }
 
         private static void ApplyPromptRootPosition()
@@ -1447,11 +1940,49 @@ namespace Y4NGZUI
                 rect.anchoredPosition = new Vector2(-right, -baseTop - cursor);
                 cursor += height + PromptLineGap;
             }
+            _promptStackHeight = cursor;
         }
 
         private static float ResolvePromptStackTop()
         {
-            return Mathf.Max(EffectivePromptBaseTop, ContractHudLayoutBridge.GetStackedPromptTop());
+            return PromptPresentationPolicy.StackTop(
+                EffectivePromptBaseTop, ScreenReservedTop());
+        }
+
+        /// <summary>
+        /// #1631 (SB1): Minimal's first tooltip row, right below the stack's laid-out rows (the stack top while it
+        /// is empty), never above the resting top or Contracted's reservation. Follows the stack live.
+        /// </summary>
+        private static float ResolveVanillaTipsTop() => VanillaTooltipPolicy.MinimalTop(
+            ScreenReservedTop(),
+            _promptLines != null && _promptRoot != null ? _currentStackTop + _promptStackHeight : 0f);
+
+        // #1882 (R2b): Contracted's reservation as an edge on the screen, for this overlay's own stack and Minimal's
+        // labels, whose host the HUD scale does not shrink. The card is a child of the stock HUD box, which the HUD scale
+        // shrinks about its pivot, so the edge moves with it. At scale 1 this is the reservation, read without measuring.
+        private static float ScreenReservedTop()
+        {
+            float reserved = ContractHudLayoutBridge.GetStackedPromptTop();
+            float scale = HudScale.StockBoxScale;
+            if (scale == 1f || !(reserved > 0f))
+                return reserved;
+            HUDManager hud = HUDManager.Instance;
+            GameObject box = hud != null ? hud.HUDContainer : null;
+            if (box == null)
+                return reserved;
+            Camera camera = _hostCanvas != null && _hostCanvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? _hostCanvas.worldCamera
+                : null;
+            float pivot = PromptStockColumnPolicy.ColumnTop1080(
+                RectTransformUtility.WorldToScreenPoint(camera, box.transform.position).y, Screen.height);
+            return HudScaleGeometry.ReservedEdge(reserved, pivot, scale);
+        }
+
+        /// <summary>#1631 (SB1): the prompt host Minimal's tooltip labels go under, made if it is missing.</summary>
+        private static Transform ResolveVanillaTipsHost()
+        {
+            EnsurePromptOverlay();
+            return _promptCanvasObject != null ? _promptCanvasObject.transform : null;
         }
 
         private static string FlattenToSingleLine(string text)
@@ -1463,48 +1994,26 @@ namespace Y4NGZUI
 
         private static string NormalizePromptText(string text)
         {
+            if (string.IsNullOrEmpty(text))
+                return text;
+            if (_normalizedPromptText.TryGetValue(text, out string cached))
+                return cached;
+
             string normalized = FlattenToSingleLine(text);
-            if (string.IsNullOrWhiteSpace(normalized))
-                return normalized;
-
-            normalized = normalized.Trim();
-
-            if (normalized.Contains("Open Emote") || normalized.Contains("Emote Radial") || normalized.Contains("Emote Menu"))
-                return "Emote Wheel : [`]";
-
+            if (!string.IsNullOrWhiteSpace(normalized))
+            {
+                normalized = normalized.Trim();
+                if (normalized.Contains("Open Emote") || normalized.Contains("Emote Radial")
+                    || normalized.Contains("Emote Menu"))
+                    normalized = "Emote Wheel : [`]";
+            }
+            // Bound producer-controlled text retention; unchanged authored tips never rebuild.
+            if (_normalizedPromptText.Count >= 256)
+                _normalizedPromptText.Clear();
+            _normalizedPromptText[text] = normalized;
             return normalized;
         }
 
-        private static void ApplyHudSourceStyleIfNeeded(HUDManager hud, bool force = false)
-        {
-            if (hud == null || hud.controlTipLines == null)
-                return;
-
-            Color accent = Y4ngzUiStyle.CurrentAccentColor;
-            bool restyle = force
-                || _lastStyledHud != hud
-                || _lastStyledControlTipLines != hud.controlTipLines
-                || _lastStyledHudAccent != accent;
-
-            for (int i = 0; i < hud.controlTipLines.Length; i++)
-            {
-                TextMeshProUGUI line = hud.controlTipLines[i];
-                if (line == null)
-                    continue;
-
-                if (restyle)
-                    ApplyTextStyle(line, hud, TextAlignmentOptions.Left);
-                if (line.enabled)
-                    line.enabled = false;
-            }
-
-            if (restyle)
-            {
-                _lastStyledHud = hud;
-                _lastStyledControlTipLines = hud.controlTipLines;
-                _lastStyledHudAccent = accent;
-            }
-        }
 
         private static void ApplyCursorSourceStyleIfNeeded(TextMeshProUGUI source, HUDManager hud, bool force = false)
         {
@@ -1515,6 +2024,8 @@ namespace Y4NGZUI
             if (!force && _lastStyledCursorTip == source && _lastStyledCursorAccent == accent)
                 return;
 
+            // #1614 (S2): its own look is captured before the first restyle.
+            SourceStyles.Capture(source);
             ApplyTextStyle(source, hud, TextAlignmentOptions.Center);
             _lastStyledCursorTip = source;
             _lastStyledCursorAccent = accent;
@@ -1522,16 +2033,19 @@ namespace Y4NGZUI
 
         private static void ApplyPromptLineStyleIfNeeded(TextMeshProUGUI line)
         {
-            if (!Mathf.Approximately(line.fontSize, Y4ngzUiStyle.ControlTextSize))
-                line.fontSize = Y4ngzUiStyle.ControlTextSize;
-            if (line.color != Y4ngzUiStyle.CurrentAccentColor)
-                line.color = Y4ngzUiStyle.CurrentAccentColor;
+            // Unthemed lines keep the overlay's own style: the control text size, white, as authored.
+            float textSize = Y4ngzUiStyle.ControlTextSize;
+            Color textColor = Color.white;
+            FontStyles casing = FontStyles.Normal;
+            if (!Mathf.Approximately(line.fontSize, textSize))
+                line.fontSize = textSize;
+            if (line.color != textColor)
+                line.color = textColor;
+            if (line.fontStyle != casing)
+                line.fontStyle = casing;
             if (line.alignment != TextAlignmentOptions.TopRight)
                 line.alignment = TextAlignmentOptions.TopRight;
-            // E12: prompt rows wrap inside the authored 460-unit column instead of running off
-            // the screen edge. ApplyTextStyle turns wrapping off for the captured vanilla sources
-            // (they are single-line by construction and are never drawn); the rows we own are the
-            // opposite case, and LayoutPromptLines gives each one the height its wrap needs.
+            // Owned rows wrap inside the shared column; stock sources retain their own styling.
             if (!line.enableWordWrapping)
                 line.enableWordWrapping = true;
             if (line.overflowMode != TextOverflowModes.Overflow)
@@ -1569,15 +2083,17 @@ namespace Y4NGZUI
 
         private static int BuildSourceSignature(HUDManager hud, string cursorText)
         {
-            int signature = AddSignaturePart(17, NormalizePromptText(cursorText));
-            if (hud != null && hud.controlTipLines != null)
+            int signature = AddSignaturePart(17, cursorText);
+            if (PromptPresentationPolicy.ComposesRawControlTips(
+                HudSurfaceOwnership.OwnerOf(HudSurface.ControlTips), ControlTipsVisibility.HidesTips)
+                && hud != null && hud.controlTipLines != null)
             {
                 for (int i = 0; i < hud.controlTipLines.Length; i++)
                 {
                     TextMeshProUGUI line = hud.controlTipLines[i];
                     signature = AddSignaturePart(
                         signature,
-                        line == null ? string.Empty : NormalizePromptText(line.text));
+                        line == null ? string.Empty : line.text);
                 }
             }
 
@@ -1588,7 +2104,7 @@ namespace Y4NGZUI
                 TextMeshProUGUI source = _externalPromptSources[i];
                 signature = AddSignaturePart(
                     signature,
-                    source == null ? string.Empty : NormalizePromptText(source.text));
+                    source == null ? string.Empty : source.text);
             }
             foreach (KeyValuePair<string, string> pair in _persistentPromptLines)
             {
@@ -1623,13 +2139,15 @@ namespace Y4NGZUI
 
         private static int BuildActivitySignature(HUDManager hud, string cursorText)
         {
-            int signature = AddSignaturePart(17, NormalizePromptText(cursorText));
-            if (hud != null && hud.controlTipLines != null)
+            int signature = AddSignaturePart(17, cursorText);
+            if (PromptPresentationPolicy.ComposesRawControlTips(
+                HudSurfaceOwnership.OwnerOf(HudSurface.ControlTips), ControlTipsVisibility.HidesTips)
+                && hud != null && hud.controlTipLines != null)
             {
                 for (int i = 0; i < hud.controlTipLines.Length; i++)
                 {
                     TextMeshProUGUI line = hud.controlTipLines[i];
-                    string text = line != null ? NormalizePromptText(line.text) : string.Empty;
+                    string text = line != null ? line.text : string.Empty;
                     if (!IsHeldWeaponPrompt(text))
                         signature = AddSignaturePart(signature, text);
                 }
@@ -1670,19 +2188,6 @@ namespace Y4NGZUI
                 && !player.isTypingChat;
         }
 
-        private static void AddPromptLine(string[] lines, ref int count, string text)
-        {
-            if (count >= MaxPromptLines || string.IsNullOrWhiteSpace(text))
-                return;
-
-            for (int i = 0; i < count; i++)
-            {
-                if (lines[i] == text)
-                    return;
-            }
-
-            lines[count++] = text;
-        }
 
         private static int BuildPromptSignature(string[] lines, int count)
         {
@@ -1707,6 +2212,28 @@ namespace Y4NGZUI
 
             return value;
         }
+
+        /// <summary>
+        /// #1631 (SB1), temporary with <see cref="ControlTipCriticalFallback"/>: control tip line 0's text after a vanilla
+        /// control-tip writer, for the Cook fallback. <paramref name="clearingSlot0Write"/> is
+        /// <c>ChangeControlTip(0, ..., clearAllOther: true)</c>.
+        /// </summary>
+        internal static void ObserveCriticalFallback(HUDManager hud, bool clearingSlot0Write)
+        {
+            TextMeshProUGUI[] lines = hud != null ? hud.controlTipLines : null;
+            TextMeshProUGUI slot0 = lines != null && lines.Length > 0 ? lines[0] : null;
+            ControlTipCriticalFallback.Observe(slot0 != null ? slot0.text : null, clearingSlot0Write);
+        }
+
+        internal static void RecordNewHud(HUDManager hud) => TipProvenance.Reset(hud != null ? hud.controlTipLines : null);
+
+        internal static void RecordControlTip(HUDManager hud, int toolTipNumber, bool clearAllOther) =>
+            TipProvenance.ChangeControlTip(hud != null ? hud.controlTipLines : null, toolTipNumber, clearAllOther, Time.frameCount);
+
+        internal static void RecordControlTipMultiple(HUDManager hud, string[] allLines, bool holdingItem) =>
+            TipProvenance.ChangeControlTipMultiple(hud != null ? hud.controlTipLines : null, allLines, holdingItem, Time.frameCount);
+
+        internal static void RecordControlTipsCleared() => TipProvenance.Clear(Time.frameCount);
     }
 
     [HarmonyPatch(typeof(HUDManager), "Start")]
@@ -1715,6 +2242,9 @@ namespace Y4NGZUI
         [HarmonyPostfix]
         private static void Postfix(HUDManager __instance)
         {
+            // #1631 (SB1): a new HUD; every critical prompt belonged to the one that is gone.
+            HudCriticalPrompt.Clear();
+            Y4ngzPromptOverlay.RecordNewHud(__instance);
             Y4ngzPromptOverlay.Apply(__instance);
         }
     }
@@ -1723,18 +2253,33 @@ namespace Y4NGZUI
     internal static class Y4ngzPromptSinglePatch
     {
         [HarmonyPostfix]
-        private static void Postfix(HUDManager __instance)
+        private static void Postfix(HUDManager __instance, int toolTipNumber, bool clearAllOther)
         {
+            Y4ngzPromptOverlay.RecordControlTip(__instance, toolTipNumber, clearAllOther);
+            // #1631 (SB1): temporary Cook fallback, before the stack reads the new text.
+            Y4ngzPromptOverlay.ObserveCriticalFallback(__instance, toolTipNumber == 0 && clearAllOther);
             Y4ngzPromptOverlay.Apply(__instance);
         }
     }
 
-    [HarmonyPatch(typeof(HUDManager), nameof(HUDManager.ChangeControlTipMultiple))]
+    [HarmonyPatch]
     internal static class Y4ngzPromptMultiplePatch
     {
+        [HarmonyPatch(typeof(HUDManager), nameof(HUDManager.ChangeControlTipMultiple))]
         [HarmonyPostfix]
-        private static void Postfix(HUDManager __instance)
+        private static void Postfix(HUDManager __instance, string[] allLines, bool holdingItem)
         {
+            Y4ngzPromptOverlay.RecordControlTipMultiple(__instance, allLines, holdingItem);
+            Y4ngzPromptOverlay.ObserveCriticalFallback(__instance, false);
+            Y4ngzPromptOverlay.Apply(__instance);
+        }
+
+        [HarmonyPatch(typeof(HUDManager), nameof(HUDManager.ClearControlTips))]
+        [HarmonyPostfix]
+        private static void ClearPostfix(HUDManager __instance)
+        {
+            Y4ngzPromptOverlay.RecordControlTipsCleared();
+            Y4ngzPromptOverlay.ObserveCriticalFallback(__instance, false);
             Y4ngzPromptOverlay.Apply(__instance);
         }
     }
@@ -1753,6 +2298,7 @@ namespace Y4NGZUI
     internal static class Y4ngzPromptTickPatch
     {
         [HarmonyPostfix]
+        [HarmonyPriority(Priority.Last)]
         private static void Postfix(PlayerControllerB __instance)
         {
             if (__instance == null || __instance != GameNetworkManager.Instance?.localPlayerController)

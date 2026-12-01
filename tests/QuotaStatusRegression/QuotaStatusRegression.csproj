@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Core's quota status snapshot as Y4NGZUpgrades binds it, and Monitor Takeover's engine-free facts and wire
+         over the takeover payload's UTF-8 cut and name cap. -->
+    <Compile Include="../../src/Y4NGZCore/Modules/Quota/QuotaStatusSnapshot.cs" Link="QuotaStatusSnapshot.cs" />
+    <Compile Include="../../src/Y4NGZMonitorTakeover/Core/QuotaStatus.cs" Link="QuotaStatus.cs" />
+    <Compile Include="../../src/Y4NGZMonitorTakeover/Core/QuotaMode.cs" Link="QuotaMode.cs" />
+    <Compile Include="../../src/Y4NGZMonitorTakeover/Core/QuotaTakeoverPayload.cs" Link="QuotaTakeoverPayload.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+  </ItemGroup>
+</Project>

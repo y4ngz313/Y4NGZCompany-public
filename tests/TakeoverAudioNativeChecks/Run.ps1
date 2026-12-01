@@ -1,4 +1,4 @@
-# Monitor Takeover audio, natively (#861 / #715).
+# Monitor Takeover audio, natively.
 #
 # Runs one compiled Y4NGZMonitorTakeover.dll (and its matching Y4NGZCore.dll) inside a play-mode Unity
 # 2022.3 editor and judges each row by what the AudioListener actually renders: generated test tones
@@ -9,7 +9,7 @@
 # Baseline and candidate are two separate runs with explicit DLLs and labels; the rows and their
 # names are identical, so the two summaries compare row by row. FULL COVERAGE NEEDS -Interactive:
 # in -batchmode (the default) the editor renders no frame, so the takeover's configured picture video
-# never reaches its monitor handoff and E5, E6, E8 and E10 are BLOCKED (exit 2), never judged.
+# never reaches its monitor handoff and E5, E6, E8, E10 and M2 are BLOCKED (exit 2), never judged.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests/TakeoverAudioNativeChecks/Run.ps1 `
 #     -ProjectDirectory '<artifacts>\native\a01' -Label baseline -Interactive `
@@ -35,8 +35,10 @@
 # Boundaries the fixture supplies, not tests: a StartOfRound/TimeOfDay with their vanilla lifecycles
 # skipped, a NetworkManager whose named messages are captured instead of sent (host and client are the
 # same process with two profile folders; this is NOT connected-peer proof), the monitor/dialogue
-# presentation methods skipped, YouTube links pre-seeded in the resolver's cache with no network, and
-# the bundled alarm/voices replaced by generated tones. Rows that inject a fault say so in their result.
+# presentation methods skipped, YouTube links pre-seeded in the resolver's cache with no network,
+# the game's alarm (StartOfRound.alarmSFX) and the bundled voices replaced by generated tones, and a
+# bare HangarShip (StartOfRound.shipAnimator) holding the four RedLight lamps and a generated
+# ShipIdle/ShipAlarm controller. Rows that inject a fault say so in their result.
 param(
     [Parameter(Mandatory = $true)][string]$MonitorAssembly,
     [Parameter(Mandatory = $true)][string]$CoreAssembly,
@@ -168,8 +170,9 @@ if (-not (Test-Path -LiteralPath $stagedMarker) -or (Get-Content -LiteralPath $s
 # Every tone has its own frequency so the listener capture can tell the layers apart:
 #   1000 Hz soundtrack, 1100 Hz replacement soundtrack, 1250 Hz video track,
 #   660/770 Hz configured alarm (old/new), 880 Hz the "different real file" of the overlong-name row,
-#   1500/1800/1200 Hz configured voices. The fixture itself makes 440 Hz (built-in alarm) and 700 Hz
-#   (built-in voice) clips; the drone is production's own 55 Hz synthesis.
+#   1500/1800/1200 Hz configured voices. The fixture itself makes 440 Hz (the game's alarm,
+#   StartOfRound.alarmSFX) and 700 Hz (built-in voice) clips; the drone is production's own 55 Hz
+#   synthesis.
 $media = Join-Path $ProjectDirectory 'FixtureMedia'
 $recipeFile = Join-Path $media 'recipe.txt'
 if (-not (Test-Path -LiteralPath $recipeFile) -or (Get-Content -LiteralPath $recipeFile -Raw).Trim() -ne $MediaRecipeVersion) {
@@ -293,7 +296,7 @@ $arguments += @(
     '-rows', $rowArgument
 )
 Write-Host "Unity: $UnityEditor ($(if ($Interactive) { 'interactive' } else { 'batch mode' }))"
-if (-not $Interactive) { Write-Warning 'Batch mode renders no frame: the picture-video rows E5, E6, E8 and E10 will be BLOCKED (exit 2). Pass -Interactive for full coverage.' }
+if (-not $Interactive) { Write-Warning 'Batch mode renders no frame: the rows that need rendered frames, E5, E6, E8, E10 and M2, will be BLOCKED (exit 2). Pass -Interactive for full coverage.' }
 Write-Host "Monitor Takeover: $monitorFrozen ($($provenance.monitorAssembly.sha256))"
 Write-Host "Core: $coreFrozen ($($provenance.coreAssembly.sha256))"
 Write-Host "Results: $results"

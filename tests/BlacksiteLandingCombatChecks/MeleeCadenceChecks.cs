@@ -9,6 +9,7 @@ using HarmonyLib;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.AI;
+using static BlacksiteNativeCheckHelpers;
 
 // #874 S2.3. Attack recovery, blend-out and the impact cue, measured on the real equipment bundle.
 //
@@ -42,10 +43,7 @@ public static class BlacksiteMeleeCadenceChecks
     private static readonly List<string> failures = new List<string>();
     private static readonly List<string> headTrace = new List<string>();
 
-    private static bool Skip() => false;
-    private static bool True(ref bool __result) { __result = true; return false; }
-
-    // #929, #1262 P6: the baton draw/stow cues (embedded item_equip_ufx_4/_2) are presentation-driven off the replicated snapshot, not RPC-driven,
+    // #929, #1262 P6, #1702 S8: the baton draw/stow cues (embedded item_equip_ufx_3/_2) are presentation-driven off the replicated snapshot, not RPC-driven,
     // so "does a client peer hear it" is answered by running the identical presentation with
     // authority off. A toggled prefix, rather than a fixed `true`, is what lets Part F ask that.
     private static bool authorityResult = true;
@@ -53,8 +51,6 @@ public static class BlacksiteMeleeCadenceChecks
     private static bool Clock(ref double __result) { __result = clock; return false; }
     private static Vector3 contactVelocity;
     private static bool RowVelocity(ref Vector3 __result) { __result = contactVelocity; return false; }
-    private static bool WriteVariable<T>(NetworkVariableBase __instance, T value)
-    { AccessTools.Field(__instance.GetType(), "m_InternalValue").SetValue(__instance, value); return false; }
 
     private static int damageApplied;
     private static bool Damage() { damageApplied++; return false; }
@@ -137,21 +133,10 @@ public static class BlacksiteMeleeCadenceChecks
         return $"{name} is {F(clip.length)}s at {F(clip.frameRate)} fps, non-looping";
     }
 
-    private static object Get(object o, string n) => AccessTools.Field(o.GetType(), n).GetValue(o);
-    private static void Set(object o, string n, object v) => AccessTools.Field(o.GetType(), n).SetValue(o, v);
-    private static object Prop(object o, string n) => AccessTools.Property(o.GetType(), n).GetValue(o);
-    private static object Call(object o, string n, params object[] a) => AccessTools.Method(o.GetType(), n).Invoke(o, a);
     private static void Check(bool ok, string why) { if (!ok) failures.Add(why); }
     // #874 S12 U4: the shared reproduction ledger this unit aggregates at the end of this fixture.
     private const string MeleeLaneUnit = "melee lane";
     private static string F(double v) => v.ToString("0.000", CultureInfo.InvariantCulture);
-
-    private static void Singleton(Type type, object value)
-    {
-        var setter = AccessTools.PropertySetter(type, "Instance");
-        if (setter != null) { setter.Invoke(null, new[] { value }); return; }
-        AccessTools.Field(type, "Instance").SetValue(null, value);
-    }
 
     // Degrading reflection, so the unchanged tree reports a failed assertion about behaviour rather
     // than a missing-member exception. No authored recovery means "the clip end", which is the defect.
@@ -256,17 +241,17 @@ public static class BlacksiteMeleeCadenceChecks
         try
         {
             foreach (string lifecycle in new[] { "Awake", "OnEnable", "OnDisable", "Update", "LateUpdate" })
-            { var m = AccessTools.Method(typeof(PlayerControllerB), lifecycle); if (m != null) harmony.Patch(m, prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Skip))); }
-            harmony.Patch(AccessTools.Method(typeof(NetworkBehaviour), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(soldierType, "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(typeof(EnemyAI), "SyncPositionToClients"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(typeof(NetworkVariableBase), "SetDirty"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Skip)));
-            harmony.Patch(AccessTools.Method(typeof(NetworkVariableBase), "CanClientWrite"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(True)));
+            { var m = AccessTools.Method(typeof(PlayerControllerB), lifecycle); if (m != null) harmony.Patch(m, prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip))); }
+            harmony.Patch(AccessTools.Method(typeof(NetworkBehaviour), "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(soldierType, "OnDestroy"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(EnemyAI), "SyncPositionToClients"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(NetworkVariableBase), "SetDirty"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(typeof(NetworkVariableBase), "CanClientWrite"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(True)));
             authorityResult = true;
             harmony.Patch(AccessTools.Method(soldierType, "IsServerAuthority"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Authority)));
-            harmony.Patch(AccessTools.Method(soldierType, "IsPlayerCombatEligible"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(True)));
+            harmony.Patch(AccessTools.Method(soldierType, "IsPlayerCombatEligible"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(True)));
             harmony.Patch(AccessTools.Method(soldierType, "GetServerTime"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Clock)));
-            harmony.Patch(AccessTools.Method(soldierType, "RequestSquadVoice"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Skip)));
+            harmony.Patch(AccessTools.Method(soldierType, "RequestSquadVoice"), prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
             contactVelocity = Vector3.zero;
             harmony.Patch(AccessTools.Method(soldierType, "ContactRowVelocity"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(RowVelocity)));
             harmony.Patch(AccessTools.Method(soldierType, "ApplyAuthoritativePlayerDamage"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Damage)));
@@ -274,12 +259,12 @@ public static class BlacksiteMeleeCadenceChecks
             harmony.Patch(AccessTools.Method(navigatorType, "FaceCombatPoint"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Face)));
             harmony.Patch(AccessTools.Method(soldierType, "BatonImpactClientRpc"), prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(ImpactRpc)));
             harmony.Patch(AccessTools.PropertySetter(typeof(NetworkVariable<>).MakeGenericType(snapshotType), "Value"),
-                prefix: new HarmonyMethod(AccessTools.Method(typeof(BlacksiteMeleeCadenceChecks), nameof(WriteVariable)).MakeGenericMethod(snapshotType)));
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(BlacksiteNativeCheckHelpers), nameof(WriteVariable)).MakeGenericMethod(snapshotType)));
             harmony.Patch(AccessTools.Method(typeof(AudioSource), "PlayOneShot", new[] { typeof(AudioClip) }),
                 prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(OneShot)));
             foreach (var startup in new[] { AccessTools.Method(typeof(RoundManager), "Awake"), AccessTools.Method(typeof(StartOfRound), "Awake"),
                 AccessTools.Method(typeof(RoundManager), "OnEnable"), AccessTools.Method(typeof(StartOfRound), "OnEnable") })
-                if (startup != null) harmony.Patch(startup, prefix: new HarmonyMethod(typeof(BlacksiteMeleeCadenceChecks), nameof(Skip)));
+                if (startup != null) harmony.Patch(startup, prefix: new HarmonyMethod(typeof(BlacksiteNativeCheckHelpers), nameof(Skip)));
             if (RoundManager.Instance == null)
             { var host = new GameObject("CadenceRoundManager"); owned.Add(host); Singleton(typeof(RoundManager), host.AddComponent<FixtureRoundManager>()); }
             if (StartOfRound.Instance == null)
@@ -651,9 +636,9 @@ public static class BlacksiteMeleeCadenceChecks
 
             // ---- Part F: the embedded draw and stow cues (#1262 P6). --------------------------
             // Production no longer reads the bundle's Equip clip: the draw and stow play Rust & Blood
-            // item_equip_ufx_4/_2, embedded in the DLL and decoded by ContractAssetLoader.LoadEmbeddedWav
+            // item_equip_ufx_3/_2, embedded in the DLL and decoded by ContractAssetLoader.LoadEmbeddedWav
             // like the footsteps. Load them the way production does and publish them where the
-            // presentation reads them. Source lengths 0.857 s / 0.750 s (192 kHz stereo PCM), +/- 0.05 s.
+            // presentation reads them. Source lengths 0.857 s / 0.750 s (48 kHz stereo PCM since #810), +/- 0.05 s.
             var loaderType = assembly.GetType("Y4NGZCompany.Contracts._Shared.ContractAssetLoader", true);
             var loadEmbeddedWav = AccessTools.Method(loaderType, "LoadEmbeddedWav", new[] { typeof(string) });
             object savedEquipClip = AccessTools.PropertyGetter(loaderType, "BlacksiteBatonEquipClip").Invoke(null, null);
@@ -672,7 +657,7 @@ public static class BlacksiteMeleeCadenceChecks
                     $"the embedded {clip.name} clip is the supplied file at its measured length: length={F(clip.length)}s, expected {F(expectedLength)}s +/- 0.050s");
                 return $"{clip.name} is {clip.channels}-channel {clip.frequency} Hz, {F(clip.length)}s long";
             }
-            string equipSummary = MeasureEmbeddedCue("item_equip_ufx_4.wav", "BlacksiteBatonEquipClip", .857f) + ", "
+            string equipSummary = MeasureEmbeddedCue("item_equip_ufx_3.wav", "BlacksiteBatonEquipClip", .857f) + ", "
                 + MeasureEmbeddedCue("item_equip_ufx_2.wav", "BlacksiteBatonStowClip", .75f);
 
             // ---- Part H: the two supplied jump clips (#991). ------------------------------------
@@ -692,7 +677,7 @@ public static class BlacksiteMeleeCadenceChecks
                     $"the bundled baton controller carries the {state} state (#991)");
 
             // The cue itself. Drawing is announced by the same presented-sequence rule the swing uses,
-            // so a draw must play item_equip_ufx_4 exactly once and re-presenting the same sequence must not
+            // so a draw must play item_equip_ufx_3 exactly once and re-presenting the same sequence must not
             // replay it. It is presentation-driven off the replicated snapshot, never RPC-driven, so
             // the identical presentation with authority off is what a client peer runs.
             void PresentDraw(uint sequence)
@@ -706,9 +691,9 @@ public static class BlacksiteMeleeCadenceChecks
             player.transform.position = new Vector3(0, 0, 60f); Physics.SyncTransforms();
             ClearCues();
             PresentDraw(9101);
-            int equipAfterDraw = CueCount(hostCues, "item_equip_ufx_4");
+            int equipAfterDraw = CueCount(hostCues, "item_equip_ufx_3");
             for (int i = 0; i < 8; i++) { clock += Dt; presentation.Invoke(soldier, null); }
-            int equipAfterHold = CueCount(hostCues, "item_equip_ufx_4");
+            int equipAfterHold = CueCount(hostCues, "item_equip_ufx_3");
             Debug.Log($"S1262_EQUIPCUE hostDraw={equipAfterDraw} hostAfterHold={equipAfterHold} "
                 + $"powerOn={CueCount(hostCues, "PowerOn")} all={string.Join("/", played.SelectMany(x => x.Value).GroupBy(x => x).Select(g => g.Key + "x" + g.Count()))}");
             Check(equipAfterDraw == 1,
@@ -724,10 +709,10 @@ public static class BlacksiteMeleeCadenceChecks
             ClearCues();
             clock += 1d;
             PresentDraw(9102);
-            int equipOnPeer = CueCount(peerCues, "item_equip_ufx_4");
+            int equipOnPeer = CueCount(peerCues, "item_equip_ufx_3");
             authorityResult = true;
             Set(soldier, "_batonEffects", savedEffects);
-            Debug.Log($"S1262_EQUIPPEER peerDraw={equipOnPeer} hostSource={CueCount(hostCues, "item_equip_ufx_4")}");
+            Debug.Log($"S1262_EQUIPPEER peerDraw={equipOnPeer} hostSource={CueCount(hostCues, "item_equip_ufx_3")}");
             Check(equipOnPeer == 1,
                 $"the same replicated draw plays the equip cue exactly once on a client peer: equip={equipOnPeer}");
 
@@ -911,8 +896,10 @@ public static class BlacksiteMeleeCadenceChecks
             // range inside the gate while the contact itself is still metres away; run 2 committed
             // eight such swings at 4.27 to 8.37 m and aborted every one at its hit window. Two
             // scripted encounters: the charge that must not be swung at, and the arrival that must.
-            float connectOuter = (float)AccessTools.Method(policyType, "BatonConnectOuter").Invoke(null, new object[] { 0 });
-            float connectInner = (float)AccessTools.Method(policyType, "BatonConnectInner").Invoke(null, new object[] { 0 });
+            var geometryType = assembly.GetType(Ns + "BlacksiteEngagementGeometry", true);
+            object humanoid = Enum.Parse(assembly.GetType(Ns + "BlacksiteBodyProfile", true), "Humanoid");
+            float connectOuter = (float)AccessTools.Method(geometryType, "ConnectOuter").Invoke(null, new object[] { humanoid, 0 });
+            float connectInner = (float)AccessTools.Method(geometryType, "ConnectInner").Invoke(null, new object[] { humanoid, 0 });
             float abortMargin = Melee("SwingAbortMargin", .1f);
 
             // The first think at which the baton phase becomes Swing, and the range it was taken at.

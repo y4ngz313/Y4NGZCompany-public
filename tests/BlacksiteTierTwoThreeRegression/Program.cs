@@ -1,7 +1,6 @@
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
 using Y4NGZCompany.Contracts._Shared;
-int checks=0;
-void Check(bool condition,string name){checks++;if(!condition)throw new Exception(name);}
+using static Checks;
 for(int size=1;size<=10;size++)
 {
     int guards=Enumerable.Range(0,size).Count(i=>BlacksiteDeploymentPolicy.Duty(i,size)==BlacksiteDeploymentDuty.ShipGuard);
@@ -9,7 +8,7 @@ for(int size=1;size<=10;size++)
     for(int index=0;index<size;index++)for(int survivors=1;survivors<=size;survivors++)
         Check(BlacksiteDeploymentPolicy.Duty(index,size)==(index>=size-guards?BlacksiteDeploymentDuty.ShipGuard:BlacksiteDeploymentDuty.Raider),"casualties retain deployment index");
 }
-// #936: the rifle exists only with the Better Armory pack loaded; without it every duty carries a baton.
+// The rifle exists only with the Better Armory pack loaded; without it every duty carries a baton.
 Check(BlacksiteDeploymentPolicy.Equipment(BlacksiteDeploymentDuty.ShipGuard,true)==BlacksiteDeploymentPolicy.RifleEquipment,"guard with the pack is a rifle guard");
 Check(BlacksiteDeploymentPolicy.Equipment(BlacksiteDeploymentDuty.Raider,true)==BlacksiteDeploymentPolicy.BatonEquipment,"raider with the pack is a baton raider");
 Check(BlacksiteDeploymentPolicy.Equipment(BlacksiteDeploymentDuty.ShipGuard,false)==BlacksiteDeploymentPolicy.BatonEquipment,"guard without the pack carries a baton (#936)");
@@ -24,19 +23,32 @@ for(int mask=0;mask<64;mask++)
     bool[] b=Enumerable.Range(0,6).Select(i=>(mask&(1<<i))!=0).ToArray();
     Check(BlacksiteObjectivePolicy.CanReserve(b[0],b[1],b[2],b[3],b[4],b[5])==(mask==35),"reservations respect players and object existence");
 }
-// #874 Q9 (F6): the departure takes every Loaded record that exists and is not in a player's
-// hands; where the object stands at that instant is not an input any more.
+// The departure takes every Loaded record that exists and is not in a player's
+// hands; where the object stands at that instant is not an input.
 for(int mask=0;mask<32;mask++)
 {
     bool[] b=Enumerable.Range(0,5).Select(i=>(mask&(1<<i))!=0).ToArray();
     Check(BlacksiteObjectivePolicy.CanExtract(b[0],b[1],b[2],b[3],b[4])==(mask==19),"departure extraction: loaded, existing, not player-held, cart not player-attached, departure confirmed");
 }
-// 2026-09-23 round 2: four rack items Loaded in slots 0-3, one knocked off its shelf while the hull
-// climbed. All four leave with the ship; before Q9 the displaced one failed the hold-bounds test
-// and hung in the air where the ship had been.
+// Four rack items Loaded in slots 0-3, one knocked off its shelf while the hull
+// climbed. All four leave with the ship; the displaced one does not fail the hold-bounds test
+// and hang in the air where the ship had been.
 var rack=new[]{(slot:0,displaced:false,playerHeld:false),(slot:1,displaced:true,playerHeld:false),(slot:2,displaced:false,playerHeld:false),(slot:3,displaced:false,playerHeld:false)};
 Check(rack.Count(item=>BlacksiteObjectivePolicy.CanExtract(true,true,item.playerHeld,false,true))==4,"four rack items, one displaced: all four depart with the ship");
 Check(rack.Select((item,i)=>i==2?(item.slot,item.displaced,playerHeld:true):item).Count(item=>BlacksiteObjectivePolicy.CanExtract(true,true,item.playerHeld,false,true))==3,"a rack item in a player's hands stays with the player");
+// A hover hull waiting Offsite, or past the top of its departure climb, is hidden on every peer, and the
+// Loaded cargo riding it hides with it - its rack items, and a crate's contents while the crate stands on its deck or
+// rope. With the hull drawn every answer is the closed-crate rule alone; a crate on the moon rides nothing.
+for(int mask=0;mask<16;mask++)
+{
+    bool[] b=Enumerable.Range(0,4).Select(i=>(mask&(1<<i))!=0).ToArray();
+    Check(BlacksiteObjectivePolicy.CargoMeshDrawn(b[0],b[1],b[2],b[3],false)==(!b[0]||!b[1]||b[2]),"hull drawn: only a closed crate hides Loaded cargo");
+}
+Check(!BlacksiteObjectivePolicy.CargoMeshDrawn(true,false,false,false,true),"#1702: a Loaded rack item on a hidden hull is not drawn");
+Check(BlacksiteObjectivePolicy.CargoMeshDrawn(true,false,false,false,false),"#1702: the same rack item is drawn again the frame the hull is");
+Check(BlacksiteObjectivePolicy.CargoMeshDrawn(false,false,false,false,true)&&BlacksiteObjectivePolicy.CargoMeshDrawn(false,true,false,true,true),"#1702: a record that is not Loaded is drawn whatever the hull does");
+Check(!BlacksiteObjectivePolicy.CargoMeshDrawn(true,true,true,true,true),"#1702: an open crate's cargo on a hidden hull's deck is not drawn");
+Check(BlacksiteObjectivePolicy.CargoMeshDrawn(true,true,true,false,true),"#1702: an open crate's cargo standing on the moon is drawn while the hull is away");
 for(int mask=0;mask<32;mask++)
 {
     bool[] b=Enumerable.Range(0,5).Select(i=>(mask&(1<<i))!=0).ToArray();
@@ -57,8 +69,8 @@ Check(!BlacksiteRaidPolicy.WithdrawSquad(4,4,100),"healthy squad continues its m
 Check(!BlacksiteRaidPolicy.WithdrawSquad(4,3,100),"one casualty does not abort the raid");
 Check(BlacksiteRaidPolicy.WithdrawSquad(4,2,100),"half-strength squad withdraws");
 Check(BlacksiteRaidPolicy.WithdrawSquad(4,4,480),"raid has a hard deadline");
-// #1072: the casualty term is armed and it is never read while the squad is still being spawned.
-// The two rows are the 2026-09-15 Dine/March tick and the same tick a raid later.
+// The casualty term is armed and it is never read while the squad is still being spawned.
+// The two rows are a Dine/March tick and the same tick a raid later.
 Check(!BlacksiteRaidPolicy.WithdrawSquad(4,2,0),"a half-strength reading at elapsed 0 is not a casualty report");
 Check(!BlacksiteRaidPolicy.WithdrawSquad(4,2,BlacksiteRaidPolicy.WithdrawSquadArmSeconds-.01f),"the casualty term is still unarmed one frame short of a squad sample");
 Check(BlacksiteRaidPolicy.WithdrawSquad(4,2,BlacksiteRaidPolicy.WithdrawSquadArmSeconds),"one full squad sample arms the casualty term");
@@ -67,10 +79,10 @@ Check(BlacksiteRaidPolicy.WithdrawSquad(4,4,480,false)&&!BlacksiteRaidPolicy.Wit
 Check(!BlacksiteRaidPolicy.WithdrawSquad(2,1,100),"a squad observed at two men never meets the four-raider casualty term");
 Check(!BlacksiteRaidPolicy.WithdrawSquad(2,2,0,true)&&!BlacksiteRaidPolicy.WithdrawSquad(2,2,0,false),"2 of 6 registered mid-deployment commits no withdrawal either way");
 Check(BlacksiteRaidPolicy.WithdrawSquad(4,2,120,false),"the same squad at full observed strength withdraws on genuine casualties");
-// #1072 rework A1: four raiders and two rifle guards deploy, the backup rule calls BOTH guards in,
+// Four raiders and two rifle guards deploy, the backup rule calls BOTH guards in,
 // the guards return to post, one raider dies. The peak the withdrawal rule measures is counted by
 // deployment DUTY, which is a pure function of the member index, so the call-in - which flips
-// IsShipGuard false for its duration (BlacksiteSoldierAI.cs:567) - can never raise it.
+// IsShipGuard false for its duration (BlacksiteSoldierAI.IsShipGuard) - can never raise it.
 bool[] guardCalledIn={false,false,false,false,true,true};
 int peakByShipGuard=Enumerable.Range(0,6).Count(i=>!(BlacksiteDeploymentPolicy.Duty(i,6)==BlacksiteDeploymentDuty.ShipGuard && !guardCalledIn[i]));
 int peakByDuty=Enumerable.Range(0,6).Count(i=>BlacksiteDeploymentPolicy.Duty(i,6)!=BlacksiteDeploymentDuty.ShipGuard);
@@ -80,9 +92,9 @@ Check(peakByDuty==6-BlacksiteDeploymentPolicy.GuardCount(6),"a fully deployed sq
 Check(BlacksiteRaidPolicy.WithdrawSquad(peakByShipGuard,3,120,false),"a latched six-man peak withdraws on a SINGLE casualty");
 Check(!BlacksiteRaidPolicy.WithdrawSquad(peakByDuty,3,120,false),"after the guards return, one raider down out of four does not withdraw");
 Check(BlacksiteRaidPolicy.WithdrawSquad(peakByDuty,2,120,false),"two of four still withdraws, exactly as the baseline rule did");
-// #874 N4 (decision 1): the casualty withdrawal waits while a raider inside is making progress on
-// the primary. Round 1 of 2026-09-23: fit=1/4 at elapsed 39 s, the lone survivor inside with the
-// Payload reserved, committed on the tick the backup hold ended (log 6212).
+// The casualty withdrawal waits while a raider inside is making progress on
+// the primary: fit=1/4 at elapsed 39 s, the lone survivor inside with the
+// Payload reserved, on the tick the backup hold ends.
 Check(BlacksiteRaidPolicy.WithdrawSquad(4,1,39,false)&&BlacksiteRaidPolicy.DeferWithdrawalForObjective(39,true,true,false),"round 1: the casualty rule holds and the survivor working the cart inside defers it");
 Check(!BlacksiteRaidPolicy.DeferWithdrawalForObjective(39,true,false,false),"a holder still outside is not progressing inside, so the withdrawal commits");
 Check(!BlacksiteRaidPolicy.DeferWithdrawalForObjective(39,true,true,true),"a holder that is leaving no longer defers the withdrawal");
@@ -95,9 +107,9 @@ Check(!BlacksiteRaidPolicy.WithdrawMember(1,true,true),"ship guard retains exter
 Check(!BlacksiteRaidPolicy.RegroupOutnumbered(2,4,true),"two threats do not scatter a four-member group");
 Check(BlacksiteRaidPolicy.RegroupOutnumbered(2,1,true),"isolated raider breaks contact with multiple enemies");
 Check(!BlacksiteRaidPolicy.RegroupOutnumbered(3,1,false),"unseen threats cannot trigger omniscient retreat");
-// #874 Q10 (Lawson, 2026-09-24, decision 3): a raid with a contract objective never takes
+// A raid with a contract objective never takes
 // substitute work - no apparatus, however available - and a raid without one takes an eligible
-// apparatus every time. The seeded one-in-four coin (PreferApparatus) is deleted.
+// apparatus every time.
 foreach(var contract in Enum.GetValues<MoonContractType>())
 foreach(bool escort in new[]{false,true})
 {
@@ -108,12 +120,12 @@ foreach(bool escort in new[]{false,true})
     Check(BlacksiteContractModes.Fallback(primary,true)==(expectedPrimary?BlacksiteFallbackMission.None:BlacksiteFallbackMission.Apparatus),$"{contract} (escort={escort}) with an eligible apparatus: {(expectedPrimary?"never registers it":"registers it")}");
     Check(BlacksiteContractModes.Fallback(primary,false)==(expectedPrimary?BlacksiteFallbackMission.None:BlacksiteFallbackMission.Salvage),$"{contract} (escort={escort}) without an apparatus: {(expectedPrimary?"no substitute work":"salvage")}");
 }
-// #941 S11 U3: the contract mode table is the single source for scheduling eligibility and for the
-// Discover() adapter. This block replaces the "CanSchedule is true for every contract" loop, which
-// pinned the System.Enum.IsDefined gate that let Containment Breach and contract=None raid.
+// The contract mode table is the single source for scheduling eligibility and for the
+// Discover() adapter; it pins that Containment Breach and contract=None are decided by the table,
+// not by a System.Enum.IsDefined gate.
 var expectedModes=new Dictionary<MoonContractType,BlacksiteContractMode>
 {
- // #1075: no contract is the Salvage round, and it runs the bounded fallback raid.
+ // No contract is the Salvage round, and it runs the bounded fallback raid.
  [MoonContractType.None]=BlacksiteContractMode.Default,
  [MoonContractType.ContainmentBreach]=BlacksiteContractMode.Excluded,
  [MoonContractType.Payload]=BlacksiteContractMode.PayloadCart,
@@ -121,7 +133,6 @@ var expectedModes=new Dictionary<MoonContractType,BlacksiteContractMode>
  [MoonContractType.Whistleblower]=BlacksiteContractMode.WitnessEscort,
  [MoonContractType.BlackoutAudit]=BlacksiteContractMode.Default,
  [MoonContractType.Survey]=BlacksiteContractMode.Default,
- [MoonContractType.Defuse]=BlacksiteContractMode.Default,
  [MoonContractType.PestControl]=BlacksiteContractMode.Default,
  [MoonContractType.WasteDisposal]=BlacksiteContractMode.Default,
  [MoonContractType.LguDataRetrieval]=BlacksiteContractMode.Default,
@@ -139,18 +150,17 @@ foreach(var contract in Enum.GetValues<MoonContractType>())
  Check(mode==expectedModes[contract],$"contract mode table for {contract}");
  Check(BlacksiteRetrievalRules.IsContractEligible(contract)==(mode!=BlacksiteContractMode.Excluded),$"eligibility is the mode table for {contract}");
  Check(BlacksiteRetrievalRules.CanSchedule(contract,true,true)==(mode!=BlacksiteContractMode.Excluded),$"scheduling is the mode table for {contract}");
- // #1075: the readiness half. A resolved reading schedules exactly on the mode table; an
+ // The readiness half. A resolved reading schedules exactly on the mode table; an
  // unresolved one additionally refuses None, because there None means "not told yet".
  Check(BlacksiteRetrievalRules.IsContractReadyToSchedule(contract,true)==(mode!=BlacksiteContractMode.Excluded),$"a resolved contract schedules on the mode table for {contract}");
  Check(BlacksiteRetrievalRules.IsContractReadyToSchedule(contract,false)==(mode!=BlacksiteContractMode.Excluded && contract!=MoonContractType.None),$"resolution only ever gates None, not {contract}");
  Check(!BlacksiteRetrievalRules.CanSchedule(contract,false,true),"moon eligibility still required");
  Check(!BlacksiteRetrievalRules.CanSchedule(contract,true,false),"disabled escalation never rolls");
- Check(!BlacksiteRetrievalRules.CreatesEventHardDrive(contract),"no fake fallback drive");
 }
 Check(!BlacksiteRetrievalRules.CanSchedule(MoonContractType.ContainmentBreach,true,true),"Containment Breach never schedules Blacksite (#941 S11 U3)");
-// #1075 reverses the S11 U3 exclusion of "no contract": a salvage round is a round, and the squad
-// raids it under the bounded fallback. The exclusion is replaced by a readiness requirement, so
-// the None that means "this peer has not been told yet" still schedules nothing.
+// A salvage round is a round, and the squad
+// raids it under the bounded fallback. "No contract" is gated by a readiness requirement, so the None
+// that means "this peer has not been told yet" still schedules nothing.
 Check(BlacksiteRetrievalRules.CanSchedule(MoonContractType.None,true,true),"a no-contract salvage round is eligible for Blacksite (#1075)");
 Check(BlacksiteContractModes.Mode(MoonContractType.None)==BlacksiteContractMode.Default,"no contract runs the bounded fallback salvage raid (#1075)");
 Check(BlacksiteRetrievalRules.IsContractReadyToSchedule(MoonContractType.None,true),"a resolved no-contract round schedules Blacksite (#1075)");
@@ -160,7 +170,7 @@ Check(!BlacksiteRetrievalRules.IsContractReadyToSchedule((MoonContractType)99,tr
 // An undefined value off the wire fails closed rather than raiding.
 Check(BlacksiteContractModes.Mode((MoonContractType)99)==BlacksiteContractMode.Excluded,"an undefined contract value is excluded");
 Check(!BlacksiteRetrievalRules.CanSchedule((MoonContractType)99,true,true),"an undefined contract value never schedules Blacksite");
-// #1305 C1 (D6): the cart always spawns, so a Payload raid only ever waits for it, and only for Payload.
+// The cart always spawns, so a Payload raid only ever waits for it, and only for Payload.
 Check(BlacksiteRetrievalRules.WaitsForPayloadCart(MoonContractType.Payload,false),"#1305 C1 D6: a Payload raid waits while the cart has not network-spawned");
 Check(!BlacksiteRetrievalRules.WaitsForPayloadCart(MoonContractType.Payload,true),"#1305 C1 D6: a spawned cart schedules the raid");
 foreach(var contract in new[]{MoonContractType.Whistleblower,MoonContractType.ShadowRaid,MoonContractType.None,MoonContractType.Survey})
@@ -170,11 +180,11 @@ foreach(var contract in new[]{MoonContractType.Whistleblower,MoonContractType.Sh
 Check(BlacksiteContractModes.Mode(MoonContractType.Payload)==BlacksiteContractMode.PayloadCart,"Payload is the cart mode");
 Check(BlacksiteContractModes.Mode(MoonContractType.ShadowRaid)==BlacksiteContractMode.HardDrive,"Shadow Raid is the drive mode");
 Check(BlacksiteContractModes.Mode(MoonContractType.Whistleblower)==BlacksiteContractMode.WitnessEscort,"Whistleblower is the escort seam");
-Check(new[]{MoonContractType.Survey,MoonContractType.Defuse,MoonContractType.BlackoutAudit,MoonContractType.PestControl,MoonContractType.WasteDisposal}.All(c=>BlacksiteContractModes.Mode(c)==BlacksiteContractMode.Default),"the demoted and unadapted contracts run the default raid");
+Check(new[]{MoonContractType.Survey,MoonContractType.BlackoutAudit,MoonContractType.PestControl,MoonContractType.WasteDisposal}.All(c=>BlacksiteContractModes.Mode(c)==BlacksiteContractMode.Default),"the demoted and unadapted contracts run the default raid");
 Check(Enum.GetValues<MoonContractType>().Where(c=>c.ToString().StartsWith("Lgu")).All(c=>BlacksiteContractModes.Mode(c)==BlacksiteContractMode.Default),"every Lgu contract runs the default raid");
 Check(BlacksiteRetrievalRules.UsesEmbeddedHardDrive(MoonContractType.ShadowRaid),"only Shadow Raid carries an embedded drive");
 Check(Enum.GetValues<MoonContractType>().Count(c=>BlacksiteRetrievalRules.UsesEmbeddedHardDrive(c))==1,"no other contract claims the embedded drive");
-// ---- #874 S5.3 (RC2/RC3): the cabin, measured. ----
+// ---- The cabin, measured. ----
 // A 2.5 m square cabin with its door on +x, the shape the run's refusal positions describe
 // (x -9.7 to -13.3, z 74.1 to 75.1 across the cabin mouth) and the size the elevator findings give.
 var cabinBounds=new UnityEngine.Bounds(new UnityEngine.Vector3(0f,1.25f,0f),new UnityEngine.Vector3(2.5f,2.5f,2.5f));
@@ -184,7 +194,7 @@ Check(Math.Abs(cabin.DoorNormal.x-1f)<1e-4 && Math.Abs(cabin.DoorNormal.z)<1e-4,
 Check(Math.Abs(cabin.DoorNormal.y)<1e-6,"the door normal is horizontal");
 Check(Math.Abs(UnityEngine.Vector3.Dot(cabin.DoorNormal,cabin.DoorTangent))<1e-5,"the door tangent is across the door face");
 Check(Math.Abs(cabin.HalfDepth-1.25f)<1e-4 && Math.Abs(cabin.HalfWidth-1.25f)<1e-4,"cabin half-extents are the box's support along each door axis");
-// ---- #874 S9.1 (RC-E1): the cabin-shaped test, and the shaft that fails it. ----
+// ---- The cabin-shaped test, and the shaft that fails it. ----
 Check(Math.Abs(BlacksiteElevatorGeometry.MaxCabinHeightMetres-BlacksiteWorldLadderColumn.BodyColumnMetres*2f)<1e-6,
     "the cabin-height guard is two body columns, not a number of its own");
 Check(Math.Abs(BlacksiteElevatorGeometry.MaxCabinHeightMetres-3.92f)<1e-5,
@@ -208,7 +218,7 @@ Check(Math.Abs(BlacksiteElevatorGeometry.StagingDistance-BlacksiteElevatorGeomet
 Check(BlacksiteElevatorGeometry.StagingDistance-BlacksiteElevatorGeometry.LandingStandoff>=BlacksiteElevatorGeometry.SlotSeparation,
     "a staged member still stands a whole body clear of the landing point the car's riders exit onto");
 // The landings are outside the bounds on the door normal, on both floors, and the staging point is
-// further out again. Never the car's own parking point in the shaft (RC3).
+// further out again. Never the car's own parking point in the shaft.
 foreach(float floorY in new[]{-182.19f,-219.35f})
 {
     var landing=cabin.LandingPosition(floorY);
@@ -218,9 +228,9 @@ foreach(float floorY in new[]{-182.19f,-219.35f})
     Check(Math.Abs(cabin.LateralOf(landing))<1e-4 && Math.Abs(cabin.LateralOf(staging))<1e-4,"the landing and staging points are centred on the door face");
     Check(Math.Abs(cabin.DepthOf(staging)-(cabin.HalfDepth+BlacksiteElevatorGeometry.StagingDistance))<1e-4,"the staging point is StagingDistance back from the door face");
     Check(cabin.DepthOf(staging)-cabin.DepthOf(cabin.DoorwayWaypoint(floorY))>=BlacksiteElevatorGeometry.BoardCommitDistance-1e-4,"a staged member stands at the commit boundary, never inside it");
-    // #1157: the 2 m NavMesh sample the adapter spends on the staging point may correct it WITHIN
-    // the landing corridor and never past it. Round 4's own answer - the stair tile 0.9 m further
-    // out than the staging point and one 0.32 m step up - goes back onto the landing plane.
+    // The 2 m NavMesh sample the adapter spends on the staging point may correct it WITHIN
+    // the landing corridor and never past it. A stair tile 0.9 m further out than the staging
+    // point and one 0.32 m step up goes back onto the landing plane.
     var stairTile=staging+cabin.DoorNormal*0.9f+new UnityEngine.Vector3(0f,0.34f,0f);
     var clampedTile=cabin.ClampToLanding(stairTile,floorY);
     Check(cabin.DepthOf(clampedTile)<=cabin.HalfDepth+BlacksiteElevatorGeometry.StagingDistance+1e-4
@@ -261,7 +271,7 @@ for(float width=1.0f;width<=5.01f;width+=.25f)for(float depth=1.0f;depth<=5.01f;
     Check(swept.DepthOf(swept.StagingPosition(0f))>swept.DepthOf(swept.LandingPosition(0f)),"the staging point is always further out than the landing");
 }
 
-// #874 S5.1: the world-ladder column. The ladder's queue still orders the members waiting at the
+// The world-ladder column. The ladder's queue still orders the members waiting at the
 // foot and still evicts a head that cannot reach the mount; the column decides how many of them
 // may be on the rungs at once, and which of them may back down.
 var ladderColumn=new BlacksiteWorldLadderColumn();
@@ -293,16 +303,16 @@ Check(ladderColumn.TryAdmit(5,true,7.86f,3f,out _)&&ladderColumn.Occupants==1,"a
 // The per-step body test: admission spaces bodies at the headway, but a follower closing on a
 // stalled climber is governed by this body column.
 Check(BlacksiteWorldLadderColumn.BodyColumnMetres==1.96f,"the body column is the 1.96m capsule from BlacksitePhysicalStep");
-// #1016 S2 (G7): the doorway lane and the entrance column must keep answering "how far behind is
-// the next man" the same way. BlacksiteEntranceColumn.HeadwaySeconds:88 is DEFINED as the passage
+// The doorway lane and the entrance column must keep answering "how far behind is
+// the next man" the same way. BlacksiteEntranceColumn.HeadwaySeconds is DEFINED as the passage
 // queue's, and the lane's table has to be the same number or the two drift apart.
 Check(BlacksiteResourceLeasePolicy.HeadwaySeconds(BlacksiteResourceKind.Doorway)==BlacksiteEntranceColumn.HeadwaySeconds,
     "#1016 S2: the Doorway lane and the entrance column share one headway");
 Check(BlacksiteResourceLeasePolicy.Capacity(BlacksiteResourceKind.RouteDoorway)==BlacksiteEntranceColumn.ColumnCeiling,
     "#1016 S2: a route column still carries BlacksiteEntranceColumn.ColumnCeiling bodies in order");
-// #1016 S2 decision 5: the ladder COLUMN is not a facade. Its occupancy stays its own, so the
+// The ladder COLUMN is not a facade. Its occupancy stays its own, so the
 // lane's one head and the column's bodies are deliberately different numbers and must stay so.
-// (#1293 R4: no lane carries a wait bound or a held ceiling; that rule is
+// (No lane carries a wait bound or a held ceiling; that rule is
 // BlacksiteJobLifecycleRegression's, over every kind, and so is the car's command lease.)
 Check(BlacksiteResourceLeasePolicy.Capacity(BlacksiteResourceKind.WorldLadder)==1
     &&BlacksiteWorldLadderColumn.OccupantCeiling==4,
@@ -320,9 +330,9 @@ descending.Report(1,16.37f-2.4f,0f);
 Check(descending.TryAdmit(2,false,16.37f,0f,out _),"a descender one headway down admits the next");
 Check(!descending.TryAdmit(3,true,7.86f,0f,out _),"an ascent never joins a descending column");
 Check(descending.CanRetreat(2)&&!descending.CanRetreat(1),"a descending stack unwinds from its own mount end first");
-// #874 S5.4 (#873) failing reproduction: the entrance queue positions as BlacksiteSquadDirector
-// .BuildInteractionQueuePosition builds them today, transcribed exactly (line 1054 of the file at
-// 521485a). Positions are expressed in the entrance's own frame: +back is metres behind the
+// Reproduction: the entrance queue positions as BlacksiteSquadDirector
+// .BuildInteractionQueuePosition builds them, transcribed exactly.
+// Positions are expressed in the entrance's own frame: +back is metres behind the
 // approach point along the approach direction, +side is metres to the left of it.
 (float back, float side) LegacyQueueSlot(int memberIndex, int queueIndex)
 {
@@ -331,10 +341,10 @@ Check(descending.CanRetreat(2)&&!descending.CanRetreat(1),"a descending stack un
 }
 float LegacyGap((float back, float side) a, (float back, float side) b)
     => MathF.Sqrt((a.back - b.back) * (a.back - b.back) + (a.side - b.side) * (a.side - b.side));
-// Only two queue depths exist today: queueIndex is 1 (preferred operator deferral) or 2 (the
+// Only two queue depths exist: queueIndex is 1 (preferred operator deferral) or 2 (the
 // reservation is occupied). Four raiders arriving 2.65s apart need four distinct standing places.
-// The reproduction: the fan violated all three of the bounds asserted below it. Kept as the
-// contrast the column replaced, never as a contract.
+// The fan violates all three of the bounds asserted below it. It is kept as the
+// contrast to the column, never as a contract.
 Check(LegacyGap(LegacyQueueSlot(0, 2), LegacyQueueSlot(2, 2)) == 0f,
     "reproduction: the fan gave members 0 and 2 the same waiting place");
 Check(LegacyGap(LegacyQueueSlot(0, 2), LegacyQueueSlot(0, 1)) > 3.4f,
@@ -342,8 +352,8 @@ Check(LegacyGap(LegacyQueueSlot(0, 2), LegacyQueueSlot(0, 1)) > 3.4f,
 Check(MathF.Abs(LegacyQueueSlot(0, 2).back - LegacyQueueSlot(0, 1).back) < BlacksiteArrivalPolicy.MinDestinationChange,
     "reproduction: the fan's along-column advance was below S4.2's re-issue threshold");
 
-// The column that replaced it. Places are metres back along the approach direction, with no
-// lateral term: S4.3's crowd claim owns lateral separation for anyone sharing a place.
+// The column's places are metres back along the approach direction, with no
+// lateral term: the crowd claim owns lateral separation for anyone sharing a place.
 Check(BlacksiteEntranceColumn.BackMetres(0) == 0f, "the member being served stands on the approach point");
 for (int place = 1; place < BlacksiteEntranceColumn.ColumnCeiling; place++)
 {
@@ -358,7 +368,7 @@ for (int place = 1; place < BlacksiteEntranceColumn.ColumnCeiling; place++)
 Check(BlacksiteEntranceColumn.BackMetres(9) == BlacksiteEntranceColumn.BackMetres(BlacksiteEntranceColumn.ColumnCeiling - 1),
     "a fifth waiter shares the last place rather than being sent further and further away");
 // Two neighbours that both settle toward each other end exactly one body diameter apart, which is
-// the separation S4.3 already guarantees for a shared destination.
+// the separation a shared destination already guarantees.
 float settled = BlacksiteEntranceColumn.SpacingMetres
     - 2f * (BlacksiteEntranceColumn.QueueStopMetres + BlacksiteArrivalPolicy.SettleSlack);
 Check(MathF.Abs(settled - 2f * BlacksiteArrivalPolicy.AgentRadius) < 0.001f,
@@ -380,7 +390,7 @@ Check(column.Place(11UL, 0.5f) == 1 && !column.IsWaiting(10UL),
 Check(column.Place(13UL, 3f) == 0 && !column.IsWaiting(11UL) && column.Size == 1,
     "a member that stops asking for one reservation lifetime drops out of the order");
 
-// The cleared-group measurement behind [UAT][Entrance] event=cleared. #1219 B4: columnSize is the
+// The cleared-group measurement behind [UAT][Entrance] event=cleared. columnSize is the
 // distinct members that cleared in one direction in the column.
 var cleared = new BlacksiteEntranceColumn();
 cleared.NoteCleared(100f, 1UL, false, out float spread0, out int size0);
@@ -416,8 +426,8 @@ foreach (float interval in new[] { 2f, 2.65f })
 }
 Check(4f * BlacksiteEntranceColumn.ThresholdServiceSeconds <= BlacksiteEntranceColumn.TargetSpreadSeconds,
     "four members of pure threshold service fit inside the 6s target");
-// #1293 R4: the 6 s target no longer answers the deleted elevator rendezvous window. It is four
-// members of threshold service plus 2 s of walk-in jitter, and three of S5.1's 2.0 s mount intervals
+// The 6 s target is four
+// members of threshold service plus 2 s of walk-in jitter, and three of the ladder's 2.0 s mount intervals
 // (BlacksiteWorldLadderColumn.HeadwayMetres 2.4 / BlacksiteLandingGearPolicy.ClimbSpeed 1.2).
 Check(MathF.Abs(BlacksiteEntranceColumn.TargetSpreadSeconds - 4f * BlacksiteEntranceColumn.ThresholdServiceSeconds - 2f) < 1e-4f,
     "the 6s target leaves 2s of walk-in jitter over four members of threshold service");
@@ -427,11 +437,11 @@ Check(MathF.Abs(BlacksiteEntranceColumn.TargetSpreadSeconds
 Check(BlacksiteEntranceColumn.HeadwaySeconds == BlacksitePassageQueue.HeadwaySeconds,
     "the doorway reports the ship passage's headway rather than a second number");
 
-// #1293 R2: a doorway queue is declared progress. Nothing times the member waiting behind a live
-// holder - the entrance task's queued bound is gone with its 12 s task deadline - so its place in the
+// A doorway queue is declared progress. Nothing times the member waiting behind a live
+// holder, so its place in the
 // order stands for as long as it keeps asking, and it is granted once the holder lets go: crossed, or
 // withdrawn by the planner's stall answer (the interrupt's ReleaseReservation is column.Leave). The
-// call order is BlacksiteSquadDirector.TryAcquireInteraction's, as in the #1062 WP1 fixture below.
+// call order is BlacksiteSquadDirector.TryAcquireInteraction's, as in the doorway-lease fixture below.
 {
     const ulong Holder = 501UL, Tail = 502UL;
     var queueBroker = new BlacksiteResourceBroker();
@@ -465,17 +475,17 @@ Check(BlacksiteEntranceColumn.HeadwaySeconds == BlacksitePassageQueue.HeadwaySec
         $"#1293 R2: the holder letting go hands the doorway to the queued member within one headway (granted at +{grantedAt - releasedAt:0.00} s)");
 }
 
-// #1062 WP1 (#1016 S2 regression): the entrance doorway lease deadlocked between its holder and the
+// The entrance doorway lease must not deadlock between its holder and the
 // preferred operator. BlacksiteSquadDirector.ColumnFor binds BlacksiteResourceKey.Doorway(key) and
 // LaneFor builds the same key, so for an Entrance the COLUMN and the RESERVATION are one lane
-// object - which is what let the two refusal branches refuse each other:
+// object - which is what lets the two refusal branches refuse each other:
 //
-//   1. the holder was turned away by the preferred-operator branch before it ever reached
-//      lane.Request, so its lease was never re-asserted (expiresIn=0.00 on every later tick);
-//   2. the preferred operator was turned away by the standing-holder branch, which was a pure read
-//      of a holder that was expired but never swept;
-//   3. the holder was never swept because column.Place -> Enrol refreshed its SeenAt on every
-//      refused poll, so the 2 s stale window could not elapse.
+//   1. the holder is turned away by the preferred-operator branch before it ever reaches
+//      lane.Request, so its lease is never re-asserted (expiresIn=0.00 on every later tick);
+//   2. the preferred operator is turned away by the standing-holder branch, which is a pure read
+//      of a holder that is expired but never swept;
+//   3. the holder is never swept because column.Place -> Enrol refreshes its SeenAt on every
+//      refused poll, so the 2 s stale window cannot elapse.
 //
 // The fixture is the director's own call order as a pure function of the lane, so it fails against
 // any of the three and passes only when a holder both keeps its turn and can lose it.
@@ -510,7 +520,7 @@ Check(BlacksiteEntranceColumn.HeadwaySeconds == BlacksitePassageQueue.HeadwaySec
         return door.Request(member, now, "reservation:Entrance").Admitted;
     }
 
-    // The 2026-09-15 opening: the holder wins the lease while the preferred operator is still in
+    // The opening: the holder wins the lease while the preferred operator is still in
     // its threshold pause and cannot pre-empt.
     Check(Acquire(Holder, 0UL, 0f) && door.Holds(Holder),
         "#1062 WP1: the first asker takes the doorway while nobody is preferred");
@@ -542,10 +552,10 @@ Check(BlacksiteEntranceColumn.HeadwaySeconds == BlacksitePassageQueue.HeadwaySec
         "#1062 WP1: a holder that stops asking loses the doorway and the preferred operator is granted next");
 }
 
-// #1062 WP1: the sweep half, on the lane alone. Enrol is a PLACE-stamp - it records where a member
+// The sweep half, on the lane alone. Enrol is a PLACE-stamp - it records where a member
 // stands in the order - and a place-stamp is not a re-assert, so it may not move a holder's
 // liveness. Only Request (Reassert) and Serve may, and both of those are reached only once the
-// grant is decided. Without this a refused holder renewed its own claim from its own refused poll.
+// grant is decided. Otherwise a refused holder would renew its own claim from its own refused poll.
 {
     var stamped = new BlacksiteResourceLane(
         BlacksiteResourceKey.Doorway(77),
@@ -589,12 +599,12 @@ Check(BlacksiteEntranceColumn.HeadwaySeconds == BlacksitePassageQueue.HeadwaySec
         "#1062 WP1: enrolling still refreshes a WAITER, and the one that stopped asking drops out");
 }
 
-// #951 S11H U3 (c): the disconnect latch. A Harmony postfix cannot be pinned without an editor, so
-// the RULE the postfix consults is pure and lives in MoonContractRunGate. Test 3's teardown:
+// The disconnect latch. A Harmony postfix cannot be pinned without an editor, so
+// the RULE the postfix consults is pure and lives in MoonContractRunGate.
 // GameNetworkManager.Disconnect's postfix calls MoonContractState.ResetRunState() while
-// NetworkManager.IsListening is still true, so the very next RoundManager.Update postfix re-rolled
-// Blacksite and re-ran interior injection on the level being torn down (log 80181-80322, the
-// 133.84 ms frame). IsListening alone cannot see that, because at that moment it is still true.
+// NetworkManager.IsListening is still true, so without the latch the very next RoundManager.Update
+// postfix would re-roll Blacksite and re-run interior injection on the level being torn down.
+// IsListening alone cannot see that, because at that moment it is still true.
 MoonContractRunGate.NoteRunStarted();
 Check(MoonContractRunGate.ShouldRunRuntimePass(true, false),
     "a listening session with no disconnect in flight runs the contract runtime pass");
@@ -604,15 +614,15 @@ MoonContractRunGate.NoteDisconnect();
 Check(MoonContractRunGate.Disconnecting,
     "a disconnect latches before ResetRunState runs");
 Check(!MoonContractRunGate.ShouldRunRuntimePass(true, MoonContractRunGate.Disconnecting),
-    "after a disconnect reset, the runtime pass is refused until StartGame, even while netcode is still listening");
+    "after a disconnect reset, the runtime pass is refused until the next session or round start, even while netcode is still listening");
 MoonContractRunGate.NoteRunStarted();
 Check(!MoonContractRunGate.Disconnecting && MoonContractRunGate.ShouldRunRuntimePass(true, MoonContractRunGate.Disconnecting),
-    "and StartGame (or the ship being made ready to land on a client) releases it for the next round");
+    "and the next session's StartOfRound.Awake, StartGame or (on a client) the ship being made ready to land releases it");
 
-// #312 / #1056 / #1293 R4: the measured vanilla mineshaft footprint. The hand step starts only in
+// The measured vanilla mineshaft footprint. The hand step starts only in
 // the landing corridor, and its next point is decided by where the body stands alone: from the
 // landing point it stays inside the door's clear width and reaches the ride point inside the
-// footprint. A body beside the door - #1056's BottomRoomPillar2 side - is sent to the landing
+// footprint. A body beside the door - the BottomRoomPillar2 side - is sent to the landing
 // point, never along the doorway diagonal past it.
 var mineBounds = new UnityEngine.Bounds(
     new UnityEngine.Vector3(-11.145f, -198.905f, 73.34f),
@@ -643,7 +653,7 @@ foreach (float floor in new[] { -182.19f, -219.58f })
     Check(UnityEngine.Vector3.Distance(mine.BoardingTarget(justOutside, ride, floor), ride) < .001f,
         "ten centimetres outside the cabin is inside the corridor: the next point is the ride point");
 }
-// #1305 G3: the car carries the squad. Capacity is the slots on the measured cabin floor, each axis
+// The car carries the squad. Capacity is the slots on the measured cabin floor, each axis
 // floor(2*(half-SlotInset)/SlotSeparation)+1: the vanilla mine cabin (2.03 x 1.80) and the 2.5 m test
 // cabin hold four, a 1.0 m cabin one. Slots are a body apart, inside the usable floor, back row first.
 var tinyCabin = BlacksiteElevatorGeometry.Build(new UnityEngine.Bounds(new UnityEngine.Vector3(0f, .5f, 0f),
@@ -688,10 +698,9 @@ Console.WriteLine("PASS #1305 G3 cabin capacity: the vanilla mine cabin and the 
         "a body on another floor is not in the corridor: the next point is the door face, not the ride point");
 }
 
-// #874 (2026-09-23, P-HOVER): a hover ship leaves after deployment with its crate on the moon.
-// Round 1 (Humidity, log 7089) held station 210 s because the crate set down hooked at the rope foot
-// read as a rope occupant for ever. Only a crate ON the rope (OnCable) is the cable's; one standing on
-// the moon, hooked or parked, is the ground cache.
+// A hover ship leaves after deployment with its crate on the moon. A crate set down hooked at
+// the rope foot must not read as a rope occupant for ever. Only a crate ON the rope (OnCable) is
+// the cable's; one standing on the moon, hooked or parked, is the ground cache.
 byte parkedCrate = BlacksiteCablePhase.Unhook(BlacksiteCablePhase.Ground);
 Check(parkedCrate == BlacksiteCablePhase.Parked && !BlacksiteCablePhase.OnCable(parkedCrate)
         && !BlacksiteCablePhase.AtCableFoot(parkedCrate) && !BlacksiteCablePhase.BlocksPersonnel(parkedCrate)
@@ -713,10 +722,9 @@ Check(!BlacksiteCablePhase.OwesFootprintClearance(false),
 Check(BlacksiteCablePhase.Unhook(BlacksiteCablePhase.Aboard) == BlacksiteCablePhase.Aboard
         && BlacksiteCablePhase.Rehook(BlacksiteCablePhase.Aboard) == BlacksiteCablePhase.Aboard,
     "a crate aboard (retained, or never deployed) is untouched by leaving and returning");
-// #874 Q4 (2026-09-24): one extraction sequence, the two landing modes of Lawson's decision 1, and
-// the one climb serialiser. Round 1 of 23 September is the reproduction: cart staged t=174.47 and
-// apparatus t=229.54 with the hover ship away; a 60 s delivery window that needed a grounded ship
-// abandoned both (15521-15523), and the climb then ran through two serialisers (52 s for six).
+// One extraction sequence, the two landing modes, and the one climb serialiser: a delivery
+// window that needs a grounded ship must not abandon the cart and apparatus while the hover ship
+// is away, and the climb runs through one serialiser.
 BlacksiteExtractionStep Walk(BlacksiteExtractionStep from, List<BlacksiteExtractionStep> visited, in BlacksiteExtractionFacts facts)
 {
     var step = from;
@@ -747,7 +755,7 @@ var onStation = new BlacksiteExtractionFacts(true, true, true, true, true, false
 hoverStep = Walk(hoverStep, hoverSteps, onStation);
 Check(hoverStep == BlacksiteExtractionStep.CargoLift && !BlacksiteExtractionSequence.BoardingOpen(hoverStep),
     "hover departure row: grounded with the cable down, the ship is ready and the lift starts; nobody climbs yet");
-// #1293 R2: the lift ends on the cargo, never on a clock: while anything is owed it holds.
+// The lift ends on the cargo, never on a clock: while anything is owed it holds.
 Check(BlacksiteExtractionSequence.Next(BlacksiteExtractionStep.CargoLift, onStation) == BlacksiteExtractionStep.CargoLift,
     "hover departure row: the cable keeps lifting while the cart is still owed - no lift budget ends the step");
 hoverStep = Walk(hoverStep, hoverSteps, new BlacksiteExtractionFacts(true, true, true, true, false, false, false));
@@ -793,9 +801,9 @@ Check(groundStep == BlacksiteExtractionStep.PersonnelClimb && !groundSteps.Conta
 // A hover ship that never left (the drop was still running at the request) is ready at once.
 Check(BlacksiteExtractionSequence.Next(BlacksiteExtractionStep.PickupRequested, onStation) == BlacksiteExtractionStep.ShipReady,
     "a hover ship still on station at the request skips the return");
-// #1219 A1 (D2/D3) / #1233 S4: the station rule, the pickup-to-ready deadline and the departure
-// verdict are pure. 2026-09-26 round 3 held a hover ship six minutes past its last rope exit; round 2
-// held six soldiers under a grounded ship 250 s on a boarding rule with no progress judge.
+// The station rule, the pickup-to-ready deadline and the departure
+// verdict are pure: a hover ship is not held past its last rope exit, and a grounded ship does not
+// hold soldiers under it on a boarding rule with no progress judge.
 const float grace = BlacksiteExtractionSequence.StationLeaveGraceSeconds;
 Check(!BlacksiteExtractionSequence.StationLeave(grace - .1f, BlacksiteStationVeto.None),
     "#1219 station: a tenth of a second inside the grace the hover ship holds");
@@ -830,5 +838,6 @@ catch (ArgumentOutOfRangeException) { infiniteRefused = true; }
 Check(infiniteRefused, "#1219 waits: a wait with an infinite bound is refused where it is opened");
 CargoSiteRows.Run(Check);
 TouchdownFrameRows.Run(Check);
+UatSinkRows.Run(Check);
 
-Console.WriteLine($"PASS: {checks} Blacksite tier 2/3 policy checks.");
+Console.WriteLine($"PASS: {Checks.Passed} Blacksite tier 2/3 policy checks.");

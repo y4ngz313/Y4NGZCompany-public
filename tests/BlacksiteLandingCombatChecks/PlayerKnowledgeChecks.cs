@@ -93,7 +93,12 @@ public static class BlacksitePlayerKnowledgeChecks
         var bridge = Type.GetType("Y4NGZCompany.Core.Compat.MobIgnoreBridge, Y4NGZCore", true);
         var ignoredField = AccessTools.Field(bridge, "_isIgnored");
         var resolvedField = AccessTools.Field(bridge, "_resolved");
+        // #1446 (Y4NGZPerformance#48): the bridge asks Debug Tools' per-player IsIgnoredPlayer(object)
+        // first and the client id only when that is unbound. The run's AssemblyResolve can find a
+        // profile's Y4NGZDebugTools, which binds it, so both lookups are answered from the fixture's switch.
+        var ignoredPlayerField = AccessTools.Field(bridge, "_isIgnoredPlayer");
         object savedIgnore = ignoredField.GetValue(null);
+        object savedIgnorePlayer = ignoredPlayerField.GetValue(null);
         object savedResolved = resolvedField.GetValue(null);
         try
         {
@@ -120,7 +125,9 @@ public static class BlacksitePlayerKnowledgeChecks
             Patch(AccessTools.PropertyGetter(mission.GetType(), "IsInitialized"), nameof(PassMission));
             Patch(AccessTools.Method(original.GetType(), "TryGetWorld"), nameof(World));
             Patch(AccessTools.Method(original.GetType(), "IsPlayerCombatEligible"), nameof(LivePlayer));
-            ignoredField.SetValue(null, new Func<ulong, bool>(id => id == ignored)); resolvedField.SetValue(null, true);
+            ignoredField.SetValue(null, new Func<ulong, bool>(id => id == ignored));
+            ignoredPlayerField.SetValue(null, new Func<object, bool>(subject => subject is PlayerControllerB player && player.actualClientId == ignored));
+            resolvedField.SetValue(null, true);
             ignored = ulong.MaxValue;
             for (int i = 1; i < 4; i++)
             {
@@ -181,11 +188,23 @@ public static class BlacksitePlayerKnowledgeChecks
             void Lose(object row, float age)
             { Set(row, "SightMask", 0u); Set(row, "SeenAt", Time.time - age); Set(row, "SawAt", Time.time - age); }
             // The director's one perception pass (revoke, then expire), its 0.1 s clock released.
+            // NetworkBehaviour.IsServer is an auto-property (a 7-byte getter), so the JIT inlines it into a
+            // director pass compiled before the prefix above existed - which the All path does - and the
+            // prefix alone cannot answer it there. The mission's own server flag is written for the pass and
+            // put back after; the prefix still answers IsInitialized.
+            var serverFlag = AccessTools.Field(typeof(NetworkBehaviour), "<IsServer>k__BackingField");
             void Pass()
             {
+                bool wasServer = (bool)serverFlag.GetValue(mission);
                 passMission = mission;
-                try { Set(director, "_nextPerceptionAt", float.NegativeInfinity); Call(director, "UpdatePerceptionServer"); }
-                finally { passMission = null; }
+                try
+                {
+                    serverFlag.SetValue(mission, true);
+                    Set(director, "_nextPerceptionAt", float.NegativeInfinity); Call(director, "UpdatePerceptionServer");
+                    Check((float)Get(director, "_nextPerceptionAt") > float.NegativeInfinity,
+                        "fixture: the director's perception pass must run past its server and initialized gate");
+                }
+                finally { serverFlag.SetValue(mission, wasServer); passMission = null; }
             }
             var findTarget = AccessTools.Method(original.GetType(), "TryFindCombatTarget");
             object[] targets = { null, null };
@@ -277,7 +296,10 @@ public static class BlacksitePlayerKnowledgeChecks
             // #1293 R1: the pass forgets a player who can no longer be known ([UAT][World] forgot entity=.. cause=..).
             ignored = 10; Pass(); Refresh();
             Check(Row(first) == null && Row(second) != null
-                && !trackers.Contains(10UL), "ignore revokes only that player's knowledge and pursuit");
+                && !trackers.Contains(10UL), "ignore revokes only that player's knowledge and pursuit; firstRow="
+                + (Row(first) != null ? Get(Row(first), "Source").ToString() : "none") + ", secondRow="
+                + (Row(second) != null ? Get(Row(second), "Source").ToString() : "none") + ", trackers="
+                + string.Join(",", trackers.Keys.Cast<object>().Select(k => k + ":" + trackers[k])));
             ignored = ulong.MaxValue;
             second.isPlayerDead = true; Pass(); Refresh();
             Check(PlayerRows() == 0 && assignments.Count == 0, "player death clears response ownership");
@@ -358,7 +380,7 @@ public static class BlacksitePlayerKnowledgeChecks
         finally
         {
             tableWorld = null; passMission = null;
-            ignoredField.SetValue(null, savedIgnore); resolvedField.SetValue(null, savedResolved);
+            ignoredField.SetValue(null, savedIgnore); ignoredPlayerField.SetValue(null, savedIgnorePlayer); resolvedField.SetValue(null, savedResolved);
             members.Clear(); members.Add(original); original.isEnemyDead = false;
             Call(manifest, "ClearDutyJobs"); Call(director, "Reset");
             foreach (var go in owned) UnityEngine.Object.DestroyImmediate(go);

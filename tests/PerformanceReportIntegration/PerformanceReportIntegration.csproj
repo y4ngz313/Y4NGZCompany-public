@@ -5,12 +5,17 @@
     <UpgradesRepo Condition="'$(UpgradesRepo)' == ''">$(MSBuildThisFileDirectory)../../../../Upgrades/Y4NGZUpgrades</UpgradesRepo>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpLedger.cs" Link="PerformanceReportXpLedger.cs" />
-    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpPanelPlan.cs" Link="PerformanceReportXpPanelPlan.cs" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportMotion.cs" Link="PerformanceReportMotion.cs" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportXpAmounts.cs" Link="PerformanceReportXpAmounts.cs" />
     <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportNoteContributions.cs" Link="PerformanceReportNoteContributions.cs" />
+    <!-- #1684 S5: a side objective's Notes line is worded by Company and composed by the same ledger. -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/PerformanceReportWording.cs" Link="PerformanceReportWording.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractProgressionEventIds.cs" Link="ContractProgressionEventIds.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractProgressionEventKind.cs" Link="ContractProgressionEventKind.cs" />
     <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionReportNotePlan.cs" Link="ProgressionReportNotePlan.cs" />
+    <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/XpSourceLabel.cs" Link="XpSourceLabel.cs" />
     <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionReportSource.cs" Link="ProgressionReportSource.cs" />
     <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionReportLineKeys.cs" Link="ProgressionReportLineKeys.cs" />
     <Compile Include="$(UpgradesRepo)/src/Y4NGZUpgrades/ProgressionEconomyMath.cs" Link="ProgressionEconomyMath.cs" />

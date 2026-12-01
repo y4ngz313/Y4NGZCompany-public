@@ -7,6 +7,12 @@
 <!-- #1271 S2: the objective policy's stand and counter predicates read the route reach and the close cause (both Unity-free). -->
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteReachability.Verdict.cs" Link="ReachabilityVerdict.cs"/>
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectiveCloseCause.cs" Link="ObjectiveCloseCause.cs"/>
+<!-- #1305 K2: the release decision reads the cart's blocker kind (the shared Vector3 supplies its pose). -->
+<Compile Include="../../src/Y4NGZCompany/Contracts/Payload/PayloadCartBlocker.cs" Link="PayloadCartBlocker.cs"/>
+<Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs"/>
+<Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs"/>
+<!-- #1305 J2: the release decision closes the record's BlacksiteObjectiveAttempts (Unity-free). -->
+<Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteRaidJob.cs" Link="RaidJob.cs"/>
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionPolicy.cs" Link="MotionPolicy.cs"/>
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMotionResult.cs" Link="MotionResult.cs" />
 <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteArrivalPolicy.cs" Link="ArrivalPolicy.cs"/>

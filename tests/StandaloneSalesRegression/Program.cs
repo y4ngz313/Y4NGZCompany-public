@@ -4,23 +4,17 @@ using HarmonyLib;
 using Y4NGZCore;
 using Y4NGZCore.Modules.Sales;
 using Y4NGZCompany.ShipSystems.ShipTerminal;
+using static Checks;
 
 // Real Core startup, registry, sales facade, provider, arithmetic and Harmony patches;
-// only game/Unity/BepInEx surfaces are stubbed. No TerminalUpgrades assembly is loaded.
+// only game/Unity/BepInEx surfaces are stubbed. No Ship Systems assembly is loaded.
 internal static class Program
 {
-    private static int _checks;
-    private static void Check(bool condition, string message)
-    {
-        if (!condition) throw new Exception(message);
-        _checks++;
-    }
-
     public static void Main()
     {
         var terminal = new Terminal(3, 2) { itemSalesPercentages = new[] { 100, 80, 70, 60, 50 } };
         Terminal.Current = terminal;
-        // Installed FuelPumpRegistry's append-then-ensure call, with no provider.
+        // A feature's append-then-ensure call (the Shadow Raid drill's shape), with no provider.
         Array.Resize(ref terminal.buyableItemsList, 4);
         terminal.buyableItemsList[3] = new Item();
         Check(!SalesCapacity.EnsureCapacityForAppendedItem(3, 2), "Baseline has no provider.");
@@ -33,7 +27,7 @@ internal static class Program
         // Run the actual plugin entry point: catches an accidental missing startup call.
         typeof(CorePlugin).GetMethod("Awake", BindingFlags.NonPublic | BindingFlags.Instance)
             .Invoke(new CorePlugin(), null);
-        Check(SalesCapacity.IsAvailable, "Core startup must register sales without TerminalUpgrades.");
+        Check(SalesCapacity.IsAvailable, "Core startup must register sales without Ship Systems.");
         var method = typeof(Terminal).GetMethod(nameof(Terminal.SetItemSales));
         Check(Harmony.GetPatchInfo(method).Prefixes.Count(p => p.owner == CorePlugin.PluginGuid + ".sales") == 1,
             "Core must own exactly one real Harmony guard.");
@@ -47,7 +41,7 @@ internal static class Program
         Terminal.Current = terminal;
         Array.Resize(ref terminal.buyableItemsList, 4);
         terminal.buyableItemsList[3] = new Item();
-        Check(SalesCapacity.EnsureCapacityForAppendedItem(3, 2), "Pump append now resizes through Core.");
+        Check(SalesCapacity.EnsureCapacityForAppendedItem(3, 2), "Appended item now resizes through Core.");
         Check(terminal.itemSalesPercentages.SequenceEqual(new[] { 90, 80, 70, 100, 60, 50 }),
             "Insertion must retain item and vehicle discounts.");
         terminal.SetItemSales();
@@ -74,7 +68,7 @@ internal static class Program
         Check(SalesCapacity.EnsureCapacity(1, 0), "A later terminal is discovered.");
         Check(Terminal.Current.itemSalesPercentages.SequenceEqual(new[] { 100 }), "Null sales initialize at full price.");
         Terminal.Current.SetItemSales();
-        Console.WriteLine($"PASS: {_checks} checks; patched rollover completes without TerminalUpgrades.");
+        Console.WriteLine($"PASS: {Passed} checks; patched rollover completes without Ship Systems.");
     }
 }
 

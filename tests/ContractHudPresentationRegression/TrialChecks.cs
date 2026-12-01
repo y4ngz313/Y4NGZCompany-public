@@ -108,6 +108,23 @@ internal static class TrialChecks
                 && SideObjectiveTrialRules.MatchesAnchor("GrinderMachineContainer (5)(Clone)", "GrinderMachineContainer"),
             "an anchor matches itself and its numbered copies only");
 
+        // #1614: the current step the scan pin marks, from the published aggregate count.
+        SideObjectiveTrialDefinition releaseSteps = Trial("Release");
+        check(SideObjectiveTrialTable.CurrentStep(releaseSteps, 0, 5) == 0
+                && SideObjectiveTrialTable.CurrentStep(releaseSteps, releaseSteps.Steps[0].Ticks - 1, 5) == 0
+                && SideObjectiveTrialTable.CurrentStep(releaseSteps, releaseSteps.Steps[0].Ticks, 5) == 1,
+            "a multi-tick step stays current until its last tick, and the next step starts at its boundary");
+        check(SideObjectiveTrialTable.CurrentStep(releaseSteps, 4, 5) == releaseSteps.Steps.Length - 1
+                && SideObjectiveTrialTable.CurrentStep(Trial("Descent"), 8, 14) == 1
+                && SideObjectiveTrialTable.CurrentStep(Trial("Descent"), 13, 14) == 4,
+            "the last unreached tick names the last step, and eight articles move Descent to its first button");
+        check(SideObjectiveTrialTable.CurrentStep(releaseSteps, 5, 5) == -1
+                && SideObjectiveTrialTable.CurrentStep(releaseSteps, 7, 5) == -1,
+            "every tick reached has no current step");
+        check(SideObjectiveTrialTable.CurrentStep(releaseSteps, 0, 1) == -1
+                && SideObjectiveTrialTable.CurrentStep(null, 0, 5) == -1,
+            "a degraded 0/1 reading or an unknown trial has no current step");
+
         // Step mapping.
         SideObjectiveTrialDefinition release = Trial("Release");
         int[] releaseValues = Values(release);
@@ -180,51 +197,57 @@ internal static class TrialChecks
                 && !SideObjectiveTrialRules.SelectReading(SideObjectiveSnapshot.None, SideObjectiveSnapshot.None).HasObjective,
             "the interior secondary keeps the card when both run; the trial shows otherwise");
 
-        // The card rows through the same publication the interiors use.
+        // The card rows through the same publication the interiors use. #1684: a trial's header payload is
+        // the moon it is on, whichever trial it is, by the catalogue spelling ("328 Crowd" reads "Crowd").
+        const string planet = "328 Crowd";
+        const string moonHeader = "Crowd";
         var publication = new SideObjectivePublication();
-        publication.Apply(TrialSnapshot("Release", 0, 5));
+        publication.Apply(TrialSnapshot("Release", 0, 5), planet);
         MoonContractObjective firstStep = publication.Row;
-        check(publication.Title == "TRIAL" && firstStep.Text == "Insert machine parts"
+        check(publication.Title == moonHeader && firstStep.Text == "Insert the machine parts"
                 && firstStep.Complete == 0 && firstStep.Total == 5,
             "Release starts with its first step label and the trial-wide 0/5 count");
-        publication.Apply(TrialSnapshot("Release", 2, 5));
-        check(publication.Row.Text == "Insert machine parts" && publication.Row.Complete == 2,
+        publication.Apply(TrialSnapshot("Release", 2, 5), planet);
+        check(publication.Row.Text == "Insert the machine parts" && publication.Row.Complete == 2,
             "a partially complete multi-tick step keeps its action label at 2/5");
-        publication.Apply(TrialSnapshot("Release", 3, 5));
+        publication.Apply(TrialSnapshot("Release", 3, 5), planet);
         MoonContractObjective gasStep = publication.Row;
-        check(gasStep.Text == "Use gas tank" && gasStep.Complete == 3 && gasStep.Total == 5
+        check(gasStep.Text == "Use the gas tank" && gasStep.Complete == 3 && gasStep.Total == 5
                 && gasStep.SignatureKey == firstStep.SignatureKey,
             "at the three-tick boundary the current step changes without losing aggregate count or row identity");
-        publication.Apply(TrialSnapshot("Release", 4, 5));
-        check(publication.Row.Text == "Press button" && publication.Row.Complete == 4
+        publication.Apply(TrialSnapshot("Release", 4, 5), planet);
+        check(publication.Row.Text == "Press the button" && publication.Row.Complete == 4
                 && publication.Row.SignatureKey == firstStep.SignatureKey,
             "the final step is selected at its cumulative boundary");
-        publication.Apply(TrialSnapshot("Release", 5, 5));
+        publication.Apply(TrialSnapshot("Release", 5, 5), planet);
         check(publication.Phase == SideObjectivePhase.Progress && publication.Row.Text == SideObjectiveTrialTable.Fallback.Title
                 && publication.Row.Complete == 5 && publication.Row.Total == 5,
             "all ticks before the completion signal use a generic verb, not the completion status as an action");
-        publication.Apply(TrialSnapshot("Release", 0, 1));
-        check(publication.Title == "TRIAL" && publication.Row.Text == SideObjectiveTrialTable.Fallback.Title
+        publication.Apply(TrialSnapshot("Release", 0, 1), planet);
+        check(publication.Title == moonHeader && publication.Row.Text == SideObjectiveTrialTable.Fallback.Title
                 && publication.Row.Complete == 0 && publication.Row.Total == 1,
-            "a degraded trial still has its known type header but no invented current step");
-        publication.Apply(TrialSnapshot("Descent", 9, 14));
-        check(publication.Phase == SideObjectivePhase.Progress && publication.Title == "TRIAL"
-                && publication.Row.Text == "Turn valve" && publication.Row.Complete == 9 && publication.Row.Total == 14
+            "a degraded trial still has its moon header but no invented current step");
+        publication.Apply(TrialSnapshot("Descent", 9, 14), planet);
+        check(publication.Phase == SideObjectivePhase.Progress && publication.Title == moonHeader
+                && publication.Row.Text == "Turn the valve" && publication.Row.Complete == 9 && publication.Row.Total == 14
                 && publication.Row.Key == SideObjectivePolicy.ProgressKey,
             "Descent's third action follows its eight article ticks and first press with aggregate 9/14");
-        publication.Apply(TrialSnapshot("Descent", 14, 14, completed: true));
+        publication.Apply(TrialSnapshot("Descent", 14, 14, completed: true), planet);
         check(publication.Phase == SideObjectivePhase.ClaimReward && publication.Row.Text == SideObjectiveTrialTable.ClaimTicket,
             "a completed trial asks for its ticket");
-        publication.Apply(TrialSnapshot("Descent", 14, 14, completed: true, claimed: true));
+        publication.Apply(TrialSnapshot("Descent", 14, 14, completed: true, claimed: true), planet);
         check(publication.Phase == SideObjectivePhase.Recovered && publication.Row.Text == SideObjectivePolicy.RecoveredText,
             "a taken ticket is a recovered reward");
-        publication.Apply(TrialSnapshot("Roart", 6, 6, completed: true, claimed: true));
-        check(publication.Title == "TRIAL" && publication.Row.Text == SideObjectiveTrialTable.TrialCompleteText,
+        publication.Apply(TrialSnapshot("Roart", 6, 6, completed: true, claimed: true), planet);
+        check(publication.Title == moonHeader && publication.Row.Text == SideObjectiveTrialTable.TrialCompleteText,
             "Roart, which drops nothing, finishes as a completed trial rather than a recovered reward");
-        publication.Apply(TrialSnapshot("NewTrial", 0, 1));
-        check(publication.Title == string.Empty && publication.Row.Text == SideObjectiveTrialTable.Fallback.Title,
-            "an unknown trial key leaves the header bare and uses generic action copy, never the key");
-        publication.Apply(new SideObjectiveSnapshot(SideObjectiveSource.WesleyInterior, SideObjectiveCopyTable.GrandArmory, "Radios", 3, 3, true, true, true));
+        publication.Apply(TrialSnapshot("NewTrial", 0, 1), planet);
+        check(publication.Title == moonHeader && publication.Row.Text == SideObjectiveTrialTable.Fallback.Title,
+            "#1684: a trial key this peer does not know still names its moon and uses generic action copy, never the key");
+        publication.Apply(TrialSnapshot("NewTrial", 0, 1), null);
+        check(publication.Title == SideObjectivePolicy.TrialHeader && publication.Row.Text == SideObjectiveTrialTable.Fallback.Title,
+            "#1684: a trial read with no level loaded keeps the TRIAL header");
+        publication.Apply(new SideObjectiveSnapshot(SideObjectiveSource.WesleyInterior, SideObjectiveCopyTable.GrandArmory, "Radios", 3, 3, true, true, true), planet);
         check(publication.Title == "Grand Armory" && publication.Row.Text == SideObjectivePolicy.RecoveredText,
             "an interior keeps its own scope header and recovered row after a trial");
     }

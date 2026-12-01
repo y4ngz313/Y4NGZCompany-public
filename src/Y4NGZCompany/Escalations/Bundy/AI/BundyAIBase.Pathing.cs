@@ -1,14 +1,11 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Y4NGZCompany.Bootstrap;
-using Y4NGZCompany.Escalations.Bundy;
 using Y4NGZCompany.Escalations.Bundy.AI;
 using Y4NGZCompany.Facility.Elevators;
 using GameNetcodeStuff;
-using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -228,26 +225,14 @@ public abstract partial class BundyAIBase
         if (_smartPathing == null)
             _smartPathing = new BundySmartPathingBridge();
 
-        // The bridge issues link waypoints through IssueRawAgentDestination while resolving. Those
-        // writes are part of THIS resolution — the caller records the outcome once. Without the
-        // suppression, smart-task and the caller's source alternate every tick and defeat the
-        // [BundyMoveAuth] change-dedupe (first playtest: 2 lines per tick while smart-routing).
-        _moveAuthSuppressNestedRecords = true;
-        try
-        {
-            return _smartPathing.TrySetDestination(
-                this,
-                agent,
-                finalDestination,
-                ShouldAllowBoundarySmartLinks(finalDestination),
-                out issuedDestination,
-                out _lastSmartPathPending,
-                out _lastSmartPathNoRoute);
-        }
-        finally
-        {
-            _moveAuthSuppressNestedRecords = false;
-        }
+        return _smartPathing.TrySetDestination(
+            this,
+            agent,
+            finalDestination,
+            ShouldAllowBoundarySmartLinks(finalDestination),
+            out issuedDestination,
+            out _lastSmartPathPending,
+            out _lastSmartPathNoRoute);
     }
 
     // Whether a smart route to `finalDestination` may cross the facility boundary (main entrance or a
@@ -289,14 +274,8 @@ public abstract partial class BundyAIBase
         return allowed;
     }
 
-    // Single-argument form is the smart-path bridge's Action<Vector3> callback; every other caller
-    // names its source explicitly for the movement-authority line.
+    // Writes the destination to the agent; also the smart-path bridge's Action<Vector3> callback.
     internal void IssueRawAgentDestination(Vector3 resolved)
-    {
-        IssueRawAgentDestination(resolved, "smart-task", "smart path link routing");
-    }
-
-    internal void IssueRawAgentDestination(Vector3 resolved, string source, string reason)
     {
         if (agent == null || !agent.enabled || !agent.isOnNavMesh)
             return;
@@ -304,7 +283,6 @@ public abstract partial class BundyAIBase
         agent.isStopped = false;
         movingTowardsTargetPlayer = false;
         moveTowardsDestination = true;
-        RecordPursuitDestination(resolved, source, reason);
         SetDestinationToPosition(resolved);
         HoldLocomotionIntent(0.35f);
         SetLocalBehaviourState(BehaviourStateTracking);
@@ -318,6 +296,16 @@ public abstract partial class BundyAIBase
 
     internal bool TryUseSmartEntranceTeleport(EntranceTeleport entrance, string reason)
     {
+        return TryResolveSmartEntranceLanding(entrance, reason, out Vector3 landing) &&
+            CommitSmartEntranceTeleport(entrance, landing, reason);
+    }
+
+    // #1702 D1: resolve and commit are split so the #317 boundary-entry failsafe can put the exact
+    // landing through the unseen-warp observer test before anything moves. The landing is the exit's
+    // entrance point shifted 0.75m to his right, snapped to the NavMesh within 10m.
+    private bool TryResolveSmartEntranceLanding(EntranceTeleport entrance, string reason, out Vector3 landing)
+    {
+        landing = Vector3.zero;
         if (entrance == null)
             return false;
 
@@ -332,13 +320,26 @@ public abstract partial class BundyAIBase
 
             Vector3 exitPosition = GetEntrancePoint(exit);
             Vector3 side = transform.right * 0.75f;
-            Vector3 target = ResolveNavMeshPosition(exitPosition + side, 10f);
+            landing = ResolveNavMeshPosition(exitPosition + side, 10f);
+            return true;
+        }
+        catch (Exception e)
+        {
+            LogWarning($"Smart entrance use skipped for {reason}: {e.Message}");
+            return false;
+        }
+    }
+
+    private bool CommitSmartEntranceTeleport(EntranceTeleport entrance, Vector3 landing, string reason)
+    {
+        try
+        {
             bool outsideAfterUse = !entrance.isEntranceToBuilding;
-            _doorOpener?.ClearPendingWorldInteractionForTeleport(reason);
+            _doorOpener?.EndSwitchTaskForTeleport(reason);
             SetOutsideState(outsideAfterUse);
-            WarpAgentTo(target);
+            WarpAgentTo(landing);
             BeginSmartEntranceSettlePause(reason);
-            LogInfo($"Used smart entrance {entrance.entranceId} for {reason}; outside={outsideAfterUse}, target={FormatVector(target)}.");
+            LogInfo($"Used smart entrance {entrance.entranceId} for {reason}; outside={outsideAfterUse}, target={FormatVector(landing)}.");
             return true;
         }
         catch (Exception e)
@@ -354,7 +355,7 @@ public abstract partial class BundyAIBase
             return false;
 
         Vector3 position = ResolveNavMeshPosition(target.position, 8f);
-        _doorOpener?.ClearPendingWorldInteractionForTeleport("internal smart teleport");
+        _doorOpener?.EndSwitchTaskForTeleport("internal smart teleport");
         WarpAgentTo(position);
         PauseForSmartInteraction(0.25f);
         LogInfo($"Used smart internal teleport to {FormatVector(position)}.");
@@ -1777,21 +1778,52 @@ public abstract partial class BundyAIBase
         return filtered;
     }
 
+    // Vanilla fills RoundManager.insideAINodes/outsideAINodes from these same tags (FinishGeneratingLevel,
+    // GetOutsideAINodes), so this fallback only matters before that fill or after the arrays go stale.
+    // It stays for the pre-fill/stale window (also used by GetPhysicalStateAINodes); an empty result is
+    // remembered per side so a level with no tagged nodes is not re-scanned every pursuit tick.
+    private const float NavigationNodeTagSearchEmptyRetrySeconds = 2f;
+    private static float s_nextInsideNodeTagSearchAt;
+    private static float s_nextOutsideNodeTagSearchAt;
+
     private static GameObject[] FindNavigationNodesByTag(bool outside)
     {
+        float now = Time.realtimeSinceStartup;
+        if (now < (outside ? s_nextOutsideNodeTagSearchAt : s_nextInsideNodeTagSearchAt))
+            return Array.Empty<GameObject>();
+
+        GameObject[] found;
         try
         {
-            return GameObject.FindGameObjectsWithTag(outside ? "OutsideAINode" : "AINode");
+            found = GameObject.FindGameObjectsWithTag(outside ? "OutsideAINode" : "AINode");
         }
         catch
         {
+            found = Array.Empty<GameObject>();
+        }
+
+        if (found == null || found.Length == 0)
+        {
+            float retryAt = now + NavigationNodeTagSearchEmptyRetrySeconds;
+            if (outside)
+                s_nextOutsideNodeTagSearchAt = retryAt;
+            else
+                s_nextInsideNodeTagSearchAt = retryAt;
+
             return Array.Empty<GameObject>();
         }
+
+        return found;
     }
+
+    // One scratch path for every complete-path probe (main thread only, same pattern as
+    // BlacksiteReachability.Scratch). The `out path` is only valid until the next call of either
+    // probe and is undefined when the call returns false; no caller keeps it.
+    private static readonly NavMeshPath CompletePathScratch = new NavMeshPath();
 
     private bool TryCalculateCompletePath(Vector3 destination, out NavMeshPath path)
     {
-        path = new NavMeshPath();
+        path = CompletePathScratch;
         if (agent == null || !agent.enabled || !agent.isOnNavMesh)
             return false;
 
@@ -1812,7 +1844,7 @@ public abstract partial class BundyAIBase
         out float pathLength)
     {
         resolvedTarget = ResolveNavigationPosition(targetPosition, 3f);
-        path = new NavMeshPath();
+        path = CompletePathScratch;
         pathLength = 0f;
         if (agent == null || !agent.enabled || !agent.isOnNavMesh)
             return false;

@@ -9,6 +9,7 @@ using UnityEngine.Rendering;
 
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
+using Y4NGZCompany.Experience.Scan;
 using Y4NGZCompany.Core.Compat;
 namespace Y4NGZCompany.Escalations.Congregation
 {
@@ -68,7 +69,6 @@ namespace Y4NGZCompany.Escalations.Congregation
         private const float RiseShakeSmallMeters = 160f;
         private const float RiseDustMaxLifetimeSeconds = 4.2f;
         private const int SeraphimHealth = 18;
-        private const int ScanNodeLayer = 22;
         private const int BeamTargetKindPlayer = 0;
         private const int BeamTargetKindCultist = 1;
         // The scan header is a 12-character window of the contract HUD's scramble stream,
@@ -207,7 +207,7 @@ namespace Y4NGZCompany.Escalations.Congregation
         // first EnsureRuntimeComponents after activation, where an instantiated body binds them.
         private bool _visualAnimatorRebindPending;
         // #1336 S6: the central eye. Main_eye gazes along its local +Y and, at the rest pose, along
-        // the model root's -Z; null on the legacy fullmesh, which keeps the root-offset beam origin.
+        // the model root's -Z; null until the visual is built, when the beam starts at the root offset.
         private const string MainEyeBonePath = "Ophanim/Root/Ophaim_main_eye/Main_eye";
         private static readonly Vector3 MainEyeLocalGaze = new Vector3(
             SeraphimEyeAim.MainEyeLocalGazeAxis.X, SeraphimEyeAim.MainEyeLocalGazeAxis.Y, SeraphimEyeAim.MainEyeLocalGazeAxis.Z);
@@ -407,8 +407,9 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         public override void OnNetworkDespawn()
         {
-            // The last partial sampler window, so a Seraphim despawned between flushes still reports.
-            if (_frameCost.IsFinalFlushDue())
+            // The last partial sampler window, so a Seraphim despawned between flushes still reports
+            // (only with Performance Timing Logging on).
+            if (_frameCost.IsFinalFlushDue(ContractsBootstrap.PerformanceTimingLogging?.Value == true))
                 FlushFrameCost();
             StopBeamLocal();
             if (_chantSource != null)
@@ -448,9 +449,12 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         public override void Update()
         {
-            long frameStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            // #1405: sampling, its timestamps and the 10 s report exist only for the
+            // Performance Timing Logging line; the switch is read per frame so it can be toggled live.
+            bool sampling = _frameCost.BeginFrame(ContractsBootstrap.PerformanceTimingLogging?.Value == true);
+            long frameStart = sampling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
             base.Update();
-            long baseEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+            long baseEnd = sampling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
             EnsureRuntimeComponentsSafe();
             UpdateRiseVisual();
             // The local victim's lift keeps Update timing; the beam line is drawn in LateUpdate.
@@ -461,7 +465,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             UpdateScanNodeGlitch();
             MaintainLockedAnimationState();
             TightenRendererBoundsAfterRise();
-            long visualEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+            long visualEnd = sampling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
 
             long serverTicks = 0;
             if (isEnemyDead)
@@ -473,24 +477,30 @@ namespace Y4NGZCompany.Escalations.Congregation
                 UpdateServerMovement();
                 UpdateServerTargeting();
                 UpdateServerVoices();
-                serverTicks = System.Diagnostics.Stopwatch.GetTimestamp() - visualEnd;
+                if (sampling)
+                    serverTicks = System.Diagnostics.Stopwatch.GetTimestamp() - visualEnd;
             }
 
-            _frameCost.AddFrame(System.Diagnostics.Stopwatch.GetTimestamp() - frameStart, baseEnd - frameStart, visualEnd - baseEnd, serverTicks);
-            if (_frameCost.IsDue(Time.unscaledTime))
-                FlushFrameCost();
+            if (sampling)
+            {
+                _frameCost.AddFrame(System.Diagnostics.Stopwatch.GetTimestamp() - frameStart, baseEnd - frameStart, visualEnd - baseEnd, serverTicks);
+                if (_frameCost.IsDue(Time.unscaledTime))
+                    FlushFrameCost();
+            }
         }
 
         /// <summary>After the animators evaluated this frame's pose: the rise Root correction, then
         /// the eye aim on top of the pose, then the beam from the aimed eye (#1336 S6).</summary>
         private void LateUpdate()
         {
-            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool sampling = _frameCost.Sampling;
+            long start = sampling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
             if (_riseRootCorrectionActive)
                 ApplyRiseRootCorrection();
             UpdateEyeAim(Time.deltaTime);
             UpdateBeamVisual();
-            _frameCost.AddLateUpdate(System.Diagnostics.Stopwatch.GetTimestamp() - start);
+            if (sampling)
+                _frameCost.AddLateUpdate(System.Diagnostics.Stopwatch.GetTimestamp() - start);
         }
 
         /// <summary>#1336 S6, every peer, sidecar only: turns Main_eye toward the attack target,
@@ -698,6 +708,15 @@ namespace Y4NGZCompany.Escalations.Congregation
 
         private void RegisterTransientLight(Light light)
         {
+            // #1405: the sampler that used to prune this list now runs only with Performance Timing
+            // Logging on, so destroyed lights leave here instead: the list never holds more than the
+            // live lights plus the one being added, and a later sampler count stays accurate.
+            for (int i = _transientLights.Count - 1; i >= 0; i--)
+            {
+                if (_transientLights[i] == null)
+                    _transientLights.RemoveAt(i);
+            }
+
             if (light != null && !_transientLights.Contains(light))
                 _transientLights.Add(light);
         }
@@ -1225,7 +1244,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             // PlayerIsTargetable's per-rejection "Targetable A" log; plus the host's mob-ignore switch.
             if (player.isInHangarShipRoom
                 || !PlayerIsTargetable(player, cannotBeInShip: false, overrideInsideFactoryCheck: false)
-                || MobIgnoreBridge.IsIgnored(player.actualClientId))
+                || MobIgnoreBridge.IsIgnored(player))
                 return false;
 
             return true;
@@ -2319,7 +2338,6 @@ namespace Y4NGZCompany.Escalations.Congregation
             scanObject.transform.localPosition = Vector3.up * Mathf.Clamp(_scale * 0.05f, 0.25f, 1.25f);
             scanObject.transform.localRotation = Quaternion.identity;
             scanObject.transform.localScale = Vector3.one;
-            scanObject.layer = ResolveLayer("ScanNode", ScanNodeLayer);
             try
             {
                 scanObject.tag = "DoNotSet";
@@ -2364,15 +2382,10 @@ namespace Y4NGZCompany.Escalations.Congregation
                 return;
 
             scanNode.gameObject.name = "ScanNode";
-            scanNode.gameObject.layer = ResolveLayer("ScanNode", ScanNodeLayer);
-            if (!preserveHeader || string.IsNullOrWhiteSpace(scanNode.headerText) || string.Equals(scanNode.headerText, "Ophanim", StringComparison.OrdinalIgnoreCase))
-                scanNode.headerText = BuildGlitchScanHeader();
-            scanNode.subText = "SIGNAL CORRUPT";
-            scanNode.maxRange = 220;
-            scanNode.minRange = 1;
-            scanNode.requiresLineOfSight = false;
-            scanNode.nodeType = 1;
-            scanNode.creatureScanID = -1;
+            string header = !preserveHeader || string.IsNullOrWhiteSpace(scanNode.headerText) || string.Equals(scanNode.headerText, "Ophanim", StringComparison.OrdinalIgnoreCase)
+                ? BuildGlitchScanHeader()
+                : scanNode.headerText;
+            ScanNodePolicy.Apply(scanNode, ScanNodeRole.GiantEnemy, ScanNodePolicy.Danger, header, "SIGNAL CORRUPT");
             scanNode.scrapValue = 0;
         }
 
@@ -3210,8 +3223,8 @@ namespace Y4NGZCompany.Escalations.Congregation
                 EnsureAnimatorState(_animator);
         }
 
-        /// <summary>Owns single-play states through their last frame. Authored loops run continuously;
-        /// only the legacy fallback's non-looping clips need a once-per-cycle re-seat.</summary>
+        /// <summary>Owns single-play states through their last frame. A loop state that is playing is
+        /// left alone; one the animator has left is re-seated on the clock.</summary>
         private void EnsureAnimatorState(Animator animator)
         {
             if (animator == null || animator.runtimeAnimatorController == null)
@@ -3254,7 +3267,7 @@ namespace Y4NGZCompany.Escalations.Congregation
             float elapsed = Mathf.Max(0f, (float)(GetNetworkTime() - startedAt));
             if (IsInitialRiseIdle() && elapsed < RiseHandoffSeconds)
             {
-                // Keep the clock-owned handoff identical for the sidecar and legacy fallback.
+                // The rise handoff is clock-owned, the same on every peer.
                 if (reconstructRisePose)
                 {
                     animator.Play(GetAnimationState(AnimAwakening), 0, 0.9999f);
@@ -3430,8 +3443,8 @@ namespace Y4NGZCompany.Escalations.Congregation
         }
 
         /// <summary>The root rotation that makes the model face along <paramref name="facing"/>: the
-        /// sidecar model looks along its root's -Z (its eye's rest gaze), the legacy fullmesh along
-        /// +Z. Every peer derives it from its own eye bone.</summary>
+        /// sidecar model looks along its root's -Z (its eye's rest gaze). Every peer derives it from
+        /// its own eye bone; before the visual is built the root takes the facing unchanged.</summary>
         private Quaternion ToRootRotation(Quaternion facing)
         {
             return _eyeBone != null ? facing * Quaternion.Euler(0f, SeraphimEyeAim.SidecarFacingYawDegrees, 0f) : facing;
@@ -3443,8 +3456,8 @@ namespace Y4NGZCompany.Escalations.Congregation
             return _eyeBone != null ? -transform.forward : transform.forward;
         }
 
-        /// <summary>The central eye, as animated and aimed this frame (#1336 S6); the legacy fullmesh
-        /// has no eye bone and keeps its root offset.</summary>
+        /// <summary>The central eye, as animated and aimed this frame (#1336 S6); before the visual
+        /// is built, a point above the root.</summary>
         private Vector3 GetBeamOrigin()
         {
             if (_eyeBone != null)
@@ -3593,12 +3606,6 @@ namespace Y4NGZCompany.Escalations.Congregation
             if (!isEnemyDead && _lockedAnimationId < 0)
                 PlayAnimationLocal(AnimAwakening);
             PlayRiseEffectsLocal();
-        }
-
-        private static int ResolveLayer(string layerName, int fallback)
-        {
-            int layer = LayerMask.NameToLayer(layerName);
-            return layer >= 0 ? layer : fallback;
         }
 
         [ClientRpc]

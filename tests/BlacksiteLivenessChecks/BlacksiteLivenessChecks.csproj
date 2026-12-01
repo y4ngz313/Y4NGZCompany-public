@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
     <!-- #1219 A5: the wait contract and the owner constant BlacksiteWaits.MaxSeconds reads, plus
          (#1293 R2 A1d) the lift-off fold beside it, all Unity-free. -->
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteWait.cs" Link="Wait.cs" />

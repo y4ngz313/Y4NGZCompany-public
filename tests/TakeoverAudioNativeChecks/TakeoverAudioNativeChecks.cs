@@ -13,12 +13,13 @@ using HarmonyLib;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.Networking;
 using UnityEngine.Video;
 using Object = UnityEngine.Object;
 
-// #861 / #715: Monitor Takeover audio on the compiled plugin, in play mode, judged at the listener.
+// Monitor Takeover audio on the compiled plugin, in play mode, judged at the listener.
 //
 // What is real: the selected Y4NGZMonitorTakeover.dll and Y4NGZCore.dll, their config binding, the
 // takeover sequence from BeginTakeover to ForceRestore or its natural end, the host publication
@@ -32,8 +33,10 @@ using Object = UnityEngine.Object;
 // (one process, two profile folders: this is wire and hash-policy evidence, NOT connected peers);
 // monitor painting, the dialogue canvas and the reward/suit side effects of a quota completion are
 // skipped; YouTube links are seeded straight into the resolver's cache and every network download is
-// blocked; the bundled alarm and voices are generated 440/700 Hz clips. A row whose fault is injected
-// says "injected" in its method; every other failure path is the engine's own.
+// blocked; the game's alarm (StartOfRound.alarmSFX) and the bundled voices are generated 440/700 Hz
+// clips; the ship (StartOfRound.shipAnimator) is a bare HangarShip holding the four RedLight lamps and
+// an Animator whose generated controller has only ShipIdle and ShipAlarm, with no motion. A row whose
+// fault is injected says "injected" in its method; every other failure path is the engine's own.
 //
 // Observation only (nothing is changed or skipped): UnityWebRequestMultimedia.GetAudioClip and
 // MonoBehaviour.StartCoroutine are traced so a row can hold the real in-flight request and know which
@@ -99,11 +102,11 @@ internal static class TakeoverAudioFixture
     // every production layer plays it at 0.5 volume or more, so "heard" is far below a real layer and
     // "silent" far above the noise floor of the other layers.
     private const float Heard = 0.03f, Silent = 0.008f;
-    // The approved preparation window (#861 plan), stated here rather than read from production, so a
-    // shortened constant fails the timing rows instead of moving their bar.
+    // The approved preparation window, stated here rather than read from production, so a shortened
+    // constant fails the timing rows instead of moving their bar.
     private const float ApprovedWindow = 2f;
     private const float Window = 2f; // TakeoverAudioPolicy.PreparationWindowSeconds; only used for timeouts.
-    // The approved startup deadline for a VideoPlayer-driven soundtrack (#861 plan), stated here.
+    // The approved startup deadline for a VideoPlayer-driven soundtrack, stated here.
     // Early: two frames of detection lag. Late: one 0.25 s watch poll plus three frames.
     private const float ApprovedStartupSeconds = 4f;
     private const float StartupEarlyTolerance = 2f / FixtureAudioPump.CaptureFramerate;
@@ -129,6 +132,9 @@ internal static class TakeoverAudioFixture
     // ── Fixture state ───────────────────────────────────────────────────────────────────────────
     private static FixtureAudioPump _pump;
     private static NetworkManager _network;
+    private static StartOfRound _round;
+    private static Animator _shipAnimator;
+    private static Light[] _lamps;
     private static TimeOfDay _time;
     private static AudioClip _builtInAlarm, _builtInVoice;
     private static bool _outputAvailable;
@@ -138,6 +144,8 @@ internal static class TakeoverAudioFixture
     private static Watch _watch;
     private static bool _isServer = true;
     private static readonly List<KeyValuePair<string, byte[]>> Captured = new List<KeyValuePair<string, byte[]>>();
+    // Resolutions the YouTube resolver started and tool requests it made, for the switch-off rows.
+    private static int _youtubeResolutions, _youtubeToolRequests;
     private static readonly List<string> UncachedYoutube = new List<string>();
     private static readonly List<string> ProductionExceptions = new List<string>();
     private static readonly List<LogLine> Logs = new List<LogLine>();
@@ -346,7 +354,7 @@ internal static class TakeoverAudioFixture
         new Row { Id = "A1", Name = "local WAV soundtrack in Replace is heard and the whole built-in bed stays silent", Method = Natural, Exposes = Guard, Body = A1 },
         new Row { Id = "A2", Name = "local MP3 soundtrack in Mix is heard over the alarm, drone and voices", Method = Natural, Exposes = Guard, Body = A2 },
         new Row { Id = "A3", Name = "local OGG soundtrack in Replace is heard and the whole built-in bed stays silent", Method = Natural, Exposes = Guard, Body = A3 },
-        new Row { Id = "A4", Name = "SoundtrackMode Off keeps the configured MP3 alarm and WAV/OGG voices instead of the built-in ones", Method = Natural, Exposes = Guard, Body = A4 },
+        new Row { Id = "A4", Name = "SoundtrackMode Off keeps the configured MP3 alarm and WAV/OGG voices instead of the game's alarm and the built-in voices", Method = Natural, Exposes = Guard, Body = A4 },
         new Row { Id = "A5", Name = "a looping Replace soundtrack does not extend the takeover and the natural end silences it", Method = Natural, Exposes = Guard, Body = A5 },
         new Row { Id = "A6", Name = "SoundtrackVolume 0 in Replace is intentional silence: nothing heard and no fallback bed", Method = Natural, Exposes = Guard, Body = A6 },
 
@@ -367,7 +375,7 @@ internal static class TakeoverAudioFixture
 
         new Row { Id = "C1", Name = "a corrupt local Replace soundtrack keeps the built-in bed audible and is reported a bounded number of times", Method = Natural, Exposes = Guard, Body = C1 },
         new Row { Id = "C2", Name = "a partly invalid voice list plays only its valid clip; a wholly invalid list plays the built-in voices", Method = Natural, Exposes = Guard, Body = C2 },
-        new Row { Id = "C3", Name = "a client hears the host's alarm only from an identical copy; a different or missing copy hears the built-in alarm (emulated wire)", Method = "emulated wire (captured host bytes to the client handlers)", Exposes = Guard, Body = C3 },
+        new Row { Id = "C3", Name = "a client hears the host's alarm only from an identical copy; a different or missing copy hears the game's alarm (emulated wire)", Method = "emulated wire (captured host bytes to the client handlers)", Exposes = Guard, Body = C3 },
         new Row { Id = "C4", Name = "an overlong alarm name is never published or played as the different file its truncation names", Method = Natural,
             Exposes = "expected FAIL on 9b529e1: the name is truncated to 120 characters, which is a different real file, and that file plays", Body = C4 },
         new Row { Id = "C5", Name = "a client alarm whose first decode fails with its loader alive is not retried inside that preparation; the next receipt of the same payload decodes the same verified file and it is heard (emulated wire)",
@@ -416,6 +424,43 @@ internal static class TakeoverAudioFixture
             Exposes = Guard + "; #782", Body = S1, NeedsOutput = false },
         new Row { Id = "S2", Name = "published names, hashes, mode and volume round-trip through the real writer and receive handlers; other senders are ignored", Method = "emulated wire (captured host bytes to the client handlers)",
             Exposes = Guard, Body = S2, NeedsOutput = false },
+
+        new Row { Id = "Y1", Name = "Allow YouTube takeover videos off: startup Initialize with a MediaForAllQuotas link starts no download, and the takeover shows the built-in video with one Warning that YouTube videos are off",
+            Method = Natural, Exposes = Guard, Body = Y1, NeedsOutput = false },
+        new Row { Id = "Y2", Name = "Allow YouTube takeover videos off: a soundtrack link that is also the media link plays no soundtrack (not the picture player's track), starts no download, and logs one Warning",
+            Method = Natural, Exposes = Guard, Body = Y2, NeedsOutput = false },
+        new Row { Id = "Y3", Name = "Allow YouTube takeover videos off: a MediaPerMonitor link entry starts no download and logs one Warning naming it",
+            Method = Natural, Exposes = Guard, Body = Y3, NeedsOutput = false },
+        new Row { Id = "Y4", Name = "Allow YouTube takeover videos off on a client: receiving the host's link payload, soundtrack and media plan starts no download, and its takeover logs one Warning (emulated wire)",
+            Method = "emulated wire (captured host bytes to the client handlers)", Exposes = Guard, Body = Y4, NeedsOutput = false },
+
+        new Row { Id = "Q1", Name = "no AlarmFile: the game's alarm (StartOfRound.alarmSFX) is heard and one Info line names it as the alarm source", Method = Natural,
+            Exposes = "expected FAIL on 51f2be1: PlayAlarm never reads StartOfRound.alarmSFX, so no source line says (from StartOfRound.alarmSFX)", Body = Q1 },
+        new Row { Id = "Q2", Name = "an AlarmFile is heard instead of the game's alarm and one Info line names AlarmFile as the alarm source", Method = Natural,
+            Exposes = "expected FAIL on 51f2be1: the configured alarm's source line ends (from config:<clip>)", Body = Q2 },
+        new Row { Id = "Q3", Name = "StartOfRound.alarmSFX missing: the built-in klaxon plays on the takeover's alarm source with one Warning, and a second takeover in the same round logs no source line",
+            Method = "injected (StartOfRound.alarmSFX set to null after Core's round log keys are cleared)",
+            Exposes = "expected FAIL on 51f2be1: PlayAlarm never reads StartOfRound.alarmSFX, so nothing warns that it is missing", Body = Q3 },
+        new Row { Id = "Q4", Name = "host: [Quota 2] AlarmFile is heard for quota 2 and the [Audio] AlarmFile for quota 3", Method = Natural,
+            Exposes = "expected FAIL on 51f2be1: [Quota N] binds no AlarmFile", Body = Q4 },
+        new Row { Id = "Q5", Name = "host: [Quota 2] VoiceFiles are heard for quota 2 and the [Audio] VoiceFiles for quota 3", Method = Natural,
+            Exposes = "expected FAIL on 51f2be1: [Quota N] binds no VoiceFiles", Body = Q5 },
+        new Row { Id = "Q6", Name = "host, Mix: [Quota 2] Soundtrack is heard for quota 2 and the [Audio] Soundtrack for quota 3; SoundtrackMode Off plays neither", Method = Natural,
+            Exposes = "expected FAIL on 51f2be1: [Quota N] binds no Soundtrack", Body = Q6 },
+        new Row { Id = "Q7", Name = "host: a missing [Quota 2] AlarmFile falls back to the [Audio] AlarmFile with one Warning naming [Quota 2] AlarmFile", Method = Natural,
+            Exposes = "expected FAIL on 51f2be1: [Quota N] binds no AlarmFile", Body = Q7 },
+        new Row { Id = "Q8", Name = "client: with its own [Quota 2] keys blank, it hears the host's [Quota 2] AlarmFile from the quota-2 payload (emulated wire)",
+            Method = "emulated wire (captured host bytes to the client handlers)", Exposes = "expected FAIL on 51f2be1: [Quota N] binds no AlarmFile", Body = Q8 },
+        new Row { Id = "Q9", Name = "the ship's four red lamps light and pulse while the takeover's alarm plays and are dark one frame after it stops, at the natural end and at ForceRestore; the ship stays in ShipIdle with AlarmRinging off and the lamps keep their colour",
+            Method = Natural, Exposes = "expected FAIL on 51f2be1: the takeover never lights the red lamps", Body = Q9 },
+        new Row { Id = "Q10", Name = "a ship missing one red lamp: none of the other three lights, one Warning says the alarm lamps were not found, and the game's alarm is still heard",
+            Method = "injected (ShipModels2b/Light (3)/RedLight removed from the fixture ship)", Exposes = "expected FAIL on 51f2be1: nothing looks the lamps up, so nothing warns", Body = Q10 },
+        new Row { Id = "M1", Name = "host: a quota2.mp4 added after quota 2's rollover does not change the media the takeover start publishes, and quota 3's rollover picks its own quota3.mp4",
+            Method = Natural, Exposes = "regression guard (the rule holds only because the takeover start carries the rollover's media over)", Body = M1, NeedsOutput = false },
+        new Row { Id = "M2", Name = "after a takeover that showed the loose built-in video, the next takeover's configured video that never prepares is replaced by the loose built-in video, which prepares and plays, and exactly one CannotBeUsed tip is queued for it",
+            Method = "natural (the loose built-in video is the fixture's clip_silent.mp4 at TakeoverBootstrap.TakeoverVideoPath; the configured video is clip_corrupt.mp4; earlier rows' pending media tips are dropped first)",
+            Exposes = "expected FAIL on 88ac55d29: the loose video's in-use flag outlives the first takeover, so the fallback refuses and the stalled player stays", Body = M2,
+            NeedsOutput = false, NeedsRenderedFrames = true },
     };
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════
@@ -510,14 +555,15 @@ internal static class TakeoverAudioFixture
 
         _builtInAlarm = ToneClip("FixtureBuiltInAlarm", BuiltInAlarm, 2f);
         _builtInVoice = ToneClip("FixtureBuiltInVoice", BuiltInVoice, 0.8f);
-        AccessTools.Field(_bootstrap, "AlarmClip").SetValue(null, _builtInAlarm);
         AccessTools.Field(_bootstrap, "MumbleClips").SetValue(null, new[] { _builtInVoice });
 
         new GameObject("FixtureListener").AddComponent<AudioListener>();
         _pump = new GameObject("FixtureAudioPump").AddComponent<FixtureAudioPump>();
-        var round = new GameObject("FixtureRound").AddComponent<FixtureRound>();
-        round.inShipPhase = true;
-        Singleton(typeof(StartOfRound), round);
+        _round = new GameObject("FixtureRound").AddComponent<FixtureRound>();
+        _round.inShipPhase = true;
+        _round.alarmSFX = _builtInAlarm;
+        BuildShip();
+        Singleton(typeof(StartOfRound), _round);
         _time = new GameObject("FixtureTimeOfDay").AddComponent<FixtureTimeOfDay>();
         Singleton(typeof(TimeOfDay), _time);
 
@@ -537,6 +583,77 @@ internal static class TakeoverAudioFixture
 
     private static Type Type(string name) => _monitor.GetType(name, true);
 
+    // ── Fixture ship ────────────────────────────────────────────────────────────────────────────
+
+    // The paths under ShipModels2b that production looks the red lamps up by.
+    private static readonly string[] LampHousings = { "Light", "Light (1)", "Light (2)", "Light (3)" };
+    private const string AlarmRinging = "AlarmRinging", ShipIdleTag = "ShipIdle";
+    private const float LampRestIntensity = 3f;
+    private static readonly Color LampColor = new Color(1f, 0.2f, 0.1f);
+
+    /// <summary>
+    /// A bare HangarShip as the takeover reaches it through StartOfRound.shipAnimator: an Animator with
+    /// the vanilla layer-0 pair ShipIdle (default, tag ShipIdle) and ShipAlarm switched by the bool
+    /// AlarmRinging, and the four RedLight lamps under ShipModels2b. The states carry no motion, so
+    /// only production writes the lamps.
+    /// </summary>
+    private static void BuildShip()
+    {
+        var ship = new GameObject("HangarShip");
+        new GameObject("ShipModels2b").transform.SetParent(ship.transform, false);
+        var controller = new AnimatorController { name = "FixtureShipModels" };
+        controller.AddParameter(AlarmRinging, AnimatorControllerParameterType.Bool);
+        controller.AddLayer("Base Layer");
+        AnimatorStateMachine machine = controller.layers[0].stateMachine;
+        AnimatorState idle = machine.AddState("ShipIdle");
+        idle.tag = ShipIdleTag;
+        AnimatorState alarm = machine.AddState("ShipAlarm");
+        machine.defaultState = idle;
+        AnimatorStateTransition ring = idle.AddTransition(alarm);
+        ring.AddCondition(AnimatorConditionMode.If, 0f, AlarmRinging);
+        AnimatorStateTransition quiet = alarm.AddTransition(idle);
+        quiet.AddCondition(AnimatorConditionMode.IfNot, 0f, AlarmRinging);
+        foreach (AnimatorStateTransition transition in new[] { ring, quiet })
+        {
+            transition.hasExitTime = false;
+            transition.duration = 0f;
+        }
+        _shipAnimator = ship.AddComponent<Animator>();
+        _shipAnimator.runtimeAnimatorController = controller;
+        _lamps = new Light[LampHousings.Length];
+        ResetShip();
+        _round.shipAnimator = _shipAnimator;
+    }
+
+    /// <summary>Four dark lamps at rest intensity in their own colour, and AlarmRinging off.</summary>
+    private static void ResetShip()
+    {
+        Transform models = _shipAnimator.transform.Find("ShipModels2b");
+        for (int index = 0; index < LampHousings.Length; index++)
+        {
+            if (_lamps[index] == null) _lamps[index] = AddLamp(models, LampHousings[index]);
+            _lamps[index].enabled = false;
+            _lamps[index].intensity = LampRestIntensity;
+            _lamps[index].color = LampColor;
+        }
+        if (_shipAnimator.isInitialized) _shipAnimator.SetBool(AlarmRinging, false);
+    }
+
+    private static Light AddLamp(Transform models, string housing)
+    {
+        Transform parent = models.Find(housing);
+        if (parent == null)
+        {
+            parent = new GameObject(housing).transform;
+            parent.SetParent(models, false);
+        }
+        var lamp = new GameObject("RedLight");
+        lamp.transform.SetParent(parent, false);
+        Light light = lamp.AddComponent<Light>();
+        light.type = LightType.Point;
+        return light;
+    }
+
     private static void PatchBoundaries()
     {
         foreach (Type type in new[] { typeof(StartOfRound), typeof(TimeOfDay) })
@@ -555,10 +672,11 @@ internal static class TakeoverAudioFixture
         Prefix(AccessTools.Method(_suitGate, "OnUnlockStateMaybeChanged"), nameof(Skip));
         Prefix(AccessTools.Method(_suitGate, "RefreshRack"), nameof(Skip));
         // No network: Prefetch is small enough to be inlined, so the two downloads behind it are
-        // blocked as well.
+        // blocked as well. Resolutions are counted where they start.
         Prefix(AccessTools.Method(_youtube, "Prefetch"), nameof(BlockPrefetch));
         Prefix(AccessTools.Method(_youtube, "EnsureYtDlpAsync"), nameof(NoTool));
         Prefix(AccessTools.Method(_youtube, "EnsureFfmpegAsync"), nameof(NoTool));
+        Prefix(AccessTools.Method(_youtube, "ResolveAndPublishAsync"), nameof(CountResolution));
     }
 
     private static void PatchTrace()
@@ -779,9 +897,12 @@ internal static class TakeoverAudioFixture
 
     private static bool NoTool(ref Task<string> __result)
     {
+        Interlocked.Increment(ref _youtubeToolRequests);
         __result = Task.FromResult<string>(null);
         return false;
     }
+
+    private static void CountResolution() => Interlocked.Increment(ref _youtubeResolutions);
 
     private static bool CaptureToAll(string __0, FastBufferWriter __1)
     {
@@ -797,6 +918,8 @@ internal static class TakeoverAudioFixture
 
     private static bool BlockPrefetch(string __0)
     {
+        // With YouTube videos off the real Prefetch runs, so a row proves the product's own switch.
+        if (!YoutubeAllowed()) return true;
         try
         {
             object[] probe = { __0, null };
@@ -806,6 +929,13 @@ internal static class TakeoverAudioFixture
         }
         catch { }
         return false;
+    }
+
+    // A build without the switch always allows YouTube videos.
+    private static bool YoutubeAllowed()
+    {
+        PropertyInfo allowed = AccessTools.Property(_youtube, "IsAllowed");
+        return allowed == null || (bool)allowed.GetValue(null);
     }
 
     private static void OnProductionLog(object sender, EventArgs args)
@@ -920,7 +1050,12 @@ internal static class TakeoverAudioFixture
         try
         {
             if (row.NeedsOutput) await EndAndExpectSilence(result);
-            else if (ManagerActive) ForceRestore("fixture: row end");
+            else
+            {
+                if (ManagerActive) ForceRestore("fixture: row end");
+                await Until(() => ProductionSources().Count == 0, 3f);
+                await Frames(4);
+            }
         }
         catch (HarnessStall)
         {
@@ -950,6 +1085,9 @@ internal static class TakeoverAudioFixture
         IsServer = true;
         NextQuota();
         Configure();
+        for (int quota = 1; quota <= QuotaSections; quota++) ConfigureQuota(quota);
+        _round.alarmSFX = _builtInAlarm;
+        ResetShip();
         Captured.Clear();
         ClearTrace();
         EnsurePluginHost();
@@ -1170,7 +1308,7 @@ internal static class TakeoverAudioFixture
         Run run = await Takeover(r);
         float[] opening = await Opening(r, run, Alarm, BuiltInAlarm, Theme);
         ExpectHeard(r, opening, Alarm, "the configured MP3 alarm");
-        ExpectSilent(r, opening, BuiltInAlarm, "the built-in alarm");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm");
         ExpectSilent(r, opening, Theme, "the soundtrack under Off");
         float[] bed = await Bed(r, run, VoiceC, VoiceB, BuiltInVoice, Drone, Theme);
         if (PeakLevel(bed, VoiceC) < Heard && PeakLevel(bed, VoiceB) < Heard) r.Fail("neither configured voice (1200/1800 Hz) was heard");
@@ -1220,7 +1358,7 @@ internal static class TakeoverAudioFixture
         Run run = await Takeover(r);
         float[] opening = await Opening(r, run, Alarm, BuiltInAlarm);
         ExpectHeard(r, opening, Alarm, "the configured alarm");
-        ExpectSilent(r, opening, BuiltInAlarm, "the built-in alarm");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm");
     }
 
     private static async Task B2(RowResult r)
@@ -1268,7 +1406,7 @@ internal static class TakeoverAudioFixture
             Require(atDecision == "Loading", $"precondition: the soundtrack read {atDecision} at the audio decision, not Loading, so this run is not a late load");
 
             float[] opening = await Opening(r, run, Theme, BuiltInAlarm);
-            ExpectHeard(r, opening, BuiltInAlarm, "the built-in alarm while the soundtrack was still loading");
+            ExpectHeard(r, opening, BuiltInAlarm, "the game's alarm while the soundtrack was still loading");
             ExpectSilent(r, opening, Theme, "a soundtrack that was not ready at the audio decision");
 
             var states = new HashSet<string>();
@@ -1304,7 +1442,7 @@ internal static class TakeoverAudioFixture
         Run next = await Takeover(r);
         float[] second = await Opening(r, next, Theme, BuiltInAlarm);
         ExpectHeard(r, second, Theme, "the late-loaded soundtrack on the next takeover");
-        ExpectSilent(r, second, BuiltInAlarm, "the built-in alarm under a ready Replace soundtrack");
+        ExpectSilent(r, second, BuiltInAlarm, "the game's alarm under a ready Replace soundtrack");
     }
 
     /// <summary>
@@ -1314,7 +1452,7 @@ internal static class TakeoverAudioFixture
     /// </summary>
     private static async Task B5(RowResult r)
     {
-        await SkipDelayTakeover(r, "no custom audio", BuiltInAlarm, "the built-in alarm");
+        await SkipDelayTakeover(r, "no custom audio", BuiltInAlarm, "the game's alarm");
         await RestoreAndSettle();
 
         Place("alarm.wav", "b5_alarm.wav");
@@ -1349,7 +1487,7 @@ internal static class TakeoverAudioFixture
             r.Fail($"{label}: the skip-delay takeover made its first sound only {first:F2}s after BeginTakeover");
         float[] opening = await Opening(r, run, tone, BuiltInAlarm);
         ExpectHeard(r, opening, tone, what + " after the window");
-        if (tone != BuiltInAlarm) ExpectSilent(r, opening, BuiltInAlarm, "the built-in alarm under a ready configured alarm");
+        if (tone != BuiltInAlarm) ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm under a ready configured alarm");
         await Finish(quiet, ApprovedWindow - 0.25f);
         r.Note($"{label}: inside the window " + Levels(quiet.Samples, BuiltInAlarm, Alarm, Drone, BuiltInVoice));
         foreach (float silent in new[] { BuiltInAlarm, Alarm, Drone, BuiltInVoice })
@@ -1393,7 +1531,7 @@ internal static class TakeoverAudioFixture
         Run run = await Takeover(r);
         float[] opening = await Opening(r, run, Alarm, BuiltInAlarm, Theme);
         ExpectHeard(r, opening, Alarm, "the host's alarm on the client's first takeover");
-        ExpectSilent(r, opening, BuiltInAlarm, "the built-in alarm on the client");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm on the client");
         ExpectHeard(r, opening, Theme, "the host's soundtrack on the client's first takeover");
     }
 
@@ -1404,7 +1542,7 @@ internal static class TakeoverAudioFixture
         int logStart = LogCount();
         Run run = await Takeover(r);
         float[] opening = await Opening(r, run, BuiltInAlarm, Theme);
-        ExpectHeard(r, opening, BuiltInAlarm, "the built-in alarm");
+        ExpectHeard(r, opening, BuiltInAlarm, "the game's alarm");
         float[] bed = await Bed(r, run, Drone, BuiltInVoice, Theme);
         ExpectHeard(r, bed, Drone, "the drone");
         ExpectHeard(r, bed, BuiltInVoice, "the built-in voices");
@@ -1459,11 +1597,11 @@ internal static class TakeoverAudioFixture
             if (copy == "same")
             {
                 ExpectHeard(r, opening, Alarm, "the host's alarm from an identical client copy");
-                ExpectSilent(r, opening, BuiltInAlarm, "the built-in alarm despite an identical copy");
+                ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm despite an identical copy");
             }
             else
             {
-                ExpectHeard(r, opening, BuiltInAlarm, "the built-in alarm for a " + copy + " client copy");
+                ExpectHeard(r, opening, BuiltInAlarm, "the game's alarm for a " + copy + " client copy");
                 ExpectSilent(r, opening, AlarmV2, "an unverified client copy");
                 ExpectSilent(r, opening, Alarm, "the host's alarm without a verified copy");
             }
@@ -1486,12 +1624,12 @@ internal static class TakeoverAudioFixture
         Run run = await Takeover(r);
         float[] opening = await Opening(r, run, Foreign, Alarm, BuiltInAlarm);
         ExpectSilent(r, opening, Foreign, "the different file the truncated name points at");
-        ExpectHeard(r, opening, BuiltInAlarm, "the built-in alarm for a rejected name");
+        ExpectHeard(r, opening, BuiltInAlarm, "the game's alarm for a rejected name");
     }
 
     /// <summary>
     /// A load that fails while its loader is alive stays Failed for that preparation: the takeover
-    /// inside it plays the built-in alarm and starts no new decode. Receiving the same payload again
+    /// inside it plays the game's alarm and starts no new decode. Receiving the same payload again
     /// is a new preparation of the same verified path and hash; it decodes the file and it is heard.
     /// </summary>
     private static async Task C5(RowResult r)
@@ -1537,7 +1675,7 @@ internal static class TakeoverAudioFixture
         int beforeTakeover = TracedRequests.Count;
         Run same = await Takeover(r);
         float[] opening = await Opening(r, same, BuiltInAlarm, Alarm);
-        ExpectHeard(r, opening, BuiltInAlarm, "the built-in alarm while the failed alarm waits for a new preparation");
+        ExpectHeard(r, opening, BuiltInAlarm, "the game's alarm while the failed alarm waits for a new preparation");
         ExpectSilent(r, opening, Alarm, "the failed alarm inside the preparation it failed in");
         int retried = TracedRequests.Skip(beforeTakeover).Count(item => string.Equals(item.File, name, StringComparison.OrdinalIgnoreCase));
         if (retried > 0) r.Fail($"the client started {retried} new decode(s) of {name} inside the preparation whose load failed");
@@ -1556,7 +1694,7 @@ internal static class TakeoverAudioFixture
         Run next = await Takeover(r);
         float[] heard = await Opening(r, next, Alarm, BuiltInAlarm);
         ExpectHeard(r, heard, Alarm, "the same verified alarm after the new preparation");
-        ExpectSilent(r, heard, BuiltInAlarm, "the built-in alarm once the alarm decoded");
+        ExpectSilent(r, heard, BuiltInAlarm, "the game's alarm once the alarm decoded");
     }
 
     private static async Task D1(RowResult r)
@@ -1640,7 +1778,7 @@ internal static class TakeoverAudioFixture
         float[] opening = await Opening(r, second, AlarmV2, Alarm, BuiltInAlarm);
         ExpectHeard(r, opening, AlarmV2, "the replaced alarm's new content");
         ExpectSilent(r, opening, Alarm, "the replaced alarm's old content");
-        ExpectSilent(r, opening, BuiltInAlarm, "the built-in alarm");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm");
         if (!string.Equals(CurrentDialogue(), dialogue, StringComparison.Ordinal)) r.Fail("the second takeover of the same quota rerolled its dialogue");
     }
 
@@ -1667,7 +1805,7 @@ internal static class TakeoverAudioFixture
     private static Task D8(RowResult r) => StoppedLoader(r, "d8_slow.mp3", destroy: true);
 
     /// <summary>
-    /// #861 R1. A real pending decode loses the component actually running it, found from the trace
+    /// A real pending decode loses the component actually running it, found from the trace
     /// rather than assumed to be the caller. Before anything requests audio again, the very request
     /// object the load created must read disposed (a validated observable) and the file must no
     /// longer read Loading; a destroy is judged after Unity's own end-of-frame callbacks. Once a
@@ -1754,7 +1892,7 @@ internal static class TakeoverAudioFixture
         Run next = await Takeover(r);
         float[] opening = await Opening(r, next, Theme, BuiltInAlarm);
         ExpectHeard(r, opening, Theme, "the soundtrack decoded after its loader came back");
-        ExpectSilent(r, opening, BuiltInAlarm, "the built-in alarm under a ready Replace soundtrack");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm under a ready Replace soundtrack");
     }
 
     /// <summary>
@@ -2018,7 +2156,7 @@ internal static class TakeoverAudioFixture
         r.Note($"soundtrack mode={soundtrack.Mode} source='{soundtrack.Source}' hash='{soundtrack.Hash}' exact={soundtrack.Exact}; payload quota={payload.Quota} exact={payload.Exact}");
         if (!soundtrack.Exact) r.Fail("the soundtrack message does not parse exactly in the 1.0 layout");
         if (soundtrack.Mode != 0 || soundtrack.Source.Length > 0 || soundtrack.Hash.Length > 0) r.Fail("SoundtrackMode Off did not publish the empty Off plan");
-        if (!payload.Exact) r.Fail("the payload message does not parse exactly in the 1.0 (v2 payload) layout");
+        if (!payload.Exact) r.Fail("the payload message does not parse exactly in the v3 (QuotaTakeoverPayloadWire) layout");
         if (payload.Quota != _quota) r.Fail($"the payload carries quota {payload.Quota}, expected {_quota}");
 
         UseProfile(_clientRoot);
@@ -2045,7 +2183,7 @@ internal static class TakeoverAudioFixture
         string themeHash = Sha256(Path.Combine(directory, "s2_theme.wav"));
         int mix = Convert.ToInt32(Enum.Parse(_soundtrackMode, "Mix"), CultureInfo.InvariantCulture);
         r.Note($"payload alarm='{payload.Alarm}' voices='{payload.Voices}' exact={payload.Exact}; soundtrack mode={soundtrack.Mode} source='{soundtrack.Source}' volume={soundtrack.Volume:F3} exact={soundtrack.Exact}");
-        if (!payload.Exact || !soundtrack.Exact) r.Fail("a published message does not parse exactly in the 1.0 layout");
+        if (!payload.Exact || !soundtrack.Exact) r.Fail("a published message does not parse exactly in its wire layout (soundtrack 1.0, payload v3)");
         if (payload.Alarm != "s2_alarm.wav" || !SameHash(payload.AlarmHash, alarmHash)) r.Fail("the published alarm name or hash is not the host file's");
         if (payload.Voices != "s2_voice_a.mp3,s2_voice_b.ogg" || !SameHash(payload.VoiceHashes, voiceHashes)) r.Fail("the published voice names and hashes are not the host files', in order");
         if (soundtrack.Mode != mix || soundtrack.Source != "s2_theme.wav" || !SameHash(soundtrack.Hash, themeHash) || Math.Abs(soundtrack.Volume - 0.55f) > 1e-4f)
@@ -2072,6 +2210,624 @@ internal static class TakeoverAudioFixture
         return Task.CompletedTask;
     }
 
+    // ── Allow YouTube takeover videos off ──────────────────────────────────────────────────────
+
+    private const string YoutubeOffText = "is off on this PC";
+
+    /// <summary>What the resolver has started and written so far, to compare a row's end against.</summary>
+    private sealed class YoutubeProbe
+    {
+        private int _resolutions, _tools;
+        private string[] _files, _inFlight;
+
+        internal static YoutubeProbe Start() => new YoutubeProbe
+        {
+            _resolutions = _youtubeResolutions, _tools = _youtubeToolRequests, _files = ToolFiles(), _inFlight = InFlight(),
+        };
+
+        internal void ExpectNothingStarted(RowResult r, string when)
+        {
+            int resolutions = _youtubeResolutions - _resolutions, tools = _youtubeToolRequests - _tools;
+            string[] inFlight = InFlight().Except(_inFlight, StringComparer.Ordinal).ToArray();
+            string[] added = ToolFiles().Except(_files, StringComparer.OrdinalIgnoreCase).ToArray();
+            r.Note($"{when}: resolutions {resolutions}, tool requests {tools}, new in flight {inFlight.Length}, new tool-cache files {added.Length}");
+            if (resolutions > 0) r.Fail($"{when}: {resolutions} YouTube resolution(s) started with the switch off");
+            if (tools > 0) r.Fail($"{when}: {tools} yt-dlp or FFmpeg request(s) with the switch off");
+            if (inFlight.Length > 0) r.Fail($"{when}: resolution(s) in flight with the switch off: " + string.Join(", ", inFlight));
+            string[] tool = added.Where(file => Path.GetFileName(file).StartsWith("yt-dlp", StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileName(file).StartsWith("ffmpeg", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (tool.Length > 0) r.Fail($"{when}: tool file(s) appeared with the switch off: " + string.Join(", ", tool));
+        }
+
+        private static string[] ToolFiles()
+        {
+            string root = (string)AccessTools.Method(_youtube, "GetToolCacheRoot").Invoke(null, null);
+            return Directory.Exists(root) ? Directory.GetFiles(root, "*", SearchOption.AllDirectories) : Array.Empty<string>();
+        }
+
+        private static string[] InFlight()
+        {
+            object gate = AccessTools.Field(_youtube, "Gate").GetValue(null);
+            var resolutions = (IDictionary)AccessTools.Field(_youtube, "InFlightResolutions").GetValue(null);
+            lock (gate) return resolutions.Keys.Cast<string>().ToArray();
+        }
+    }
+
+    /// <summary>The takeover's one Warning naming <paramref name="linkId"/> as off on this PC.</summary>
+    private static async Task<string> ExpectYoutubeOffWarning(RowResult r, int logStart, string linkId)
+    {
+        bool Names(string text) => text.IndexOf(linkId, StringComparison.Ordinal) >= 0 && text.IndexOf(YoutubeOffText, StringComparison.Ordinal) >= 0;
+        await Until(() => LogsSince(logStart).Any(line => Names(line.Text)), 4f);
+        return ExpectOneLog(r, logStart, "Warning", Names, "naming " + linkId + " as off");
+    }
+
+    private static async Task Y1(RowResult r)
+    {
+        const string id = "Y4NGZy1start";
+        Configure(media: "https://youtu.be/" + id, allowYoutube: false);
+        YoutubeProbe probe = YoutubeProbe.Start();
+        int logStart = LogCount();
+        AccessTools.Method(_registry, "Initialize").Invoke(null, new[] { _config, _log });
+        probe.ExpectNothingStarted(r, "startup Initialize");
+
+        await Takeover(r);
+        string line = await ExpectYoutubeOffWarning(r, logStart, id);
+        if (line != null && line.IndexOf("built-in video", StringComparison.Ordinal) < 0)
+            r.Fail("the warning does not say the built-in video plays: " + line);
+        probe.ExpectNothingStarted(r, "the takeover");
+    }
+
+    private static async Task Y2(RowResult r)
+    {
+        const string id = "Y4NGZy2shared";
+        string link = "https://youtu.be/" + id;
+        Configure(soundtrack: link, mode: "Mix", media: link, allowYoutube: false);
+        YoutubeProbe probe = YoutubeProbe.Start();
+        int logStart = LogCount();
+        await Takeover(r);
+        object plan = AccessTools.Field(_manager, "_soundtrackPlan").GetValue(Manager);
+        string kind = Field(plan, "Kind").ToString();
+        r.Note("soundtrack plan " + kind);
+        if (kind != "None") r.Fail("the soundtrack plan is " + kind + " with YouTube videos off, not None");
+        await ExpectYoutubeOffWarning(r, logStart, id);
+        probe.ExpectNothingStarted(r, "the takeover");
+    }
+
+    private static async Task Y3(RowResult r)
+    {
+        const string id = "Y4NGZy3pool";
+        Place("clip_silent.mp4", "y3_a.mp4");
+        Configure(mediaPerMonitor: "y3_a.mp4;https://youtu.be/" + id, allowYoutube: false);
+        YoutubeProbe probe = YoutubeProbe.Start();
+        int logStart = LogCount();
+        await Takeover(r);
+        string line = await ExpectYoutubeOffWarning(r, logStart, id);
+        if (line != null && line.IndexOf("MediaPerMonitor entry", StringComparison.Ordinal) < 0)
+            r.Fail("the warning does not name the MediaPerMonitor entry: " + line);
+        probe.ExpectNothingStarted(r, "the takeover");
+    }
+
+    private static async Task Y4(RowResult r)
+    {
+        const string id = "Y4NGZy4client";
+        string link = "https://youtu.be/" + id;
+        foreach (string root in new[] { _hostRoot, _clientRoot })
+        {
+            UseProfile(root);
+            Place("clip_silent.mp4", "y4_a.mp4");
+        }
+        UseProfile(_hostRoot);
+        Configure(soundtrack: link, mode: "Mix", media: link, mediaPerMonitor: "y4_a.mp4;" + link);
+        HostPublish();
+        string mediaPlanMessage = (string)AccessTools.Field(_registry, "MediaPlanMessage").GetValue(null);
+        byte[] payload = Last(_payloadMessage), soundtrack = Last(_soundtrackMessage), mediaPlan = Last(mediaPlanMessage);
+
+        UseProfile(_clientRoot);
+        IsServer = false;
+        AllowYoutube(false);
+        YoutubeProbe probe = YoutubeProbe.Start();
+        int logStart = LogCount();
+        Deliver("OnPayloadMessage", payload, NetworkManager.ServerClientId);
+        Deliver("OnSoundtrackMessage", soundtrack, NetworkManager.ServerClientId);
+        Deliver("OnMediaPlanMessage", mediaPlan, NetworkManager.ServerClientId);
+        probe.ExpectNothingStarted(r, "receiving the host's link");
+
+        await Takeover(r);
+        await ExpectYoutubeOffWarning(r, logStart, id);
+        probe.ExpectNothingStarted(r, "the client's takeover");
+    }
+
+    private const string AlarmSourcePrefix = "[TakeoverManager] Alarm source: ";
+
+    private static bool IsAlarmSource(string text) => text.StartsWith(AlarmSourcePrefix, StringComparison.Ordinal);
+
+    private static async Task Q1(RowResult r)
+    {
+        const string expected = AlarmSourcePrefix + "FixtureBuiltInAlarm (from StartOfRound.alarmSFX)";
+        int logStart = LogCount();
+        Run run = await Takeover(r);
+        float[] opening = await Opening(r, run, BuiltInAlarm);
+        ExpectHeard(r, opening, BuiltInAlarm, "the game's alarm");
+        string line = ExpectOneLog(r, logStart, "Info", IsAlarmSource, "naming the alarm source");
+        if (line != null && line != expected) r.Fail($"the alarm source line reads '{line}', not '{expected}'");
+    }
+
+    private static async Task Q2(RowResult r)
+    {
+        Place("alarm.wav", "q2_alarm.wav");
+        Configure(alarm: "q2_alarm.wav");
+        int logStart = LogCount();
+        Run run = await Takeover(r);
+        float[] opening = await Opening(r, run, Alarm, BuiltInAlarm);
+        ExpectHeard(r, opening, Alarm, "the configured alarm");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm under a configured alarm");
+        string line = ExpectOneLog(r, logStart, "Info", IsAlarmSource, "naming the alarm source");
+        if (line != null && !line.EndsWith(" (from AlarmFile)", StringComparison.Ordinal)) r.Fail($"the alarm source line '{line}' does not end with ' (from AlarmFile)'");
+    }
+
+    /// <summary>
+    /// A round without StartOfRound.alarmSFX: the takeover's alarm source plays the built-in klaxon
+    /// and one Warning says why; a second takeover in the same round plays it again and logs no
+    /// alarm source line. The klaxon sweeps 400-800 Hz through every fixture alarm tone, so the
+    /// production sources, not the listener, show which clip plays.
+    /// </summary>
+    private static async Task Q3(RowResult r)
+    {
+        CallLogGate("ClearRound");
+        _round.alarmSFX = null;
+        r.Note("injected: StartOfRound.alarmSFX = null, after Core's round log keys were cleared");
+        int logStart = LogCount();
+        await Takeover(r);
+        await ExpectKlaxon(r, "first takeover");
+        string line = ExpectOneLog(r, logStart, "Warning", IsAlarmSource, "naming the alarm source");
+        if (line != null && line.IndexOf("StartOfRound.alarmSFX is missing", StringComparison.Ordinal) < 0)
+            r.Fail($"the alarm source Warning '{line}' does not say StartOfRound.alarmSFX is missing");
+        await RestoreAndSettle();
+
+        int secondStart = LogCount();
+        await Takeover(r);
+        await ExpectKlaxon(r, "second takeover in the same round");
+        List<string> again = LogsSince(secondStart).Where(entry => IsAlarmSource(entry.Text)).Select(entry => entry.Level + ": " + entry.Text).ToList();
+        if (again.Count > 0) r.Fail("the second takeover in the same round logged its alarm source again: " + string.Join(" | ", again));
+    }
+
+    private static async Task ExpectKlaxon(RowResult r, string when)
+    {
+        await Until(() => CountNamed("Y4NGZ_Alarm") > 0, 1f);
+        List<AudioSource> alarms = ProductionSources().Where(source => source.gameObject.name == "Y4NGZ_Alarm").ToList();
+        string held = alarms.Count == 0 ? "none"
+            : string.Join(", ", alarms.Select(source => (source.clip != null ? source.clip.name : "no clip") + (source.isPlaying ? " playing" : " stopped")));
+        r.Note($"{when}: Y4NGZ_Alarm sources: {held}");
+        if (!alarms.Any(source => source.isPlaying && source.clip != null && source.clip.name == "Y4NGZ_Klaxon"))
+            r.Fail($"{when}: no Y4NGZ_Alarm source plays the built-in klaxon Y4NGZ_Klaxon");
+        if (ProductionSources().Any(source => source.clip == _builtInAlarm))
+            r.Fail($"{when}: a production source holds the game's alarm clip although StartOfRound.alarmSFX is missing");
+    }
+
+    private static async Task Q4(RowResult r)
+    {
+        Place("alarm.wav", "q4_quota.wav");
+        Place("alarm_v2.wav", "q4_global.wav");
+        Configure(alarm: "q4_global.wav");
+        ConfigureQuota(2, alarm: "q4_quota.wav");
+        CompleteQuota(2);
+        Run own = await Takeover(r);
+        float[] opening = await Opening(r, own, Alarm, AlarmV2, BuiltInAlarm);
+        ExpectHeard(r, opening, Alarm, "[Quota 2] AlarmFile for quota 2");
+        ExpectSilent(r, opening, AlarmV2, "the [Audio] AlarmFile for quota 2");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm for quota 2");
+        await RestoreAndSettle();
+
+        CompleteQuota(3);
+        Run fallback = await Takeover(r);
+        opening = await Opening(r, fallback, Alarm, AlarmV2, BuiltInAlarm);
+        ExpectHeard(r, opening, AlarmV2, "the [Audio] AlarmFile for quota 3");
+        ExpectSilent(r, opening, Alarm, "[Quota 2] AlarmFile for quota 3");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm for quota 3");
+    }
+
+    private static async Task Q5(RowResult r)
+    {
+        Place("voice_a.mp3", "q5_quota.mp3");
+        Place("voice_b.ogg", "q5_global.ogg");
+        Configure(voices: "q5_global.ogg");
+        ConfigureQuota(2, voices: "q5_quota.mp3");
+        CompleteQuota(2);
+        Run own = await Takeover(r);
+        float[] bed = await Bed(r, own, VoiceA, VoiceB, BuiltInVoice);
+        ExpectHeard(r, bed, VoiceA, "[Quota 2] VoiceFiles for quota 2");
+        ExpectSilent(r, bed, VoiceB, "the [Audio] VoiceFiles for quota 2");
+        ExpectSilent(r, bed, BuiltInVoice, "the built-in voices for quota 2");
+        await RestoreAndSettle();
+
+        CompleteQuota(3);
+        Run fallback = await Takeover(r);
+        bed = await Bed(r, fallback, VoiceA, VoiceB, BuiltInVoice);
+        ExpectHeard(r, bed, VoiceB, "the [Audio] VoiceFiles for quota 3");
+        ExpectSilent(r, bed, VoiceA, "[Quota 2] VoiceFiles for quota 3");
+        ExpectSilent(r, bed, BuiltInVoice, "the built-in voices for quota 3");
+    }
+
+    private static async Task Q6(RowResult r)
+    {
+        Place("theme.wav", "q6_quota.wav");
+        Place("theme_v2.wav", "q6_global.wav");
+        Configure(soundtrack: "q6_global.wav", mode: "Mix");
+        ConfigureQuota(2, soundtrack: "q6_quota.wav");
+        CompleteQuota(2);
+        Run own = await Takeover(r);
+        float[] opening = await Opening(r, own, Theme, ThemeV2);
+        ExpectHeard(r, opening, Theme, "[Quota 2] Soundtrack for quota 2 under Mix");
+        ExpectSilent(r, opening, ThemeV2, "the [Audio] Soundtrack for quota 2");
+        await RestoreAndSettle();
+
+        CompleteQuota(3);
+        Run fallback = await Takeover(r);
+        opening = await Opening(r, fallback, Theme, ThemeV2);
+        ExpectHeard(r, opening, ThemeV2, "the [Audio] Soundtrack for quota 3 under Mix");
+        ExpectSilent(r, opening, Theme, "[Quota 2] Soundtrack for quota 3");
+        await RestoreAndSettle();
+
+        Configure(soundtrack: "q6_global.wav", mode: "Off");
+        CompleteQuota(2);
+        Run off = await Takeover(r);
+        float[] heard = await ListenFrom(r, off, 0.3f, 3f, "SoundtrackMode Off", Theme, ThemeV2, BuiltInAlarm);
+        ExpectSilent(r, heard, Theme, "[Quota 2] Soundtrack under SoundtrackMode Off");
+        ExpectSilent(r, heard, ThemeV2, "the [Audio] Soundtrack under SoundtrackMode Off");
+        ExpectHeard(r, heard, BuiltInAlarm, "the game's alarm under SoundtrackMode Off");
+    }
+
+    /// <summary>
+    /// A [Quota 2] AlarmFile the host cannot use falls back to the [Audio] AlarmFile with one
+    /// Warning naming it per round: completing the quota publishes and warns, and the takeover's
+    /// own publication in the same round warns no more.
+    /// </summary>
+    private static async Task Q7(RowResult r)
+    {
+        CallLogGate("ClearRound");
+        int logStart = LogCount();
+        Place("alarm_v2.wav", "q7_global.wav");
+        Configure(alarm: "q7_global.wav");
+        ConfigureQuota(2, alarm: "q7_missing.wav");
+        CompleteQuota(2);
+        Run run = await Takeover(r);
+        float[] opening = await Opening(r, run, AlarmV2, BuiltInAlarm);
+        ExpectHeard(r, opening, AlarmV2, "the [Audio] AlarmFile in place of a missing [Quota 2] AlarmFile");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm while the [Audio] AlarmFile is usable");
+        string line = ExpectOneLog(r, logStart, "Warning", text => text.IndexOf("[Quota 2] AlarmFile", StringComparison.Ordinal) >= 0, "naming [Quota 2] AlarmFile");
+        if (line != null && line.IndexOf("the global AlarmFile is used", StringComparison.Ordinal) < 0)
+            r.Fail($"the [Quota 2] AlarmFile Warning '{line}' does not say the global AlarmFile is used");
+    }
+
+    /// <summary>
+    /// The host publishes quota 2 with its own [Quota 2] AlarmFile; a client whose own [Quota 2]
+    /// keys are blank and whose [Audio] AlarmFile names the other tone hears the host's file.
+    /// </summary>
+    private static async Task Q8(RowResult r)
+    {
+        foreach (string root in new[] { _hostRoot, _clientRoot })
+        {
+            UseProfile(root);
+            Place("alarm.wav", "q8_quota.wav");
+            Place("alarm_v2.wav", "q8_global.wav");
+        }
+        UseProfile(_hostRoot);
+        Configure(alarm: "q8_global.wav");
+        ConfigureQuota(2, alarm: "q8_quota.wav");
+        _time.timesFulfilledQuota = 2;
+        HostPublish();
+        byte[] payload = Last(_payloadMessage), soundtrack = Last(_soundtrackMessage);
+        PayloadV2 published = ReadPayload(payload);
+        r.Note($"host payload: quota {published.Quota}, alarm '{published.Alarm}', exact={published.Exact}");
+        Require(published.Exact && published.Quota == 2, "precondition: the host did not publish an exact quota-2 payload");
+        if (published.Alarm != "q8_quota.wav") r.Fail($"the host's quota-2 payload names alarm '{published.Alarm}', not its [Quota 2] AlarmFile q8_quota.wav");
+
+        UseProfile(_clientRoot);
+        IsServer = false;
+        ConfigureQuota(2);
+        Deliver("OnPayloadMessage", payload, NetworkManager.ServerClientId);
+        Deliver("OnSoundtrackMessage", soundtrack, NetworkManager.ServerClientId);
+        Run run = await Takeover(r);
+        float[] opening = await Opening(r, run, Alarm, AlarmV2, BuiltInAlarm);
+        ExpectHeard(r, opening, Alarm, "the host's [Quota 2] AlarmFile on the client");
+        ExpectSilent(r, opening, AlarmV2, "the client's own [Audio] AlarmFile");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm on the client");
+    }
+
+    /// <summary>
+    /// The media a quota's takeover plays is fixed at its rollover: a quotaN.mp4 added to the
+    /// folder after quota N completed does not change the payload the host sends at the takeover
+    /// start, and the next quota's rollover picks its own drop-in.
+    /// </summary>
+    private static Task M1(RowResult r)
+    {
+        string folder = MediaDirectory;
+        string[] dropIns = { Path.Combine(folder, "quota2.mp4"), Path.Combine(folder, "quota3.mp4") };
+        Directory.CreateDirectory(folder);
+        try
+        {
+            foreach (string file in dropIns) File.Delete(file);
+            CompleteQuota(2);
+            PayloadV2 rollover = ReadPayload(Last(_payloadMessage));
+            Require(rollover.Exact && rollover.Quota == 2, $"precondition: the rollover did not publish an exact quota-2 payload (quota {rollover.Quota})");
+            Require(rollover.Media.Length == 0, $"precondition: quota 2 published media '{rollover.Media}' with no quota2.mp4 in the folder");
+
+            Place("clip_silent.mp4", "quota2.mp4");
+            HostPublish();
+            PayloadV2 start = ReadPayload(Last(_payloadMessage));
+            r.Note($"quota 2 at the takeover start: media '{start.Media}', hash '{start.MediaHash}'");
+            if (start.Media.Length != 0) r.Fail($"a quota2.mp4 added after the rollover changed quota 2's media to '{start.Media}'");
+            if (start.MediaHash.Length != 0) r.Fail($"a quota2.mp4 added after the rollover gave quota 2's built-in video the checksum '{start.MediaHash}'");
+
+            Place("clip_silent.mp4", "quota3.mp4");
+            CompleteQuota(3);
+            PayloadV2 next = ReadPayload(Last(_payloadMessage));
+            r.Note($"quota 3 at its rollover: media '{next.Media}', hash '{next.MediaHash}'");
+            if (next.Quota != 3 || next.Media != "quota3.mp4") r.Fail($"the next quota's rollover published media '{next.Media}' for quota {next.Quota}, not its drop-in quota3.mp4");
+        }
+        finally
+        {
+            foreach (string file in dropIns) File.Delete(file);
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// A configured takeover video that never prepares falls back to the loose built-in video even
+    /// after a takeover that showed that video: the stalled player is replaced by one playing
+    /// TakeoverBootstrap.TakeoverVideoPath, which prepares and plays, and the media notice holds
+    /// exactly one CannotBeUsed tip for the file. The configured file is clip_corrupt.mp4, which
+    /// every media check accepts and no decoder opens.
+    /// </summary>
+    private static async Task M2(RowResult r)
+    {
+        const string name = "m2_stalled.mp4";
+        // Stated here, not read from production: the watchdog counts its 4 s configured-video
+        // fallback from the monitor handoff, which follows the 1.5 s light dim.
+        const float fallbackSeconds = 4f, dimSeconds = 1.5f, margin = 2f, prepareSeconds = 4f;
+        const float swapWithin = dimSeconds + fallbackSeconds + margin;
+        FieldInfo videoPath = AccessTools.Field(_bootstrap, "TakeoverVideoPath");
+        object previousPath = videoPath.GetValue(null);
+        string loose = Path.GetFullPath(Path.Combine(_mediaSource, "clip_silent.mp4"));
+        string folder = MediaDirectory;
+        string stalled = Path.Combine(folder, name);
+        Directory.CreateDirectory(folder);
+        Require(File.Exists(loose), "harness: the generated media has no clip_silent.mp4");
+        try
+        {
+            videoPath.SetValue(null, loose);
+            DropPendingMediaTips();
+
+            await Takeover(r);
+            MonoBehaviour manager = Manager;
+            VideoPlayer first = PrimaryVideo();
+            Require(PlaysFile(first, loose), $"precondition: the takeover with blank media did not open the loose built-in video (its player plays '{first?.url}')");
+            bool firstPrepared = await Until(() => first != null && first.isPrepared, prepareSeconds);
+            Require(firstPrepared, $"precondition: the loose built-in video did not prepare within {prepareSeconds:0} s in this editor, so its prepare after the fallback cannot be judged");
+            r.Note("the first takeover played the loose built-in video '" + Path.GetFileName(loose) + "'");
+            await RestoreAndSettle();
+
+            NextQuota();
+            Place("clip_corrupt.mp4", name);
+            Configure(media: name);
+            int logStart = LogCount();
+            await Takeover(r);
+            Require(ReferenceEquals(Manager, manager), "precondition: the second takeover ran on a different TakeoverManager than the first, so nothing of the first could carry over");
+            VideoPlayer configured = PrimaryVideo();
+            Require(PlaysFile(configured, stalled), $"precondition: the next takeover did not open the configured {name} (its player plays '{configured?.url}')");
+            float opened = Time.time;
+            bool swapped = await Until(() => PlaysFile(PrimaryVideo(), loose), swapWithin);
+            VideoPlayer after = PrimaryVideo();
+            r.Note($"{Time.time - opened:F2}s after {name} opened, the takeover's player plays '{after?.url}'");
+            if (!swapped)
+            {
+                r.Fail($"the stalled {name} was not replaced by the loose built-in video within {swapWithin:0.#} s of opening: the takeover's player plays '{after?.url}'");
+            }
+            else
+            {
+                bool playing = await Until(() => after != null && after.isPrepared && after.isPlaying, prepareSeconds);
+                r.Note($"the loose built-in video after the fallback: prepared={after != null && after.isPrepared} playing={after != null && after.isPlaying}");
+                if (!playing) r.Fail($"the loose built-in video that replaced {name} did not prepare and play within {prepareSeconds:0} s");
+            }
+            ExpectOneLog(r, logStart, "Warning", text => text.IndexOf("Configured video did not", StringComparison.Ordinal) >= 0,
+                "from the watchdog that the configured video did not start");
+
+            List<(string Key, string Problem)> tips = PendingMediaTips();
+            string listed = tips.Count == 0 ? "none" : string.Join(", ", tips.Select(tip => $"{tip.Problem} '{tip.Key}'"));
+            r.Note("pending media tips: " + listed);
+            if (tips.Count != 1)
+            {
+                r.Fail($"expected exactly one pending takeover media tip, found {tips.Count}: {listed}");
+            }
+            else
+            {
+                if (tips[0].Problem != "CannotBeUsed") r.Fail($"the pending tip's problem is {tips[0].Problem}, not CannotBeUsed");
+                if (tips[0].Key != name) r.Fail($"the pending tip is for '{tips[0].Key}', not {name}");
+            }
+        }
+        finally
+        {
+            try
+            {
+                // The players let go of the files before the stalled one is deleted.
+                await RestoreAndSettle();
+            }
+            finally
+            {
+                videoPath.SetValue(null, previousPath);
+                DropPendingMediaTips();
+                // A file still held must not add a second failure to the row's own.
+                try { File.Delete(stalled); }
+                catch (IOException) { }
+            }
+        }
+    }
+
+    /// <summary>The takeover's primary VideoPlayer, or null.</summary>
+    private static VideoPlayer PrimaryVideo()
+    {
+        var player = Manager == null ? null : AccessTools.Field(_manager, "_videoPlayer").GetValue(Manager) as VideoPlayer;
+        return player != null ? player : null;
+    }
+
+    /// <summary>Whether <paramref name="player"/>'s url names <paramref name="path"/>, as a plain path or a file URI.</summary>
+    private static bool PlaysFile(VideoPlayer player, string path)
+    {
+        if (player == null || string.IsNullOrEmpty(player.url)) return false;
+        string local = Uri.TryCreate(player.url, UriKind.Absolute, out Uri uri) && uri.IsFile ? uri.LocalPath : player.url;
+        return string.Equals(Path.GetFullPath(local), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Type MediaNoticeHub => Type("Y4NGZCompany.ShipSystems.Takeover.TakeoverMediaNoticeHub");
+
+    private static void DropPendingMediaTips() => AccessTools.Method(MediaNoticeHub, "DropPendingTips").Invoke(null, null);
+
+    /// <summary>The media notice's pending tips in report order: each one's key and problem.</summary>
+    private static List<(string Key, string Problem)> PendingMediaTips()
+    {
+        object notices = AccessTools.Field(MediaNoticeHub, "Notices").GetValue(null);
+        return ((IList)Field(notices, "_pendingTips")).Cast<object>()
+            .Select(tip => ((string)Field(tip, "Key"), Field(tip, "Problem").ToString()))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The ship's four red lamps light and pulse while the takeover's alarm plays and are dark at
+    /// the intensity they started with one frame after it stops, at the natural end and at a
+    /// ForceRestore abort. Throughout, the ship's animator stays in ShipIdle with AlarmRinging off,
+    /// and the lamps keep their own colour.
+    /// </summary>
+    private static async Task Q9(RowResult r)
+    {
+        Configure(duration: 5f);
+        Require(ShipIdle(), "harness: the fixture ship's animator is not in a ShipIdle-tagged state");
+
+        await Takeover(r);
+        await ExpectLampsPulse(r, "natural end");
+        var rest = new ShipTrace();
+        bool stopped = await Until(() => !rest.Sample(), 5f + 8f);
+        rest.Judge(r, "natural end, until the alarm stopped");
+        Require(stopped, "the takeover's alarm still played 13 s after its pulse was checked, with Takeover Duration 5 s");
+        await NextFrame();
+        ExpectLampsDark(r, "one frame after the alarm stopped at the natural end");
+        await Until(() => !ManagerActive, 8f);
+        await RestoreAndSettle();
+
+        await Takeover(r);
+        await ExpectLampsPulse(r, "ForceRestore");
+        ForceRestore("fixture: lamp abort");
+        await NextFrame();
+        ExpectLampsDark(r, "one frame after ForceRestore");
+    }
+
+    /// <summary>
+    /// A ship missing one of the four red lamps: none of the other three lights, one Warning says the
+    /// alarm lamps were not found, and the rest of the takeover runs (the game's alarm is heard).
+    /// </summary>
+    private static async Task Q10(RowResult r)
+    {
+        CallLogGate("ResetForTests");
+        Object.DestroyImmediate(_lamps[3].gameObject);
+        r.Note("injected: ShipModels2b/Light (3)/RedLight removed from the fixture ship");
+        int logStart = LogCount();
+        Run run = await Takeover(r);
+        Require(await Until(AlarmPlaying, 3f), "precondition: the takeover's alarm never played");
+        int frames = 0, lit = 0;
+        for (; frames < Mathf.CeilToInt(FixtureAudioPump.CaptureFramerate) && AlarmPlaying(); frames++)
+        {
+            await NextFrame();
+            lit += _lamps.Count(lamp => lamp != null && lamp.enabled);
+        }
+        r.Note($"{frames} alarm frame(s) sampled, {lit} lamp-frame(s) lit");
+        if (lit > 0) r.Fail($"the remaining lamps were lit in {lit} lamp-frame(s) although ShipModels2b/Light (3)/RedLight is missing");
+        float[] opening = await Opening(r, run, BuiltInAlarm);
+        ExpectHeard(r, opening, BuiltInAlarm, "the game's alarm with a lamp missing");
+        string line = ExpectOneLog(r, logStart, "Warning", text => text.Contains("Alarm lamps") && text.Contains("not found"), "saying the alarm lamps were not found");
+        if (line != null && !line.Contains("ShipModels2b/Light (3)/RedLight")) r.Fail($"the alarm lamps Warning '{line}' does not name the missing ShipModels2b/Light (3)/RedLight");
+    }
+
+    private static bool AlarmPlaying() => ProductionSources().Any(source => source.gameObject.name == "Y4NGZ_Alarm" && source.isPlaying);
+
+    private static bool ShipIdle() => _shipAnimator.isInitialized && _shipAnimator.GetCurrentAnimatorStateInfo(0).IsTag(ShipIdleTag);
+
+    /// <summary>
+    /// From the frame after the alarm starts, for 0.4 s (more than one 0.35 s half-period of the
+    /// pulse): every lamp lit and its intensity moving by more than a tenth of its peak.
+    /// </summary>
+    private static async Task ExpectLampsPulse(RowResult r, string when)
+    {
+        const float window = 0.4f;
+        Require(await Until(AlarmPlaying, 3f), $"{when}: precondition: the takeover's alarm never played");
+        await NextFrame();
+        var pulse = new ShipTrace();
+        for (int frame = Mathf.CeilToInt(window * FixtureAudioPump.CaptureFramerate); frame > 0; frame--)
+        {
+            Require(pulse.Sample(), $"{when}: precondition: the alarm stopped inside the {window:0.0} s pulse window");
+            await NextFrame();
+        }
+        pulse.Judge(r, when + ", pulse window");
+        for (int index = 0; index < _lamps.Length; index++)
+        {
+            if (pulse.High[index] - pulse.Low[index] <= 0.1f * pulse.High[index])
+                r.Fail($"{when}: ShipModels2b/{LampHousings[index]}/RedLight held intensity {pulse.Low[index]:F2}-{pulse.High[index]:F2} over {window:0.0} s; it does not pulse");
+        }
+    }
+
+    /// <summary>All four lamps off at the intensity they had when the takeover started; the ship still in ShipIdle.</summary>
+    private static void ExpectLampsDark(RowResult r, string when)
+    {
+        r.Note($"{when}: lamps {string.Join(", ", _lamps.Select(lamp => (lamp.enabled ? "lit " : "dark ") + lamp.intensity.ToString("F2", CultureInfo.InvariantCulture)))}");
+        for (int index = 0; index < _lamps.Length; index++)
+        {
+            if (_lamps[index].enabled) r.Fail($"{when}: ShipModels2b/{LampHousings[index]}/RedLight is still lit");
+            else if (!Mathf.Approximately(_lamps[index].intensity, LampRestIntensity))
+                r.Fail($"{when}: ShipModels2b/{LampHousings[index]}/RedLight is dark at intensity {_lamps[index].intensity:F2}, not the {LampRestIntensity:F2} it started with");
+        }
+        if (_shipAnimator.GetBool(AlarmRinging) || !ShipIdle()) r.Fail($"{when}: the ship's animator has AlarmRinging on or left ShipIdle");
+    }
+
+    /// <summary>The fixture ship frame by frame while a takeover runs; the lamps are judged only while the alarm plays.</summary>
+    private sealed class ShipTrace
+    {
+        public int Frames, AlarmFrames, Ringing, NotIdle, Recoloured;
+        public readonly int[] Dark = new int[4];
+        public readonly float[] Low = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+        public readonly float[] High = { float.MinValue, float.MinValue, float.MinValue, float.MinValue };
+
+        /// <summary>Records this frame and returns whether the takeover's alarm plays.</summary>
+        public bool Sample()
+        {
+            bool alarm = AlarmPlaying();
+            Frames++;
+            if (alarm) AlarmFrames++;
+            if (_shipAnimator.GetBool(AlarmRinging)) Ringing++;
+            if (!ShipIdle()) NotIdle++;
+            for (int index = 0; index < _lamps.Length; index++)
+            {
+                Light lamp = _lamps[index];
+                if (lamp.color != LampColor) Recoloured++;
+                if (!alarm) continue;
+                if (!lamp.enabled) Dark[index]++;
+                Low[index] = Mathf.Min(Low[index], lamp.intensity);
+                High[index] = Mathf.Max(High[index], lamp.intensity);
+            }
+            return alarm;
+        }
+
+        public void Judge(RowResult r, string when)
+        {
+            string ranges = string.Join(", ", Low.Select((low, index) => $"{low:F2}-{High[index]:F2}"));
+            r.Note($"{when}: {Frames} frame(s), {AlarmFrames} with the alarm; dark frames [{string.Join(", ", Dark)}]; intensity {ranges}");
+            for (int index = 0; index < Dark.Length; index++)
+            {
+                if (Dark[index] > 0) r.Fail($"{when}: ShipModels2b/{LampHousings[index]}/RedLight was dark in {Dark[index]} of {AlarmFrames} frame(s) while the alarm played");
+            }
+            if (Ringing > 0) r.Fail($"{when}: AlarmRinging was on in {Ringing} of {Frames} frame(s)");
+            if (NotIdle > 0) r.Fail($"{when}: the ship's layer-0 state was not tagged ShipIdle in {NotIdle} of {Frames} frame(s)");
+            if (Recoloured > 0) r.Fail($"{when}: a red lamp's colour changed in {Recoloured} lamp-frame(s)");
+        }
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════
     // Shared row steps
     // ═════════════════════════════════════════════════════════════════════════════════════════════
@@ -2081,7 +2837,7 @@ internal static class TakeoverAudioFixture
         Run run = await Takeover(r);
         float[] opening = await Opening(r, run, tone, BuiltInAlarm, Alarm);
         ExpectHeard(r, opening, tone, what);
-        ExpectSilent(r, opening, BuiltInAlarm, "the built-in alarm under Replace");
+        ExpectSilent(r, opening, BuiltInAlarm, "the game's alarm under Replace");
         float[] bed = await Bed(r, run, tone, Drone, BuiltInVoice);
         ExpectHeard(r, bed, tone, what + " (still looping)");
         ExpectSilent(r, bed, Drone, "the drone under Replace");
@@ -2100,7 +2856,7 @@ internal static class TakeoverAudioFixture
         ExpectHeard(r, bed, VideoTrack, "the soundtrack video's track");
         ExpectSilent(r, bed, Drone, "the drone under Replace");
         ExpectSilent(r, bed, BuiltInVoice, "the built-in voices under Replace");
-        ExpectSilent(r, bed, BuiltInAlarm, "the built-in alarm under Replace");
+        ExpectSilent(r, bed, BuiltInAlarm, "the game's alarm under Replace");
         ExpectSingleSources(r);
     }
 
@@ -2295,6 +3051,13 @@ internal static class TakeoverAudioFixture
         AccessTools.Method(_registry, "PrepareHostTakeoverPayload").Invoke(null, new object[] { DialoguePool });
     }
 
+    /// <summary>The host completes <paramref name="quota"/> and publishes its payload, as the rollover does.</summary>
+    private static void CompleteQuota(int quota)
+    {
+        _time.timesFulfilledQuota = quota;
+        AccessTools.Method(_registry, "OnQuotaCompleted").Invoke(null, null);
+    }
+
     private static string[] DialoguePool => (string[])AccessTools.Field(_manager, "DialoguePool").GetValue(null);
 
     private static string CurrentDialogue()
@@ -2326,7 +3089,8 @@ internal static class TakeoverAudioFixture
 
     private static void Configure(
         string soundtrack = "", string mode = "Off", float volume = 0.8f, string alarm = "", string voices = "",
-        string media = "", bool playVideoSound = false, float orbitDelay = 1.5f, float duration = 30f, bool randomizeDialogue = false)
+        string media = "", bool playVideoSound = false, float orbitDelay = 1.5f, float duration = 30f, bool randomizeDialogue = false,
+        string mediaPerMonitor = "", bool allowYoutube = true)
     {
         string general = Section("GeneralSection"), audio = Section("AudioSection"), mediaSection = Section("MediaSection"), presentation = Section("PresentationSection");
         Set(audio, "Soundtrack", soundtrack);
@@ -2337,21 +3101,62 @@ internal static class TakeoverAudioFixture
         Set(audio, "VoiceVolume", 0.6f);
         Set(mediaSection, "MediaForAllQuotas", media);
         Set(mediaSection, "PlayVideoSound", playVideoSound);
+        if (HasKey(mediaSection, "MediaPerMonitor")) Set(mediaSection, "MediaPerMonitor", mediaPerMonitor);
+        else Require(mediaPerMonitor.Length == 0, "this build binds no MediaPerMonitor");
         Set(general, "Orbit Delay", orbitDelay);
         Set(general, "Takeover Duration", duration);
         Set(presentation, "Hide HUD", false);
         Set(presentation, "Dim Lights", true);
         Set(presentation, "RandomizeDialogue", randomizeDialogue);
+        // Explicit on every row, so the rows that seed the video cache never rely on Initialize.
+        AllowYoutube(allowYoutube);
         _orbitDelay = orbitDelay;
+    }
+
+    private const string AllowYoutubeKey = "Allow YouTube takeover videos";
+
+    /// <summary>The switch's config value and the resolver's own flag; a build without the switch must be asked for on.</summary>
+    private static void AllowYoutube(bool on)
+    {
+        string mediaSection = Section("MediaSection");
+        if (HasKey(mediaSection, AllowYoutubeKey)) Set(mediaSection, AllowYoutubeKey, on);
+        MethodInfo setAllowed = AccessTools.Method(_youtube, "SetAllowed");
+        if (setAllowed != null) setAllowed.Invoke(null, new object[] { on });
+        else Require(on, "this build has no Allow YouTube takeover videos switch");
+    }
+
+    // Production binds [Quota 1] to [Quota 9].
+    private const int QuotaSections = 9;
+
+    /// <summary>
+    /// One [Quota N] section's own AlarmFile, VoiceFiles and Soundtrack. A build without these keys
+    /// has nothing to blank; a row that sets one there fails.
+    /// </summary>
+    private static void ConfigureQuota(int quota, string alarm = "", string voices = "", string soundtrack = "")
+    {
+        string section = (string)AccessTools.Method(_schema, "QuotaSection").Invoke(null, new object[] { quota });
+        foreach ((string key, string value) in new[] { ("AlarmFile", alarm), ("VoiceFiles", voices), ("Soundtrack", soundtrack) })
+        {
+            if (HasKey(section, key)) Set(section, key, value);
+            else Require(value.Length == 0, $"this build binds no {key} in [{section}]");
+        }
     }
 
     private static string Section(string name) => (string)AccessTools.Field(_schema, name).GetValue(null);
 
+    private static object Definition(string section, string key) =>
+        Activator.CreateInstance(_config.GetType().Assembly.GetType("BepInEx.Configuration.ConfigDefinition", true), section, key);
+
+    private static bool HasKey(string section, string key)
+    {
+        object definition = Definition(section, key);
+        return (bool)_config.GetType().GetMethod("ContainsKey", new[] { definition.GetType() }).Invoke(_config, new[] { definition });
+    }
+
     private static void Set(string section, string key, object value)
     {
-        Type definitionType = _config.GetType().Assembly.GetType("BepInEx.Configuration.ConfigDefinition", true);
-        object definition = Activator.CreateInstance(definitionType, section, key);
-        PropertyInfo indexer = _config.GetType().GetProperty("Item", new[] { definitionType });
+        object definition = Definition(section, key);
+        PropertyInfo indexer = _config.GetType().GetProperty("Item", new[] { definition.GetType() });
         object entry = indexer.GetValue(_config, new[] { definition });
         Type settingType = (Type)entry.GetType().GetProperty("SettingType").GetValue(entry);
         object boxed = settingType.IsEnum ? Enum.Parse(settingType, (string)value) : Convert.ChangeType(value, settingType, CultureInfo.InvariantCulture);
@@ -2398,7 +3203,7 @@ internal static class TakeoverAudioFixture
         return clip;
     }
 
-    // ── Wire (the 1.0 layout an older peer reads) ───────────────────────────────────────────────
+    // ── Wire (the 1.0 soundtrack layout an older peer reads; the payload is the v3 blob) ────────
 
     private struct PayloadV2
     {
@@ -2415,29 +3220,38 @@ internal static class TakeoverAudioFixture
         public bool Exact;
     }
 
+    // The payload is one length-prefixed QuotaTakeoverPayloadWire blob (v3), exactly as
+    // QuotaProgressionRegistry.SendPayload frames it and TryReadPayloadBlob reads it. It is decoded
+    // with the plugin's own codec, so these rows read what a v3 client reads. Exact means the frame
+    // is one length plus exactly that many blob bytes and the codec accepts the blob.
     private static PayloadV2 ReadPayload(byte[] bytes)
     {
+        var payload = new PayloadV2
+        {
+            Dialogue = string.Empty, Media = string.Empty, MediaHash = string.Empty, Alarm = string.Empty,
+            AlarmHash = string.Empty, Voices = string.Empty, VoiceHashes = string.Empty,
+        };
         var reader = new FastBufferReader(bytes, Allocator.Temp);
         try
         {
-            var payload = new PayloadV2();
-            reader.ReadValueSafe(out payload.Quota);
-            reader.ReadValueSafe(out payload.SelectionId);
-            reader.ReadValueSafe(out FixedString4096Bytes dialogue);
-            reader.ReadValueSafe(out FixedString512Bytes media);
-            reader.ReadValueSafe(out FixedString128Bytes mediaHash);
-            reader.ReadValueSafe(out FixedString512Bytes alarm);
-            reader.ReadValueSafe(out FixedString128Bytes alarmHash);
-            reader.ReadValueSafe(out FixedString4096Bytes voices);
-            reader.ReadValueSafe(out FixedString4096Bytes voiceHashes);
-            payload.Dialogue = dialogue.ToString();
-            payload.Media = media.ToString();
-            payload.MediaHash = mediaHash.ToString();
-            payload.Alarm = alarm.ToString();
-            payload.AlarmHash = alarmHash.ToString();
-            payload.Voices = voices.ToString();
-            payload.VoiceHashes = voiceHashes.ToString();
-            payload.Exact = reader.Position == reader.Length;
+            reader.ReadValueSafe(out int length);
+            if (length <= 0 || length != reader.Length - reader.Position) return payload;
+            byte[] blob = new byte[length];
+            reader.ReadBytesSafe(ref blob, length);
+            MethodInfo decode = AccessTools.Method(Type("Y4NGZCompany.Core.QuotaTakeoverPayloadWire"), "TryDecode");
+            object[] arguments = { blob, null };
+            if (!(bool)decode.Invoke(null, arguments)) return payload;
+            object decoded = arguments[1];
+            payload.Quota = (int)Field(decoded, "Quota");
+            payload.SelectionId = (int)Field(decoded, "SelectionId");
+            payload.Dialogue = (string)Field(decoded, "Dialogue");
+            payload.Media = (string)Field(decoded, "MediaFile");
+            payload.MediaHash = (string)Field(decoded, "MediaHash");
+            payload.Alarm = (string)Field(decoded, "AlarmAudioFile");
+            payload.AlarmHash = (string)Field(decoded, "AlarmAudioHash");
+            payload.Voices = (string)Field(decoded, "MumbleAudioFiles");
+            payload.VoiceHashes = (string)Field(decoded, "MumbleAudioHashes");
+            payload.Exact = true;
             return payload;
         }
         finally
@@ -2670,6 +3484,32 @@ internal static class TakeoverAudioFixture
     private static List<LogLine> LogsSince(int start)
     {
         lock (Logs) return Logs.Skip(start).ToList();
+    }
+
+    /// <summary>
+    /// The text of the one production line since <paramref name="start"/> that
+    /// <paramref name="match"/> accepts, when there is exactly one and it is at
+    /// <paramref name="level"/>; otherwise a failure and null.
+    /// </summary>
+    private static string ExpectOneLog(RowResult r, int start, string level, Func<string, bool> match, string what)
+    {
+        List<LogLine> lines = LogsSince(start).Where(line => match(line.Text)).ToList();
+        string listed = lines.Count == 0 ? "none" : string.Join(" | ", lines.Select(line => line.Level + ": " + line.Text));
+        r.Note($"lines {what}: {listed}");
+        if (lines.Count == 1 && lines[0].Level == level) return lines[0].Text;
+        r.Fail($"expected exactly one {level} line {what}; found {listed}");
+        return null;
+    }
+
+    /// <summary>
+    /// Calls a static method of Core's LogGate: ClearRound re-arms the round keys as Core's round
+    /// events do, ResetForTests re-arms the session keys too.
+    /// </summary>
+    private static void CallLogGate(string name)
+    {
+        MethodInfo method = AccessTools.Method(Assembly.LoadFrom(_corePath).GetType("Y4NGZCore.Diagnostics.LogGate", true), name);
+        Require(method != null, $"harness: this Core build has no LogGate.{name}");
+        method.Invoke(null, null);
     }
 
     // ── Results ─────────────────────────────────────────────────────────────────────────────────

@@ -12,7 +12,14 @@
   </Target>
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- ManualLogSource appears in InteractionsBridge's signatures; BepInEx's build assets suppress copying BepInEx.dll. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
     <PackageReference Include="UnityEngine.Modules" Version="2022.3.62" />
     <ProjectReference Include="$(Y4NGZInteractionsProject)" />
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Interop\TypeLookup.cs" Link="TypeLookup.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Interop\InteractionsBridge.cs" Link="InteractionsBridge.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\LogGate.cs" Link="LogGate.cs" />
   </ItemGroup>
 </Project>

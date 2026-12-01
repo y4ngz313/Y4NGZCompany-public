@@ -193,6 +193,7 @@ public static class BlacksiteLandingCombatChecks
         Object.DestroyImmediate(outside); Physics.SyncTransforms();
         Check(FlightClear(origin, yaw, floor, ~0, null, out var flownWhy), "every sample of the flown corridor is clear for the whole hull, forward and in reverse: " + flownWhy);
         Check(FlightShape(origin, yaw, floor, out var shapeWhy), "the reverse flight climbs the column before it travels the leg: " + shapeWhy);
+        DepartureHide(origin, yaw);
     }
     private static readonly Collider[] FlightOverlaps = new Collider[16];
     // The bundle's measured catwalk plate (BlacksiteLandingGearPolicy), not the corridor's own envelope:
@@ -234,6 +235,37 @@ public static class BlacksiteLandingCombatChecks
             lastRise = rise; lastOut = outward;
         }
         why = null; return true;
+    }
+    // #1702 S8 (D3): a ground departure is gone at the top of its climb. Every peer hides the hull from the replicated
+    // instant lift-off + DepartureHideFraction x duration (a departure fraction at or past DepartureHideFraction); the
+    // host despawns it on DepartureDone. (a) The hide share is the column's end, LegShare. (b) The first departure fraction
+    // whose flown share reaches it is DepartureHideFraction, and there Point is the corridor Top, at the floor and at the
+    // ceiling, with the hull still climbing a hundredth of the departure earlier. (c) Across the whole departure the host
+    // never despawns before every peer hides, and it does despawn at the hide point.
+    private static void DepartureHide(Vector3 origin, Quaternion yaw)
+    {
+        float hide = BlacksiteFlightCorridor.DepartureHideFraction, firstReach = float.NaN, early = float.NaN;
+        Check(BlacksiteFlightCorridor.HideShare == BlacksiteFlightCorridor.LegShare, "the departure hides the hull at the column's end: hideShare=" + BlacksiteFlightCorridor.HideShare + " legShare=" + BlacksiteFlightCorridor.LegShare);
+        for (int i = 0; i <= 100000; i++)
+        {
+            float f = i / 100000f;
+            if (float.IsNaN(firstReach) && BlacksiteFlightCorridor.DepartureShare(f) <= BlacksiteFlightCorridor.HideShare) firstReach = f;
+            if (float.IsNaN(early) && BlacksiteFlightCorridor.DepartureDone(f) && f < hide) early = f;
+        }
+        float offTop = 0f, below = float.PositiveInfinity;
+        foreach (float altitude in new[] { BlacksiteFlightCorridor.MinAltitude, BlacksiteFlightCorridor.MaxAltitude })
+        {
+            Vector3 top = BlacksiteFlightCorridor.Top(origin, altitude);
+            offTop = Mathf.Max(offTop, Mathf.Max(Vector3.Distance(BlacksiteFlightCorridor.Point(origin, yaw, altitude, BlacksiteFlightCorridor.DepartureShare(hide)), top),
+                Vector3.Distance(BlacksiteFlightCorridor.Point(origin, yaw, altitude, BlacksiteFlightCorridor.DepartureShare(firstReach)), top)));
+            below = Mathf.Min(below, top.y - BlacksiteFlightCorridor.Point(origin, yaw, altitude, BlacksiteFlightCorridor.DepartureShare(hide - .01f)).y);
+        }
+        Check(firstReach >= hide && firstReach - hide < 2e-5f && offTop <= 1e-3f && below > 1e-3f, "the flown share first reaches the hide share at DepartureHideFraction, on the corridor Top: hide="
+            + hide.ToString("0.00000") + " firstReach=" + firstReach.ToString("0.00000") + " offTop=" + offTop.ToString("0.0000") + "m below=" + below.ToString("0.000") + "m");
+        Check(float.IsNaN(early) && BlacksiteFlightCorridor.DepartureDone(hide), "the host never despawns the departing hull before every peer hides it, and despawns at the hide point: early="
+            + early.ToString("0.00000") + " doneAtHide=" + BlacksiteFlightCorridor.DepartureDone(hide));
+        Debug.Log("PASS departure hidden at the top of the climb (#1702 D3): hideShare=" + BlacksiteFlightCorridor.HideShare.ToString("0.00") + " hideFraction=" + hide.ToString("0.0000")
+            + " hideAt=" + (18f * hide).ToString("0.00") + "s of an 18 s departure, firstReach=" + firstReach.ToString("0.00000") + " offTop=" + offTop.ToString("0.0000") + "m");
     }
     private static void NativeGroundHeight()
     {

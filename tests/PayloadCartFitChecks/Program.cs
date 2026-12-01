@@ -1,5 +1,6 @@
 using System;
 using Y4NGZCompany.Contracts.Payload;
+using static Checks;
 
 namespace PayloadCartFitChecks
 {
@@ -12,8 +13,8 @@ namespace PayloadCartFitChecks
     {
         private const float CellSize = 0.5f;
 
-        // The production footprint (#1271): the 1.56 m wide spawn box incl. its 0.3 m margin
-        // each side = 4 cells, 2.1 m long = 5 cells; 1.5 m pusher strip = 3 cells, 1.5 m lane =
+        // The production footprint (#1271/#1702): the 1.52 m wide spawn box incl. its 0.3 m margin
+        // each side = 4 cells, 2.08 m long = 5 cells; 1.5 m pusher strip = 3 cells, 1.5 m lane =
         // 3 cells (PayloadCartPlacer.ResolveFootprintCells and Tiers). The last tier narrows the
         // strip to 1.0 m (2 cells) but never drops it (#877).
         private const int Width = 4;
@@ -44,6 +45,10 @@ namespace PayloadCartFitChecks
             Run("a drop beside the only rectangle rejects it", DropBesideOnlyRectangleRejects);
             Run("a drop three cells away is allowed", DistantDropIsAllowed);
             Run("the room centre beats runway and doorway facing", CentreBeatsRunwayAndDoorway);
+            Run("free mode prefers a centred room over a transit tile in the band", FreeModePrefersCentredRoomOverTransitInBand);
+            Run("free mode prefers the better centred room within the band", FreeModePrefersBetterCentredRoomWithinBand);
+            Run("free mode keeps the 25 m and band preferences", FreeModeKeepsMinimumWalkAndBand);
+            Run("raid order is unchanged", RaidOrderIsUnchanged);
 
             if (_failed == 0)
             {
@@ -177,6 +182,107 @@ namespace PayloadCartFitChecks
                 $"The rectangle centre sits {offCells:0.00} cells from the clear-floor centre (origin {fit.RectOriginI},{fit.RectOriginJ}, runway {fit.RunwayCells}).");
         }
 
+        private static void FreeModePrefersCentredRoomOverTransitInBand()
+        {
+            // #1702 D2: both in the 60-120 m band, so both orders put the room first.
+            PayloadCartRankKey room = Key("RoomA", 80f, room: true, fit: -10f);
+            PayloadCartRankKey transit = Key("HallB", 90f, room: false, fit: 0f);
+            AssertBefore(Free, room, transit, "Free mode ranked the 90 m transit tile before the 80 m room.");
+            AssertBefore(Raid, room, transit, "Raid mode ranked the 90 m transit tile before the 80 m room in the same band.");
+
+            // A room short of the band: free mode reads room before band, raid mode band before room.
+            PayloadCartRankKey shallowRoom = Key("RoomC", 40f, room: true, fit: -10f);
+            AssertBefore(Free, shallowRoom, transit, "Free mode ranked the in-band transit tile before the 40 m room.");
+            AssertBefore(Raid, transit, shallowRoom, "Raid mode no longer ranks the band before the room.");
+        }
+
+        private static void FreeModePrefersBetterCentredRoomWithinBand()
+        {
+            PayloadCartRankKey centred = Key("RoomNear", 70f, room: true, fit: -2f);
+            PayloadCartRankKey offCentre = Key("RoomFar", 100f, room: true, fit: -12f);
+            AssertBefore(Free, centred, offCentre, "Free mode did not prefer the better centred room (fit -2 at 70 m over fit -12 at 100 m).");
+            AssertBefore(Raid, offCentre, centred, "Raid mode no longer takes the walk nearest 90 m within the band.");
+        }
+
+        private static void FreeModeKeepsMinimumWalkAndBand()
+        {
+            // A room 12 m from a fire exit is short of 25 m, however well centred.
+            PayloadCartRankKey besideExit = Key("RoomExit", 12f, room: true, fit: 0f);
+            PayloadCartRankKey band = Key("RoomBand", 70f, room: true, fit: -15f);
+            AssertBefore(Free, band, besideExit, "Free mode ranked a room 12 m from an entrance before one at 70 m.");
+
+            PayloadCartRankKey unwalkable = Key("RoomCut", 90f, room: true, fit: 0f, walkable: false);
+            PayloadCartRankKey walkableHall = Key("HallOpen", 30f, room: false, fit: -20f);
+            AssertBefore(Free, walkableHall, unwalkable, "Free mode ranked an unwalkable room before a walkable transit tile.");
+
+            // Among rooms the band still leads the fit: in, then deep, then shallow.
+            PayloadCartRankKey deep = Key("RoomDeep", 130f, room: true, fit: 0f);
+            PayloadCartRankKey shallow = Key("RoomShallow", 40f, room: true, fit: 0f);
+            AssertBefore(Free, band, deep, "Free mode ranked a deep centred room before an in-band one.");
+            AssertBefore(Free, deep, shallow, "Free mode ranked a shallow room before a deep one.");
+        }
+
+        private static void RaidOrderIsUnchanged()
+        {
+            // The #1305 E1/D18 order: walkable, at least 25 m, band, room, nearest 90 m, name; no fit score.
+            AssertBefore(Raid, Key("Hall", 10f, room: false, fit: 0f), Key("Room", 90f, room: true, fit: 0f, walkable: false),
+                "Raid mode ranked an unwalkable pose before a walkable one.");
+            AssertBefore(Raid, Key("Hall", 30f, room: false, fit: 0f), Key("Room", 20f, room: true, fit: 0f),
+                "Raid mode ranked a pose short of 25 m before one past it.");
+            AssertBefore(Raid, Key("Hall", 110f, room: false, fit: 0f), Key("Room", 130f, room: true, fit: 0f),
+                "Raid mode ranked a deep room before an in-band transit tile.");
+            AssertBefore(Raid, Key("Hall", 130f, room: false, fit: 0f), Key("Room", 40f, room: true, fit: 0f),
+                "Raid mode ranked a shallow room before a deep transit tile.");
+            AssertBefore(Raid, Key("Room", 100f, room: true, fit: -20f), Key("Hall", 90f, room: false, fit: 0f),
+                "Raid mode ranked a transit tile before a room in the same band.");
+            AssertBefore(Raid, Key("RoomB", 85f, room: true, fit: -20f), Key("RoomA", 100f, room: true, fit: 0f),
+                "Raid mode did not take the walk nearest 90 m first.");
+            AssertBefore(Raid, Key("RoomB", 130f, room: true, fit: 0f), Key("RoomA", 150f, room: true, fit: 0f),
+                "Raid mode did not take the shortest walk past the band first.");
+            AssertBefore(Raid, Key("RoomB", 50f, room: true, fit: 0f), Key("RoomA", 30f, room: true, fit: 0f),
+                "Raid mode did not take the longest walk short of the band first.");
+            AssertBefore(Raid, Key("Alpha", 90f, room: true, fit: -20f), Key("Beta", 90f, room: true, fit: 0f),
+                "Raid mode read the fit score or lost the ordinal name tie-break.");
+            Assert(Raid(Key("Same", 90f, room: true, fit: 0f), Key("Same", 90f, room: true, fit: 0f)) == 0,
+                "Raid mode did not call two identical poses equal.");
+
+            // One sort over every rule, as ContinuePlace sorts the scans.
+            PayloadCartRankKey[] keys =
+            {
+                Key("Cut", 90f, room: true, fit: 0f, walkable: false),
+                Key("Near", 12f, room: true, fit: 0f),
+                Key("ShallowRoom", 40f, room: true, fit: 0f),
+                Key("DeepRoom", 130f, room: true, fit: 0f),
+                Key("BandHall", 90f, room: false, fit: 0f),
+                Key("BandRoomEdge", 115f, room: true, fit: 0f),
+                Key("BandRoomCentre", 92f, room: true, fit: -30f),
+            };
+            Array.Sort(keys, (x, y) => PayloadCartFitMath.CompareRaidRank(x, y));
+            string order = string.Join(" ", Array.ConvertAll(keys, k => k.TileName));
+            Assert(order == "BandRoomCentre BandRoomEdge BandHall DeepRoom ShallowRoom Near Cut", $"Raid order changed: {order}.");
+        }
+
+        private static PayloadCartRankKey Key(string name, float walk, bool room, float fit, bool walkable = true)
+        {
+            return new PayloadCartRankKey(walkable, walk, room, fit, name);
+        }
+
+        private static int Free(PayloadCartRankKey a, PayloadCartRankKey b)
+        {
+            return PayloadCartFitMath.CompareFreeRank(a, b);
+        }
+
+        private static int Raid(PayloadCartRankKey a, PayloadCartRankKey b)
+        {
+            return PayloadCartFitMath.CompareRaidRank(a, b);
+        }
+
+        /// <summary>Both directions, so a comparer that is not antisymmetric fails too.</summary>
+        private static void AssertBefore(Func<PayloadCartRankKey, PayloadCartRankKey, int> compare, PayloadCartRankKey first, PayloadCartRankKey second, string message)
+        {
+            Assert(compare(first, second) < 0 && compare(second, first) > 0, message);
+        }
+
         private static void GeometryPerQuadrant()
         {
             // Force each quadrant by shaping the mask and the doorway, then check the body
@@ -285,12 +391,6 @@ namespace PayloadCartFitChecks
                 _failed++;
                 Console.Error.WriteLine($"FAIL {name}: {error.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
     }
 }

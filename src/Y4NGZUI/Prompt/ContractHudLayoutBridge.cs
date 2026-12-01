@@ -5,8 +5,9 @@ using UnityEngine;
 namespace Y4NGZUI
 {
     /// <summary>
-    /// Optional, name-only read of Contracted's reserved prompt-stack edge. Contract UI stays in
-    /// Y4NGZCompany; this bridge keeps the centralized prompt renderer independent of it.
+    /// Optional, name-only read of Contracted's reserved prompt-stack edges: the stacked top below every visible item and
+    /// the contract card's own reservation. Contract UI stays in Y4NGZCompany; this bridge keeps the centralized prompt
+    /// renderer independent of it.
     /// </summary>
     internal static class ContractHudLayoutBridge
     {
@@ -20,6 +21,7 @@ namespace Y4NGZUI
         private const float ResolveRetryInterval = 2f;
 
         private static Func<float> _getStackedPromptTop;
+        private static Func<float> _getReservedPromptTop;
         private static int _resolveAttempts;
         private static float _nextResolveAttemptAt;
 
@@ -45,6 +47,29 @@ namespace Y4NGZUI
             }
         }
 
+        /// <summary>The first free top-right Y below the contract card alone; 0 while the card reserves none or Contracted is absent.</summary>
+        internal static float GetReservedPromptTop()
+        {
+            Func<float> probe = _getReservedPromptTop;
+            if (probe == null)
+            {
+                TryResolve();
+                probe = _getReservedPromptTop;
+                if (probe == null)
+                    return 0f;
+            }
+
+            try
+            {
+                return Mathf.Max(0f, probe());
+            }
+            catch
+            {
+                _getReservedPromptTop = null;
+                return 0f;
+            }
+        }
+
         private static Func<float> TryResolve()
         {
             if (_resolveAttempts >= MaxResolveAttempts || Time.unscaledTime < _nextResolveAttemptAt)
@@ -53,30 +78,44 @@ namespace Y4NGZUI
             _resolveAttempts++;
             _nextResolveAttemptAt = Time.unscaledTime + ResolveRetryInterval;
 
+            Type type;
             try
             {
-                Type type = Type.GetType(ExternalTypeName, throwOnError: false);
-                MethodInfo method = type?.GetMethod(
-                    "GetStackedPromptTop",
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                type = Type.GetType(ExternalTypeName, throwOnError: false);
+            }
+            catch
+            {
+                type = null;
+            }
+
+            _getStackedPromptTop = Resolve(type, "GetStackedPromptTop");
+            _getReservedPromptTop = Resolve(type, "GetReservedPromptTop");
+            return _getStackedPromptTop;
+        }
+
+        // A static, parameterless float method of the type as a typed delegate; null when it has none or binding fails.
+        private static Func<float> Resolve(Type type, string name)
+        {
+            try
+            {
+                MethodInfo method = type?.GetMethod(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                 if (method == null
                     || method.ReturnType != typeof(float)
                     || method.GetParameters().Length != 0)
                     return null;
 
-                _getStackedPromptTop = (Func<float>)Delegate.CreateDelegate(typeof(Func<float>), method);
+                return (Func<float>)Delegate.CreateDelegate(typeof(Func<float>), method);
             }
             catch
             {
-                _getStackedPromptTop = null;
+                return null;
             }
-
-            return _getStackedPromptTop;
         }
 
         internal static void Reset()
         {
             _getStackedPromptTop = null;
+            _getReservedPromptTop = null;
             _resolveAttempts = 0;
             _nextResolveAttemptAt = 0f;
         }

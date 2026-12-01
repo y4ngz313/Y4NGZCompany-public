@@ -59,6 +59,7 @@ internal static class StashEvidence
         // The root-local location remains meaningful even if the keypad is reparented under a skinned door.
         Vector3 keypadPosition = root.InverseTransformPoint(keypad.position);
         Vector3 triggerPosition = triggers.Length > 0 ? root.InverseTransformPoint(triggers[0].transform.position) : Vector3.zero;
+        string shelfRest = ShelfRest(root, cabinet, controller);
         return "STASH name=" + fixture.name + " source=" + source + " bodyMinY=" + N(minY) +
             " bodyMaxY=" + N(maxY) + " bodyHeight=" + N(maxY - minY) + " bodyRenderers=" + body.Length +
             " cabinetScaleY=" + (cabinet != null ? N(cabinet.localScale.y) : "none") +
@@ -73,7 +74,106 @@ internal static class StashEvidence
             " scanRadius=" + N(scanCollider.radius) + " scanLOS=" + node.requiresLineOfSight.ToString().ToLowerInvariant() +
             " triggerCount=" + triggers.Length + " triggerTotal=" + allTriggers.Length +
             " triggerFirstPos=" + (triggers.Length > 0 ? V(triggerPosition) : "none") +
-            " triggerFirst=" + (triggers.Length > 0 ? triggers[0].name : "none");
+            " triggerFirst=" + (triggers.Length > 0 ? triggers[0].name : "none") + " " + shelfRest;
+    }
+
+    // Vanilla's deferred item fall raycasts down from the item's pivot with this layer mask (Room, Colliders, Railing).
+    const int ItemDropMask = 268437760;
+    const int SupportLayer = 11;
+
+    // Every start point loot can be given must drop onto a layer-11 support of this stash above its base, never to the room floor.
+    static string ShelfRest(Transform root, Transform cabinet, Component controller)
+    {
+        Physics.SyncTransforms();
+        BindingFlags all = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        Type slots = controller.GetType().Assembly.GetType("Y4NGZCompany.Facility.Stash.CompanyStashShelfSlots");
+        var starts = new List<Vector3>();
+        var planned = new List<Vector3>();
+        MethodInfo resting = null;
+        if (slots != null)
+        {
+            if (cabinet == null) throw new Exception("shelf-rest: spawned stash has no Cabinet child");
+            MethodInfo reserve = slots.GetMethod("TryReserve", all);
+            MethodInfo spawnStart = slots.GetMethod("SpawnStart", all);
+            resting = slots.GetMethod("RestingPosition", all);
+            if (reserve == null || spawnStart == null || resting == null) throw new Exception("shelf-rest: CompanyStashShelfSlots lacks TryReserve, SpawnStart or RestingPosition");
+            int cells = (int)slots.GetField("Levels", all).GetValue(null) * (int)slots.GetField("Columns", all).GetValue(null);
+            Vector3 small = new Vector3(.25f, .12f, .12f);
+
+            bool[] single = new bool[cells];
+            if (!Reserve(reserve, single, small, out Vector3 first)) throw new Exception("shelf-rest: an empty stash refused a small item");
+            planned.Add(first);
+
+            bool[] full = new bool[cells];
+            var fullPoints = new List<Vector3>();
+            for (int i = 0; i < cells; i++)
+            {
+                if (!Reserve(reserve, full, small, out Vector3 point)) throw new Exception("shelf-rest: small item " + (i + 1) + " of " + cells + " found no slot");
+                fullPoints.Add(point);
+            }
+            if (Reserve(reserve, full, small, out Vector3 extra)) throw new Exception("shelf-rest: item " + (cells + 1) + " reserved a slot in a full stash at " + V(extra));
+            AssertDistinct(fullPoints, "small items filling the stash");
+            planned.AddRange(fullPoints);
+
+            bool[] wide = new bool[cells];
+            if (!Reserve(reserve, wide, new Vector3(1.2f, .2f, .3f), out Vector3 widePoint)) throw new Exception("shelf-rest: a wide short item found no level");
+            if (Mathf.Abs(widePoint.x) > .0001f) throw new Exception("shelf-rest: a wide item is not centred, x=" + N(widePoint.x));
+            if (!Reserve(reserve, wide, small, out Vector3 beside)) throw new Exception("shelf-rest: a small item after a wide one found no slot");
+            if (Mathf.Abs(beside.y - widePoint.y) < .0001f) throw new Exception("shelf-rest: a small item shares the wide item's level at y=" + N(widePoint.y));
+            AssertDistinct(new List<Vector3> { widePoint, beside }, "wide then small item");
+            planned.Add(widePoint);
+            planned.Add(beside);
+
+            if (Reserve(reserve, new bool[cells], new Vector3(.2f, .5f, .2f), out Vector3 tall)) throw new Exception("shelf-rest: an item taller than every level reserved a slot at " + V(tall));
+
+            foreach (Vector3 point in planned) starts.Add((Vector3)spawnStart.Invoke(null, new object[] { root, cabinet, point }));
+        }
+        else
+        {
+            MethodInfo resolve = controller.GetType().GetMethod("ResolveLootSpawnPosition", BindingFlags.Instance | BindingFlags.NonPublic, null, new[] { typeof(int) }, null);
+            if (resolve == null) throw new Exception("shelf-rest: the controller has neither CompanyStashShelfSlots nor ResolveLootSpawnPosition(int)");
+            for (int i = 0; i < 3; i++) starts.Add((Vector3)resolve.Invoke(controller, new object[] { i }));
+        }
+
+        float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
+        for (int i = 0; i < starts.Count; i++)
+        {
+            if (!Physics.Raycast(starts[i], Vector3.down, out RaycastHit hit, 80f, ItemDropMask, QueryTriggerInteraction.Ignore))
+                throw new Exception("shelf-rest: the drop ray from " + V(starts[i]) + " hit nothing");
+            if (hit.collider.transform == root || !hit.collider.transform.IsChildOf(root) || hit.collider.gameObject.layer != SupportLayer)
+                throw new Exception("shelf-rest: the drop ray from " + V(starts[i]) + " hit '" + hit.collider.name + "' on layer " + hit.collider.gameObject.layer + ", not a stash support on layer " + SupportLayer);
+            float restY = root.InverseTransformPoint(hit.point).y;
+            if (restY <= .1f) throw new Exception("shelf-rest: the drop ray from " + V(starts[i]) + " rests at root-local y=" + N(restY) + ", inside the base");
+            if (slots != null)
+            {
+                float expected = root.InverseTransformPoint(cabinet.TransformPoint(planned[i])).y;
+                if (Mathf.Abs(restY - expected) > .01f)
+                    throw new Exception("shelf-rest: the drop ray from " + V(starts[i]) + " rests at root-local y=" + N(restY) + ", not the planned surface y=" + N(expected));
+                float offset = root.InverseTransformVector(Vector3.up * .1f).y;
+                float restingY = root.InverseTransformPoint((Vector3)resting.Invoke(null, new object[] { starts[i], .1f })).y;
+                if (Mathf.Abs(restingY - (expected + offset)) > .01f)
+                    throw new Exception("shelf-rest: RestingPosition from " + V(starts[i]) + " is at root-local y=" + N(restingY) + ", not the support top plus the vertical offset y=" + N(expected + offset));
+            }
+            minY = Mathf.Min(minY, restY);
+            maxY = Mathf.Max(maxY, restY);
+        }
+        return "shelfRestY=" + N(minY) + ".." + N(maxY) + " shelfSlots=" + starts.Count;
+    }
+
+    static bool Reserve(MethodInfo reserve, bool[] occupied, Vector3 size, out Vector3 point)
+    {
+        var args = new object[] { occupied, size, null };
+        bool reserved = (bool)reserve.Invoke(null, args);
+        point = reserved ? (Vector3)args[2] : default(Vector3);
+        return reserved;
+    }
+
+    static void AssertDistinct(List<Vector3> points, string what)
+    {
+        for (int i = 0; i < points.Count; i++)
+            for (int j = i + 1; j < points.Count; j++)
+                if ((points[i] - points[j]).sqrMagnitude < 1e-8f)
+                    throw new Exception("shelf-rest: " + what + " share a slot at " + V(points[i]));
     }
 
     static Transform Find(Transform parent, string name)

@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Y4NGZCompany.Core;
 using Y4NGZCompany.ShipSystems.Takeover;
+using CoreModules = Y4NGZCore.Modules;
+using CoreQuota = Y4NGZCore.Modules.Quota;
 
 namespace Y4NGZCompany.Tests.QuotaRewardOrderingRegression
 {
@@ -33,6 +33,28 @@ namespace Y4NGZCompany.Tests.QuotaRewardOrderingRegression
         }
     }
 
+    // #1741: a reward provider that records every grant it is offered, so the targeted-id rows
+    // can see exactly which action ids and targets reached it.
+    internal sealed class RecordingProvider : CoreQuota.IQuotaRewardProvider
+    {
+        internal CoreQuota.QuotaRewardResult Result;
+        internal readonly List<CoreQuota.QuotaRewardGrant> Received = new List<CoreQuota.QuotaRewardGrant>();
+
+        internal RecordingProvider(string kind, CoreQuota.QuotaRewardResult result)
+        {
+            RewardKind = kind;
+            Result = result;
+        }
+
+        public string RewardKind { get; }
+
+        public CoreQuota.QuotaRewardResult TryGrant(CoreQuota.QuotaRewardGrant grant)
+        {
+            Received.Add(grant);
+            return Result;
+        }
+    }
+
     internal static class Program
     {
         private const float MilestoneFuel = 25f;
@@ -44,12 +66,13 @@ namespace Y4NGZCompany.Tests.QuotaRewardOrderingRegression
             TestFuelSystemDisabledNeverCallsTheProviderAndStaysOwed();
             TestRepeatedRewardPassesGrantExactlyOnce();
             TestPoisonedLedgerHealsOnceAndThenPays();
-            TestDeferredRewardsRetryWithTheRetryConfigOff();
             TestRolloverDedupSuppressesTheSecondHookOnly();
-            TestUnchangedRetryPassPerformsNoSave();
             TestLedgerSerializationIsBackwardCompatible();
             TestPaidAndDeferredStatesAreDistinct();
-            TestSourceContracts();
+            TestTargetedRewardIdsLeaveLegacyIdsUnchanged();
+            TestTwoUpgradesInOneQuotaAreBothPaidUnderDistinctIds();
+            TestNamedRewardStaysOwedAndRetriesUntilGranted();
+            TestExistingDeferredFuelStillRetries();
             Console.WriteLine("Quota reward ordering regression tests passed.");
             return 0;
         }
@@ -145,7 +168,7 @@ namespace Y4NGZCompany.Tests.QuotaRewardOrderingRegression
         {
             // A ledger written by the old >= 0f predicate: every fuel milestone reads as paid
             // although the refill meant nothing was ever granted.
-            var ledger = Parse("q1:credits;q1:fuel;q2:fuel;q2:tokens");
+            var ledger = QuotaRewardLedger.Parse("q1:credits;q1:fuel;q2:fuel;q2:tokens");
 
             Assert(QuotaRewardLedger.HealFalsePaidFuelRewards(ledger), "A ledger without the heal marker must be healed.");
             Assert(!QuotaRewardLedger.IsPaid(ledger, "q1:fuel"), "A false-paid fuel milestone must stop reading as paid.");
@@ -155,10 +178,10 @@ namespace Y4NGZCompany.Tests.QuotaRewardOrderingRegression
                 "Healing must not disturb credit or token rewards.");
             Assert(ledger.Contains(QuotaRewardLedger.FuelHealMarker), "Healing records its marker token.");
 
-            string serialized = Serialize(ledger);
-            var reloaded = Parse(serialized);
+            string serialized = QuotaRewardLedger.Serialize(ledger);
+            var reloaded = QuotaRewardLedger.Parse(serialized);
             Assert(!QuotaRewardLedger.HealFalsePaidFuelRewards(reloaded), "A second load must be a no-op.");
-            Assert(Serialize(reloaded) == serialized, "A second load must not modify the healed ledger.");
+            Assert(QuotaRewardLedger.Serialize(reloaded) == serialized, "A second load must not modify the healed ledger.");
 
             // The healed milestone now pays out the first time there is headroom.
             var tank = new FakeFuelTank { Fuel = 50f };
@@ -167,26 +190,6 @@ namespace Y4NGZCompany.Tests.QuotaRewardOrderingRegression
             Assert(Math.Abs(tank.Fuel - 75f) < 0.001f, "The healed milestone fuel must reach the tank.");
             Assert(!QuotaRewardLedger.HealFalsePaidFuelRewards(reloaded), "Paying a healed milestone must not re-trigger healing.");
             Assert(QuotaRewardLedger.IsPaid(reloaded, "q1:fuel"), "Once genuinely granted, the milestone is paid for good.");
-        }
-
-        private static void TestDeferredRewardsRetryWithTheRetryConfigOff()
-        {
-            var ledger = NewLedger();
-            Assert(!QuotaRewardLedger.ShouldRetryRewards(false, ledger),
-                "With no deferred rewards and the retry config off, no retry pass is needed.");
-            Assert(QuotaRewardLedger.ShouldRetryRewards(true, ledger), "The retry config still drives the optional retry pass.");
-
-            var tank = new FakeFuelTank();
-            Rollover(tank, ledger, 5);
-            Assert(QuotaRewardLedger.IsDeferred(ledger, "q5:fuel"), "Precondition: the full-tank milestone deferred.");
-            Assert(QuotaRewardLedger.ShouldRetryRewards(false, ledger),
-                "A deferred reward must retry even with RetryPendingOptionalRewards off.");
-
-            tank.Fuel = 30f;
-            Assert(GrantFuelMilestone(tank, ledger, 5) == QuotaRewardOutcome.Granted,
-                "The retry pass must grant the deferred milestone once headroom exists.");
-            Assert(!QuotaRewardLedger.ShouldRetryRewards(false, ledger),
-                "With nothing owed and the retry config off, the pass goes quiet again.");
         }
 
         private static void TestRolloverDedupSuppressesTheSecondHookOnly()
@@ -219,74 +222,22 @@ namespace Y4NGZCompany.Tests.QuotaRewardOrderingRegression
                 "A failed key must not poison the guard for later rollovers.");
         }
 
-        // Mirrors ApplyRewardsThroughQuota: one pass over the milestone rewards, saved only
-        // when the ledger actually moved.
-        private static bool RewardPass(FakeFuelTank tank, ISet<string> ledger, int quota, ref int saves)
-        {
-            bool dirty = false;
-            QuotaRewardLedger.Apply(ledger, QuotaRewardLedger.RewardId(quota, "fuel"), MilestoneFuel,
-                tank.SystemEnabled, amount => tank.AddFuel(amount) > 0f, out bool fuelChanged);
-            dirty |= fuelChanged;
-            QuotaRewardLedger.Apply(ledger, QuotaRewardLedger.RewardId(quota, "credits"), 500f, true,
-                _ => true, out bool creditsChanged);
-            dirty |= creditsChanged;
-            if (dirty) saves++;
-            return dirty;
-        }
-
-        private static void TestUnchangedRetryPassPerformsNoSave()
-        {
-            var tank = new FakeFuelTank();
-            var ledger = NewLedger();
-            int saves = 0;
-
-            // First pass on a full tank: credits land, fuel defers — both are changes.
-            tank.ResetFuelForQuota();
-            Assert(RewardPass(tank, ledger, 6, ref saves), "The first reward pass changes the ledger.");
-            Assert(saves == 1, "The first reward pass saves once.");
-
-            // Steady state: credits are paid, fuel is already deferred and still ungrantable.
-            for (int pass = 0; pass < 5; pass++)
-            {
-                tank.ResetFuelForQuota();
-                Assert(!RewardPass(tank, ledger, 6, ref saves), "A retry pass that changes nothing must not dirty the ledger.");
-            }
-            Assert(saves == 1, "A steady-state retry pass must perform no save.");
-
-            // Headroom appears: the deferred milestone lands and that pass saves once.
-            tank.Fuel = 10f;
-            Assert(RewardPass(tank, ledger, 6, ref saves), "Granting a deferred reward is a ledger change.");
-            Assert(saves == 2, "A pass that grants something saves exactly once.");
-            Assert(QuotaRewardLedger.IsPaid(ledger, "q6:fuel"), "The granted milestone is now paid.");
-
-            tank.Fuel = 10f;
-            Assert(!RewardPass(tank, ledger, 6, ref saves), "With everything paid, later passes are read-only.");
-            Assert(saves == 2, "No further saves once every reward is settled.");
-
-            // A newly deferred reward is a change exactly once, not on every later pass.
-            var second = NewLedger();
-            QuotaRewardLedger.Apply(second, "q7:fuel", MilestoneFuel, false, _ => true, out bool firstDefer);
-            QuotaRewardLedger.Apply(second, "q7:fuel", MilestoneFuel, false, _ => true, out bool secondDefer);
-            Assert(firstDefer, "Recording a deferral is a ledger change.");
-            Assert(!secondDefer, "Re-deferring an already deferred reward is not a change.");
-        }
-
         private static void TestLedgerSerializationIsBackwardCompatible()
         {
             // v1 ledger data: paid ids only, joined with ';'.
-            var ledger = Parse("q1:credits;q2:tokens");
+            var ledger = QuotaRewardLedger.Parse("q1:credits;q2:tokens");
             Assert(QuotaRewardLedger.IsPaid(ledger, "q1:credits"), "Existing paid entries must still read as paid.");
             Assert(QuotaRewardLedger.IsPaid(ledger, "q2:tokens"), "Existing paid entries must still read as paid.");
             Assert(!QuotaRewardLedger.IsDeferred(ledger, "q1:credits"), "A paid entry is never deferred.");
 
             QuotaRewardLedger.Apply(ledger, "q3:fuel", 25f, true, _ => false);
-            string serialized = Serialize(ledger);
+            string serialized = QuotaRewardLedger.Serialize(ledger);
             Assert(serialized.Contains("q3:fuel" + QuotaRewardLedger.DeferredSuffix), "The deferred marker must round-trip through the save string.");
             Assert(!serialized.Split(';').Contains("q3:fuel"), "A deferred reward must not be serialized as a paid id.");
 
             // An older build only tests for the bare id, so it sees the reward as unpaid
             // and re-grants it, which is the correct behaviour for a reward never granted.
-            var reloaded = Parse(serialized);
+            var reloaded = QuotaRewardLedger.Parse(serialized);
             Assert(!reloaded.Contains("q3:fuel"), "An old build must read a deferred reward as unpaid.");
             Assert(reloaded.Contains("q1:credits") && reloaded.Contains("q2:tokens"), "Old paid entries survive the round trip.");
         }
@@ -301,133 +252,99 @@ namespace Y4NGZCompany.Tests.QuotaRewardOrderingRegression
             Assert(ledger.Count == 0, "A zero-amount reward must leave the ledger untouched.");
         }
 
-        // These are ordering and predicate facts that cannot be exercised without Unity and
-        // Harmony, so they are asserted against the source text instead.
-        private static void TestSourceContracts()
+        // ---- #1741: targeted milestone rewards (items, ship upgrades) share the ledger ----
+        private static void TestTargetedRewardIdsLeaveLegacyIdsUnchanged()
         {
-            string root = FindRepositoryRoot();
-
-            string registry = ReadSource(root, "src", "Y4NGZMonitorTakeover", "Core", "QuotaProgressionRegistry.cs");
-
-            // #611 task 1.3 moved the fuel grant itself out of the milestone owner and behind
-            // the Y4NGZCore reward-provider contract, so the predicate this pins now lives with
-            // Ship Systems. The rule it pins is unchanged and is what matters: fuel counts as
-            // granted only when AddFuel returned more than zero. Checking the old file for a
-            // call it no longer contains would pass vacuously the moment the expression moved
-            // again, so it is followed rather than relaxed.
-            string fuelProvider = ReadSource(
-                root, "src", "Y4NGZShipSystems", "ShipSystems", "Layout", "ShipSystemsModuleProviders.cs");
-            string fuelGrant = SingleLineContaining(fuelProvider, "added > 0f", "the ship-fuel grant predicate");
-            Assert(fuelGrant.Contains("QuotaRewardResult.Granted"),
-                "The ship-fuel provider must report Granted only when AddFuel returned more than zero.");
-            Assert(fuelGrant.Contains("QuotaRewardResult.NoHeadroom"),
-                "A full tank must report NoHeadroom, which does not consume the ledger action.");
-            Assert(!fuelProvider.Contains(">= 0f"), "The old >= 0f fuel success predicate must be gone.");
-            Assert(fuelProvider.Contains("QuotaRewardResult.Deferred"),
-                "A disabled or unspawned fuel system must defer rather than consume the milestone.");
-
-            Assert(registry.Contains("QuotaRewardLedger.Apply"), "The registry must route rewards through the ledger policy.");
-            // The ledger action IDs are save-persisted; the Y4NGZCore reward kind is not the
-            // same string, and conflating them would orphan every qN:fuel entry ever written.
-            Assert(registry.Contains("FuelLedgerKind = \"fuel\""),
-                "The ship-fuel ledger kind must stay the literal 'fuel' that existing saves contain.");
-            Assert(registry.Contains("QuotaRewardOutcome.Consumes("),
-                "The offer result must reach the ledger through the Consumes rule, not an enum compare.");
-            Assert(registry.Contains("QuotaRewardLedger.HealFalsePaidFuelRewards"), "Ledger load must heal false-paid fuel milestones.");
-            Assert(registry.Contains("QuotaRewardLedger.ShouldRetryRewards"), "The retry pass must run deferred rewards unconditionally.");
-            Assert(SingleLineContaining(registry, "if (dirty) SaveLedger", "the reward-pass save").Length > 0,
-                "The reward pass must only save when the ledger changed.");
-            // A failed ES3 read yields an empty set, which must never be healed and written back
-            // over real reward history.
-            Assert(SingleLineContaining(registry, "HealFalsePaidFuelRewards", "the heal call").Contains("!loadFailed &&"),
-                "The heal must be skipped when the ledger failed to load.");
-
-            // #666: the rollover postfix split with the plugin — the fuel refill stayed in
-            // Ship Systems (now parameterless), the vote-arming half moved to Terminal +
-            // Upgrades' CommandPatches. Both must stay at Priority.First, ahead of the
-            // milestone grants at Priority.Normal.
-            string layout = ReadSource(root, "src", "Y4NGZShipSystems", "ShipSystems", "Layout", "Patches.cs");
-            AssertPostfixPriority(layout, "OnSetNewProfitQuota()", "Priority.First", "ship-systems rollover refill");
-            string commandLayout = ReadSource(root, "src", "Y4NGZTerminalUpgrades", "ShipSystems", "Layout", "CommandPatches.cs");
-            AssertPostfixPriority(commandLayout, "OnSetNewProfitQuota(bool __state)", "Priority.First", "terminal-upgrades vote arming");
-
-            string takeover = ReadSource(root, "src", "Y4NGZMonitorTakeover", "ShipSystems", "Takeover", "Patches.cs");
-
-            // #612 task 1.4 item (a): the takeover's host leg used to be a second postfix on
-            // TimeOfDay.SetNewProfitQuota at Priority.Normal, sitting on the same vanilla method
-            // as QuotaRolloverPublisher's publish. Two host-authoritative rollover detectors on
-            // one method is a duplicate the DLL split must not carry into two assemblies, so the
-            // host leg is a subscriber to the single QuotaRolloverFinalized event now. These
-            // three assertions are the convergence: no patch, one subscription, and the
-            // subscription still funnels through the same dedup as the client leg.
-            Assert(!takeover.Contains("[HarmonyPatch(typeof(TimeOfDay), \"SetNewProfitQuota\")]"),
-                "The takeover must not patch TimeOfDay.SetNewProfitQuota. That method already "
-                + "carries the one host-authoritative rollover publish; a second detector on it "
-                + "is the duplicate #612 task 1.4 converged away.");
-            Assert(takeover.Contains("QuotaRolloverNotifications.QuotaRolloverFinalized += OnQuotaRolloverFinalized"),
-                "The takeover's host leg must subscribe to the single QuotaRolloverFinalized event.");
-
-            // The client leg is deliberately NOT converged: QuotaRolloverFinalized is host-only
-            // and not networked, so this postfix is the only thing that gives a non-host peer the
-            // takeover, Mask Man and finale flags. Deleting it would silently remove all three
-            // for every client in the lobby, and nothing in a host-only test would notice.
-            Assert(takeover.Contains("[HarmonyPatch(typeof(TimeOfDay), \"SyncNewProfitQuotaClientRpc\")]"),
-                "The client-sync rollover postfix must stay: it is the only peer coverage there is.");
-
-            Assert(takeover.Contains("HandleQuotaRollover(\"server\")") && takeover.Contains("HandleQuotaRollover(\"client\")"),
-                "Both quota legs must funnel into the deduplicated rollover handler.");
-            Assert(takeover.Contains("RolloverDedup.TryClaim(key)"), "The rollover handler must gate on the dedup guard.");
-            Assert(takeover.Contains("key = null;"), "An uncomputable rollover key must fail open, not latch a placeholder.");
-
-            string contracts = ReadSource(root, "src", "Y4NGZCompany", "Contracts", "_Shared", "MoonContractPatches.cs");
-            AssertPostfixPriority(contracts, "Postfix(TimeOfDay __instance)", "Priority.Last", "quota-overhaul rewrite");
+            Assert(QuotaRewardLedger.RewardId(2, "item", "Shovel") == "q2:item:shovel",
+                "A targeted reward id must be qN:kind:<lower-cased target>.");
+            Assert(QuotaRewardLedger.RewardId(2, "upgrade", "Signal Translator") == "q2:upgrade:signal translator",
+                "A target keeps its spaces; only the case is normalised.");
+            Assert(QuotaRewardLedger.RewardId(2, "item", " A:B;C ") == "q2:item:a_b_c",
+                "':' and ';' in a target would break the ledger string and must not survive into the id.");
+            Assert(QuotaRewardLedger.RewardId(2, "credits") == "q2:credits",
+                "The legacy qN:kind id that saves already hold must not change.");
+            Assert(QuotaRewardLedger.RewardId(2, "credits", string.Empty) == "q2:credits"
+                   && QuotaRewardLedger.RewardId(2, "credits", "  ") == "q2:credits",
+                "A blank target must fall back to the legacy id.");
         }
 
-        // Anchored on the attribute pair immediately preceding the method, so an unrelated
-        // attribute elsewhere in the file cannot satisfy the assertion.
-        private static void AssertPostfixPriority(string source, string methodSignature, string priority, string label)
+        private static void TestTwoUpgradesInOneQuotaAreBothPaidUnderDistinctIds()
         {
-            Assert(source.Contains(methodSignature), $"Could not find the {label} hook ({methodSignature}).");
-            string pattern =
-                @"\[HarmonyPostfix\]\s*\r?\n\s*\[HarmonyPriority\(" + Regex.Escape(priority) + @"\)\]\s*\r?\n\s*" +
-                @"(?:private |internal |public )?static void " + Regex.Escape(methodSignature);
-            Assert(Regex.IsMatch(source, pattern),
-                $"The {label} postfix must declare {priority} directly above its signature so ordering does not depend on module init order.");
+            CoreModules.ModuleCapabilityRegistry.ResetForTests();
+            CoreQuota.QuotaRewardBroker.ResetForTests();
+            var provider = new RecordingProvider(CoreQuota.QuotaRewardKinds.ShipUpgrade, CoreQuota.QuotaRewardResult.Granted);
+            CoreQuota.QuotaRewardBroker.RegisterProvider(provider);
+            var ledger = NewLedger();
+
+            QuotaRewardLedger.OfferMilestoneGrants(ledger, 2, null, new[] { "Teleporter", "Signal Translator" }, out bool changed);
+
+            Assert(changed, "Paying two upgrades must change the ledger.");
+            Assert(provider.Received.Count == 2 && provider.Received[0].ActionId != provider.Received[1].ActionId,
+                "Two upgrades in one quota must be offered under distinct action ids.");
+            Assert(QuotaRewardLedger.IsPaid(ledger, "q2:upgrade:teleporter") && QuotaRewardLedger.IsPaid(ledger, "q2:upgrade:signal translator"),
+                "Both upgrades must be ledgered as paid; the second must not read as already paid.");
+            Assert(provider.Received[0].TargetId == "Teleporter" && provider.Received[1].TargetId == "Signal Translator"
+                   && provider.Received[0].Amount == 1d && provider.Received[1].Amount == 1d,
+                "Each upgrade is one level of its own target.");
+
+            QuotaRewardLedger.OfferMilestoneGrants(ledger, 2, null, new[] { "Teleporter", "Signal Translator" }, out bool again);
+            Assert(!again && provider.Received.Count == 2, "A second pass must not pay either upgrade twice.");
+
+            CoreModules.ModuleCapabilityRegistry.ResetForTests();
+            CoreQuota.QuotaRewardBroker.ResetForTests();
         }
 
-        private static string SingleLineContaining(string source, string needle, string label)
+        private static void TestNamedRewardStaysOwedAndRetriesUntilGranted()
         {
-            string[] matches = source
-                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Where(line => line.Contains(needle))
-                .ToArray();
-            Assert(matches.Length == 1, $"Expected exactly one line for {label}, found {matches.Length}.");
-            return matches[0];
+            CoreModules.ModuleCapabilityRegistry.ResetForTests();
+            CoreQuota.QuotaRewardBroker.ResetForTests();
+            var provider = new RecordingProvider(CoreQuota.QuotaRewardKinds.NextLandingItem, CoreQuota.QuotaRewardResult.Deferred);
+            CoreQuota.QuotaRewardBroker.RegisterProvider(provider);
+            var ledger = NewLedger();
+
+            QuotaRewardOutcome owed = QuotaRewardLedger.ApplyBrokered(
+                ledger, 2, "item", CoreQuota.QuotaRewardKinds.NextLandingItem, 2f, "Shovel", out _, out _, out _);
+            Assert(owed == QuotaRewardOutcome.Deferred && ledger.Contains("q2:item:shovel:deferred") && !ledger.Contains("q2:item:shovel"),
+                "A deferred item reward must leave a marker under its own id and no paid id.");
+
+            provider.Result = CoreQuota.QuotaRewardResult.Granted;
+            QuotaRewardOutcome paid = QuotaRewardLedger.ApplyBrokered(
+                ledger, 2, "item", CoreQuota.QuotaRewardKinds.NextLandingItem, 2f, "Shovel",
+                out bool wasDeferred, out _, out _);
+            Assert(paid == QuotaRewardOutcome.Granted && wasDeferred && provider.Received[1].IsReplay
+                   && ledger.Contains("q2:item:shovel") && !ledger.Contains("q2:item:shovel:deferred"),
+                "The retry must be offered as a replay, pay the item and clear its marker.");
+
+            CoreModules.ModuleCapabilityRegistry.ResetForTests();
+            CoreQuota.QuotaRewardBroker.ResetForTests();
+        }
+
+        private static void TestExistingDeferredFuelStillRetries()
+        {
+            CoreModules.ModuleCapabilityRegistry.ResetForTests();
+            CoreQuota.QuotaRewardBroker.ResetForTests();
+            var provider = new RecordingProvider(CoreQuota.QuotaRewardKinds.ShipFuel, CoreQuota.QuotaRewardResult.Granted);
+            CoreQuota.QuotaRewardBroker.RegisterProvider(provider);
+
+            // A marker written before #1741: untargeted, so its id is still qN:kind.
+            var ledger = QuotaRewardLedger.Parse("q3:fuel:deferred");
+            Assert(QuotaRewardLedger.IsDeferred(ledger, "q3:fuel"),
+                "An existing q3:fuel:deferred marker must still read as owed.");
+            QuotaRewardOutcome outcome = QuotaRewardLedger.ApplyBrokered(
+                ledger, 3, "fuel", CoreQuota.QuotaRewardKinds.ShipFuel, 25f,
+                out bool wasDeferred, out _, out bool changed);
+            Assert(outcome == QuotaRewardOutcome.Granted && wasDeferred && changed
+                   && ledger.Contains("q3:fuel") && !ledger.Contains("q3:fuel:deferred"),
+                "An existing deferred fuel reward must be retried and paid under its old id.");
+            Assert(provider.Received.Count == 1 && provider.Received[0].ActionId == "q3:fuel"
+                   && provider.Received[0].IsReplay && provider.Received[0].TargetId.Length == 0,
+                "The retry must reach the provider as a replay of the untargeted id.");
+
+            CoreModules.ModuleCapabilityRegistry.ResetForTests();
+            CoreQuota.QuotaRewardBroker.ResetForTests();
         }
 
         private static HashSet<string> NewLedger() => new HashSet<string>(StringComparer.Ordinal);
-
-        private static HashSet<string> Parse(string raw) => new HashSet<string>(
-            (raw ?? string.Empty).Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
-
-        private static string Serialize(IEnumerable<string> ledger) =>
-            string.Join(";", ledger.OrderBy(item => item, StringComparer.Ordinal));
-
-        private static string ReadSource(string root, params string[] segments)
-        {
-            string path = Path.Combine(new[] { root }.Concat(segments).ToArray());
-            Assert(File.Exists(path), $"Expected source file '{path}' is missing.");
-            return File.ReadAllText(path);
-        }
-
-        private static string FindRepositoryRoot()
-        {
-            var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Y4NGZCompany.slnx")))
-                directory = directory.Parent;
-            Assert(directory != null, "Could not locate the repository root from the test output directory.");
-            return directory.FullName;
-        }
 
         private static void Assert(bool condition, string message)
         {

@@ -1,4 +1,3 @@
-using System;
 using BepInEx.Logging;
 
 namespace Y4NGZCore.Diagnostics
@@ -81,24 +80,6 @@ namespace Y4NGZCore.Diagnostics
         {
             get => _takeover ?? CoreDiagnostics.Log;
             set => _takeover = value;
-        }
-
-        /// <summary>
-        /// Point every channel at one source. This is what the monolith does — one BepInEx
-        /// logger, six aliases — and it is the call that keeps log output identical while the
-        /// build is still a single DLL.
-        /// </summary>
-        public static void BindAll(ManualLogSource source)
-        {
-            if (source == null)
-                throw new ArgumentNullException(nameof(source));
-
-            _contracts = source;
-            _bundy = source;
-            _shipSystems = source;
-            _store = source;
-            _terminal = source;
-            _takeover = source;
         }
 
         /// <summary>Test hook: drop every binding so the fallback path is observable.</summary>

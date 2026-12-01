@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The turret's pure host rules, gun sides, mount lifecycle, rig contract, wall mounts, paint and lamp rules.
+         UnityEngine.Vector3 is the shared stub; the linked files must stay free of other Unity types. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretAuthority.cs" Link="ShipTurretAuthority.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretSide.cs" Link="TurretSide.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretMountLifecycle.cs" Link="TurretMountLifecycle.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretConsoleRules.cs" Link="TurretConsoleRules.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretRigContract.cs" Link="ShipTurretRigContract.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretWallMount.cs" Link="TurretWallMount.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretWire.cs" Link="TurretWire.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretPeerRules.cs" Link="TurretPeerRules.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretPaintSlots.cs" Link="ShipTurretPaintSlots.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretPaintLook.cs" Link="ShipTurretPaintLook.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretLampRules.cs" Link="ShipTurretLampRules.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretShotVfxProfile.cs" Link="ShipTurretShotVfxProfile.cs" />
+    <!-- #1560 U3: the feed's hostile-outline rules and Core's outline target registry. All Unity-free. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretOutlineRules.cs" Link="ShipTurretOutlineRules.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\ShipSystems\Rendering\Outlines\OutlineTargetSet.cs" Link="OutlineTargetSet.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Layout\ShipLayoutType.cs" Link="ShipLayoutType.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Upgrades\PaintJobs\ShipPaintScheme.cs" Link="ShipPaintScheme.cs" />
+    <!-- #1560 D4: the turret camera's CCTV recipe; Unity-free. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\TurretCameraRecipe.cs" Link="TurretCameraRecipe.cs" />
+    <!-- #1760 S8: the host shot's enemy-versus-world policy; Unity-free. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretShotPolicy.cs" Link="ShipTurretShotPolicy.cs" />
+    <!-- #1760 W15-A: the explosive shell's flight and blast tables (TurretWire bounds the flight time by the shell's fuse). Unity-free. -->
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretShell.cs" Link="ShipTurretShell.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Turret\ShipTurretBlast.cs" Link="ShipTurretBlast.cs" />
+    <!-- #1760 W15-A: Core's handshake decision (plain BCL), so the revision row runs the shipped comparison. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleIds.cs" Link="ModuleIds.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Net\ModuleManifest.cs" Link="ModuleManifest.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Net\ModuleHandshake.cs" Link="ModuleHandshake.cs" />
+    <Compile Include="..\_Shared\Check.cs" Link="_Shared\Check.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+  </ItemGroup>
+</Project>

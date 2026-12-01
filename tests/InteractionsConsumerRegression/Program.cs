@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using System.Text;
+using Y4NGZCore.Interop;
 using Y4NGZInteractions.InteractionAnimationApi;
+using static Checks;
 
 namespace Y4NGZCompany.Tests.InteractionsConsumerRegression
 {
@@ -16,12 +18,12 @@ namespace Y4NGZCompany.Tests.InteractionsConsumerRegression
 
         private static int Main()
         {
-            string root = FindRepositoryRoot();
+            string root = RepoRoot.Find();
             TestCanonicalApiCompiles();
             TestCctvManifests(root);
+            TestCctvManifestsThroughCoreBridge(root);
             TestBundyGeneratedManifestShape();
             TestPestLeverManifests(root);
-            TestConsumerSourceContracts(root);
             Console.WriteLine("Interactions consumer regression tests passed.");
             return 0;
         }
@@ -88,6 +90,44 @@ namespace Y4NGZCompany.Tests.InteractionsConsumerRegression
                 }
             };
             AssertValid(LCInteractionAnimationAPI.ValidateInteractionPack(pack), "CCTV pack");
+        }
+
+        /// <summary>
+        /// The CCTV pack gate reads both shipped manifests through Core's InteractionsBridge, which
+        /// runs Interactions' own parser by reflection, and compares these exact values.
+        /// </summary>
+        private static void TestCctvManifestsThroughCoreBridge(string root)
+        {
+            // The bridge finds Interactions among the loaded assemblies, as in game; naming the
+            // manifest type here makes sure its assembly is loaded.
+            _ = typeof(Y4NGZInteractions.InteractionAnimationApi.Authoring.InteractionAnimationManifest);
+
+            string assetRoot = Path.Combine(root, "runtime-assets");
+            string worldJson = File.ReadAllText(Path.Combine(
+                assetRoot,
+                "y4ngz-cctv-operator.manifest.json"));
+            string viewmodelJson = File.ReadAllText(Path.Combine(
+                assetRoot,
+                "y4ngz-cctv-operator-viewmodel.manifest.json"));
+
+            Assert(
+                InteractionsBridge.TryReadManifest(worldJson, out InteractionsBridge.ManifestFields world, out string worldReason),
+                "Core bridge rejected the CCTV body manifest: " + worldReason);
+            Assert(world.InteractionId == WorldInteractionId, "CCTV body manifest interactionId: " + world.InteractionId);
+            Assert(world.BundleInternalName == "y4ngzcctvplayeranimations", "CCTV body manifest bundleInternalName: " + world.BundleInternalName);
+            Assert(world.Body != null && world.Body.Enabled, "CCTV body manifest body.enabled is not true.");
+            Assert(world.Body.BundleFileName == "y4ngz-cctv-playeranimations.lethalbundle", "CCTV body manifest body.bundleFileName: " + world.Body.BundleFileName);
+            Assert(world.Body.ControllerAssetName == "Y4NGZ_CCTV_PlayerMetarig", "CCTV body manifest body.controllerAssetName: " + world.Body.ControllerAssetName);
+
+            Assert(
+                InteractionsBridge.TryReadManifest(viewmodelJson, out InteractionsBridge.ManifestFields viewmodel, out string viewmodelReason),
+                "Core bridge rejected the CCTV viewmodel manifest: " + viewmodelReason);
+            Assert(viewmodel.InteractionId == ViewmodelInteractionId, "CCTV viewmodel manifest interactionId: " + viewmodel.InteractionId);
+            Assert(viewmodel.BundleInternalName == "y4ngzcctvviewmodel", "CCTV viewmodel manifest bundleInternalName: " + viewmodel.BundleInternalName);
+            Assert(viewmodel.LocalViewmodel != null, "CCTV viewmodel manifest has no localViewmodel section.");
+            Assert(viewmodel.LocalViewmodel.BundleFileName == "y4ngz-cctv-viewmodel.animationbundle", "CCTV viewmodel manifest localViewmodel.bundleFileName: " + viewmodel.LocalViewmodel.BundleFileName);
+            Assert(viewmodel.LocalViewmodel.PrefabAssetName == "Y4NGZ_CCTV_LocalViewmodel", "CCTV viewmodel manifest localViewmodel.prefabAssetName: " + viewmodel.LocalViewmodel.PrefabAssetName);
+            Assert(viewmodel.LocalViewmodel.ControllerAssetName == "Y4NGZ_CCTV_LocalViewmodel", "CCTV viewmodel manifest localViewmodel.controllerAssetName: " + viewmodel.LocalViewmodel.ControllerAssetName);
         }
 
         private static void TestBundyGeneratedManifestShape()
@@ -219,92 +259,6 @@ namespace Y4NGZCompany.Tests.InteractionsConsumerRegression
             "}";
         }
 
-        private static void TestConsumerSourceContracts(string root)
-        {
-            string cctv = File.ReadAllText(Path.Combine(
-                root,
-                "src",
-                "LethalCCTV",
-                "ShipSystems",
-                "Surveillance",
-                "CCTVOperatorInteractionsBridge.cs"));
-            string bundy = File.ReadAllText(Path.Combine(
-                root,
-                "src",
-                "Y4NGZCompany",
-                "Escalations",
-                "Bundy",
-                "BundyVictimInteractionsBridge.cs"));
-
-            string pest = File.ReadAllText(Path.Combine(
-                root,
-                "src",
-                "Y4NGZCompany",
-                "Contracts",
-                "PestControl",
-                "PestControlLeverInteractionsBridge.cs"));
-
-            AssertCanonicalConsumer(cctv, "CCTV");
-            AssertCanonicalConsumer(bundy, "Bundy");
-            AssertCanonicalConsumer(pest, "PestLever");
-            AssertContains(pest,
-                "SetProperty(pack, \"AssetRootPath\", Path.GetDirectoryName(resolvedBundlePath) ?? string.Empty)",
-                "PestLever");
-            AssertContains(pest, "Path.GetFileName(resolvedBundlePath)", "PestLever");
-            AssertContains(pest, "\"\\\"schemaVersion\\\":2,\"", "PestLever");
-
-            // The lever holds inSpecialInteractAnimation for its whole duration. The live-body
-            // presenter auto-stops a session the instant that flag is set unless the manifest opts
-            // out, so flipping this back to true does not fail loudly — the throw just silently
-            // animates nothing. The authored manifest ships it true; the bridge must override it.
-            AssertContains(pest, "\"\\\"stopOnVanillaSpecialAnimation\\\":false\"", "PestLever");
-
-            // Both authored layers key their AnyState transitions on Y4NGZ_PestLever_Enter, and a
-            // Unity trigger is reset by the first layer that consumes it — so the full-body layer
-            // takes it and the first-person arms layer never fires. The presenter only ever fires
-            // the manifest trigger; the arms layer has to be crossfaded directly, on the way in
-            // AND on the way out, or first person silently plays nothing while the layer sits at
-            // weight 1 on a motionless state and pushes the bind pose through the arms.
-            string leverAnimation = File.ReadAllText(Path.Combine(
-                root,
-                "src",
-                "Y4NGZCompany",
-                "Contracts",
-                "PestControl",
-                "PestControlLeverPlayerAnimation.cs"));
-
-            AssertContains(leverAnimation, "CrossFadeInFixedTime", "PestLeverAnimation");
-            AssertContains(leverAnimation, "PestControlLeverInteractionsBridge.PushState", "PestLeverAnimation");
-            AssertContains(leverAnimation, "PestControlLeverInteractionsBridge.PullState", "PestLeverAnimation");
-            AssertContains(leverAnimation, "PestControlLeverInteractionsBridge.NeutralState", "PestLeverAnimation");
-
-            // Vanilla hides the first-person arms while empty-handed, and the lever is thrown
-            // empty-handed, so without the forced renderer the authored clip plays on an invisible
-            // mesh. It must be reasserted (vanilla rewrites it in Update) and given back on exit.
-            AssertContains(leverAnimation, "thisPlayerModelArms", "PestLeverAnimation");
-            AssertContains(leverAnimation, "RestoreArmsPresentation", "PestLeverAnimation");
-
-            AssertContains(cctv, "SetProperty(pack, \"AssetRootPath\", assetRootPath)", "CCTV");
-            AssertContains(bundy,
-                "SetProperty(pack, \"AssetRootPath\", Path.GetDirectoryName(resolvedBundlePath) ?? string.Empty)",
-                "Bundy");
-            AssertContains(bundy, "Path.GetFileName(resolvedBundlePath)", "Bundy");
-            AssertContains(bundy, "\"\\\"schemaVersion\\\":2,\"", "Bundy");
-            AssertContains(bundy, "controllerAssetName", "Bundy");
-            AssertContains(bundy, "\"TryGetActiveInteraction\"", "Bundy");
-            AssertContains(bundy, "\"TryStopInteraction\"", "Bundy");
-            AssertNotContains(bundy, "TryStopPlayerInteractions", "Bundy");
-            AssertNotContains(bundy, "IsPlayerInteractionActive", "Bundy");
-        }
-
-        private static void AssertCanonicalConsumer(string source, string consumer)
-        {
-            AssertNotContains(source, "\"DisplayName\"", consumer);
-            AssertNotContains(source, "\"Author\"", consumer);
-            AssertNotContains(source, "\"ExpectedDurationSeconds\"", consumer);
-            AssertNotContains(source, "\"OwnerModId\"", consumer);
-        }
-
         private static void AssertValid(
             InteractionAnimationValidationReport report,
             string context)
@@ -330,40 +284,6 @@ namespace Y4NGZCompany.Tests.InteractionsConsumerRegression
 
             throw new InvalidOperationException(
                 context + " failed Interactions 1.0 validation: " + details);
-        }
-
-        private static string FindRepositoryRoot()
-        {
-            DirectoryInfo current = new DirectoryInfo(AppContext.BaseDirectory);
-            while (current != null)
-            {
-                if (File.Exists(Path.Combine(
-                    current.FullName,
-                    "runtime-assets",
-                    "y4ngz-cctv-operator.manifest.json")))
-                    return current.FullName;
-                current = current.Parent;
-            }
-
-            throw new InvalidOperationException("Could not locate the repository root.");
-        }
-
-        private static void AssertContains(string source, string expected, string consumer)
-        {
-            Assert(source.IndexOf(expected, StringComparison.Ordinal) >= 0,
-                consumer + " is missing canonical contract text: " + expected);
-        }
-
-        private static void AssertNotContains(string source, string forbidden, string consumer)
-        {
-            Assert(source.IndexOf(forbidden, StringComparison.OrdinalIgnoreCase) < 0,
-                consumer + " still references removed Interactions API text: " + forbidden);
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
     }
 }

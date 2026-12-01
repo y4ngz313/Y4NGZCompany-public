@@ -574,11 +574,17 @@ public static class BlacksiteNavigatorChecks
             // leaves it by a ship crossing, never by a mask that resamples him onto the ground.
             Check(agent.areaMask == beforeAreas && agent.stoppingDistance == .25f,
                 "ground corridor keeps the agent's navigation areas and uses precise waypoint arrival");
+            string RideState() => "writer=" + Prop(navigator, "BodyWriter") + ", held=" + Prop(navigator, "MotionHeld")
+                + ", enabled=" + agent.enabled + ", onMesh=" + agent.isOnNavMesh + ", updatePosition=" + agent.updatePosition
+                + ", stopped=" + agent.isStopped + ", hasPath=" + agent.hasPath + ", pending=" + agent.pathPending;
+            string ridePre = RideState();
             bool saved = (bool)Call(navigator, "BeginManualMovement");
+            string rideState = "pre {" + ridePre + "} post {saved=" + saved + ", " + RideState() + "}";
+            Debug.Log("[NAVRIDE] " + rideState);
             Check(agent.areaMask == beforeAreas && agent.stoppingDistance == 1.1f,
                 "manual traversal releases corridor navigation settings before boarding or riding");
             Check(saved && !agent.updatePosition && agent.isStopped && Prop(navigator, "BodyWriter").ToString() == "Crossing",
-                "ride saves and takes position ownership as a crossing");
+                "ride saves and takes position ownership as a crossing: " + rideState);
             Vector3 before = soldier.transform.position;
             Vector3 delta = new Vector3(.2f, 0, .3f);
             // #874 N5: the carry takes the elevator's bind radius (BoardCommitDistance, 2.4 m).

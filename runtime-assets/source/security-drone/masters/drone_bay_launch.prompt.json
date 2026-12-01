@@ -1,0 +1,12 @@
+{
+    "prompt":  "A small drone launching out of a metal wall hatch: a heavy mechanical latch clunk followed immediately by a quick rising whoosh of small rotors spinning up and flying away, dry, close-miked, no reverb, no room, no music, no background ambience, isolated sound effect",
+    "model":  "eleven_text_to_sound_v3",
+    "duration_seconds":  1.2,
+    "loop":  false,
+    "prompt_influence":  0.5,
+    "output_format":  "mp3_44100_192",
+    "generatedUtc":  "2026-11-11T15:21:24.9049515Z",
+    "peak_dbfs":  -1.000449,
+    "cue_id":  "drone_bay_launch",
+    "take":  2
+}

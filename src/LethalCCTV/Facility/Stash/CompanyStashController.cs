@@ -6,6 +6,9 @@ using Unity.Netcode;
 using UnityEngine;
 
 using Y4NGZCompany.Bootstrap;
+using Y4NGZCompany.Core;
+using Y4NGZCompany.Experience.Scan;
+using Y4NGZCompany.Facility.Mainframe;
 using Y4NGZCompany.Facility.Security;
 namespace Y4NGZCompany.Facility.Stash
 {
@@ -15,20 +18,23 @@ namespace Y4NGZCompany.Facility.Stash
         internal const float BodyHeightMultiplier = 1.15f;
         internal const float BodyHeight = 2f * BodyHeightMultiplier;
 
-        private const int ScanNodeLayer = 22;
         private const float ResultDisplaySeconds = 1.15f;
         private const float LootSpawnDelaySeconds = 0.65f;
-        private const float LootLateralOffsetStep = 0.25f;
         private const float AuthoredCabinetScaleY = 1.0035087f;
         private const string AccessDeniedText = "Denied";
         private const string AccessGrantedText = "Granted";
         private static readonly Vector3 KeypadMountedRootLocalPosition = new Vector3(-0.17f, 1.45f, 0.26f);
-        private static readonly Vector3 GoldBarStableRootLocalPosition = new Vector3(0f, 0.75f, -0.08f);
 
         private readonly NetworkVariable<bool> _isUnlocked = new NetworkVariable<bool>(
             false,
             NetworkVariableReadPermission.Everyone,
             NetworkVariableWritePermission.Server);
+
+        // Spawned stashes on this peer, read by the mainframe for OPEN STASHES, the stash code
+        // list and the locked count.
+        private static readonly List<CompanyStashController> SpawnedStashes = new List<CompanyStashController>(8);
+        private static readonly Comparison<CompanyStashController> BySpawnOrder =
+            (a, b) => a.NetworkObjectId.CompareTo(b.NetworkObjectId);
 
         private int _assignedCode = -1;
         private string _displayName = "Company Stash";
@@ -42,7 +48,7 @@ namespace Y4NGZCompany.Facility.Stash
         private Animation _legacyAnimation;
         private Transform _leftDoor;
         private Transform _rightDoor;
-        private Transform _goldBarSpawnAnchor;
+        private readonly bool[] _shelfSlots = new bool[CompanyStashShelfSlots.Levels * CompanyStashShelfSlots.Columns];
         private Quaternion _leftClosedRotation;
         private Quaternion _rightClosedRotation;
         private bool _capturedDoorRotations;
@@ -55,25 +61,10 @@ namespace Y4NGZCompany.Facility.Stash
         private bool _localSubmitPending;
         private Coroutine _lootSpawnRoutine;
 
-        private sealed class StashLootEntry
-        {
-            internal readonly string ItemName;
-            internal readonly int Weight;
-            internal readonly int Count;
-            internal readonly Item Item;
-
-            internal StashLootEntry(string itemName, int weight, int count, Item item)
-            {
-                ItemName = itemName;
-                Weight = weight;
-                Count = count;
-                Item = item;
-            }
-        }
-
         public bool IsUnlocked => _isUnlocked.Value;
         public string DisplayName => string.IsNullOrWhiteSpace(_displayName) ? "Company Stash" : _displayName;
         internal bool HasLocalKeypadInput => !string.IsNullOrEmpty(_localInput);
+        internal int AssignedCodeServer => _assignedCode;
 
         public void InitializeAssignedCode(int code, string displayName)
         {
@@ -98,6 +89,8 @@ namespace Y4NGZCompany.Facility.Stash
             base.OnNetworkSpawn();
             EnsureRuntimeComponents();
             CctvSupportState.RegisterRuntimeStash(this);
+            if (!SpawnedStashes.Contains(this))
+                SpawnedStashes.Add(this);
             _isUnlocked.OnValueChanged += OnUnlockedChanged;
 
             if (IsServer && _assignedCode < 0)
@@ -118,13 +111,27 @@ namespace Y4NGZCompany.Facility.Stash
             }
 
             CctvSupportState.UnregisterRuntimeStash(this);
+            SpawnedStashes.Remove(this);
             _isUnlocked.OnValueChanged -= OnUnlockedChanged;
             base.OnNetworkDespawn();
         }
 
+        // Update runs the EnsureRuntimeComponents pass on a short cadence, not every frame per stash:
+        // the pass repeats every failed hierarchy search (animator, doors, anchors) and re-applies the
+        // scan node (Find, SetParent, collider and component writes). It is a self-heal for a
+        // prefab that finishes building late; spawn, keypad presses and unlock still run it
+        // directly.
+        private const float RuntimeEnsureIntervalSeconds = 0.5f;
+        private float _nextRuntimeEnsureAt;
+
         private void Update()
         {
-            EnsureRuntimeComponents();
+            float now = Time.unscaledTime;
+            if (now >= _nextRuntimeEnsureAt)
+            {
+                _nextRuntimeEnsureAt = now + RuntimeEnsureIntervalSeconds;
+                EnsureRuntimeComponents();
+            }
             UpdateFallbackOpenAnimation();
 
             if (_resultDisplayUntil > 0f && Time.time >= _resultDisplayUntil && !IsUnlocked)
@@ -175,9 +182,9 @@ namespace Y4NGZCompany.Facility.Stash
             return IsUnlocked ? "[ Granted ]" : "[ Keypad unavailable ]";
         }
 
-        // ICompanyStashKeypadClient (#393). The generic keypad hardware lives in Y4NGZCore
-        // and no longer names its owners; these forward its questions to the members the
-        // stash already had, so in-game behaviour is unchanged. Explicit implementations
+        // ICompanyStashKeypadClient. The keypad hardware (Facility/Stash/CompanyStashKeypadInteractor.cs)
+        // does not name its owners; these forward its questions to the members the
+        // stash already has. Explicit implementations
         // keep the members internal - nothing outside the family calls them by interface.
         bool ICompanyStashKeypadClient.IsKeypadInteractable() => IsKeypadInteractable();
 
@@ -190,8 +197,7 @@ namespace Y4NGZCompany.Facility.Stash
         void ICompanyStashKeypadClient.PressKeypadButtonLocally(int button, PlayerControllerB player) =>
             PressKeypadButtonLocally(button, player);
 
-        // Pressing a locked stash's keypad reports the vault's own state, exactly as the
-        // interactor used to inline for this owner.
+        // Pressing a locked stash's keypad reports the vault's own state.
         string ICompanyStashKeypadClient.GetKeypadLockedDisplayText() => IsUnlocked ? "GRANTED" : "LOCKED";
 
         CompanyStashKeypadDisplayState ICompanyStashKeypadClient.GetKeypadLockedDisplayState() =>
@@ -257,22 +263,65 @@ namespace Y4NGZCompany.Facility.Stash
             BeginSpawnGoldBarLootServer();
         }
 
-        [ServerRpc(RequireOwnership = false)]
-        public void UnlockFromRemoteHackServerRpc(ServerRpcParams rpcParams = default)
+        /// <summary>Host: OPEN STASHES from the mainframe (#1741). Loot spawns as for a keypad unlock.</summary>
+        internal bool UnlockFromMainframeServer()
         {
             if (!IsServer || _isUnlocked.Value)
-                return;
-            if (SurveillanceBootstrap.Config != null && !SurveillanceBootstrap.Config.AllowRemoteHacking.Value)
-                return;
-
-            if (!IsSenderWithinRemoteHackRange(rpcParams.Receive.SenderClientId))
-                return;
+                return false;
 
             _isUnlocked.Value = true;
-            CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' unlocked via remote hack.");
-            SendKeypadResultClientRpc(true, AccessGrantedText, BuildTargetClientParams(rpcParams.Receive.SenderClientId));
+            CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' unlocked via mainframe OPEN STASHES.");
             ApplyUnlockedStateLocal(force: true);
             BeginSpawnGoldBarLootServer();
+            return true;
+        }
+
+        /// <summary>Host: unlocks every spawned locked stash; returns how many opened.</summary>
+        internal static int UnlockAllFromMainframeServer()
+        {
+            int opened = 0;
+            for (int i = SpawnedStashes.Count - 1; i >= 0; i--)
+            {
+                CompanyStashController stash = SpawnedStashes[i];
+                if (stash != null && stash.UnlockFromMainframeServer())
+                    opened++;
+            }
+
+            return opened;
+        }
+
+        /// <summary>Every peer: spawned stashes still locked (replicated unlock state).</summary>
+        internal static int CountLockedSpawned()
+        {
+            int locked = 0;
+            for (int i = SpawnedStashes.Count - 1; i >= 0; i--)
+            {
+                CompanyStashController stash = SpawnedStashes[i];
+                if (stash == null)
+                {
+                    SpawnedStashes.RemoveAt(i);
+                    continue;
+                }
+
+                if (!stash.IsUnlocked)
+                    locked++;
+            }
+
+            return locked;
+        }
+
+        /// <summary>Spawned stashes in network spawn order (ascending NetworkObjectId).</summary>
+        internal static void CopySpawnedInSpawnOrder(List<CompanyStashController> into)
+        {
+            into.Clear();
+            for (int i = 0; i < SpawnedStashes.Count; i++)
+            {
+                CompanyStashController stash = SpawnedStashes[i];
+                if (stash != null)
+                    into.Add(stash);
+            }
+
+            into.Sort(BySpawnOrder);
         }
 
         [ClientRpc]
@@ -376,10 +425,6 @@ namespace Y4NGZCompany.Facility.Stash
                              ?? FindChildByNameToken(transform, "door_r")
                              ?? FindChildByNameToken(transform, "rightdoor")
                              ?? FindChildByNameToken(transform, "doorright");
-            if (_goldBarSpawnAnchor == null)
-                _goldBarSpawnAnchor = FindChildByNameToken(transform, "GoldBarSpawnAnchor")
-                                      ?? FindChildByNameToken(transform, "LootSpawnAnchor")
-                                      ?? FindChildByNameToken(transform, "LootAnchor");
 
             CaptureDoorRotations();
             MountKeypadToDoor();
@@ -394,7 +439,7 @@ namespace Y4NGZCompany.Facility.Stash
             _bodySizeInitialized = true;
             Transform cabinet = transform.Find("Cabinet");
             if (cabinet == null)
-                return; // Generated fallback geometry is already sized by the spawner.
+                return; // Without a shipped Cabinet child there is nothing to resize.
 
             // The shipped Cabinet is floor-pivoted and authored at 2 m with this
             // normalization scale. Assign absolutely: prefab preparation and a
@@ -414,6 +459,8 @@ namespace Y4NGZCompany.Facility.Stash
                 collider.center = center;
                 collider.size = size;
             }
+
+            CompanyStashShelfSlots.EnsureSupports(cabinet);
         }
 
         private void BeginSpawnGoldBarLootServer()
@@ -453,7 +500,7 @@ namespace Y4NGZCompany.Facility.Stash
                 return;
             }
 
-            GameObject spawned = SpawnStashLootItem(goldBar, 0);
+            GameObject spawned = SpawnStashLootItem(goldBar);
             if (spawned == null)
                 return;
 
@@ -477,27 +524,26 @@ namespace Y4NGZCompany.Facility.Stash
             if (rollCount == 0)
                 return;
 
-            List<StashLootEntry> entries = ParseStashLootEntries(CctvModuleConfig.StashLootPool?.Value);
+            List<WeightedLootEntry> entries = ResolveStashLootEntries(CctvModuleConfig.StashLootPool?.Value, out List<Item> items);
             if (entries.Count == 0)
             {
                 CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' has no available stash loot entries; skipping {rollCount} extra roll(s).");
                 return;
             }
 
-            int lateralOffsetStep = 1;
             for (int rollIndex = 0; rollIndex < rollCount; rollIndex++)
             {
-                StashLootEntry entry = PickWeightedStashLootEntry(entries);
-                if (entry == null)
+                int entryIndex = WeightedLootPool.PickIndex(entries, UnityEngine.Random.value);
+                if (entryIndex < 0)
                     continue;
 
-                Item item = entry.Item;
+                WeightedLootEntry entry = entries[entryIndex];
+                Item item = items[entryIndex];
 
                 int spawnedCount = 0;
                 for (int instanceIndex = 0; instanceIndex < entry.Count; instanceIndex++)
                 {
-                    GameObject spawned = SpawnStashLootItem(item, lateralOffsetStep);
-                    lateralOffsetStep++;
+                    GameObject spawned = SpawnStashLootItem(item);
                     if (spawned?.GetComponent<NetworkObject>() != null)
                         spawnedCount++;
                 }
@@ -506,21 +552,25 @@ namespace Y4NGZCompany.Facility.Stash
             }
         }
 
-        private GameObject SpawnStashLootItem(Item item, int lateralOffsetIndex)
+        private GameObject SpawnStashLootItem(Item item)
         {
             if (item?.spawnPrefab == null)
                 return null;
 
-            Vector3 spawnPosition = ResolveLootSpawnPosition(lateralOffsetIndex);
-            Quaternion spawnRotation = ResolveLootSpawnRotation();
+            // The pose vanilla's fall settles the item into, so the measured size is its resting size.
+            Quaternion spawnRotation = Quaternion.Euler(
+                item.restingRotation.x,
+                (transform.rotation * Quaternion.Euler(0f, 90f, 0f)).eulerAngles.y,
+                item.restingRotation.z);
             Transform propsContainer = StartOfRound.Instance?.propsContainer;
-            GameObject spawned = Instantiate(item.spawnPrefab, spawnPosition, spawnRotation, propsContainer);
+            GameObject spawned = Instantiate(item.spawnPrefab, transform.position, spawnRotation, propsContainer);
             if (spawned == null)
                 return null;
 
             if (!spawned.activeSelf)
                 spawned.SetActive(true);
 
+            Vector3 spawnPosition = ResolveLootSpawnPosition(spawned, item);
             spawned.transform.SetPositionAndRotation(spawnPosition, spawnRotation);
             PrepareStashLoot(spawned, item);
 
@@ -535,20 +585,48 @@ namespace Y4NGZCompany.Facility.Stash
             return spawned;
         }
 
-        private Vector3 ResolveLootSpawnPosition(int lateralOffsetIndex)
+        // Items vanilla drops fall from the start point; the others keep their spawn position, so they start at their rest.
+        private Vector3 ResolveLootSpawnPosition(GameObject spawned, Item item)
         {
-            Vector3 spawnPosition = transform.TransformPoint(GoldBarStableRootLocalPosition);
-            if (lateralOffsetIndex <= 0)
-                return spawnPosition;
+            Transform cabinet = transform.Find("Cabinet");
+            Vector3 start;
+            if (cabinet != null
+                && CompanyStashShelfSlots.TryReserve(_shelfSlots, MeasureCabinetLocalSize(spawned, cabinet), out Vector3 surfacePoint))
+            {
+                start = CompanyStashShelfSlots.SpawnStart(transform, cabinet, surfacePoint);
+            }
+            else
+            {
+                CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' has no shelf space for '{item.itemName}'; it goes in front of the stash.");
+                start = transform.TransformPoint(new Vector3(0f, 0.5f, 0.75f));
+            }
 
-            int offsetMagnitude = (lateralOffsetIndex + 1) / 2;
-            float offsetDirection = lateralOffsetIndex % 2 == 0 ? -1f : 1f;
-            return spawnPosition + transform.right * (LootLateralOffsetStep * offsetMagnitude * offsetDirection);
+            return item.itemSpawnsOnGround ? start : CompanyStashShelfSlots.RestingPosition(start, item.verticalOffset);
         }
 
-        private Quaternion ResolveLootSpawnRotation()
+        private static Vector3 MeasureCabinetLocalSize(GameObject spawned, Transform cabinet)
         {
-            return transform.rotation * Quaternion.Euler(0f, 90f, 0f);
+            Bounds? world = null;
+            foreach (Renderer renderer in spawned.GetComponentsInChildren<Renderer>())
+            {
+                if (!renderer.enabled)
+                    continue;
+
+                if (world.HasValue)
+                {
+                    Bounds merged = world.Value;
+                    merged.Encapsulate(renderer.bounds);
+                    world = merged;
+                }
+                else
+                {
+                    world = renderer.bounds;
+                }
+            }
+
+            return world.HasValue
+                ? MainframeSpawnDiagnostics.ConvertWorldBoundsToLocal(cabinet, world.Value).size
+                : Vector3.zero;
         }
 
         private static void PrepareStashLoot(GameObject spawned, Item item)
@@ -562,25 +640,6 @@ namespace Y4NGZCompany.Facility.Stash
 
             grabbable.itemProperties = item;
             grabbable.isInFactory = true;
-            grabbable.fallTime = 0f;
-            grabbable.hasHitGround = true;
-            grabbable.reachedFloorTarget = true;
-            grabbable.startFallingPosition = spawned.transform.localPosition;
-            grabbable.targetFloorPosition = spawned.transform.localPosition;
-            grabbable.isHeld = false;
-            grabbable.isPocketed = false;
-            grabbable.heldByPlayerOnServer = false;
-            grabbable.playerHeldBy = null;
-
-            Rigidbody body = grabbable.propBody != null ? grabbable.propBody : spawned.GetComponent<Rigidbody>();
-            if (body != null)
-            {
-                body.velocity = Vector3.zero;
-                body.angularVelocity = Vector3.zero;
-                body.useGravity = false;
-                body.isKinematic = true;
-                body.constraints = RigidbodyConstraints.FreezeRotation;
-            }
 
             if (item.isScrap && (item.minValue > 0 || item.maxValue > 0))
             {
@@ -624,67 +683,21 @@ namespace Y4NGZCompany.Facility.Stash
             return named;
         }
 
-        private List<StashLootEntry> ParseStashLootEntries(string configuredItems)
+        private List<WeightedLootEntry> ResolveStashLootEntries(string configuredItems, out List<Item> items)
         {
-            var entries = new List<StashLootEntry>();
-            if (string.IsNullOrWhiteSpace(configuredItems))
-                return entries;
-
-            string[] rawEntries = configuredItems.Split(';');
-            for (int i = 0; i < rawEntries.Length; i++)
-            {
-                string rawEntry = rawEntries[i]?.Trim();
-                if (string.IsNullOrWhiteSpace(rawEntry))
-                    continue;
-
-                string[] fields = rawEntry.Split('|');
-                if (fields.Length != 3
-                    || string.IsNullOrWhiteSpace(fields[0])
-                    || !int.TryParse(fields[1].Trim(), out int weight)
-                    || weight <= 0
-                    || !int.TryParse(fields[2].Trim(), out int count)
-                    || count <= 0)
-                {
-                    CctvModuleConfig.Log?.LogWarning($"[MoonContracts] Company Stash '{DisplayName}' ignored malformed stash loot entry '{rawEntry}'; expected name|positive rarity|positive count.");
-                    continue;
-                }
-
-                string itemName = fields[0].Trim();
-                Item item = ResolveStashLootItem(itemName);
-                if (item == null)
-                {
-                    CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' ignored unavailable stash loot item '{itemName}'.");
-                    continue;
-                }
-
-                entries.Add(new StashLootEntry(itemName, weight, count, item));
-            }
-
+            List<WeightedLootEntry> entries = WeightedLootPool.Parse(configuredItems, rejected =>
+                CctvModuleConfig.Log?.LogWarning($"[MoonContracts] Company Stash '{DisplayName}' ignored malformed stash loot entry '{rejected}'; expected name|positive rarity|positive count."));
+            items = new List<Item>(entries.Count);
+            StashLootPools.KeepResolved(entries, ResolveStashLootItemLogged, items);
             return entries;
         }
 
-        private static StashLootEntry PickWeightedStashLootEntry(List<StashLootEntry> entries)
+        private Item ResolveStashLootItemLogged(string itemName)
         {
-            if (entries == null || entries.Count == 0)
-                return null;
-
-            long totalWeight = 0;
-            for (int i = 0; i < entries.Count; i++)
-                totalWeight += entries[i].Weight;
-
-            if (totalWeight <= 0)
-                return null;
-
-            double roll = UnityEngine.Random.value * totalWeight;
-            long cursor = 0;
-            for (int i = 0; i < entries.Count; i++)
-            {
-                cursor += entries[i].Weight;
-                if (roll < cursor)
-                    return entries[i];
-            }
-
-            return entries[entries.Count - 1];
+            Item item = ResolveStashLootItem(itemName);
+            if (item == null)
+                CctvModuleConfig.Log?.LogInfo($"[MoonContracts] Company Stash '{DisplayName}' ignored unavailable stash loot item '{itemName}'.");
+            return item;
         }
 
         private static Item ResolveStashLootItem(string itemName)
@@ -731,7 +744,7 @@ namespace Y4NGZCompany.Facility.Stash
         private void EnsureScanNodes()
         {
             RemoveKeypadScanNodes();
-            EnsureScanNode(transform, "CompanyStashScanNode", "Company Stash", IsUnlocked ? "access granted" : "secured", new Vector3(0f, 1.05f * BodyHeightMultiplier, 0f), 0.52f, 12);
+            EnsureScanNode(transform, "CompanyStashScanNode", "Company Stash", IsUnlocked ? "access granted" : "secured", new Vector3(0f, 1.05f * BodyHeightMultiplier, 0f), 0.52f);
         }
 
         private void RemoveKeypadScanNodes()
@@ -777,7 +790,7 @@ namespace Y4NGZCompany.Facility.Stash
             }
         }
 
-        private static void EnsureScanNode(Transform parent, string name, string header, string subText, Vector3 localPosition, float radius, int maxRange)
+        private static void EnsureScanNode(Transform parent, string name, string header, string subText, Vector3 localPosition, float radius)
         {
             if (parent == null)
                 return;
@@ -788,7 +801,6 @@ namespace Y4NGZCompany.Facility.Stash
             scanObject.transform.localPosition = localPosition;
             scanObject.transform.localRotation = Quaternion.identity;
             scanObject.transform.localScale = Vector3.one;
-            scanObject.layer = ResolveLayer("ScanNode", ScanNodeLayer);
 
             SphereCollider collider = scanObject.GetComponent<SphereCollider>();
             if (collider == null)
@@ -801,14 +813,8 @@ namespace Y4NGZCompany.Facility.Stash
             ScanNodeProperties scanNode = scanObject.GetComponent<ScanNodeProperties>();
             if (scanNode == null)
                 scanNode = scanObject.AddComponent<ScanNodeProperties>();
-            scanNode.headerText = header;
-            scanNode.subText = subText;
-            scanNode.minRange = 1;
-            scanNode.maxRange = Mathf.Max(1, maxRange);
-            scanNode.requiresLineOfSight = false;
-            scanNode.nodeType = 0;
-            scanNode.creatureScanID = -1;
             scanNode.scrapValue = 0;
+            ScanNodePolicy.Apply(scanNode, ScanNodeRole.Fixture, ScanNodePolicy.PointOfInterest, header, subText);
         }
 
         private void StartOpenVisualLocal()
@@ -963,15 +969,6 @@ namespace Y4NGZCompany.Facility.Stash
                 return false;
 
             return Vector3.Distance(player.transform.position, transform.position) <= 4.0f;
-        }
-
-        private bool IsSenderWithinRemoteHackRange(ulong senderClientId)
-        {
-            PlayerControllerB player = FindPlayer(senderClientId);
-            if (player == null)
-                return false;
-
-            return Vector3.Distance(player.transform.position, transform.position) <= 20.0f;
         }
 
         private static PlayerControllerB FindPlayer(ulong senderClientId)
@@ -1202,12 +1199,6 @@ namespace Y4NGZCompany.Facility.Stash
             }
 
             return path;
-        }
-
-        private static int ResolveLayer(string name, int fallback)
-        {
-            int layer = LayerMask.NameToLayer(name);
-            return layer >= 0 ? layer : fallback;
         }
     }
 }

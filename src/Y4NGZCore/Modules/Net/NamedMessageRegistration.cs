@@ -201,7 +201,10 @@ namespace Y4NGZCore.Modules.Net
                 {
                     NamedMessageHandler handler = _handlers[i];
                     if (!handler.IsValid)
+                    {
+                        NamedMessageWarnings.InvalidHandler(_label, i);
                         continue;
+                    }
 
                     messaging.RegisterNamedMessageHandler(handler.MessageName, handler.Handler);
                 }
@@ -215,9 +218,7 @@ namespace Y4NGZCore.Modules.Net
                 // partial registration succeeded.
                 _registeredMessaging = null;
                 _registeredNetworkManager = null;
-                ModuleDiagnostics.Warn(
-                    $"[NamedMessages] Registering '{_label}' failed: " +
-                    $"{ex.GetType().Name}: {ex.Message}");
+                NamedMessageWarnings.RegistrationFailed(_label, ex);
                 return false;
             }
 

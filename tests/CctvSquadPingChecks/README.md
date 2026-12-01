@@ -3,7 +3,8 @@
 Run `tests/run-regressions.ps1 -Suite CctvSquadPingChecks -IncludeExternal`.
 Build the candidate `LethalCCTV.dll` and `Y4NGZCore.dll` in Debug first.
 The check needs Unity 2022.3, a graphics device, installed game/BepInEx dependencies,
-and the existing ignored outline and night-vision bundles. It never deploys.
+and the outline halo (`runtime-assets/y4ngz-outlinehalo.lethalbundle`) and night-vision
+bundles. It never deploys.
 
 One HDRP 14.0.8 project is reused under the worktree's external artifacts root.
 `run.ps1 -Check Logic|Native|All` selects the checks. Inputs are hashed in
@@ -11,14 +12,22 @@ One HDRP 14.0.8 project is reused under the worktree's external artifacts root.
 
 - The logic unit compiles production ping, target-path, outline and Core profile
   sources against small game/network stubs. It covers host rejection, occlusion,
-  target identity, expiry, counted lease restoration and Feed immutability.
+  target identity, expiry, counted lease restoration and Feed immutability. Nothing
+  renders there, so the halo's pop-in, hold, fade, resume and reset, its colours and
+  the beacon's halo are checked through what decides the draw (marker opacity and
+  each effect's drawable targets). Shared fades are checked the same way: a squad
+  ping during a CCTV fade resumes, a CCTV request moving to another feed starts
+  over, the feed going off leaves a shared squad fade running, and an inactive
+  root gets no halo.
 - The native unit loads the built candidate DLLs. Real cameras render a lit,
   textured background through `QuadMonitor`, `NightVisionBaker` and the feed
   overlay. After each source-rendered frame, the held display is measured outside
   rendering from ping activation through expiry, including the first two frames.
   This rejects outlines visible only inside a camera callback and overwritten
   before consumers see them. Background luminance must remain within 10% of
-  baseline, with separate outline-pixel checks and a held midpoint capture.
+  baseline. Separate halo checks count red near-band pixels (at least a quarter
+  of the target's near ring in half the ping frames, none before the ping or
+  after the fade) and take a held midpoint capture.
   Both baked and missing-bake-bundle paths run.
   The room disables inherited sky lighting. Baseline preparation waits for
   completed source-render time so editor startup stalls cannot count as AGC
@@ -41,9 +50,9 @@ One HDRP 14.0.8 project is reused under the worktree's external artifacts root.
 - A five-second focused/pinging window records actual `Tick`, scheduler `Pump`,
   ping preparation and combined timings. Camera callbacks independently enforce
   at most one manual render per Unity frame.
-- A separate contention window runs all four fixed production render callbacks,
-  including a turret-camera stand-in. It checks fairness, cadence, the 30 Hz dirty
-  cap, duplicate `Pump` calls and cancellation using actual camera-render events.
+- A separate contention window runs all three fixed production render callbacks.
+  It checks fairness, cadence, the 30 Hz dirty cap, duplicate `Pump` calls and
+  cancellation using actual camera-render events.
 
 The fixture supplies scene stand-ins, purchase/focus state, fresh default config
 and font-less TMP settings. A no-override subclass supplies the real game's

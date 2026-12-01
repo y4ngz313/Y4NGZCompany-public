@@ -1,0 +1,12 @@
+{
+    "prompt":  "A tiny security drone powering up: a quick servo and rotor spin-up whir rising in pitch, ending with a small bright two-note robot chirp, soft rounded synth voice, dry, close-miked, no reverb, no room, no music, no background ambience, isolated sound effect",
+    "model":  "eleven_text_to_sound_v3",
+    "duration_seconds":  0.7,
+    "loop":  false,
+    "prompt_influence":  0.7,
+    "output_format":  "mp3_44100_192",
+    "generatedUtc":  "2026-11-11T15:21:09.5083037Z",
+    "peak_dbfs":  -0.999557,
+    "cue_id":  "drone_powerup",
+    "take":  3
+}

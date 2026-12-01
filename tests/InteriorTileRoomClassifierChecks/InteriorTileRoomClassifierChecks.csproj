@@ -7,7 +7,11 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\InteriorPlacementReservationChecks\UnityEngineStubs.cs" Link="UnityEngineStubs.cs" />
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+    <Compile Include="..\_Shared\UnityQuaternion.cs" Link="_Shared\UnityQuaternion.cs" />
+    <Compile Include="..\_Shared\UnityBounds.cs" Link="_Shared\UnityBounds.cs" />
+    <Compile Include="..\_Shared\UnityMathf.cs" Link="_Shared\UnityMathf.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Cameras\Placement\CameraTileShape.cs" Link="CameraTileShape.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Cameras\Placement\TileShapeClassifier.cs" Link="TileShapeClassifier.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\TileRoomClassifier.cs" Link="TileRoomClassifier.cs" />

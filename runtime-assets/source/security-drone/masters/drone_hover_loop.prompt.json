@@ -1,0 +1,12 @@
+{
+    "prompt":  "A small hovering drone heard from a short distance: a soft, deep, low-pitched rotor hum with a gentle air wash, warm and muffled like a quiet ceiling fan, steady and constant, no high-pitched whine, no buzzing, no propeller whistle, seamless continuous loop, dry, close-miked, no reverb, no room, no music, no background ambience, isolated sound effect",
+    "model":  "eleven_text_to_sound_v3",
+    "duration_seconds":  2,
+    "loop":  true,
+    "prompt_influence":  0.5,
+    "output_format":  "mp3_44100_192",
+    "generatedUtc":  "2026-11-11T15:22:09.8911339Z",
+    "peak_dbfs":  -1.000152,
+    "cue_id":  "drone_hover_loop",
+    "take":  2
+}

@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 /// <summary>The regex literals and the monitor event rule, read from blacksite-churn.py.</summary>
 internal sealed class ChurnScript
 {
-    internal const string RelativePath = ".claude/skills/blacksite-log-forensics/blacksite-churn.py";
+    internal const string RelativePath = ".claude/skills/blacksite-log-replay/blacksite-churn.py";
 
     internal Regex Ts = null!, Job = null!, Planner = null!, Entrance = null!, Smart = null!,
         Squad = null!, Capture = null!;

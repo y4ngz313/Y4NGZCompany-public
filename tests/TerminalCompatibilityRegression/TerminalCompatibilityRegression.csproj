@@ -8,15 +8,94 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Build the production assembly and config fixture in this worktree for base-red exports. -->
+    <ProjectReference Include="../../src/Y4NGZShipSystems/Y4NGZShipSystems.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="../ShipSystemsConfigRegression/ShipSystemsConfigRegression.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <!-- The shipped DLL under test names BepInEx config entries; runtime only, so the stubs here stay the compile-time types. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build;compile" />
     <PackageReference Include="HarmonyX" Version="2.10.2" />
     <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelPresentation.cs" Link="FuelPresentation.cs" />
     <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/Economy/MoonFuelCatalogueTagFormatter.cs" Link="MoonFuelCatalogueTagFormatter.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/TerminalInputMachine.cs" Link="TerminalInputMachine.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/TerminalCreditsReadout.cs" Link="TerminalCreditsReadout.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/TerminalIdleOwnership.cs" Link="TerminalIdleOwnership.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/TerminalGlyphs.cs" Link="TerminalGlyphs.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/Pages/KeyHintFooter.cs" Link="KeyHintFooter.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/Pages/TabPrompt.cs" Link="TabPrompt.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/TerminalKeywordClassifier.cs" Link="TerminalKeywordClassifier.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/RefitLevelRows.cs" Link="RefitLevelRows.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeId.cs" Link="ShipUpgradeId.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeDefinition.cs" Link="ShipUpgradeDefinition.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipLayoutModIntegration.Guids.cs" Link="ShipLayoutModIntegration.Guids.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitPricing.cs" Link="RefitPricing.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitPurchaseRules.cs" Link="RefitPurchaseRules.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradePurchaseResult.cs" Link="ShipUpgradePurchaseResult.cs" />
+    <!-- #1760 W18-A: the vanilla-terminal upgrade command runs unchanged against the stubbed terminal types. -->
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/TerminalModels.cs" Link="TerminalModels.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/VanillaUpgradesCommand.cs" Link="VanillaUpgradesCommand.cs" />
+    <!-- #1904 S7: ClickableTerminal's store rows and custom-terminal switch, pure and Unity-free. -->
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/ClickableTerminalRules.cs" Link="ClickableTerminalRules.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/ClickableTerminalUpgradeRows.cs" Link="ClickableTerminalUpgradeRows.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Store/StoreCatalog.cs" Link="StoreCatalog.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Store/StoreEntryClassifier.cs" Link="StoreEntryClassifier.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Store/VanillaUnlockables.cs" Link="VanillaUnlockables.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Store/LethalLibStoreHints.cs" Link="LethalLibStoreHints.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Store/LguUpgradeSource.cs" Link="LguUpgradeSource.cs" />
+    <Compile Include="../../src/LethalCCTV/ShipSystems/Surveillance/CCTVTerminalUnlockableListing.cs" Link="CCTVTerminalUnlockableListing.cs" />
+    <!-- #1904 S6: LethalCCTV's vanilla STORE rows, pure text. -->
+    <Compile Include="../../src/LethalCCTV/Core/Compat/VanillaStoreRows.cs" Link="VanillaStoreRows.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Compat/DawnLibCompat.cs" Link="DawnLibCompat.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/MoonRouteResolver.cs" Link="MoonRouteResolver.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelOnlyTravelPolicy.cs" Link="FuelOnlyTravelPolicy.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/MoonCatalogueGrouping.cs" Link="MoonCatalogueGrouping.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Moons/ConstellationListing.cs" Link="ConstellationListing.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Moons/MoonRowText.cs" Link="MoonRowText.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/MoonContractTags.cs" Link="MoonContractTags.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Objectives/MoonAssignmentContracts.cs" Link="MoonAssignmentContracts.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Quota/ContractEffects.cs" Link="ContractEffects.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Quota/QuotaRewards.cs" Link="QuotaRewards.cs" />
     <Compile Include="../../src/Shared/MoonCatalogueDetailRow.cs" Link="MoonCatalogueDetailRow.cs" />
     <Compile Include="../../src/Shared/MoonCatalogueColumns.cs" Link="MoonCatalogueColumns.cs" />
+    <Compile Include="../../src/Shared/ContractEffectSummaryFit.cs" Link="ContractEffectSummaryFit.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractCatalogueFormatter.cs" Link="MoonContractCatalogueFormatter.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/MoonContractEffectSummarySnapshot.cs" Link="MoonContractEffectSummarySnapshot.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractsTerminalCommand.cs" Link="MoonContractsTerminalCommand.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractLguTerminalTakeover.cs" Link="MoonContractLguTerminalTakeover.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Interop\TypeLookup.cs" Link="TypeLookup.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Core\Compatibility\LategameUpgradesShopSuppression.cs" Link="LategameUpgradesShopSuppression.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Core\Compatibility\LategameUpgradesMembers.cs" Link="LategameUpgradesMembers.cs" />
+    <!-- #1760: the special-moon rule, the route-visibility predicate and Contracted's eligibility gate run unchanged against the stubbed game types. -->
+    <Compile Include="../../src/Y4NGZCore/Core/SpecialMoonRule.cs" Link="SpecialMoonRule.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Moons/MoonExclusionRule.cs" Link="MoonExclusionRule.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/MoonRouteVisibility.cs" Link="MoonRouteVisibility.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEligibility.cs" Link="ContractEligibility.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractConfigRules.cs" Link="ContractConfigRules.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractType.cs" Link="MoonContractType.cs" />
+    <!-- #1760 W14-B: the no-contract presentation the stubbed assignment snapshot answers with. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractNoContractRule.cs" Link="MoonContractNoContractRule.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractDefinition.cs" Link="MoonContractDefinition.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractCatalog.cs" Link="MoonContractCatalog.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectConfig.cs" Link="ContractEffectConfig.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectOffer.cs" Link="ContractEffectOffer.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectSummaryText.cs" Link="ContractEffectSummaryText.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractShipMonitorText.cs" Link="MoonContractShipMonitorText.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractShipMonitorPolicy.cs" Link="MoonContractShipMonitorPolicy.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\WeightedLootPool.cs" Link="WeightedLootPool.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Core\ContractedConfigSections.cs" Link="ContractedConfigSections.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
   </ItemGroup>
+  <Target Name="CopyMoonsRegressionFixtures" AfterTargets="Build">
+    <ItemGroup>
+      <ShipSystemsConfigFiles Include="$(MSBuildProjectDirectory)/../ShipSystemsConfigRegression/bin/$(Configuration)/net8.0/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="$(MSBuildProjectDirectory)/../../src/Y4NGZShipSystems/bin/$(Configuration)/Y4NGZShipSystems.dll"
+          DestinationFolder="$(OutDir)ShipSystemsUnderTest" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)/../../src/Y4NGZCore/bin/$(Configuration)/Y4NGZCore.dll"
+          DestinationFolder="$(OutDir)ShipSystemsUnderTest" />
+    <Copy SourceFiles="@(ShipSystemsConfigFiles)"
+          DestinationFiles="@(ShipSystemsConfigFiles->'$(OutDir)ShipSystemsConfigRegression/%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
 </Project>

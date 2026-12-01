@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The mod-presence test seam replaces Chainloader; no Unity scene is needed. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/ShipCameras/ShipCameraRig.cs" Link="Production/ShipCameraRig.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/ShipCameras/ShipCameraMounts.cs" Link="Production/ShipCameraMounts.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeId.cs" Link="Production/ShipUpgradeId.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeDefinition.cs" Link="Production/ShipUpgradeDefinition.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipLayoutModIntegration.Guids.cs" Link="Production/ShipLayoutModIntegration.Guids.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitModPresence.cs" Link="Production/RefitModPresence.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitPurchaseRules.cs" Link="Production/RefitPurchaseRules.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradePurchaseResult.cs" Link="Production/ShipUpgradePurchaseResult.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleDiagnostics.cs" Link="Production/ModuleDiagnostics.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+  </ItemGroup>
+</Project>

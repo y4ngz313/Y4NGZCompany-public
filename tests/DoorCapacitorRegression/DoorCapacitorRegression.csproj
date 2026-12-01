@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeId.cs" Link="Production/ShipUpgradeId.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeDefinition.cs" Link="Production/ShipUpgradeDefinition.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipLayoutModIntegration.Guids.cs" Link="Production/ShipLayoutModIntegration.Guids.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipLayoutType.cs" Link="Production/ShipLayoutType.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitLedger.cs" Link="Production/RefitLedger.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitEffects.cs" Link="Production/RefitEffects.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitEffectLifecycle.cs" Link="Production/RefitEffectLifecycle.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitRegistrations.cs" Link="Production/RefitRegistrations.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/DoorCapacitor/DoorCapacitorRules.cs" Link="Production/DoorCapacitorRules.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/DoorCapacitor/DoorCapacitorDoor.cs" Link="Production/DoorCapacitorDoor.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/DoorCapacitor/DoorCapacitorEffect.cs" Link="Production/DoorCapacitorEffect.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+  </ItemGroup>
+</Project>

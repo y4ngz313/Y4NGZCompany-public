@@ -4,13 +4,6 @@ using GameNetcodeStuff;
 
 namespace Y4NGZUI
 {
-    public enum VanillaCursorIconMode
-    {
-        Hide,
-        Fade,
-        Show,
-    }
-
     /// <summary>
     /// Weapon/gameplay knowledge consumed by the centralized reticle renderer. A compile-time
     /// consumer may implement this interface directly; independently shipped mods can instead

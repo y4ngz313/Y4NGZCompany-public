@@ -114,6 +114,13 @@ namespace Y4NGZCompany.Contracts._Shared
             return struck ? "<s>" + title + "</s>" : title;
         }
 
+        // #1614: providers carry counts as data so every card surface appends them exactly once.
+        internal static string WithCounter(in MoonContractObjective o)
+        {
+            string text = Escape(o.Text);
+            return o.Total > 1 ? $"{text} {o.Complete}/{o.Total}" : text;
+        }
+
         internal static string Escape(string text) => (text ?? string.Empty).Replace("<", "\u2039").Replace(">", "\u203a");
     }
 }

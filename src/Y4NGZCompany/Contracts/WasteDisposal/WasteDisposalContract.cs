@@ -6,6 +6,7 @@ using UnityEngine.AI;
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Core;
+using Y4NGZCompany.Escalations._Shared;
 using Y4NGZCompany.Facility.Interior.Placement;
 using Y4NGZCompany.Facility.Interior.Placement.Authored;
 
@@ -30,6 +31,34 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         /// budget is generous — roughly two minutes at the backoff below — but finite.</summary>
         private const int MaxPlacementRequestRefusals = 24;
         private const float PlacementRetryBackoffSeconds = 5f;
+        /// <summary>#1513: authored poses validated per landed frame; the stage also stops once
+        /// <see cref="AuthoredBudgetMilliseconds"/> is spent. Pose order and first-valid selection
+        /// are unchanged, only the frame each pose is checked on moves.</summary>
+        private const int AuthoredPosesPerFrame = 4;
+        private const double AuthoredBudgetMilliseconds = 4.0;
+        // #1513: child timers of the landing branch, recorded into the slow-pass line.
+        private const string ScrapTargetTimer = "WasteDisposal.Landing.ScrapTarget";
+        private const string AuthoredReadinessTimer = "WasteDisposal.Landing.AuthoredReadiness";
+        private const string AuthoredResolveTimer = "WasteDisposal.Landing.AuthoredResolve";
+        private const string ProceduralRequestTimer = "WasteDisposal.Landing.ProceduralRequest";
+        // Indexed by poses validated in the frame minus one, so the line names the count.
+        private static readonly string[] AuthoredValidateTimers =
+        {
+            "WasteDisposal.Landing.AuthoredValidate(1)",
+            "WasteDisposal.Landing.AuthoredValidate(2)",
+            "WasteDisposal.Landing.AuthoredValidate(3)",
+            "WasteDisposal.Landing.AuthoredValidate(4)",
+        };
+
+        private enum AuthoredStageResult
+        {
+            /// <summary>Poses remain unvalidated; resume next frame.</summary>
+            Pending,
+            Spawned,
+            /// <summary>Nothing spawned; request procedural placement.</summary>
+            Fallback,
+        }
+
         private static readonly Collider[] AuthoredOverlapBuffer = new Collider[16];
         private static bool _placementRequested;
         private static float _nextPlacementRetryAt;
@@ -37,10 +66,15 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private static int _placementRequestRefusalCount;
         private static bool _placementAbandoned;
         private static bool _authoredPlacementAttempted;
+        private static List<AuthoredInteriorPlacementPose> _authoredPoses;
+        private static int _authoredNextPoseIndex;
         private static float _authoredReadinessWaitStartedAt = -1f;
         private static float _authoredReadinessNextProgressLogSeconds;
         private static int _moonScrapValueSnapshot;
         private static float _targetPercentSnapshot;
+        private const float ScrapWaitWarnSeconds = 30f;
+        private static float _scrapWaitStartedAt = -1f;
+        private static bool _scrapWaitWarned;
         private static int _successfulBurnValueSnapshot;
 
         /// <summary>
@@ -83,7 +117,11 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             _placementRequestRefusalCount = 0;
             _placementAbandoned = false;
             _authoredPlacementAttempted = false;
+            _authoredPoses = null;
+            _authoredNextPoseIndex = 0;
             _authoredReadinessWaitStartedAt = -1f;
+            _scrapWaitStartedAt = -1f;
+            _scrapWaitWarned = false;
             _authoredReadinessNextProgressLogSeconds = 0f;
             _moonScrapValueSnapshot = 0;
             _targetPercentSnapshot = 0f;
@@ -110,13 +148,6 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             _successfulBurnValueSnapshot = Mathf.Max(_successfulBurnValueSnapshot, burnedValue);
         }
 
-        internal static int GetSuccessfulBurnValue()
-        {
-            WasteDisposalIncineratorController incinerator = ActiveIncinerator;
-            if (incinerator != null && incinerator.IsComplete)
-                return Mathf.Max(0, incinerator.BurnedValue);
-            return Mathf.Max(0, _successfulBurnValueSnapshot);
-        }
 
         internal static void UpdateRuntime()
         {
@@ -132,38 +163,72 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             WasteDisposalBalanceConfig balance = ContractsBootstrap.WasteDisposalBalance;
             if (balance == null)
                 return;
-            if (_moonScrapValueSnapshot <= 0 && !TryGetGeneratedMoonScrapValue(out _moonScrapValueSnapshot))
+            bool targetReady;
+            using (new MoonContractTimingScope(ScrapTargetTimer))
             {
-                _nextPlacementRetryAt = Time.realtimeSinceStartup + 1f;
+                targetReady = _moonScrapValueSnapshot > 0 || TryGetGeneratedMoonScrapValue(out _moonScrapValueSnapshot);
+                if (targetReady && _targetPercentSnapshot <= 0f)
+                    _targetPercentSnapshot = GetTargetPercent();
+            }
+
+            if (!targetReady)
+            {
+                float now = Time.realtimeSinceStartup;
+                _nextPlacementRetryAt = now + 1f;
+                if (_scrapWaitStartedAt < 0f)
+                    _scrapWaitStartedAt = now;
+                else if (!_scrapWaitWarned && now - _scrapWaitStartedAt >= ScrapWaitWarnSeconds)
+                {
+                    _scrapWaitWarned = true;
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts.WasteDisposal] Moon {MoonContractState.GetLevelDebugName(start.currentLevel)}: waited {now - _scrapWaitStartedAt:0}s for the generated scrap value and it never arrived, " +
+                        "so the incinerator is not placed and the Waste Disposal contract cannot progress; check the host log for scrap generation errors.");
+                }
+
                 return;
             }
-            if (_targetPercentSnapshot <= 0f)
-                _targetPercentSnapshot = GetTargetPercent();
 
             // Authored-first, pest-trap precedent (#546): a valid authored pose spawns through
             // the same networked path the procedural callback uses; any rejection is recorded
-            // and falls through to the unchanged procedural request below.
+            // and falls through to the unchanged procedural request below. #1513: the poses
+            // validate a few per frame, so a pending stage simply resumes next frame.
             if (!_authoredPlacementAttempted)
             {
-                if (HasConfiguredAuthoredRecords() && !IsAuthoredReadinessResolved())
+                if (_authoredPoses == null)
                 {
-                    _nextPlacementRetryAt = Time.realtimeSinceStartup + 1f;
-                    return;
+                    bool waitForFixtures;
+                    using (new MoonContractTimingScope(AuthoredReadinessTimer))
+                        waitForFixtures = HasConfiguredAuthoredRecords() && !IsAuthoredReadinessResolved();
+                    if (waitForFixtures)
+                    {
+                        _nextPlacementRetryAt = Time.realtimeSinceStartup + 1f;
+                        return;
+                    }
                 }
 
+                AuthoredStageResult staged = StageAuthoredPlacement();
+                if (staged == AuthoredStageResult.Pending)
+                    return;
+
                 _authoredPlacementAttempted = true;
-                if (TrySpawnFromAuthoredPlacement())
+                _authoredPoses = null;
+                _authoredNextPoseIndex = 0;
+                if (staged == AuthoredStageResult.Spawned)
                     return;
             }
 
-            _placementRequested = FacilityFeaturePlacementApi.RequestLargeBackWallPlacement(
-                PlacementRequester,
-                balance.FixtureWidthMeters.Value,
-                balance.FixtureHeightMeters.Value,
-                balance.FixtureDepthMeters.Value,
-                balance.FrontClearanceMeters.Value,
-                balance.MinEntranceDistanceMeters.Value,
-                OnPlacementResolved);
+            using (new MoonContractTimingScope(ProceduralRequestTimer))
+            {
+                _placementRequested = FacilityFeaturePlacementApi.RequestLargeBackWallPlacement(
+                    PlacementRequester,
+                    balance.FixtureWidthMeters.Value,
+                    balance.FixtureHeightMeters.Value,
+                    balance.FixtureDepthMeters.Value,
+                    balance.FrontClearanceMeters.Value,
+                    balance.MinEntranceDistanceMeters.Value,
+                    OnPlacementResolved);
+            }
+
             if (!_placementRequested)
                 NotePlacementRequestRefused();
         }
@@ -252,6 +317,12 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 $"moonScrap={controller.MoonScrapValue}, target={controller.TargetPercent:0.#}% (${controller.RequiredValue}).");
         }
 
+        private static string DescribeStrandedContract()
+        {
+            return $"Moon {MoonContractState.GetLevelDebugName(StartOfRound.Instance?.currentLevel)}, dungeon flow '{ResolveCurrentDungeonFlowName()}': " +
+                   "the Waste Disposal contract stays assigned and its objectives cannot progress this round; check the host log for placement errors.";
+        }
+
         /// <summary>Counts one failed incinerator placement or spawn and schedules the next
         /// attempt, or retires the contract's placement for the round once
         /// <see cref="MaxPlacementAttempts"/> is reached. The terminal log is the only summary a
@@ -263,7 +334,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             {
                 _placementAbandoned = true;
                 ContractsBootstrap.Log?.LogWarning(
-                    $"[MoonContracts.WasteDisposal] Incinerator placement abandoned for this round after {_placementFailureCount} attempt(s); last reason={reason}. No further attempts will be made.");
+                    $"[MoonContracts.WasteDisposal] Incinerator placement abandoned for this round after {_placementFailureCount} attempt(s); last reason={reason}. No further attempts will be made. {DescribeStrandedContract()}");
                 return;
             }
 
@@ -293,7 +364,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             {
                 _placementAbandoned = true;
                 ContractsBootstrap.Log?.LogWarning(
-                    $"[MoonContracts.WasteDisposal] Incinerator placement abandoned for this round: the placement request was refused {_placementRequestRefusalCount} times without ever starting. No further attempts will be made.");
+                    $"[MoonContracts.WasteDisposal] Incinerator placement abandoned for this round: the placement request was refused {_placementRequestRefusalCount} times without ever starting. No further attempts will be made. {DescribeStrandedContract()}");
             }
         }
 
@@ -367,80 +438,124 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         }
 
         /// <summary>
-        /// Resolves authored waste-incinerator poses and spawns the first one that validates,
-        /// through the same networked spawn the procedural callback uses (host-only, pose final
-        /// before <c>NetworkObject.Spawn</c>). Returns false when nothing spawned so the caller
-        /// falls back to the unchanged procedural request.
+        /// Resolves authored waste-incinerator poses once, then validates them in order across
+        /// frames (at most <see cref="AuthoredPosesPerFrame"/> poses or
+        /// <see cref="AuthoredBudgetMilliseconds"/> ms per frame) and spawns the first one that
+        /// validates on the frame it is found. <see cref="AuthoredStageResult.Fallback"/> means
+        /// nothing spawned, so the caller falls back to the unchanged procedural request.
         /// </summary>
-        private static bool TrySpawnFromAuthoredPlacement()
+        private static AuthoredStageResult StageAuthoredPlacement()
         {
-            if (!AuthoredInteriorPlacementStore.TryResolvePoses(
-                    AuthoredInteriorPlacementKinds.WasteIncinerator,
-                    out List<AuthoredInteriorPlacementPose> poses)
-                || poses == null)
+            if (_authoredPoses == null)
             {
-                return false;
-            }
-
-            bool spawned = false;
-            for (int i = 0; i < poses.Count; i++)
-            {
-                AuthoredInteriorPlacementPose pose = poses[i];
-                if (spawned)
+                List<AuthoredInteriorPlacementPose> resolvedPoses;
+                bool resolved;
+                using (new MoonContractTimingScope(AuthoredResolveTimer))
                 {
-                    AuthoredPlacementRoundReport.RecordResolvedButUnused(
-                        pose.Record,
-                        "consumer=waste-incinerator reason=single-incinerator-already-spawned");
-                    continue;
+                    resolved = AuthoredInteriorPlacementStore.TryResolvePoses(
+                        AuthoredInteriorPlacementKinds.WasteIncinerator,
+                        out resolvedPoses);
                 }
 
-                if (!TryValidateAuthoredPose(pose, out Vector3 position, out Quaternion rotation, out List<string> reasons))
+                if (!resolved || resolvedPoses == null)
+                    return AuthoredStageResult.Fallback;
+
+                _authoredPoses = resolvedPoses;
+                _authoredNextPoseIndex = 0;
+                // The tile search above is its own step; validation starts on the next frame.
+                return AuthoredStageResult.Pending;
+            }
+
+            List<AuthoredInteriorPlacementPose> poses = _authoredPoses;
+            long batchStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            long timerStart = MoonContractTimingScope.Timestamp();
+            int validated = 0;
+            while (_authoredNextPoseIndex < poses.Count)
+            {
+                AuthoredInteriorPlacementPose pose = poses[_authoredNextPoseIndex++];
+                validated++;
+                bool spawnable = TryValidateAuthoredPose(pose, out Vector3 position, out Quaternion rotation, out List<string> reasons);
+                FixtureReservationHandle reservation = default;
+                if (!spawnable)
                 {
                     AuthoredPlacementRoundReport.RecordValidationFailed(pose.Record, reasons);
                     ContractsBootstrap.Log?.LogWarning(
                         $"[MoonContracts.WasteDisposal] Authored waste-incinerator id='{pose.Record?.objectId ?? "<unknown>"}' " +
                         $"rejected: {string.Join("; ", reasons)}. Falling back.");
-                    continue;
                 }
-
-                if (!TryReserveAuthoredFootprint(pose, position, rotation, out FixtureReservationHandle reservation, out string conflictReason))
+                else if (!TryReserveAuthoredFootprint(pose, position, rotation, out reservation, out string conflictReason))
                 {
+                    spawnable = false;
                     AuthoredPlacementRoundReport.RecordValidationFailed(pose.Record, new List<string> { conflictReason });
                     ContractsBootstrap.Log?.LogWarning(
                         $"[MoonContracts.WasteDisposal] Authored waste-incinerator id='{pose.Record?.objectId ?? "<unknown>"}' " +
                         $"rejected: {conflictReason}. Falling back.");
-                    continue;
                 }
 
-                int moonScrapValue = Mathf.Max(1, _moonScrapValueSnapshot);
-                float targetPercent = _targetPercentSnapshot > 0f ? _targetPercentSnapshot : GetTargetPercent();
-                WasteDisposalIncineratorController controller = WasteDisposalIncineratorRegistry.TrySpawn(
-                    position,
-                    rotation,
-                    moonScrapValue,
-                    targetPercent);
-                if (controller == null)
+                if (spawnable)
                 {
-                    FixtureReservationRegistry.Release(reservation);
-                    AuthoredPlacementRoundReport.RecordResolvedButUnused(
-                        pose.Record,
-                        "consumer=waste-incinerator reason=spawn-failed");
-                    ContractsBootstrap.Log?.LogWarning(
-                        "[MoonContracts.WasteDisposal] Networked incinerator spawn failed for the authored pose; " +
-                        "falling back to procedural placement.");
-                    return false;
+                    MoonContractTimingScope.Record(AuthoredValidateTimers[validated - 1], timerStart);
+                    return SpawnAuthoredIncinerator(pose, position, rotation, reservation);
                 }
 
-                ActiveIncinerator = controller;
-                AuthoredPlacementRoundReport.RecordSpawned(pose.Record);
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.WasteDisposal] Incinerator spawned via {(string.IsNullOrWhiteSpace(pose.Source) ? "authored" : pose.Source)} " +
-                    $"at ({position.x:0.0}, {position.y:0.0}, {position.z:0.0}); " +
-                    $"moonScrap={controller.MoonScrapValue}, target={controller.TargetPercent:0.#}% (${controller.RequiredValue}).");
-                spawned = true;
+                if (validated >= AuthoredPosesPerFrame
+                    || ContractRuntimeFrameBudget.ElapsedMilliseconds(batchStart) >= AuthoredBudgetMilliseconds)
+                    break;
             }
 
-            return spawned;
+            if (validated == 0)
+                return AuthoredStageResult.Fallback;
+            MoonContractTimingScope.Record(AuthoredValidateTimers[validated - 1], timerStart);
+            return _authoredNextPoseIndex < poses.Count ? AuthoredStageResult.Pending : AuthoredStageResult.Fallback;
+        }
+
+        /// <summary>
+        /// Spawns the incinerator at the authored pose that just validated and reserved its
+        /// footprint, through the same networked spawn the procedural callback uses (host-only,
+        /// pose final before <c>NetworkObject.Spawn</c>). Poses behind it are reported unused,
+        /// exactly as the unstaged loop did.
+        /// </summary>
+        private static AuthoredStageResult SpawnAuthoredIncinerator(
+            AuthoredInteriorPlacementPose pose,
+            Vector3 position,
+            Quaternion rotation,
+            FixtureReservationHandle reservation)
+        {
+            int moonScrapValue = Mathf.Max(1, _moonScrapValueSnapshot);
+            float targetPercent = _targetPercentSnapshot > 0f ? _targetPercentSnapshot : GetTargetPercent();
+            WasteDisposalIncineratorController controller = WasteDisposalIncineratorRegistry.TrySpawn(
+                position,
+                rotation,
+                moonScrapValue,
+                targetPercent);
+            if (controller == null)
+            {
+                FixtureReservationRegistry.Release(reservation);
+                AuthoredPlacementRoundReport.RecordResolvedButUnused(
+                    pose.Record,
+                    "consumer=waste-incinerator reason=spawn-failed");
+                ContractsBootstrap.Log?.LogWarning(
+                    "[MoonContracts.WasteDisposal] Networked incinerator spawn failed for the authored pose; " +
+                    "falling back to procedural placement.");
+                return AuthoredStageResult.Fallback;
+            }
+
+            ActiveIncinerator = controller;
+            AuthoredPlacementRoundReport.RecordSpawned(pose.Record);
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.WasteDisposal] Incinerator spawned via {(string.IsNullOrWhiteSpace(pose.Source) ? "authored" : pose.Source)} " +
+                $"at ({position.x:0.0}, {position.y:0.0}, {position.z:0.0}); " +
+                $"moonScrap={controller.MoonScrapValue}, target={controller.TargetPercent:0.#}% (${controller.RequiredValue}).");
+
+            List<AuthoredInteriorPlacementPose> poses = _authoredPoses;
+            for (int i = _authoredNextPoseIndex; poses != null && i < poses.Count; i++)
+            {
+                AuthoredPlacementRoundReport.RecordResolvedButUnused(
+                    poses[i].Record,
+                    "consumer=waste-incinerator reason=single-incinerator-already-spawned");
+            }
+
+            return AuthoredStageResult.Spawned;
         }
 
         /// <summary>

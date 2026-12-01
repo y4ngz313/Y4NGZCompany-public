@@ -12,7 +12,7 @@ namespace Y4NGZCompany.ShipSystems.Rendering
     /// <remarks>
     /// <para>Each field a camera's settings are touched on is layered: the camera's original bit and
     /// override-mask bit, captured on first touch; the owner's profile value
-    /// (<see cref="ApplyProfile"/>, <see cref="ApplyFeedProfile"/>); and a ref-counted lease value
+    /// (<see cref="ApplyProfile"/>, <see cref="ApplyFeedProfile(Camera, bool, bool, bool)"/>); and a ref-counted lease value
     /// (<see cref="TryAcquireFrameSetting"/>). The written value is the lease's while any lease holds
     /// the field, else the profile's, else the original, which is written back and forgotten. So leases
     /// from different plugins coexist, a profile converted to another restores the fields the new one
@@ -61,7 +61,7 @@ namespace Y4NGZCompany.ShipSystems.Rendering
 
         // The CCTV strip set. TransparentObjects stays on: some enemies and items use transparent or
         // cutout HDRP materials and vanished from feeds without it. AtmosphericScattering stays on so
-        // dungeon fog still reads. ShadowMaps and SSAO are the owner's configurable pair.
+        // dungeon fog still reads. ShadowMaps, SSAO and Volumetrics are the owner's choices.
         private static readonly FrameSettingsField[] FeedStrippedFields =
         {
             FrameSettingsField.Postprocess,
@@ -77,7 +77,6 @@ namespace Y4NGZCompany.ShipSystems.Rendering
             FrameSettingsField.ReflectionProbe,
             FrameSettingsField.PlanarProbe,
             FrameSettingsField.ExposureControl,
-            FrameSettingsField.Volumetrics,
             FrameSettingsField.SubsurfaceScattering,
             FrameSettingsField.Distortion,
             FrameSettingsField.Refraction
@@ -117,12 +116,23 @@ namespace Y4NGZCompany.ShipSystems.Rendering
         }
 
         /// <summary>
-        /// Marks <paramref name="camera"/> a <see cref="CameraRenderRole.Feed"/> and applies the fixed
-        /// CCTV strip set with the owner's shadow-map and ambient-occlusion choices. Any settings
-        /// lease already on the camera is revoked first. False without
-        /// <see cref="HDAdditionalCameraData"/>.
+        /// <see cref="ApplyFeedProfile(Camera, bool, bool, bool)"/> with volumetrics off, exactly the feed
+        /// profile before the opt-in (LethalCCTV's feeds). Kept for published consumers: LethalCCTV 1.3.2
+        /// binds this three-argument signature (#1760).
         /// </summary>
         internal static bool ApplyFeedProfile(Camera camera, bool shadowMaps, bool ambientOcclusion)
+        {
+            return ApplyFeedProfile(camera, shadowMaps, ambientOcclusion, volumetrics: false);
+        }
+
+        /// <summary>
+        /// Marks <paramref name="camera"/> a <see cref="CameraRenderRole.Feed"/> and applies the fixed
+        /// CCTV strip set with the owner's shadow-map, ambient-occlusion and volumetrics choices;
+        /// <paramref name="volumetrics"/> lets an owner opt in to HDRP volumetric fog (#1760). Any
+        /// settings lease already on the camera is revoked first. False without
+        /// <see cref="HDAdditionalCameraData"/>.
+        /// </summary>
+        internal static bool ApplyFeedProfile(Camera camera, bool shadowMaps, bool ambientOcclusion, bool volumetrics)
         {
             CameraState state = ResolveWithData(camera);
             if (state == null)
@@ -140,6 +150,7 @@ namespace Y4NGZCompany.ShipSystems.Rendering
                 SetProfileField(state, FeedStrippedFields[i], false);
             SetProfileField(state, FrameSettingsField.ShadowMaps, shadowMaps);
             SetProfileField(state, FrameSettingsField.SSAO, ambientOcclusion);
+            SetProfileField(state, FrameSettingsField.Volumetrics, volumetrics);
             EndProfile(state);
             return true;
         }

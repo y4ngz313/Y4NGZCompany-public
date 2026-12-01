@@ -1,60 +1,112 @@
 # Y4NGZUI
 
-Y4NGZUI is the centralized first-party presentation plugin for the Y4NGZ Lethal
-Company mod family. It gives shared HUD surfaces one lifecycle, one theme
-publisher, and one configuration file instead of duplicating renderers across
-feature packages.
+![About Y4NGZ](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/shared/about-y4ngz.png)
 
-## What it owns
+<p align="center"><a href="https://soundcloud.com/y4ngz"><img src="https://img.shields.io/badge/SoundCloud-FF5500?style=for-the-badge&amp;logo=soundcloud&amp;logoColor=white" alt="Y4NGZ on SoundCloud"></a>&nbsp;&nbsp;&nbsp;<a href="https://www.youtube.com/@marylandcollective3007"><img src="https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&amp;logo=youtube&amp;logoColor=white" alt="Y4NGZ on YouTube"></a>&nbsp;&nbsp;&nbsp;<a href="https://www.instagram.com/officialy4ngz/"><img src="https://img.shields.io/badge/Instagram-E4405F?style=for-the-badge&amp;logo=instagram&amp;logoColor=white" alt="Y4NGZ on Instagram"></a>&nbsp;&nbsp;&nbsp;<a href="https://x.com/TheKiddY4ngz"><img src="https://img.shields.io/badge/X-000000?style=for-the-badge&amp;logo=x&amp;logoColor=white" alt="Y4NGZ on X"></a></p>
 
-- The configurable native player HUD for health, stamina, carry weight, held-item
-  battery, and planet information.
-- The top-right prompt composer that restyles vanilla interaction prompts,
-  composes optional-mod prompt sources, and yields space to Contracted's card.
-- Low-health, damage-flash, heartbeat, and directional-damage presentation.
-- The combat reticle renderer used by Better Armory weapons, with an in-crosshair
-  pickup/interactable cue while one of those weapons is held.
-- Shared theme, visibility, motion, terminal-theme, and vanilla-HUD polish
-  surfaces used by the other Y4NGZ plugins.
+I am **Y4NGZ**, an up and coming rapper out of NYC/Detroit. All of my mods are inspired by the music I write. I want to thank all of you in the Lethal Company Modding Community for your kind words and support of all of my music. Without you I would never have been able to accomplish my dream of becoming a full time musician. I will be touring across the global southern hemisphere in Summer 2027. Dates and cities TBA. If there is somewhere you want me to visit please contact me on my [Soundcloud](https://soundcloud.com/y4ngz).
 
-## Independent installation
+## Generative AI usage
 
-Y4NGZUI requires BepInExPack 5.4.2305 and
-`Y4NGZ313-Y4NGZCore-1.0.6`. Core + Y4NGZUI is a supported standalone
-combination: it provides the shared theme, player HUD, and vanilla prompt
-treatment without Contracted, Y4NGZUpgrades, or BetterArmory. The combat reticle
-and its interaction cue only appear with Better Armory installed and one of its
-weapons (or the vanilla shotgun) in hand.
+The entire code base of this mod was created with generative AI. Assets are  
+free, licensed, paid for, or generated with AI tools. If you do not wish to play  
+with AI-generated content, do not install this mod.
 
-Optional combinations add producer-specific behavior:
+## ![Features](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/shared/strip-features.png)
 
-- Contracted installs the contract-card stacking and performance-report theme
-  callbacks. Contracted does not require Y4NGZUI; without it the contract card
-  keeps the default palette and simply follows the vanilla HUD.
-- Y4NGZUpgrades feeds its interaction prompts and combat-danger signals through
-  name-only bridges.
-- BetterArmory feeds weapon family, bloom, fire, and hit state to the hosted
-  reticle. BetterArmory retains its own renderer when Y4NGZUI is absent.
-- LethalCCTV consumes the HUD host, visibility, and motion publishers when
-  available and falls back cleanly when it is not.
+Y4NGZUI adds an in-game settings menu, visor and helmet effects, two HUD themes (Hairline and Immersive) and color presets for the vanilla HUD. Everything is client-side.
 
-## Configuration and migration
+### In-game menu
 
-Settings live in `BepInEx/config/com.y4ngz.ui.cfg` under `06 - UI Theme`,
-`Danger Feedback`, `Crosshair`, and `World Feedback`.
+- **Theme**: 
+  - HUD scale 
+  - HUD opacity
+  - Theme choice
+- **Elements**: 
+  - Compass hide/fade
+  - Clock hide/fade
+  - Control tips styles
+  - Crosshair
+  - Hotbar fade
+  - Vitals fade
+  - Chat hide/fade
+  - Global HUD hide/fade for terminals, landing, takeoff, and performance reports
 
-On the first run after upgrading from the merged Company plugin, Y4NGZUI seeds
-the legacy `06 - UI Theme` section from `com.y4ngz.company.cfg` only when the
-new destination section does not exist. Existing Y4NGZUI values win, and the
-legacy file remains unchanged.
+- **Visor and damage**: 
+  - Helmet immersion
+  - Glass depth
+  - Fog strength 
+  - Danger effects
+  - Insanity HUD flicker
 
-## Runtime boundary
+### Immersion features
 
-Y4NGZUI is client-local presentation. It declares no RPCs or network behaviors,
-and its optional integrations are guarded reflection contracts. Removing an
-optional producer removes only that producer's extra prompts or signals.
+#### Visor effects
 
-## Feedback
+Visor effects include rain, fog, steam and idle breath, blood and cracks. Fog is off by default; `[Visor FX] Visor Fog` turns it on.
 
-When reporting a UI problem, include the installed Y4NGZ package set, the
-relevant `com.y4ngz.ui.cfg` values, and `BepInEx/LogOutput.log`.
+![Y4NGZUI visor effects](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/y4ngzui/immersive-effects.webp)
+
+---
+
+#### Curved visor and helmet
+
+The glass on the player's helmet is more visible. It darkens, tints and bends the view along its edge. Bright lights glare on it, and smudges and scratches show only where a bright light catches them. The helmet bounces with your steps and dips when you land. Damage makes the HUD flicker and plays a sound. The helmet also dulls the sound outside it, voice chat included. The muffle is off by default; `[Helmet] Muffle` sets how much.
+
+![Y4NGZUI visor before and after](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/y4ngzui/visor-before-after.webp)
+
+---
+
+#### Danger effects
+
+Shows a red arc toward what hit you, a red vignette at low health and a heartbeat.
+
+### Themes
+
+Both themes restyle the vanilla HUD.
+
+#### Hairline
+
+Hairline is meant to be more of a *vanilla plus* theme.
+
+![Y4NGZUI Hairline scan](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/y4ngzui/hairline-scan.webp)
+
+![Y4NGZUI loading screen](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/y4ngzui/loading.webp)  
+
+---
+
+#### Immersive
+
+Immersive is meant to play well with all of the other immersion based features the mod has to offer.
+
+![Y4NGZUI Immersive HUD](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/y4ngzui/immersive-hud.webp)
+
+*The compass is set to Always in this clip.*
+
+---
+
+#### Vanilla
+
+Vanilla keeps the game's HUD and lets you pick a color preset.
+
+![Y4NGZUI Vanilla color presets](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/y4ngzui/vanilla-colors.webp)
+
+## ![Compatibility](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/shared/strip-compatibility.png)
+
+| Mod                | What it adds                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| **BloodVFX**       | Blood from nearby hits and deaths splashes onto the visor.                                 |
+| **Contracted**     | Hairline and Immersive contract cards.                                                     |
+| **Y4NGZ Upgrades** | Hairline and Immersive Player Menu, minimap, XP strip and perk icons.                      |
+| **Better Armory**  | Hairline and Immersive Ammo meter.                                                         |
+
+## ![Bugs](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/shared/strip-bugs.png)
+
+Report bugs at [https://github.com/y4ngz313/Y4NGZCompany-public/issues](https://github.com/y4ngz313/Y4NGZCompany-public/issues).
+
+## ![More music by Y4NGZ](https://raw.githubusercontent.com/y4ngz313/Y4NGZMedia/main/shared/strip-more-music.png)
+
+- **[STST](https://soundcloud.com/y4ngz/stst-m4a)**: the file was named stst and i never came up with anything better.
+- **[Balmin Jeans](https://soundcloud.com/y4ngz/balmin-jeans)**: i did not own the jeans when i wrote this.
+- **[Kurt Cocaine (prod. 44dreams)](https://soundcloud.com/y4ngz/kurt-cocaine-prod-44dreams)**: 66 seconds and somehow my most played song. i don't make the rules.
+- **[bundywasawitch](https://soundcloud.com/ethan-aa/witch)**: 30 seconds. that's the whole joke.

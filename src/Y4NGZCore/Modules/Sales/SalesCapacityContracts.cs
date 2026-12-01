@@ -32,8 +32,9 @@ namespace Y4NGZCore.Modules.Sales
     /// throwing, and it runs whether or not this service exists.</para>
     ///
     /// <para><b>Implementation seam.</b> Core's runtime sales layer owns the provider,
-    /// arithmetic and rollover guard. None depends on TerminalUpgrades. The absent path
-    /// remains valid before Core startup and in off-engine consumers.</para>
+    /// arithmetic and rollover guard, whether or not Ship Systems' custom terminal is
+    /// installed or enabled. The absent path remains valid before Core startup and in
+    /// off-engine consumers.</para>
     /// </summary>
     public interface ISalesCapacityService
     {

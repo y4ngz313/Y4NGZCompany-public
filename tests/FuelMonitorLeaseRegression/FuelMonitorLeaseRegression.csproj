@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #1433: the real arbiter and the real fuel-monitor lease helper, linked rather than
+         copied, so the holder count asserted here is the one the shipped pump iterates. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutNotifications.cs" Link="ShipLayoutNotifications.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Layout\ShipLayoutOrders.cs" Link="ShipLayoutOrders.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorSurfaces.cs" Link="MonitorSurfaces.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorPriority.cs" Link="MonitorPriority.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorLeases.cs" Link="MonitorLeases.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorArbiter.cs" Link="MonitorArbiter.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorClaimProbes.cs" Link="MonitorClaimProbes.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Hud\RefCountedSuppression.cs" Link="RefCountedSuppression.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\RoundEvents.cs" Link="RoundEvents.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleTickRegistry.cs" Link="ModuleTickRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleHarmonyIds.cs" Link="ModuleHarmonyIds.cs" />
+    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\Fuel\FuelMonitorLease.cs" Link="FuelMonitorLease.cs" />
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+  </ItemGroup>
+</Project>

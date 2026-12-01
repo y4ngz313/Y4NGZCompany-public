@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../_Shared/TestRun.cs" Link="_Shared/TestRun.cs" />
+    <!-- The door saw rules, the locked-door verdict a run starts on, the saw contact material it cuts with and
+         the blocked pursuit's roam threshold an unreachable door's retry outlasts are pure (no Unity, no Netcode),
+         so this headless fixture compiles the production sources directly. The run itself lives in
+         BundyDoorOpener (NavMesh, DoorLock, the saw action) and is deliberately NOT linked. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/AI/BundyDoorSawRules.cs" Link="BundyDoorSawRules.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/AI/BundyLockedDoorPolicy.cs" Link="BundyLockedDoorPolicy.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundySawContactRules.cs" Link="BundySawContactRules.cs" />
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyBlockedPursuitPolicy.cs" Link="BundyBlockedPursuitPolicy.cs" />
+  </ItemGroup>
+</Project>

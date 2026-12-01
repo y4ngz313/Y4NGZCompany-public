@@ -1,17 +1,174 @@
 # Contracted changelog
 
-## 1.0.0 - Unreleased
+## 1.0.7
+
+- The payload cart pushes faster (about 3 m/s), coasts when you let go of the keys and keeps its speed through turns; configs still on the old speed defaults take the new ones. #2159
+- A payload cart wedged on a door frame or stair edge nudges itself free without passing through walls. #2159
+- Grabbing the payload cart puts your held item away in an empty slot and takes it back out when you let go; with a full inventory the item stays hidden in your hand. #2159
+- While you push the payload cart, the First Person View mod stands down, so third person no longer flickers; it takes over again when you let go. #2159
+- The ship magnet eases the payload cart in and docks it without clipping through obstacles, and the cart lands on the magnet with a heavy metal clank. #2159
+- Third person while pushing the payload cart shows your own body, also with emote or model-replacement mods installed. #2159
+
+## 1.0.6
+
+- Outside the facility the survey beacon's arrow points to the main entrance, held or on the ground; inside it still points to the survey sites. #2159
+- Every player sees the survey beacon's arrow and hears its beeps and deploy sounds, not only the host. #2159
+- The survey beacon makes a sound when it is dropped. #2159
+- A drop ship carrying the Shadow Raid drill or survey beacons opens itself about 5 seconds before it leaves, so everything aboard drops. #2159
+
+## 1.0.5
+
+- Escalations happen on 10% of landings instead of 45%, and Congregation is off by default; existing configs switch it off once and take the new odds unless you changed them. #2128
+- Landing stutters less: the contract card, side objectives and contract setup now prepare out of sight instead of on the landing frames. #2128
+- Cart, cache, cage, trap, incinerator, beacon and Blacksite ship prompts name your Interact key, the cart view switch names your Switch item mode key, and both follow a rebind. #2128
+- The military cache and releasing the payload cart answer only to your Interact binding, not a physical E key. #2128
+- The payload cart pushes and steers with your rebound movement keys. #2128
+- The survey beacon's screen arrow now points toward the survey site instead of the mirror-image side. #2145
+
+## 1.0.4
+
+- On a full wipe the ALL SCRAP LOST stamp no longer shows in any HUD theme; the Vanilla HUD keeps the NO SURVIVORS stamp. #2120
+
+## 1.0.3
+
+- The HUD hides while the report shows unless Y4NGZUI's During landing, takeoff and report is off; Hairline lists every player past four, with their notes in MoreCompany lobbies (#1631, #1882).
+- Hairline: the report keeps its title, outcome and meter until the XP fade, hides when XP hands back; the card box grows for wrapped lines; the optional objective types in (#1523).
+- Vanilla HUD theme: card, glints and report row use the stamina orange (Orange preset gone); card and alert belt text use the plain 3270 font, no shadow; Hairline unchanged (#1523).
+- Contract Card Style (Minimal default, Bracket, Framed; on the Y4NGZUI HUD page, hidden under Immersive): status lines under the objective, a failure cue, red failed belt escalations (#1684, #1954).
+- Card wording: Fade after 15 s option; side sections show names only (GRAND ARMORY), Wesley trials their moon (CROWD), LGU Defusal DETONATION, closing row Return to orbit (#1523, #1684).
+- Objective hints are a blue halo that pops in, holds and fades, also on a side objective's first sighting; glints skip CCTV-outlined props (y4ngz313/Y4NGZUpgrades#806, #1684, #1560).
+- Card sounds: new side objective, step complete, final step, step failed; Return to orbit stays silent; side rows type with the typewriter loop (#1684).
+- Report: host grades scrap, deaths, contract result, objectives (S to F); CONTRACT reads SUCCESS, FAILURE or NONE, DEATHS replaces CASUALTIES, QUOTA replaces REVISED QUOTA (#1684).
+- Report: five equal bottom cells (hazard pay still counts), objectives line, vanilla beats and sounds at Contract HUD Audio volume, Report Cue Boost (default 2) (#1684).
+- Notes show up to three lines per slot: cause of death first, then XP highest first; no arrows, Shift total, Other row or plate; no slot grows over the next (Upgrades#671).
+- Pest Control rig: worn yellow safety gantry in the best-fitting room anywhere, lever stand in its own room, clear of walls, stairs, props, Wesley trials; same place for every player (#1878, #1702).
+- Pest Control: riskier moons need more captures (D and C 1, B 2, A 3, S 4; Captures Required By Risk); objective shows the count, cage re-arms, arcs zap every creature in it to ash (#1878).
+- Special moons (no spawn, no interior, drop-off desk, Special Moons list, Gordion, Company, Shutter, Liquidation) get no contract, show - not Salvage, the same for every peer (#1760).
+- Contract rewards and penalties are per-risk effect lists (quota, credits, items, upgrades), reward shown on ship monitor and MOONS; the ship-power card clears in orbit (#1702, #1760).
+- Blacksite soldiers take high-shelf salvage, give up unpickable items, stay stopped under ride or seat holds, keep formation after searches, open lever, button and locked doors in their way (#1788).
+- Masked hunt, grab and strangle Blacksite soldiers; a grabbed soldier stands still, weapon lowered, then turns with no corpse into a new Masked, same for every peer and late joiners (#1702, #1788).
+- Blacksite soldiers fight back with batons, shoot close contacts, and with Upgrades shoot the Courier Drone and any that attacks; batons drop on death, draw sound is new (#1702, #1788, #1840).
+- Blacksite: no magenta ship particles or pink material; dropship, cargo, crate marker and radar dots vanish on departure; moons searched once more, then remembered (#1702, #1788).
+- Shadow Raid: host-set risk-weighted loot, containers may free a Hoarding Bug once (C/B/A/S 0/10/15/25%); the Blacksite and Shadow Raid hard drive is olive with a cyan screen (#1702).
+- Waste Disposal returns all burned value as one protected, sellable Fused Slag Ingot (new model, icon) plus the reward; burn rate configurable, rewards late-join synced, new door cues (#1702).
+- Pest Control sounds are louder, first pull audible; Payload is a worn teal trolley, jumping while pushing lifts it; Survey beacon is brushed steel, recorded sounds; scans need line of sight (#1702).
+- Congregation skips banned weathers (default Flooded), uses only reachable sites or skips the round; cultists notice by sight, flashlight, injury, a neighbour's death (#1702).
+- Stranger finishers sound on the beat, gib sooner (BloodVFX), keep first-person view, fit the room, show late joiners the rest, no first-use stall, blood the chainsaw (#1702, #1746, #1863).
+- The Stranger stops teleporting in sight, opens locked doors, searches then leaves sight when pathless, has crewmate footsteps (Footstep Volume gone), can be scanned (#1702, #1746, #1863).
+- Whistleblower is a taped orange employee; Native Defuse goes (LGU Defusal stays); CSync, LethalNetworkAPI, InputUtils, OpenBodyCams, FacilityMeltdown are no longer dependencies (#1702).
+- Contracted's log lines for a failure name what failed and what to check; one start-up line lists its version, files and optional mods #1955
+- The Blacksite Retrieval Use Vanilla-Friendly Model setting is gone; everyone gets the same Blacksite soldier, including players who had turned it off #1955
+- The Company Stash Loot settings Extra Loot Rolls and Loot Items are gone; nothing read them #1955
+- The Local Input State Watchdog Enabled and Dungeon Size Soft Cap settings and their diagnostics are gone; the dungeon size cap goes with them #1955
+- A broken install missing the Survey beacon or lockdown door models now logs an error instead of showing a Radar Booster or barred-gate placeholder #1955
+- The contract card no longer shows a result after the round; the performance report carries it, and a report that cannot fill in logs one warning saying why #1955
+- Blacksite retrieval state and crate opening reach every player again after leaving a lobby and hosting or joining another one in the same game session #1955
+- Blackout Audit can be offered on more moons: any moon that can generate an interior with switchable lights, instead of depending on a guess of which interior would generate #1955
+- Hosting or joining another lobby in the same game session starts clean: fresh contracts and route locks, contract updates in orbit, and the round-end cleanup on a replayed weekly moon #1955
+- The quota target no longer rises when another mod skips the quota rollover; it rises once, at the real rollover #1955
+- Survey beacons spawn in the ship when an unsupported game version stops the dropship from bringing them, so the contract can still be finished #1955
+- Leaving a lobby clears its round stats, so the next lobby's first performance report no longer shows kills, scrap or objective notes from the old lobby #1955
+- With QuotaOverhaul installed and Quota Enabled on, Contracted leaves the quota to it (no first-quota scaling, rollover, hazard pay or crew-loss penalty) and keeps its performance report #1955
+- When Contracted leaves the quota to QuotaOverhaul, a contract's quota rewards and penalties are swapped for credits from two new per-risk lists ($60 to $120 by default); its other effects stay #1955
+- Y4NGZUpgrades' XP lines show again after a round without a contract whose performance report never filled in #1955
+- Coroner's cause of death in any of its languages shows as the one cause line on the report notes, not as a heading line #1955
+- A living player's Coroner joke stays as the last line of their report notes when fewer than three lines of their own show #1955
+- With MoreCompany, players five to eight appear on the report with the beats of players one to four instead of all at once #1955
+- A risk tier's reward can list several weighted packages; each moon rolls one when contracts are assigned, and that package is the one shown before landing and paid #1955
+- The shown contract reward includes the hazard pay the moon's weather adds #1955
+- A contract reward too long for the card ends with +N MORE instead of being cut off #1955
+- Vanilla colour theme: the performance report's borders, headings, notes and title use the stock report red, and no value is gray #1955
+- The end-of-round performance report plays slower: HUD Report Speed sets how fast, from 0.7 to 1 (stock), 0.8 by default; days-left popup waits for ship-ready and any takeover or reward screen #1955
+- The days-left popup plays with the HUD shown at Report Speed above about 0.82 (0.75 after a death) and with the report off, and is dropped when the crew is fired #1955
+- The performance report plays the ship computer's beep as cells appear, a tip chime as counts land, and the rank-up and rank-down stings for the grade and a failure #1955
+- The report's QUOTA arrow is a smooth chevron built into the mod, so it can no longer go missing #1955
+- The vanilla terminal no longer shows reward or penalty lines on a moon's info page or the contracts list; the list still names every contract #1955
+- The ship monitor ends with a white REWARD line (rolled reward plus hazard pay, one row, +N MORE when long) and its lines sit closer; HUD / Ship Monitor Text off leaves the monitor to vanilla #1955
+- On a challenge file no reward is shown, since none is paid #1955
+- A reward package can hold XP: every player gets it on success, the same at every risk, and without Y4NGZ Upgrades the package is not rolled #1955
+- Every player needs the same Contracted build #1955
+- Whistleblower: a knock-down drops him back onto the floor, crawls and gets up in one motion, with no snap to standing between steps and no frozen sit #2069
+- Whistleblower: a killing blow while he gets up drops him back down from where he is instead of standing him up first #2069
+- Whistleblower: no invisible pillar stands where he was while he is knocked down or dead; hits still land on him #2069
+- Whistleblower: hits on his escape run or in his last stand no longer freeze him in a flinch while he slides; cornered hits still flinch #2069
+- Whistleblower: his last-stand sidestep holds his guard instead of walking forward while he moves sideways #2069
+- Survey: when the drop ship leaves unopened or is busy with a Cruiser, the survey drones are left in your ship with a tip; drones no longer stay in the ship after the day #2069
+- Whistleblower: no free shovels appear at the main entrance; crews bring their own weapons #2069
+- Whistleblower: his stun grenade goes off with the vanilla bang, also heard over walkie-talkies, in place of a soft chime #2069
+- Whistleblower: before each escape he ducks and pulls the pin for about half a second, so the crew can look away or back off before the bang #2069
+- Whistleblower: the briefing and how-to say what fails the contract, and the witness has one name in his scan, tips, CCTV marker and report #2069
+- Whistleblower: tips no longer count his escapes, tell you how to fight, or pop up each time he retreats #2069
+
+## 1.0.2
+
+- Under Hairline the performance report runs the Vanilla tile sequence (order, holds, count-up and confirm sounds, XP handoff timing); tiles animate once the theme bundle carries the reveal motion (#1523).
+- Without Y4NGZUI, the vanilla control tips keep their vanilla look, size and tilt and only move down to clear the contract card while it shows; the `Flatten Vanilla Control Tips` setting is gone, and an existing config file keeps the unused key (#1614).
+- The ship-power side section now titles a battery failure FAILURE · SHIP POWER instead of FAULT (#1523).
+- Under a HUD theme whose contract card fits its text, the card re-measures when its OPTIONAL or fault line changes, and the alert belt re-measures its scroll when the card widens at the same height, so the repeated headline stays off the visible strip (#1523).
+- Contract descriptions rewritten so the MOONS page says what you do in plain terms (#1560).
+- Blacksite soldiers can be hunted and devoured by a modded predator that registers with Contracted, such as Y4NGZMonsters' Crooked Choir. A captured soldier is held, killed and eaten on every client, including players who join late, and the squad counts him as a casualty. No other monster can take him while he is held, and touching the predator does no default contact damage (y4ngz313/Y4NGZMonsters#346).
+- Blackout Audit no longer stalls the host for up to half a second while it places fallback breaker boxes: placement attempts, mount checks and spawns are spread across frames against a 3 ms budget and the zones commit once at the end with the same breakers and order; a breaker flipped before the zones exist no longer ends the audit, clients take their breaker zones from the host's snapshot instead of building them from the boxes placed so far and switch back off any box the snapshot does not mark restored, the init's phases join the contract runtime's slow-pass line, and an init over budget logs one warning naming its worst slice and any step over 4 ms (#1514).
+- The end-of-round performance report builds its Your XP panel on its own frame before the reveal frame, measures each distinct piece of panel text once per report, and sorts the Notes lines without LINQ, so no assembly frame carries the 40+ ms it did; its timing line gains an `xpPanel` bucket (#1513).
+- Blacksite's landing search spends 1 ms of a host frame by default instead of 2-4 ms (configurable inside and outside the ship) and stops after 90 s, keeping a hover foot it has already found or skipping the raid; the escalation runtime prints a 10 s `sustained` timing line naming the escalation whenever it averages over 0.5 ms a frame (#1513).
+- Blacksite prepares the squad's first-use work (method compilation, the soldier animation events, the voice clips) on spare frames before the first stow, caps the planner's member evaluations per frame and finishes the rest on the following frames, spawns the hold's storage loot one prop per tick, and its timing lines now name the ship touchdown, the soldier server and brain steps and a 10 s sustained escalation cost (#1498).
+- Shadow Raid radar reads settled markers instead of searching rooms; Blacksite prepares rifle audio before deployment and keeps the vanilla gun range between rounds (#1498).
+- Shadow Raid: procedural container placement no longer stalls the host for 190-260 ms; the tile survey, each container's fit and claim, each container spawn and each cache are spread over separate frames, with the same placements as before (#1498).
+- Shadow Raid warms the room selector's reachability before landing, builds each container's walls on the pass after its spawn and cancels a pending drill delivery without a scene-wide search; the Blacksite launch spreads ship spawn, mission and ship setup over separate frames and prepares each soldier a frame before it boards (#1498).
+- The contract card's door-sequence warm-up builds the manager, the card and its sections on three separate frames instead of one, and logs each step's cost; Blacksite's slow-frame timing lines now cover the ship, mission and squad Updates and name each soldier's spawn path and setup steps, and the ship's spawn-setup line prints a stage of 25 ms or more without Performance Timing Logging (#1498).
+- Waste Disposal: the host checks the authored incinerator poses at most four per frame (within 4 ms) instead of all on the landing frame, so the incinerator can appear a few frames later at the same pose; the landing branch's timing line now names the scrap target, authored readiness, pose validation, incinerator instantiate and spawn and procedural request steps (#1513).
+- Blacksite equipment is loaded by name before the round, and hosted rifle shots reuse one normalized clip set per round instead of rewriting the weapon pack's audio array (#1478).
+- Wesley trial discovery now uses a round-local marker registry instead of repeated scene-wide searches, retaining late-spawn discovery without the recurring search hitch (#1478).
+- Atmosphere bridge binds by reflection; the Y4NGZAtmosphere plugin now ships from its own repository (y4ngz313/Y4NGZAtmosphere#1).
+- Blacksite: stowing a soldier no longer stalls the frame; the vanilla shotgun audio range is read once per round instead of scanning every loaded object for each soldier, and the rig bind reuses one renderer walk (#1478).
+- Contract objective markers no longer search the whole scene for Blacksite cargo crates on every read, which ran four times a second while the CCTV radar was up (#1478).
+- Battery failures use a measured card section with the normal action-row marker and type size, live spare-battery/apparatus instructions, and an orbit row only when recovery is actionable, including an apparatus inside the ship room before its location flags update (#1464).
+- The contract card and alert belt hand their presentation to an installed HUD theme package; without one they keep today's look in every HUD theme. Requires Y4NGZCore 1.0.12 (#1523).
+- The end-of-round performance report and Your XP box hand their presentation to an installed HUD theme package (Y4NGZUI's Hairline frame); under the Vanilla theme and without a package they look as before, and the report's row geometry is unchanged (#1523).
+- The contract card and alert belt raise motion cues (arrival, escalation, warning, show/hide) for an installed HUD theme package, and a theme may dock the belt under the card; without a theme nothing changes (#1523).
+- The contract card's ship-power, Wesley and crashed-ship sections share one `PREFIX · NAME` look and one builder, the Lategame Upgrades rows no longer print their counter twice, and side-objective wording follows one style sheet (#1614).
+- The contract card, alert belt, side sections and the Shadow Raid drill and incinerator screens use the game's sharper 3270 font, so small HUD text keeps every stroke at 1080p (#1614).
+- The contract card publishes its title, objectives, side, fault and result to an installed HUD theme and grows to fit a themed card's rows; without one the card is unchanged (#1523).
+- The card's in-card sections announce discovery: a revealed row pops in as it types, a FAULT reveal plays vanilla's warning-tip sound, an OPTIONAL reveal shows the objective's scan node (the Wesley prop or trial object, or the crashed ship) on your scan HUD for 6 s from any distance, and a section completed while you watch plays a short confirm, ticks its checkbox and shows that node again with the completion for 3 s; late joins and reopened cards stay silent (#1614).
+- Escalation belt: new escalation lines slide in with the vanilla warning sound and finished escalation steps play the tally sound; Blacksite withdrawals read `TEAM WITHDRAWING` and Shadow Raid lines name the hard drive (#1614).
+- The end-of-round report's Notes sit on an opaque plate; under a HUD theme's report frame the Notes have no plates, and the debug preview lays the bottom row out at real size (#1614).
+- The themed contract card takes its height from the theme's laid-out content and names a per-kind icon; the belt dock no longer shows during the card's fade-out (#1523).
+- Two new client settings, also on the Y4NGZUI HUD settings page: hide the HUD during the performance report (on by default, and the HUD now fades out and back in), and the contract card as Always, Never or fade after 15 s (#1631).
+- The performance report no longer shows the YOUR XP panel (so the panel changes listed above do not apply); the Notes line still reports the shift total (#1523).
+- Under a HUD theme that draws the round end from a prefab, the performance report's title, notes, footer cells (with their qualifier line, such as RECOVERED under SCRAP and the body count under CASUALTIES) and grade feed the theme's card and the legacy bottom row is not built (#1523).
+- Under a HUD theme that draws the round end from a prefab, the report's title is the contract's name and the outcome (SUCCESSFUL or FAILURE) moves to its own stamp, orange for a success and red for a failure (#1523).
+- Report Notes list up to six named XP sources in the order earned, plus `> Other: N XP` when needed, above the shift total; the 10-unit text never ends in an ellipsis and grows over free slots below it (#1614).
+- Pushing the payload cart while holding a Better Armory weapon hands the player's body to the cart cleanly: the weapon no longer floats on the pusher's screen or stays stuck after letting go, and other players see the cart's pushing pose instead of the weapon pose (y4ngz313/Y4NGZUpgrades#660).
+- Under a HUD theme, the XP box hides when the XP window hands the screen back, so the Hairline XP card no longer stays on screen after the round (#1523).
+
+## 1.0.1
+
+- Blacksite: on clients, soldier presentation (animator parameters, aim pose, helmet light, equipment visuals) now runs at a reduced rate for soldiers that are far from, or not visible to, the local camera, with hysteresis at the tier edges; a distant soldier still in view, or out of view within 40 m (so his footsteps keep their rhythm through a wall), keeps animating at a slow rate instead of freezing, a baton soldier's hit flinch and baton cues still play on time, and the pose snaps only when a soldier comes back from the far tier; on the host only the helmet light follows the tier, because its combat logic reads the aim pose and animator state. Host AI, footstep audio and everything replicated are unchanged, and the rifle-visibility pass no longer allocates every frame. `Blacksite Soldier Presentation LOD` (Diagnostics, default true) turns it off for a local A/B (#1433).
+- Blacksite soldier deployment and other contract runtime work (the Blacksite planner tick, the Wesley side-objective poll) now wait for a frame with spare time instead of stacking into one long frame (#1433).
+- Blacksite soldiers, the Congregation, the Seraphim and the Whistleblower keep seeing Y4NGZDebugTools dummies while the host's mob ignore is on, and the Stranger's Bundy no longer chooses the ignored player as a new target; requires Y4NGZCore 1.0.11 (Y4NGZPerformance#48).
+- Round-end performance report: sprites are prepared during landing and the report is assembled over a few frames, removing a ~110 ms hitch (#1433).
+- Diagnostic logging during normal play is now off unless `Performance Timing Logging` is on: dungeon generation heartbeats, Seraphim frame costs, round-end report timings under 50 ms, and special-interaction input stack dumps (these still print after a stuck-input warning); the payload cart body hierarchy dump now needs `Shadow Raid Debug Logging` (#1405, #1433).
+
+## 1.0.0
 
 Initial standalone release (split from the all-in-one Y4NGZCompany package).
 
+- Payload: the cart now stands on and is stopped by the same catwalk floors and railings a player is (the Facility catwalk's grate floor is railing-layer collision, so the cart fell straight through it); a pushed cart stops at a drop onto a lower floor instead of rolling off; and jumping while pushing makes the cart hop with you, so it can clear low obstacles (#1422).
+- Smaller package: the Breach drill loop is re-encoded at 96 kbps and the Blacksite footstep and baton sounds are resampled to 48 kHz 16-bit, about 5.2 MiB less loose audio and a 2.3 MiB smaller DLL (#810).
+- Smaller package: `lgucontracts.bundle` drops the old built-in Seraphim and cultist models and unused animations, materials and textures, and is compressed with a larger LZMA window: 110.4 MB to 41.5 MB (65.6 MiB less); `bundy.bundle` is recompressed the same way, 16.7 MB to 15.4 MB (1.2 MiB less). The Seraphim and congregant sidecars are now the only visuals: without a valid one the Seraphim summon, or The Congregation, is skipped with one logged error (#810).
+- Smaller package: the Seraphim sidecar stores its seven animations with Unity's Optimal keyframe reduction instead of every frame: `y4ngz-seraphim.bundle` 6.54 MB to 4.53 MB (#810).
+- Payload: a cart is written off as stuck only after two physical refusals at one spot by the soldier on its handle; a closed door or lockdown gate, a soldier who never reached the handle, or an entrance sealed by a lockdown now makes the squad wait and retry instead, and soldiers wait at a sealed entrance until the lockdown lifts; a soldier who has pushed the cart up to an entrance he never goes through now lets go after 8 s instead of standing there for the rest of the round (#1305).
+- XP meter shows after the performance report with Y4NGZUpgrades; after a crew death the vanilla fines panel now waits until the XP box has played (#1385).
+- Containment lockdown gates now also shut the main-entrance door if it was open when they close, and the door cannot be opened until the gates lift (#1367).
+- Blacksite: soldiers haul the payload cart one leg at a time: inside to the entrance their route takes, through it together, then outside to the ship's dock, instead of letting go at once because the cart was asked for a route to the dock from inside the building (#1305).
+- Payload: the cart route check no longer refuses NavMesh seams as links; only a leg that leaves the NavMesh refuses, so deep carts spawn and are hauled through ordinary doorways and corridors; the cart now has a scan node (#1305).
 - Payload cart: the helmet visor no longer trails the camera while pushing first-person (#1305).
-- Contract HUD events now use local vanilla sound cues with `[Contract HUD Audio]` controls; missing typewriter audio falls back to a vanilla typing clip, and Blacksite aborts read “The Blacksite team turned back.” (#1343).
+- Contract HUD events now use local vanilla sound cues with `[Contract HUD Audio]` controls; missing typewriter audio falls back to a vanilla typing clip (#1343).
 - The contract card wipes into view, then flies into its measured compact first-objective layout in one motion; the alert belt fades in at landing (#1343).
 - Contract arrival keeps only its title, icon and frame visible until docking; fault, OPTIONAL, belt and old result content no longer leak during the wipe or flight (#1343).
 - A brief first-sight glint marks a locally spotted Wesley side objective or found Locate target once per target per round, without walls or overlap with the delayed pity hint; `Objective Hints / First Sight Glint` controls it (#1343).
 - Contract actions now consistently name the Blacksite team, drop ship, Field Support and payload cart; Blacksite status labels say TEAM and DROPPED (#1343).
 - Congregation: the ritual horn now carries across the whole moon, the drum about 250 m and the chant about 100 m; a large crowd of chanting congregants is level-capped so the chant does not clip (#1336).
-- Escalations: Congregation, Stranger and Blacksite-abort announcements use a compact two-line Contracted toast below the contract card that slides in, decodes and collapses into the alert strip, with a faint edge vignette for warnings, instead of the vanilla tip; ceremony complete, ceremony ruined and Blacksite aborted now reach every player, the Congregation copy tells the crew to kill the congregants, and the strip reads FIGURES GATHERING OUTSIDE (#1343).
+- Removed the escalation pop-up toast and its sounds; escalations show only on the contract HUD alert belt (#1396).
 - Wesley objectives show an `OPTIONAL` card section with an interior or trial header, current trial-step action, typed reveal and accent sweep (#1343).
 - Congregation: the Seraphim costs far less per frame: the host no longer switches its navigation agent on and off every frame, its lights and aura rings update at most 20 times a second and the rings hide beyond 120 m, its body stops skinning off-screen once the rise ends, the summon builds the Seraphim during the last prayer phase and starts its rise effects over the next frames, and a `[MoonContracts.Timing] Seraphim frame cost` line every 10 s reports what it costs on each peer (#1336).
 - Congregation: congregant footsteps match vanilla players: two steps per animation cycle at the clip's own speed (no faster when the walk or flee animation is sped up), vanilla's 0.6 walking / 0.9 running loudness, and only the four stepping congregants nearest you are heard; all still make noise for other monsters (#1336).
@@ -26,6 +183,7 @@ Initial standalone release (split from the all-in-one Y4NGZCompany package).
 - Blacksite: raiders walk each ground-route leg in turn instead of stopping on a slope short of the door; an objective is given up as unreachable only when the raider sent to it has no route to it from where he stands in its world, never because of a stall outside; and a given-up objective counts as lost, never as done (#1305).
 - Blacksite: on a raid with no contract objective, an apparatus nobody can stand next to is given up at its second stall and the squad goes straight on to salvage, one scrap item per surviving raider, all carried at once; the raid counts as done when anything it hauled is aboard (#1305).
 - Blacksite: while one soldier works the mission objective, one escort covers him and the rest salvage scrap (one item each) or sweep rooms instead of queuing behind him (#1305).
+- Blacksite: a holding soldier no longer stares at a wall or corner: idle, guard and arrival looks that meet a surface within 2 m turn to the open room, guard posts whose outward look meets a surface within 2 m are not chosen, an idle soldier never holds the same spot twice without a new order nor re-sweeps a room he swept, and a soldier sent at a monster he cannot see makes one approach, then goes back to his work (#1305).
 - Payload: the cart always spawns (best-ranked clear spot, else the main-entrance room); a blocked cart route no longer cancels the cart or the Blacksite raid (#1305).
 - Payload: one magnet rule for both ships: with the lever on, a cart on the magnet side within 10 m rolls in along the ground and docks; the Blacksite ship has its own magnet lever and stows a cable-lifted cart out of sight; no magnet flight, no lever, ledge or runaway tips (#1305).
 - Blacksite: squads now pull the landed ship's magnet lever for a staged cart; a lost or loaded cart sends its pusher and lever-puller back to boarding instead of holding the ship; a cart the magnet cannot pull is written off (#1305).
@@ -37,6 +195,7 @@ Initial standalone release (split from the all-in-one Y4NGZCompany package).
 - Payload: a soldier whose cart cannot move is released after 8 s instead of standing at the handle until the round ends (#1305).
 - Payload: a soldier who cannot reach the cart's handle is released after 8 s without progress instead of holding it until he dies; a cart with no route to the ship that the ship cannot lift is then given up, a withdrawing squad still hauls owed cargo home, and the ground crate is set down where the cart can be pushed from the main entrance (#1305).
 - Payload: a soldier pushing the cart keeps pushing after a door pause instead of standing at the handle, and lets go the moment the cart reports it has no route (or he has no goal) instead of standing in the push pose until a stall timer fires (#1305).
+- Payload: every way a soldier lets go of the cart goes through one release with a named cause, logged at Info even with UAT output muted (`PAYLOAD_RELEASE`, and `OBJECTIVE_WRITEOFF` for each write-off); a soldier who drops a job is no longer benched for 30 s, and a cart that is stuck in place is never handed to another soldier (#1305).
 - Diagnostics: with Shadow Raid Debug Logging on, the host prints a `[UAT][Cost]` frame-cost line every 10 s, `[UAT][Hitch]` names a scope only when it spent at least half the frame, and two new settings, Blacksite UAT Output Muted and Blacksite Helmet Light Shadows, drive performance A/B runs (#1305).
 - Blacksite: the landing is decided once before the ship flies and is never aborted after touchdown; a hover landing needs only a reachable rappel foot and prefers one whose flight path is clear, and a moon with no landing at all skips the raid before flight (#1305).
 - Blacksite soldiers choose what to do in one fixed order instead of by a score table; a watched Coil-Head, a slime, a hive or a sapsucker nest only shapes their routes and their fire (they walk round it, or wait facing it until it clears, instead of holding at its edge), and a soldier shot by a player fights back, even while going through an entrance (#1305).
@@ -68,7 +227,7 @@ Initial standalone release (split from the all-in-one Y4NGZCompany package).
 - The contract HUD's alert belt draws on its own canvas so its scrolling no longer rebuilds the vanilla HUD every frame, and the Blacksite ship's arrival frame is split over three frames (entrances, interior route, ship spawn) (#1262).
 - Blacksite: the landing search's ground share now counts the search's own work instead of the wall clock, so the site it picks for a moon no longer changes with frame rate or slice budget (#1271).
 - Rifle soldiers fire at hostiles while watching a coil-head; no more holding cover without a line (#1271).
-- Congregation: the Seraphim is its reworked original model again in pale flesh, its body fading into fog while its glowing eye shows through fog and at night, with three dim aura rings; the old look stays if its bundle is missing (#845).
+- Congregation: the Seraphim is its reworked original model again in pale flesh, its body fading into fog while its glowing eye shows through fog and at night, with three dim aura rings; if its sidecar bundle is missing the summon is skipped and a logged error names `y4ngz-seraphim.bundle` (#845, #810).
 - Congregation: the Seraphim spawns at full size, plays one smooth awakening rise on every peer without drift or overshoot, and blends into a shared-clock hover; its rise shakes nearby cameras and throws up dust and debris (#845).
 - Congregation: players joining mid-round see congregants and the Seraphim in the right pose and facing, and killed congregants or a killed Seraphim lying dead (#845).
 - Congregation: all three congregants stand 2.62 m tall, with matching collision, gait, scan, sound and Seraphim aim heights (#845).

@@ -234,6 +234,39 @@ try {
         Assert-True ($apply.Last -match '^Freed about [\d.,]+ GB; .+ now 0\.0 GB; C: free [\d.,]+ GB$') "-Apply last line: $($apply.Last)"
     }
 
+    Invoke-Row 'R1 clean-artifacts reports loose PNGs over 2 MB, mp4s over 50 MB and old deploy\*backup* folders without ever deleting or moving them, in report mode and with -Apply' {
+        $r1 = Join-Path $fixture 'r1'
+        # Counted: a lone 3 MB PNG, a 51 MB mp4, deploy\x-backup-1 whose newest file is 20 days old.
+        New-SizedFile (Join-Path $r1 'shots\single.png') 3MB
+        New-SizedFile (Join-Path $r1 'vid\long.mp4') 51MB
+        Write-Fixture (Join-Path $r1 'deploy\x-backup-1\a.dll')
+        $old = (Get-Date).AddDays(-20)
+        [IO.File]::SetLastWriteTime((Join-Path $r1 'deploy\x-backup-1\a.dll'), $old)
+        [IO.Directory]::SetLastWriteTime((Join-Path $r1 'deploy\x-backup-1'), $old)
+        # Not counted: a 3 MB PNG among 100 other PNGs, a 3 MB PNG inside a deleted class (basered),
+        # and a deploy backup folder written now.
+        for ($i = 0; $i -lt 100; $i++) { Write-Fixture (Join-Path $r1 ('many\p{0:D3}.png' -f $i)) }
+        New-SizedFile (Join-Path $r1 'many\big.png') 3MB
+        New-SizedFile (Join-Path $r1 'basered\huge.png') 3MB
+        Write-Fixture (Join-Path $r1 'deploy\y-backup-2\a.dll')
+        $counted = @('shots\single.png', 'vid\long.mp4', 'deploy\x-backup-1\a.dll', 'many\big.png', 'deploy\y-backup-2\a.dll')
+
+        foreach ($mode in @('report', 'apply')) {
+            $r = if ($mode -eq 'apply') { Invoke-Script $clean @('-Root', $r1, '-Apply') } else { Invoke-Script $clean @('-Root', $r1) }
+            Assert-True ($r.Code -eq 0) "$mode mode exited $($r.Code): $($r.Text)"
+            Assert-True ($r.Text -match '(?m)^  loose png +[\d.,]+ GB  1 file\(s\)  report only') "$mode mode loose png line: $($r.Text)"
+            Assert-True ($r.Text -match '(?m)^  loose mp4 +[\d.,]+ GB  1 file\(s\)  report only') "$mode mode loose mp4 line: $($r.Text)"
+            Assert-True ($r.Text -match '(?m)^  deploy backup +[\d.,]+ GB  1 folder\(s\)  report only') "$mode mode deploy backup line: $($r.Text)"
+            $gone = @($counted | Where-Object { -not (Test-Path -LiteralPath (Join-Path $r1 $_)) })
+            Assert-True ($gone.Count -eq 0) "$mode mode removed loose candidates: $($gone -join ', ')"
+            $expectedLast = if ($mode -eq 'apply') { '^Freed about [\d.,]+ GB; .+ now [\d.,]+ GB; C: free [\d.,]+ GB$' } else { '^Would free about [\d.,]+ GB; .+ now [\d.,]+ GB; C: free [\d.,]+ GB \(add -Apply\)$' }
+            Assert-True ($r.Last -match $expectedLast) "$mode mode last line: $($r.Last)"
+            if ($mode -eq 'report') { Assert-True (Test-Path -LiteralPath (Join-Path $r1 'basered\huge.png')) 'Report mode deleted basered.' }
+            else { Assert-True (-not (Test-Path -LiteralPath (Join-Path $r1 'basered'))) '-Apply left the basered class directory.' }
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $r1 '_retained\vid\long.mp4'))) "$mode mode retained a candidate."
+        }
+    }
+
     Invoke-Row 'L1 clean-artifacts never classifies or deletes inside an evidence logs directory, from its parent or as the root, while a Unity project''s Logs cache is still deleted' {
         $l1 = Join-Path $fixture 'l1'
         $kept = @('logs\basered\head\unity.log', 'logs\mutexport\m1\unity.log', 'logs\a.tar')

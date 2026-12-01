@@ -16,10 +16,11 @@ namespace Y4NGZCompany.Experience.UITheme
     /// binds its config.</para>
     ///
     /// <para><b>No owner installed:</b> the preview and commit calls are no-ops, there is no
-    /// preview and no general-UI overhaul, and <see cref="Refresh"/> re-publishes the current
-    /// <see cref="UiThemeState"/> preset so listeners still get their "apply the palette to UI
-    /// created since the last change" pass — with the Default palette, which is exactly what that
-    /// profile renders.</para>
+    /// preview and no general-UI overhaul, and <see cref="Refresh"/> notifies <see cref="UiThemeState"/>
+    /// readers (internal <c>UiThemeState.Republish</c>) so listeners still get their "apply the
+    /// palette to UI created since the last change" pass. It does not count as a publication:
+    /// <c>IsPublished</c> stays false. The Ship Systems terminal always uses its own screen
+    /// colour, published or not.</para>
     ///
     /// <para>Client-local presentation. Nothing here replicates.</para>
     /// </summary>
@@ -62,14 +63,14 @@ namespace Y4NGZCompany.Experience.UITheme
 
         /// <summary>
         /// Re-applies the current palette once to UI created after the last change. With no owner
-        /// installed this re-publishes <see cref="UiThemeState"/> itself, so the pass still runs.
+        /// installed this notifies <see cref="UiThemeState"/> readers without claiming a theme publication.
         /// </summary>
         public static void Refresh()
         {
             Action handler = RefreshHandler;
             if (handler == null)
             {
-                UiThemeState.Publish(UiThemeState.CurrentPreset);
+                UiThemeState.Republish();
                 return;
             }
 

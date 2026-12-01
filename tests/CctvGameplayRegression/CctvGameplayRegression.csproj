@@ -7,12 +7,86 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <!-- #1560: compile candidate/base source with a net8-compatible compiler,
+         independent of the SDK installed on the verification machine. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" />
+    <Compile Remove="PowerContractRuntime.cs;PowerContractRows.cs;CameraDamageNativeChecks.cs;SecurityDroneHitNativeChecks.cs" />
+    <EmbeddedResource Include="PowerContractRuntime.cs" LogicalName="PowerFixture/PowerContractRuntime.cs" />
+    <EmbeddedResource Include="PowerContractRows.cs" LogicalName="PowerFixture/PowerContractRows.cs" />
+    <!-- The power fixture compiles CCTV's bridge with Core's real ship-power facade, its registry and the
+         plugin-presence constants the bridge reads. -->
+    <EmbeddedResource Include="..\..\src\Y4NGZCore\Modules\ShipSystems\ShipSystemsContracts.cs" LogicalName="PowerFixture/ShipSystemsContracts.cs" />
+    <EmbeddedResource Include="..\..\src\Y4NGZCore\Modules\ShipSystems\ShipPresentationScopes.cs" LogicalName="PowerFixture/ShipPresentationScopes.cs" />
+    <EmbeddedResource Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilities.cs" LogicalName="PowerFixture/ModuleCapabilities.cs" />
+    <EmbeddedResource Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" LogicalName="PowerFixture/ModuleCapabilityRegistry.cs" />
+    <EmbeddedResource Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" LogicalName="PowerFixture/ModuleDiagnostics.cs" />
+    <EmbeddedResource Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleHarmonyIds.cs" LogicalName="PowerFixture/ModuleHarmonyIds.cs" />
+    <EmbeddedResource Include="..\..\src\LethalCCTV\Core\Compat\CompanyAssemblyBridge.cs" LogicalName="PowerFixture/CompanyAssemblyBridge.cs" />
+    <!-- The lockdown holder fixture compiles the real CCTV mainframe protocol director and its event enum. -->
+    <EmbeddedResource Include="..\..\src\LethalCCTV\Facility\Security\MainframeProtocolDirector.cs" LogicalName="LockdownHolderFixture/MainframeProtocolDirector.cs" />
+    <EmbeddedResource Include="..\..\src\LethalCCTV\Facility\Security\MainframeProtocolEvent.cs" LogicalName="LockdownHolderFixture/MainframeProtocolEvent.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+    <Compile Include="..\_Shared\UnityColor.cs" Link="_Shared\UnityColor.cs" />
+    <Compile Include="..\_Shared\UnityMathf.cs" Link="_Shared\UnityMathf.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\CctvDetectionPalette.cs" Link="CctvDetectionPalette.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\CctvHudSkinPalette.cs" Link="CctvHudSkinPalette.cs" />
+    <!-- #1523 V1: the real stock-colour state and Core's theme-package contract, executed against the Unity stubs. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\CctvHudSkinState.cs" Link="CctvHudSkinState.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\HudTheme.cs" Link="HudTheme.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\HudSurface.cs" Link="HudSurface.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\UiSkin.cs" Link="UiSkin.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\HudSurfaceOwnership.cs" Link="HudSurfaceOwnership.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\HudSettingsContracts.cs" Link="HudSettingsContracts.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\UiThemeState.cs" Link="UiThemeState.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\HudThemePackage.cs" Link="HudThemePackage.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\HudThemePackages.cs" Link="HudThemePackages.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\HudSurfaceSlot.cs" Link="HudSurfaceSlot.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\UiPalette.cs" Link="UiPalette.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\HudColorPreset.cs" Link="HudColorPreset.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Experience\UITheme\UiColorTheme.cs" Link="UiColorTheme.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\RadarMarkerStyle.cs" Link="RadarMarkerStyle.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\RadarFloorTabs.cs" Link="RadarFloorTabs.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\OperatorRadarNavigation.cs" Link="OperatorRadarNavigation.cs" />
+    <!-- The operator's Unity-free zoom step math behind the Zoom In and Zoom Out rows. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\StationZoomInput.cs" Link="StationZoomInput.cs" />
+    <Compile Include="..\RadarMarkerStyleRegression\RadarRaster.cs" Link="RadarRaster.cs" />
     <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvExposure.cs" Link="CctvExposure.cs" />
     <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvRevealPolicy.cs" Link="CctvRevealPolicy.cs" />
     <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvIntroTiming.cs" Link="CctvIntroTiming.cs" />
     <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvDeviceCommandPolicy.cs" Link="CctvDeviceCommandPolicy.cs" />
     <!-- Pure (UnityEngine-free) focus input-lock stash/self-heal decision (#1082). -->
     <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvFocusInputLockPolicy.cs" Link="CctvFocusInputLockPolicy.cs" />
+    <!-- #1614 P7: Unity-free local first-person arms ownership, shoulder blend weight and exit retract. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvOperatorArmsOwnership.cs" Link="CctvOperatorArmsOwnership.cs" />
+    <!-- The gameplay camera's local rotation at the station handback, on the Vector3 and Mathf stubs. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvExitCameraPose.cs" Link="CctvExitCameraPose.cs" />
+    <!-- Container-level camera stabilizer math, FPV stand-down policy and bounded camera trace writer. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvCameraStabilizerMath.cs" Link="CctvCameraStabilizerMath.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvCameraTraceWriter.cs" Link="CctvCameraTraceWriter.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Core\Compat\FirstPersonViewStandDownPolicy.cs" Link="FirstPersonViewStandDownPolicy.cs" />
+    <!-- #1418: Unity-free monitor-fit pullback/screen-frame bounds. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvMonitorFitPolicy.cs" Link="CctvMonitorFitPolicy.cs" />
+    <!-- #1529 S1: Unity-free grey/red bezel action arbitration. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvBezelButtonPolicy.cs" Link="CctvBezelButtonPolicy.cs" />
+    <!-- #1525 S7b: Unity-free ship hull feed attach/detach order and reserved camera index. -->
+    <Compile Include="..\..\src\LethalCCTV\Api\ShipCameraFeedPolicy.cs" Link="ShipCameraFeedPolicy.cs" />
+    <!-- #1433: Unity-free render queue behind CctvRenderScheduler and the tile AABB memo. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvRenderClient.cs" Link="CctvRenderClient.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvRenderQueue.cs" Link="CctvRenderQueue.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvUnmannedPerfPolicy.cs" Link="CctvUnmannedPerfPolicy.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\TileAabbMemo.cs" Link="TileAabbMemo.cs" />
+    <!-- #1433: Unity-free vanilla ship-monitor render gate decision and cadence. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\VanillaMonitorRenderGatePolicy.cs" Link="VanillaMonitorRenderGatePolicy.cs" />
+    <!-- #1433: Unity-free focus HUD prewarm job, name-walk matcher and focus-begin decision. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvHudDimPrewarm.cs" Link="CctvHudDimPrewarm.cs" />
+    <!-- #1405 S15: Unity-free log level/threshold rules behind the focus, spawn and round timing lines. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvDiagnosticLogPolicy.cs" Link="CctvDiagnosticLogPolicy.cs" />
+    <!-- #1418: Unity-free restored sticky note ship-parent repair decision. -->
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvStickyNoteRestorePolicy.cs" Link="CctvStickyNoteRestorePolicy.cs" />
     <!-- Pure (UnityEngine-free) placement logic, compiled directly so
          the harness exercises the exact production code (#645, #1313). -->
     <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\Placement\MountDepthLogic.cs" Link="MountDepthLogic.cs" />
@@ -20,13 +94,91 @@
     <Compile Include="..\..\src\LethalCCTV\Facility\Security\AlarmPose.cs" Link="AlarmPose.cs" />
     <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\Placement\PlacementMaskLayers.cs" Link="PlacementMaskLayers.cs" />
     <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\Placement\StructuralPatchLogic.cs" Link="StructuralPatchLogic.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\Placement\FixtureRendererOverlapLogic.cs" Link="FixtureRendererOverlapLogic.cs" />
+    <!-- #1741: Unity-free cross-instance dedup and aim-diversity rules. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\Placement\CameraAimDiversityLogic.cs" Link="CameraAimDiversityLogic.cs" />
     <!-- #1367: exercise real camera rotation/detection policy and host-only stash-code gating. -->
     <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSecurityConfig.cs" Link="CctvSecurityConfig.cs" />
+    <!-- #1760 S6: the real publisher, optional Contracted bridges and Core consumer path. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Security\MoonSecurity.cs" Link="MoonSecurity.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Security\IMoonSecurityDirectory.cs" Link="IMoonSecurityDirectory.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Security\MoonSecurityDirectory.cs" Link="MoonSecurityDirectory.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleHarmonyIds.cs" Link="ModuleHarmonyIds.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvMoonSecurityDirectory.cs" Link="CctvMoonSecurityDirectory.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Core\Compat\ContractsBridge.cs" Link="ContractsBridge.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Core\Compat\CompanyAssemblyBridge.cs" Link="CompanyAssemblyBridge.cs" />
+    <!-- #1760 W14-B: Core's special-moon rule, the bridge's no-contract fallback without Contracted. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\SpecialMoonRule.cs" Link="SpecialMoonRule.cs" />
     <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSecurityDirector.cs" Link="CctvSecurityDirector.cs" />
     <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSecurityCameraState.cs" Link="CctvSecurityCameraState.cs" />
     <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSupportState.cs" Link="CctvSupportState.cs" />
     <Compile Include="..\..\src\LethalCCTV\Core\CctvNetworkRole.cs" Link="CctvNetworkRole.cs" />
     <Compile Include="..\..\src\LethalCCTV\Facility\Mainframe\MainframeSupport.cs" Link="MainframeSupport.cs" />
-    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvCommandTargets.cs" Link="CctvCommandTargets.cs" />
+    <!-- #1741: the replicated security profile carrier and the profile snapshot it reads and writes. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Mainframe\MainframeSupport.Security.cs" Link="MainframeSupport.Security.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\SecurityProfileState.cs" Link="SecurityProfileState.cs" />
+    <!-- #1741 Y1: the replicated camera sighting the carrier's list holds, and the Unity-free lens
+         sighting model (scan phase, tick cap, lock tone, lost blinks) the lens blinker steps. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvSightingEntry.cs" Link="CctvSightingEntry.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\CctvLensSightingModel.cs" Link="CctvLensSightingModel.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\CctvHeatStripModel.cs" Link="CctvHeatStripModel.cs" />
+    <!-- #1741 Y1: the Unity-free tile reaction at a camera lock (lock edge, flicker schedule, capture-once
+         ledger, light bar trip override and nearest-bar pick) the runtime reaction and light bar step. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvTripTileReactionModel.cs" Link="CctvTripTileReactionModel.cs" />
+    <!-- #1741: the host trip director, its pure lottery/heat/ladder models and responder contract, and the
+         mainframe action server path with its session table, password board and word list. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\SecurityTripDirector.cs" Link="SecurityTripDirector.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\SecurityLottery.cs" Link="SecurityLottery.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\SecurityHeatModel.cs" Link="SecurityHeatModel.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\SecurityResponseLadder.cs" Link="SecurityResponseLadder.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\SecurityResponseContract.cs" Link="SecurityResponseContract.cs" />
+    <!-- #1741: the Unity-free power rule behind the shutdown end restore, door unpower and pulse light restore. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\SecurityPowerRule.cs" Link="SecurityPowerRule.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Mainframe\MainframeSupport.Actions.cs" Link="MainframeSupport.Actions.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Mainframe\MainframeActionSessionTable.cs" Link="MainframeActionSessionTable.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Mainframe\MainframePasswordBoard.cs" Link="MainframePasswordBoard.cs" />
+    <EmbeddedResource Include="..\..\src\LethalCCTV\Resources\mainframe-words.txt" LogicalName="Y4NGZCompany.LethalCCTV.mainframe-words.txt" />
+    <!-- The host's debug security force: the shared landing slot and the reflected entry points. -->
+    <Compile Include="..\..\src\Shared\RoundSetupForce.cs" Link="RoundSetupForce.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\RoundSetupSecurityDebugApi.cs" Link="RoundSetupSecurityDebugApi.cs" />
+    <!-- y4ngz313/Y4NGZPerformance#48: the camera detection rule and the BCL-only Core
+         mob-ignore bridge it asks, executed against stub DebugTools shapes. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Compat\MobIgnoreBridge.cs" Link="MobIgnoreBridge.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\CctvDetectionEligibility.cs" Link="CctvDetectionEligibility.cs" />
+    <!-- #1367: Unity-free lockdown door-leaf latch, owned by Core's shared lockdown gates. -->
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Lockdown\ContainmentEntranceLeaf.cs" Link="ContainmentEntranceLeaf.cs" />
+    <!-- #1741 B2: Unity-free Security Drone fleet model, maths, bay placement rules and dynamic feed order, plus the fixture
+         bundle address rule, compiled from production so the rows judge the shipped code. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\Drone\SecurityDroneMath.cs" Link="SecurityDroneMath.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\Drone\SecurityDroneHunt.cs" Link="SecurityDroneHunt.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\Drone\SecurityDroneZap.cs" Link="SecurityDroneZap.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\Drone\SecurityDroneChirps.cs" Link="SecurityDroneChirps.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\Drone\SecurityDroneFleetModel.cs" Link="SecurityDroneFleetModel.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\Drone\SecurityDroneNodes.cs" Link="SecurityDroneNodes.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Security\Drone\SecurityDroneBayPlacementRules.cs" Link="SecurityDroneBayPlacementRules.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\DynamicFeedOrder.cs" Link="DynamicFeedOrder.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Interior\CctvFixtureAddress.cs" Link="CctvFixtureAddress.cs" />
+    <!-- #1741 X4: Unity-free PA band filter, voice session and ring, camera speaker policy, and the
+         server's PA owner and live voice table. -->
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\CctvCameraSpeakerDsp.cs" Link="CctvCameraSpeakerDsp.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Facility\Cameras\CctvCameraSpeakerOwnership.cs" Link="CctvCameraSpeakerOwnership.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- #1741 B2: the shipped drone bundle capture is read from the output directory (SecurityDroneBundleChecks also walks up to the checkout). -->
+    <None Update="Fixtures/*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- #1741 J: the mainframe terminal's page flow, command parser and page text (the password
+       board and action contract they drive are in the security group above). The IL row reads the
+       built LethalCCTV.dll, so the production project is built first. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\LethalCCTV\LethalCCTV.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\MainframeTerminalCommands.cs" Link="MainframeTerminalCommands.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\MainframeTerminalFlow.cs" Link="MainframeTerminalFlow.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\MainframeAudioPolicy.cs" Link="MainframeAudioPolicy.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\MainframeTerminalInputState.cs" Link="MainframeTerminalInputState.cs" />
+    <Compile Include="..\..\src\LethalCCTV\ShipSystems\Surveillance\MainframeTerminalScreens.cs" Link="MainframeTerminalScreens.cs" />
   </ItemGroup>
 </Project>

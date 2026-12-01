@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
+    <Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
+    <Compile Include="../ShipLayoutRegression/RefitEffectLifecycleChecks.cs" Link="SharedChecks/RefitEffectLifecycleChecks.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/FuelEfficiency/IFuelCostModifier.cs" Link="Production/IFuelCostModifier.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/FuelEfficiency/FuelEfficiencyRules.cs" Link="Production/FuelEfficiencyRules.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/FuelEfficiency/FuelEfficiencyEffect.cs" Link="Production/FuelEfficiencyEffect.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Upgrades/FuelEfficiency/ShipSystemsController.FuelEfficiency.cs" Link="Production/ShipSystemsController.FuelEfficiency.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipSystemsController.FuelRoutes.cs" Link="Production/ShipSystemsController.FuelRoutes.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipSystemsController.FuelLifecycle.cs" Link="Production/ShipSystemsController.FuelLifecycle.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipSystemsController.FuelLanding.cs" Link="Production/ShipSystemsController.FuelLanding.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipSystemsController.FuelReplication.cs" Link="Production/ShipSystemsController.FuelReplication.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelOnlyTravelPolicy.cs" Link="Production/FuelOnlyTravelPolicy.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeId.cs" Link="Production/ShipUpgradeId.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradeDefinition.cs" Link="Production/ShipUpgradeDefinition.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipLayoutType.cs" Link="Production/ShipLayoutType.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipLayoutModIntegration.Guids.cs" Link="Production/ShipLayoutModIntegration.Guids.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitLedger.cs" Link="Production/RefitLedger.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitPricing.cs" Link="Production/RefitPricing.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitEffects.cs" Link="Production/RefitEffects.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitEffectLifecycle.cs" Link="Production/RefitEffectLifecycle.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitPurchaseRules.cs" Link="Production/RefitPurchaseRules.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitStateMessage.cs" Link="Production/RefitStateMessage.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/ShipUpgradePurchaseResult.cs" Link="Production/ShipUpgradePurchaseResult.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Layout/RefitRegistrations.cs" Link="Production/RefitRegistrations.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/ShipFuelQuote.cs" Link="Production/ShipFuelQuote.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/ShipFuelRouteRequest.cs" Link="Production/ShipFuelRouteRequest.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/ShipFuelConfig.cs" Link="Production/ShipFuelConfig.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelRouteConstellationIndexCache.cs" Link="Production/FuelRouteConstellationIndexCache.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelPresentation.cs" Link="Production/FuelPresentation.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/FuelReadoutAnimation.cs" Link="Production/FuelReadoutAnimation.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/Fuel/Economy/MoonFuelPriceResolver.cs" Link="Production/MoonFuelPriceResolver.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/MoonDataProvider.cs" Link="Production/MoonDataProvider.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/MoonModels.cs" Link="Production/MoonModels.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/MoonRouteResolver.cs" Link="Production/MoonRouteResolver.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/MoonCatalogueGrouping.cs" Link="Production/MoonCatalogueGrouping.cs" />
+    <Compile Include="../../src/Y4NGZCore/Core/Moons/ConstellationListing.cs" Link="Production/ConstellationListing.cs" />
+    <Compile Include="../../src/Y4NGZShipSystems/ShipSystems/ShipTerminal/TerminalText.cs" Link="Production/TerminalText.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Security/MoonSecurity.cs" Link="Production/MoonSecurity.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Security/IMoonSecurityDirectory.cs" Link="Production/IMoonSecurityDirectory.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Security/MoonSecurityDirectory.cs" Link="Production/MoonSecurityDirectory.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilities.cs" Link="Production/ModuleCapabilities.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleCapabilityRegistry.cs" Link="Production/ModuleCapabilityRegistry.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/ModuleDiagnostics.cs" Link="Production/ModuleDiagnostics.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Quota/QuotaRolloverCheck.cs" Link="Production/QuotaRolloverCheck.cs" />
+    <Compile Include="../../src/Y4NGZCore/Modules/Net/NetworkRole.cs" Link="Production/NetworkRole.cs" />
+  </ItemGroup>
+</Project>

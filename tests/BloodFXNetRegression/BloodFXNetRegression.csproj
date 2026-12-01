@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <!-- #1301 BloodFX network core. The real plain-BCL sources, not copies: the codec, the
+         capability registry, the policy decision and epoch rule, the Hello retry rule, the cause
+         mask parser, the latch relatch rule, the gib asset contract and the round clear hook
+         table were split out of the Unity side for exactly this reason.
+
+         BloodFXNet.cs, BloodFXNamedMessageRegistration.cs, BloodFXNetPatches.cs,
+         BloodFXGibCauses.cs and BloodFXAssets.cs are deliberately NOT linked: they name
+         NetworkManager, CustomMessagingManager, StartOfRound, CauseOfDeath and UnityEngine.
+         Registration, delivery, join/leave callbacks and the Disconnect unregister need a
+         connected-peer runtime check; source spelling is not evidence of those effects. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWire.cs" Link="BloodFXWire.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWireWriter.cs" Link="BloodFXWireWriter.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWireReader.cs" Link="BloodFXWireReader.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXHello.cs" Link="BloodFXHello.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXHelloSchedule.cs" Link="BloodFXHelloSchedule.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXPolicy.cs" Link="BloodFXPolicy.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXPolicyDecision.cs" Link="BloodFXPolicyDecision.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXCapabilityRegistry.cs" Link="BloodFXCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXCauseMask.cs" Link="BloodFXCauseMask.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXNamedMessageLatch.cs" Link="BloodFXNamedMessageLatch.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPrefabContract.cs" Link="BloodFXGibPrefabContract.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXSlotClaim.cs" Link="BloodFXSlotClaim.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXRoundClearHooks.cs" Link="BloodFXRoundClearHooks.cs" />
+    <!-- #1414: Policy.v2 carries the gib rules, which name the kinds, the limbs and the source
+         table; the policy decision takes them as an input. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibKind.cs" Link="BloodFXGibKind.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibLimbs.cs" Link="BloodFXGibLimbs.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibSourceTable.cs" Link="BloodFXGibSourceTable.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibRules.cs" Link="BloodFXGibRules.cs" />
+    <!-- #1571 Track B: Policy.v4 carries the impact tear rules, and the policy decision turns them off. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibImpactRules.cs" Link="BloodFXGibImpactRules.cs" />
+  </ItemGroup>
+</Project>

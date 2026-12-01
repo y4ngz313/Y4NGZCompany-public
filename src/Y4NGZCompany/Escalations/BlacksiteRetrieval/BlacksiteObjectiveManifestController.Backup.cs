@@ -175,16 +175,12 @@ namespace Y4NGZCompany.Escalations.BlacksiteRetrieval
             BlacksiteDiagnostics.Log("Backup", $"contact moved to a different floor: point={point}, outside={outside}, floorY={ReportedFloor().y:0.0}, floorSource={_backupFloorSource}; travel restarted.");
         }
         // A dispatched guard is no longer an eligible operator, so an existing reservation is
-        // closed explicitly as an interruption: the squad did not fail the objective.
+        // released as #1305 J2 HolderLost: the squad did not fail the objective.
         private void ReleaseReservationForBackup(BlacksiteSoldierAI guard)
         {
             for (int i = 0; i < Records.Count; i++)
-            {
-                var r = Records[i];
-                if (r.CarrierId != guard.NetworkObjectId || r.Phase != BlacksiteObjectivePhase.Reserved) continue;
-                ReleaseJob(ref r, guard, false, "guard dispatched to backup", BlacksiteObjectiveCloseCause.Reassigned, BlacksiteAttemptOutcome.Interrupted);
-                Records[i] = r;
-            }
+                if (Records[i].CarrierId == guard.NetworkObjectId && Records[i].Phase == BlacksiteObjectivePhase.Reserved)
+                    Release(i, BlacksiteReleaseCause.HolderLost, "guard dispatched to backup");
         }
         private void TickGuardBackup()
         {

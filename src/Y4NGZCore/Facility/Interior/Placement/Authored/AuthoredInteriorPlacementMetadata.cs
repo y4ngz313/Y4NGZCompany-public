@@ -60,22 +60,6 @@ namespace Y4NGZCompany.Facility.Interior.Placement.Authored
             return metadata;
         }
 
-        public static CctvCameraPlacementMetadata ReadCctvCamera(string json)
-        {
-            CctvCameraPlacementMetadata metadata = Read(json, new CctvCameraPlacementMetadata());
-            metadata.cameraLabel = metadata.cameraLabel ?? string.Empty;
-            metadata.source = metadata.source ?? string.Empty;
-            return metadata;
-        }
-
-        public static VaultPlacementMetadata ReadVault(string json)
-        {
-            VaultPlacementMetadata metadata = Read(json, new VaultPlacementMetadata());
-            metadata.assetName = metadata.assetName ?? string.Empty;
-            metadata.displayName = metadata.displayName ?? string.Empty;
-            return metadata;
-        }
-
         public static string NormalizeContainerSize(string size)
         {
             if (string.IsNullOrWhiteSpace(size))

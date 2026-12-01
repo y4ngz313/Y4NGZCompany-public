@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Y4NGZCompany.Facility.Cameras.Placement;
+using static Checks;
 
 // #1313: cameras mount only on flat structural walls and ceilings. These rows run the
 // production mount-layer lists and structural-patch verdict (linked from src, see the csproj).
@@ -194,6 +195,4 @@ internal static class StructuralMountChecks
 
     private static string FixtureTokenOf(FixtureNode collider) =>
         StructuralPatchLogic.FirstFixtureTokenInChain(collider, static n => n.Parent, static n => n.Name, static n => n.IsTile);
-
-    private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 }

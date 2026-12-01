@@ -8,13 +8,6 @@ namespace Y4NGZCore.Modules.Monitor
     /// <para>A surface ID names a piece of physical hardware — <em>where</em> — and never the
     /// feature that happens to be drawing on it. It appears in logs and in ownership
     /// diagnostics, so renaming one is a compatibility break.</para>
-    ///
-    /// <para><b>Relationship to <c>Modules.Presentation.PresentationSurfaces</c>.</b> That file
-    /// answers "please show this here" and explicitly disclaims ownership. This one is the
-    /// ownership layer: a lease taken here decides who wins the surface when two features want
-    /// it at once. The two ID sets are deliberately separate — a presentation surface is a
-    /// request target, a monitor surface is a leasable resource, and collapsing them would make
-    /// every <c>Present</c> call look like a claim.</para>
     /// </summary>
     public static class MonitorSurfaces
     {

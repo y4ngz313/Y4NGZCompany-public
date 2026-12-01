@@ -2,10 +2,12 @@ using System;
 using Unity.Netcode;
 using UnityEngine;
 using Y4NGZCompany.Bootstrap;
-using Y4NGZCompany.Core.Compat;
 using Y4NGZCompany.Facility.Mainframe;
 using Y4NGZCompany.Facility.Security;
+using Y4NGZCompany.Facility.Security.Drone;
 using Y4NGZCompany.Facility.Stash;
+using static SecurityTestRig;
+using static Checks;
 
 internal static class SecurityPassiveChecks
 {
@@ -20,6 +22,15 @@ internal static class SecurityPassiveChecks
             CheckCameraAlarmOwnership();
             CheckHiddenMainframeAlarmOwner();
             CheckStashCodeAuthority();
+            SecurityLadderChecks.Run();
+            MainframePasswordBoardChecks.Run();
+            MainframeActionChecks.Run();
+            SecurityOffChecks.Run();
+            RoundSetupSecurityChecks.Run();
+            SecurityLegacyHackChecks.Run();
+            CheckPassiveSabotageDoesNotTrip();
+            CheckContainmentBreachSabotageDoesNotTrip();
+            CheckDroneBayWarning();
             Console.WriteLine("CCTV passive camera and fixture-enable behavior checks passed.");
         }
         finally
@@ -39,7 +50,7 @@ internal static class SecurityPassiveChecks
         Console.WriteLine("PASSIVE_COUNT tier eligible baseline passiveFalse passiveTrue");
         for (int tierIndex = 0; tierIndex < tiers.Length; tierIndex++)
         {
-            ContractsBridge.RiskTier = tiers[tierIndex];
+            SecurityTestContracts.RiskTier = tiers[tierIndex];
             for (int countIndex = 0; countIndex < eligibleCounts.Length; countIndex++)
             {
                 int eligible = eligibleCounts[countIndex];
@@ -60,17 +71,16 @@ internal static class SecurityPassiveChecks
     private static void CheckPositiveMinimumAndIndependentSwitches()
     {
         Reset(isServer: true);
-        ContractsBridge.RiskTier = 'D';
+        SecurityTestContracts.RiskTier = 'D';
         CctvModuleConfig.CctvSecurityActiveCameraMin = new SecurityTestSetting<int>(4);
-        CctvModuleConfig.CctvSecurityProtocolEventsEnabled = new SecurityTestSetting<bool>(true);
         CctvModuleConfig.MainframeEnabled = new SecurityTestSetting<bool>(false);
         CctvModuleConfig.CompanyStashesEnabled = new SecurityTestSetting<bool>(false);
         Check(CctvSecurityDirector.CalculateActiveCameraCount(5, CctvSecurityConfig.Current) == 4,
             "Disabling fixtures must not change camera minimum or active security.");
         SetPassive(true);
         CctvSecurityConfig config = CctvSecurityConfig.Current;
-        Check(config.Enabled && config.ProtocolEventsEnabled,
-            "Passive cameras must not disable security or protocol configuration.");
+        Check(config.Enabled,
+            "Passive cameras must not disable security configuration.");
         Check(CctvSecurityDirector.CalculateActiveCameraCount(5, config) == 0,
             "Passive cameras must override a positive minimum of four.");
         Check(CctvSecurityDirector.CalculateActiveCameraCount(0, config) == 0,
@@ -87,8 +97,19 @@ internal static class SecurityPassiveChecks
 
     private static void CheckImmediateSwitchAndReset(bool isServer)
     {
-        Reset(isServer);
-        ContractsBridge.RiskTier = 'D';
+        // The host rolls an active profile and publishes its rotation; a client shows that published set.
+        Reset(isServer: true);
+        SecurityTestContracts.RiskTier = 'D';
+        MainframeSupport carrier = SpawnMainframe(isPhysical: true, isServer: true);
+        ArmActiveProfile();
+        if (!isServer)
+        {
+            CctvSecurityDirector.OnCamerasRegistered(CreateCameras(5));
+            CctvSecurityDirector.ResetRound();
+            NetworkManager.Singleton.IsServer = false;
+            carrier.IsServer = false;
+            SecurityTripDirector.Tick();
+        }
         CctvDetectionProbe.VisiblePlayer = new GameNetcodeStuff.PlayerControllerB();
         CctvSecurityCameraState[] cameras = CreateCameras(5);
         CctvSecurityDirector.OnCamerasRegistered(cameras);
@@ -121,12 +142,14 @@ internal static class SecurityPassiveChecks
         SetPassive(false);
         CctvSecurityDirector.Tick();
         Check(ActiveCount(cameras) == 1, "Round reset must not wedge passive-switch tracking.");
+        CheckNoProtocolCancel($"passive switch and round reset (server={isServer})");
     }
 
     private static void CheckCameraAlarmOwnership()
     {
         Reset(isServer: true);
         SpawnMainframe(isPhysical: true, isServer: true);
+        ArmActiveProfile();
         CctvSecurityDirector.RefreshAlarmTimer(null, "SECURITY CAMERA");
         Check(MainframeSupport.Active.IsAlarmOn && CctvSecurityDirector.IsTimedAlarmActive,
             "An active camera alarm must engage before testing its passive transition.");
@@ -135,31 +158,76 @@ internal static class SecurityPassiveChecks
         Check(!MainframeSupport.Active.IsAlarmOn && !CctvSecurityDirector.IsTimedAlarmActive,
             "Passive transition must clear its own camera alarm.");
 
-        // The lockout/manual alarm owner explicitly keeps ownership of the mainframe alarm.
+        // The manual alarm owner (the mainframe's SetAlarm toggle) keeps ownership of the mainframe alarm.
         MainframeSupport.Active.SetAlarmServerSide(true);
         CctvSecurityDirector.ReleaseMainframeAlarmOwnership();
         CctvSecurityDirector.Tick();
-        CctvSecurityDirector.RefreshAlarmTimer(null, "CAMERA SABOTAGE");
+        CctvSecurityDirector.RefreshAlarmTimer(null, "SECURITY CAMERA");
         Check(MainframeSupport.Active.IsAlarmOn && !CctvSecurityDirector.IsTimedAlarmActive,
             "Passive cameras must leave externally-owned mainframe alarms on and reject camera alarms.");
+        CheckNoProtocolCancel("host passive transition");
 
-        // A sabotage callback can run before the next Tick clears a stale active bit.
-        CctvSecurityCameraState camera = CreateCameras(1)[0];
-        camera.IsSecurityActive = true;
-        CctvSecurityDirector.OnCameraBroken(camera);
-        Check(camera.IsBroken && !CctvSecurityDirector.IsTimedAlarmActive,
-            "Breaking a stale active camera while passive must not raise a sabotage alarm.");
-
-        Reset(isServer: false);
+        Reset(isServer: true);
         MainframeSupport clientMainframe = SpawnMainframe(isPhysical: true, isServer: true);
+        ArmActiveProfile();
         clientMainframe.SetAlarmServerSide(true);
         clientMainframe.SetSecurityAlarmServerSide(40f, "SECURITY CAMERA");
+        NetworkManager.Singleton.IsServer = false;
         clientMainframe.IsServer = false;
         SetPassive(true);
         CctvSecurityDirector.Tick();
-        CctvSecurityDirector.RefreshAlarmTimer(null, "CAMERA SABOTAGE");
+        CctvSecurityDirector.RefreshAlarmTimer(null, "SECURITY CAMERA");
         Check(MainframeSupport.Active.IsAlarmOn && MainframeSupport.Active.SecurityAlarmRemaining == 30f,
             "A client must not write authoritative mainframe alarm state when passive changes.");
+        CheckNoProtocolCancel("client passive transition");
+    }
+
+    // D-A2 makes breaking an active camera a trip. A sabotage callback can run before the next Tick
+    // clears a stale active bit, and a passive camera must not charge the player inside one.
+    private static void CheckPassiveSabotageDoesNotTrip()
+    {
+        Reset(isServer: true);
+        SpawnMainframe(isPhysical: true, isServer: true);
+        ArmActiveProfile();
+        AddPlayer(actualClientId: 1, playerClientId: 1, new Vector3(1f, 0f, 1f));
+        SetPassive(true);
+        CctvSecurityDirector.Tick();
+        CctvSecurityCameraState camera = CreateCameras(1)[0];
+        camera.IsSecurityActive = true;
+        CctvSecurityDirector.OnCameraBroken(camera);
+        SecurityProfile profile = CctvSecurityState.Current;
+        Check(camera.IsBroken && !CctvSecurityDirector.IsTimedAlarmActive && profile.Trips == 0 && profile.Heat == 0f,
+            $"Breaking a stale active camera while passive must not trip: broken={camera.IsBroken} " +
+            $"siren={CctvSecurityDirector.IsTimedAlarmActive} trips={profile.Trips} heat={profile.Heat}.");
+        CheckNoProtocolCancel("passive sabotage");
+    }
+
+    // Containment Breach keeps the rotation running but suppresses hostile security: breaking an
+    // active camera is not a trip, while a Mainframe-origin trip (a failed login) still counts.
+    private static void CheckContainmentBreachSabotageDoesNotTrip()
+    {
+        Reset(isServer: true);
+        SecurityTestContracts.RiskTier = 'D';
+        SpawnMainframe(isPhysical: true, isServer: true);
+        ArmActiveProfile();
+        AddPlayer(actualClientId: 1, playerClientId: 1, new Vector3(1f, 0f, 1f));
+        SecurityTestContracts.ContainmentBreach = true;
+        CctvSecurityCameraState[] cameras = CreateCameras(5);
+        CctvSecurityDirector.OnCamerasRegistered(cameras);
+        CctvSecurityDirector.Tick();
+        Check(ActiveCount(cameras) == 1, $"Containment Breach must keep the active rotation: active={ActiveCount(cameras)}.");
+        CctvSecurityCameraState active = Array.Find(cameras, camera => camera.IsSecurityActive);
+        CctvSecurityDirector.OnCameraBroken(active);
+        SecurityProfile profile = CctvSecurityState.Current;
+        Check(active.IsBroken && profile.Trips == 0 && profile.Heat == 0f,
+            $"Breaking an active camera during Containment Breach must not trip: broken={active.IsBroken} " +
+            $"trips={profile.Trips} heat={profile.Heat}.");
+
+        bool counted = SecurityTripDirector.ReportTripServer(1UL, MainframeSupport.Active.transform.position, SecurityTripOrigin.Mainframe);
+        profile = CctvSecurityState.Current;
+        Check(counted && profile.Trips == 1,
+            $"A Mainframe-origin trip must still count during Containment Breach: counted={counted} trips={profile.Trips}.");
+        CheckNoProtocolCancel("Containment Breach sabotage");
     }
 
     private static void CheckHiddenMainframeAlarmOwner()
@@ -167,18 +235,15 @@ internal static class SecurityPassiveChecks
         Reset(isServer: true);
         CctvModuleConfig.MainframeEnabled = new SecurityTestSetting<bool>(false);
         MainframeSupport owner = SpawnMainframe(isPhysical: false, isServer: true);
-        Check(MainframeSupport.Active == owner && !owner.IsCctvTargetAvailable &&
-              !owner.ExecuteCctvCommand("hack").Success &&
-              !CctvCommandTargetApi.GetActiveTargets().Exists(target => target.Target == owner),
-            "An owner-only mainframe must retain alarm ownership without becoming a hack target.");
+        Check(MainframeSupport.Active == owner,
+            "An owner-only mainframe must retain alarm ownership.");
 
-        CctvSecurityDirector.RefreshAlarmTimer(null, "CAMERA SABOTAGE");
+        CctvSecurityDirector.RefreshAlarmTimer(null, "SECURITY CAMERA");
         float duration = CctvSecurityConfig.Current.AlarmDurationSeconds;
         Check(owner.IsAlarmOn && owner.IsSecurityAlarmActive &&
-              owner.SecurityAlarmRemaining == duration && owner.SecurityAlarmReason == "CAMERA SABOTAGE",
+              owner.SecurityAlarmRemaining == duration && owner.SecurityAlarmReason == "SECURITY CAMERA",
             "Physical mainframe disabled must still publish camera alarms to the real network-variable owner.");
         owner.MarkHackedServerRpc();
-        owner.MarkLockoutServerRpc();
         owner.SilenceSecurityAlarmServerRpc();
         owner.SetAlarmServerRpc(false);
         Check(!owner.IsHacked && !owner.IsLockedOut && owner.IsAlarmOn && owner.IsSecurityAlarmActive,
@@ -199,26 +264,13 @@ internal static class SecurityPassiveChecks
         Reset(isServer: true);
         CctvModuleConfig.MainframeEnabled = new SecurityTestSetting<bool>(false);
         MainframeSupport physical = SpawnMainframe(isPhysical: true, isServer: false);
-        Check(physical.IsPhysicalMainframe && physical.IsCctvTargetAvailable &&
-              physical.ExecuteCctvCommand("hack").Success &&
-              CctvCommandTargetApi.GetActiveTargets().Exists(target => target.Target == physical) &&
+        Check(physical.IsPhysicalMainframe &&
               !physical.IsAlarmOn && !physical.IsSecurityAlarmActive && !physical.IsHacked,
-            "A fresh physical prefab must remain usable despite peer-local false and inherit no prior-round alarm.");
+            "A fresh physical prefab keeps its identity despite peer-local false and inherits no prior-round alarm.");
         Reset(isServer: true);
         owner = SpawnMainframe(isPhysical: false, isServer: true);
         Check(!owner.IsAlarmOn && !owner.IsSecurityAlarmActive && !owner.IsHacked,
             "A fresh hidden owner must inherit no prior-round alarm or hacked state.");
-    }
-
-    private static MainframeSupport SpawnMainframe(bool isPhysical, bool isServer)
-    {
-        var mainframe = new MainframeSupport { IsServer = isServer };
-        if (!isPhysical)
-            mainframe.ConfigureAsAlarmOwner();
-        typeof(MainframeSupport).GetMethod("OnEnable",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(mainframe, null);
-        mainframe.OnNetworkSpawn();
-        return mainframe;
     }
 
     private static void CheckStashCodeAuthority()
@@ -261,6 +313,62 @@ internal static class SecurityPassiveChecks
             "Stash codes must be zero: " + scenario);
     }
 
+    // #1741 X2: an empty bay pass warns only when the Security Drone is enabled and this round's security is active
+    // (a drone rung then launches from a vent), and its summary names every counter so the log says which gate emptied it.
+    private static void CheckDroneBayWarning()
+    {
+        Check(SecurityDroneBayPlacementRules.ShouldWarnNoBays(true, true, 0),
+            "Drone bays: no bay with the drone enabled and security active must warn.");
+        Check(!SecurityDroneBayPlacementRules.ShouldWarnNoBays(false, true, 0),
+            "Drone bays: no bay with the drone disabled must not warn.");
+        Check(!SecurityDroneBayPlacementRules.ShouldWarnNoBays(true, false, 0),
+            "Drone bays: no bay with security inactive must not warn.");
+        Check(!SecurityDroneBayPlacementRules.ShouldWarnNoBays(true, true, 1),
+            "Drone bays: a placed bay must not warn.");
+
+        var stats = new DroneBayPassStats
+        {
+            Requested = 2,
+            Placed = 0,
+            Candidates = 11,
+            SkippedExcluded = 12,
+            SkippedEntrance = 13,
+            SkippedUnreachable = 14,
+            NoFloorSample = 15,
+            NoWallHit = 16,
+            WallTooNear = 17,
+            SameTileSpacing = 18,
+            RejectedHeight = 19,
+            RejectedStructural = 20,
+            RejectedSupportDistance = 21,
+            RejectedClearance = 22,
+            RejectedNavMesh = 23,
+        };
+        string summary = SecurityDroneBayPlacementRules.FormatPassSummary(stats);
+        string[] expected =
+        {
+            "Placed 0/2", "candidates 11", "excluded 12", "entrance 13", "unreachable 14", "no-floor-sample 15",
+            "no-wall-hit 16", "wall-too-near 17", "same-tile-spacing 18", "height 19", "structural 20",
+            "support-distance 21", "clearance 22", "navmesh 23",
+        };
+        for (int i = 0; i < expected.Length; i++)
+            Check(summary.Contains(expected[i]), $"Drone bay summary must contain '{expected[i]}': {summary}");
+        Check(!summary.Contains("prefab"), "Drone bay summary must not report a missing prefab when it was found: " + summary);
+
+        stats.PrefabMissing = true;
+        string missing = SecurityDroneBayPlacementRules.FormatPassSummary(stats);
+        Check(missing.Contains("no bay prefab") && missing.Contains("Placed 0/2"),
+            "Drone bay summary must say the bay prefab is missing: " + missing);
+    }
+
+    // Passive cameras, sabotage and Containment Breach leave detection allowed, so the director's
+    // SECURITY OFF edge must not cancel a lockdown drill (row F1 shows the edge firing).
+    private static void CheckNoProtocolCancel(string scenario)
+    {
+        Check(MainframeProtocolDirector.SecurityDisableCancels == 0,
+            $"Passive camera policy must not cancel protocols ({scenario}): cancels={MainframeProtocolDirector.SecurityDisableCancels}.");
+    }
+
     private static CctvSecurityCameraState[] CreateCameras(int count)
     {
         var cameras = new CctvSecurityCameraState[count];
@@ -289,32 +397,4 @@ internal static class SecurityPassiveChecks
     }
 
     private static void SetPassive(bool value) => SurveillanceBootstrap.Config.AllCamerasPassive.Value = value;
-
-    private static void Reset(bool isServer)
-    {
-        NetworkManager.Singleton = new NetworkManager { IsServer = isServer };
-        MainframeSupport oldMainframe = MainframeSupport.Active;
-        if (oldMainframe != null)
-        {
-            oldMainframe.OnNetworkDespawn();
-            oldMainframe.OnDestroy();
-        }
-        CctvSecurityDirector.ResetRound();
-        CctvSupportState.ResetRunState();
-        StartOfRound.Instance = null;
-        RoundManager.Instance = null;
-        Time.unscaledTime = 10f;
-        Time.frameCount++;
-        ContractsBridge.RiskTier = '?';
-        ContractsBridge.ContainmentBreach = false;
-        CctvDetectionProbe.VisiblePlayer = null;
-        SurveillanceBootstrap.Config = new SecurityTestConfig();
-        foreach (System.Reflection.FieldInfo field in typeof(CctvModuleConfig).GetFields())
-            field.SetValue(null, null);
-    }
-
-    private static void Check(bool condition, string message)
-    {
-        if (!condition) throw new InvalidOperationException(message);
-    }
 }

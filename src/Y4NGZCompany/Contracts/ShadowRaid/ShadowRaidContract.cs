@@ -6,10 +6,13 @@ using HarmonyLib;
 using Y4NGZCompany.Facility.Interior.Placement.Authored;
 using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.AI;
+using Y4NGZCompany.Core;
 
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
+using Y4NGZCompany.Escalations._Shared;
 using Y4NGZCompany.Facility.Interior;
 using Y4NGZCore.Modules.Sales;
 namespace Y4NGZCompany.Contracts.ShadowRaid
@@ -27,6 +30,33 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private static InteriorTileSelection _cachedSelection;
         private static List<InteriorApproachAnchor> _cachedApproaches;
         private static bool _hasCachedPlacement;
+        private static List<AuthoredInteriorPlacementPose> _cachedAuthoredContainers;
+        private static bool _markerStatePrepared;
+        private static int _markerDungeonHash;
+        private static int _markerAnchorCount;
+        private static float _nextRoomPreparationRetryAt;
+        private static float _nextAuthoredPreparationRetryAt;
+        private static float _nextMarkerPreparationAt;
+        private static readonly ContractFrameDeferral MarkerPreparationDeferral = new ContractFrameDeferral();
+        // #1498 B5: the room selector's warm-up cursor (AdvanceMarkerWarmup). A new dungeon or a
+        // changed validated entrance set restarts it, a changed marker key (dungeon hash, anchor
+        // count) re-arms it, and ResetRunState clears it with the rest of the marker state.
+        private const int MarkerWarmTilesPerPass = 2;
+        private static readonly ContractFrameDeferral MarkerWarmDeferral = new ContractFrameDeferral();
+        private static DunGen.Dungeon _markerWarmDungeon;
+        private static int _markerWarmTileCount;
+        private static List<Vector3> _markerWarmEntrances;
+        private static int _markerWarmCursor;
+        private static bool _markerWarmComplete;
+        private static float _nextMarkerWarmAttemptAt;
+        // #1498 B5: the container spawn's four steps (InteriorInjectionService.TrySpawnPrefabInstance).
+        private static readonly string[] ContainerSpawnStepNames =
+        {
+            "ShadowRaid.Place.Spawn.Container.Instantiate",
+            "ShadowRaid.Place.Spawn.Container.Activate",
+            "ShadowRaid.Place.Spawn.Container.NetworkSpawn",
+            "ShadowRaid.Place.Spawn.Container.Parent",
+        };
         private static bool _containersSpawned;
         private static bool _rewardSpawned;
         private static bool _hardDriveFound;
@@ -50,12 +80,25 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private static Terminal _cachedTerminal;
         private static bool _loggedMissingDropship;
         private static bool _loggedUnavailableDrillItem;
+        private static bool _loggedMissingDoorsOpenedField;
         private static int _drillTerminalItemIndex = -1;
         private static float _drillDeliveryRequestedAt;
         private static float _nextDrillSpawnAttemptAt;
         private static float _nextDrillFallbackPollAt;
         private static float _nextRoomSpawnAttemptAt;
         private static float _nextProceduralContainerSearchAt;
+        // #1498: placement work staged across passes, one unit per pass: a procedural container
+        // spawned (_proceduralSpawnBatch) or one container's cache stocked (_rewardBatch); the
+        // placer stages its own finalize. Both batches are round-scoped and dropped by
+        // ResetRunState. _stagedPlacementPending runs the next unit on the next frame and skips the
+        // authored-pose resolve and room pick, which belong to the pass that started the batch.
+        private static ProceduralSpawnBatch _proceduralSpawnBatch;
+        private static RewardBatch _rewardBatch;
+        private static readonly ShadowRaidContainerEncounters ContainerEncounters = new ShadowRaidContainerEncounters();
+        private static readonly Dictionary<ulong, BreachContainerController> StockedContainers = new Dictionary<ulong, BreachContainerController>();
+        private static EnemyType _hoardingBugType;
+        private static bool _stagedPlacementPending;
+        private static readonly List<BreachContainerPlacement> ResolvedPlacementScratch = new List<BreachContainerPlacement>();
         internal static bool DrillDelivered => _drillDelivered;
         internal static bool DrillAttached => FindActiveDrill()?.Attached ?? false;
         // The reusable drill clears its transient completion in the same Update. The
@@ -102,9 +145,10 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         internal static void ResetRunState()
         {
             _initialized = false;
-            _cachedSelection = default;
-            _cachedApproaches = null;
-            _hasCachedPlacement = false;
+            ClearObjectiveMarkerState();
+            _nextMarkerPreparationAt = 0f;
+            MarkerPreparationDeferral.Reset();
+            ResetMarkerWarmup();
             _containersSpawned = false;
             _rewardSpawned = false;
             _hardDriveFound = false;
@@ -130,6 +174,17 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             _nextRoomSpawnAttemptAt = 0f;
             _nextProceduralContainerSearchAt = 0f;
             BreachContainerPlacer.ResetScanState();
+            // #1498: placements resolved but never spawned give their claims back (reservation
+            // ids are never reused, so after a registry reset this releases nothing); a
+            // half-stocked reward batch goes with the containers it points at.
+            if (_proceduralSpawnBatch != null)
+                ReleaseUnspawnedPlacements(_proceduralSpawnBatch);
+            _proceduralSpawnBatch = null;
+            _rewardBatch = null;
+            ContainerEncounters.Reset();
+            StockedContainers.Clear();
+            _hoardingBugType = null;
+            _stagedPlacementPending = false;
             // #949 S11H U1: the objects die with the round. Despawning happens before the list
             // is dropped, because the list is the only handle the host has on them.
             PurgeRoundObjects();
@@ -138,6 +193,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             // The static container registry and the round token advance on every peer, not just
             // the host: a client keeps its own copy of both and asks the same liveness question.
             BreachContainerController.PurgeRound();
+            ShadowRaidCargoCrate.PurgeRound();
             ShadowRaidRoundRegistry.BeginNewRound();
         }
 
@@ -178,6 +234,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             int crates = 0;
             int drives = 0;
             int drills = 0;
+            int hoardingBugs = 0;
 
             // Reverse order: crates, drives and drills are appended after the containers they
             // belong to, and despawning a container can take its children with it. Walking
@@ -208,7 +265,17 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 }
 
                 ShadowRaidObjectKind kind = ResolveRoundObjectKind(spawnedObject);
-                spawnedObject.Despawn(destroy: true);
+                if (kind == ShadowRaidObjectKind.HoardingBug)
+                {
+                    if (RoundManager.Instance == null)
+                    {
+                        skippedNetcodeDown++;
+                        continue;
+                    }
+                    RoundManager.Instance.DespawnEnemyOnServer(spawnedObject);
+                }
+                else
+                    spawnedObject.Despawn(destroy: true);
                 despawned++;
                 switch (kind)
                 {
@@ -220,6 +287,9 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                         break;
                     case ShadowRaidObjectKind.Drill:
                         drills++;
+                        break;
+                    case ShadowRaidObjectKind.HoardingBug:
+                        hoardingBugs++;
                         break;
                     default:
                         containers++;
@@ -235,7 +305,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 ? string.Empty
                 : $", skipped={skipped}: netcodeDown={skippedNetcodeDown}, crewSecured={skippedCrewSecured}, notSpawned={skippedNotSpawned}";
             ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts.ShadowRaid] Purged {despawned} Shadow Raid object(s) from round {ShadowRaidRoundRegistry.CurrentRound} at run reset (containers={containers}, crates={crates}, drives={drives}, drills={drills}{skippedDetail}).");
+                $"[MoonContracts.ShadowRaid] Purged {despawned} Shadow Raid object(s) from round {ShadowRaidRoundRegistry.CurrentRound} at run reset (containers={containers}, crates={crates}, drives={drives}, drills={drills}, hoardingBugs={hoardingBugs}{skippedDetail}).");
         }
 
         /// <summary>
@@ -338,14 +408,25 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             bool activeByContract = IsShadowRaidContractActive();
             if (activeByContract)
             {
-                EnsureDrillDelivery();
-                EnsureDrillFallbackSpawn();
+                using (new MoonContractTimingScope("ShadowRaid.Drill"))
+                {
+                    EnsureDrillDelivery();
+                    EnsureDrillFallbackSpawn();
+                }
+
+                // #1498 B5: every peer warms the room selector's tile verdicts while the ship is
+                // still descending; once warm, the marker preparation runs before the landing frame.
+                AdvanceMarkerWarmup();
+                StartOfRound descending = StartOfRound.Instance;
+                if (_markerWarmComplete && !_markerStatePrepared && descending != null && !descending.shipHasLanded)
+                    UpdateObjectiveMarkerState();
             }
             else
             {
                 CancelPendingDrillDelivery("inactive contract");
             }
 
+            DrainContainerEncounterServer(activeByContract);
             if (!activeByContract || (_initialized && _containersSpawned && _rewardSpawned))
             {
                 return;
@@ -360,11 +441,75 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 return;
 
             _nextRoomSpawnAttemptAt = Time.time + 1.5f;
-            if (!TrySpawnPrototype())
+            bool progressed = TrySpawnPrototype(out bool staged);
+            // #1498: a staged unit ran and another is due (a container to finalize, spawn or
+            // stock): it runs on the next frame, still one unit per pass, instead of 1.5 s later.
+            _stagedPlacementPending = staged;
+            if (staged)
+                _nextRoomSpawnAttemptAt = 0f;
+            if (!progressed)
                 return;
 
             _initialized = _containersSpawned && _rewardSpawned;
         }
+        internal static void NotifyContainerOpenedServer(BreachContainerController container)
+        {
+            if (!IsServerRuntime() || !IsShadowRaidContractActive()
+                || NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening
+                || container == null || !ShadowRaidRoundRegistry.IsLive(container.NetworkId))
+                return;
+            ContainerEncounters.Open(container.NetworkId);
+            ResolveContainerEncounter(container.NetworkId);
+        }
+
+        private static void ResolveContainerEncounter(ulong id)
+        {
+            bool live = ShadowRaidRoundRegistry.IsLive(id);
+            if (!ContainerEncounters.NeedsRoll(id, live))
+                return;
+            int chance = ContractsBootstrap.ShadowRaidBalance.ContainerHoardingBugChance.For(MoonContractState.GetCurrentRiskTier());
+            ContainerEncounters.Roll(id, live, chance, UnityEngine.Random.value);
+        }
+
+        private static void DrainContainerEncounterServer(bool active)
+        {
+            StartOfRound start = StartOfRound.Instance;
+            RoundManager round = RoundManager.Instance;
+            NetworkManager network = NetworkManager.Singleton;
+            bool ready = active && network != null && network.IsListening && network.IsServer
+                && round != null && start != null && start.shipHasLanded && !start.inShipPhase && !start.shipIsLeaving;
+            if (!ContainerEncounters.TryTake(Time.frameCount, ready, out ulong id))
+                return;
+            if (!ShadowRaidRoundRegistry.IsLive(id)
+                || !StockedContainers.TryGetValue(id, out BreachContainerController container) || container == null)
+                return;
+
+            if (_hoardingBugType == null)
+            {
+                foreach (EnemyType type in Resources.FindObjectsOfTypeAll<EnemyType>())
+                {
+                    if (type != null && type.enemyPrefab != null
+                        && type.enemyPrefab.GetComponent<HoarderBugAI>() != null)
+                    {
+                        _hoardingBugType = type;
+                        break;
+                    }
+                }
+            }
+            Vector3 origin = container.LootAnchor.position;
+            if (_hoardingBugType == null
+                || !NavMesh.SamplePosition(origin, out NavMeshHit hit, 3f, NavMesh.AllAreas)
+                || !container.ContainsWorldPointInsideContainer(hit.position))
+            {
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.ShadowRaid] Hoarding Bug skipped for container {id}: no loaded bug prefab or interior NavMesh point.");
+                return;
+            }
+            NetworkObjectReference spawned = round.SpawnEnemyGameObject(hit.position,
+                container.transform.eulerAngles.y, -1, _hoardingBugType);
+            if (spawned.TryGet(out NetworkObject networkObject) && networkObject != null && networkObject.IsSpawned)
+                TrackSpawnedObject(networkObject, ShadowRaidObjectKind.HoardingBug);
+        }
+
 
         private static ItemDropship FindDropship()
         {
@@ -399,6 +544,15 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         private static bool IsShadowRaidContractActive()
         {
             return MoonContractState.GetCurrentContract() == MoonContractType.ShadowRaid;
+        }
+
+        /// <summary>
+        /// Host-side: the drill waits to be spawned when the drop ship's doors open. Only the host
+        /// writes these latches, so a client always reads false.
+        /// </summary>
+        internal static bool DrillAwaitsDropshipDelivery()
+        {
+            return _drillPendingDropshipSpawn && !_drillDelivered;
         }
 
         internal static void TrySpawnDrillFromDropship(ItemDropship dropship)
@@ -455,7 +609,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 if (_dropshipItemsToDeliverField == null)
                     _dropshipItemsToDeliverField = AccessTools.Field(typeof(ItemDropship), "itemsToDeliver");
                 if (_dropshipItemsToDeliverField == null)
+                {
+                    MoonContractState.WarnItemDropshipMemberMissing(
+                        "itemsToDeliver", "a cancelled Shadow Raid drill order is not removed from the vanilla dropship cargo, so the dropship may still deliver a drill");
                     return;
+                }
 
                 if (_dropshipItemsToDeliverField.GetValue(dropship) is List<int> itemsToDeliver)
                     itemsToDeliver.RemoveAll(index => index == _drillTerminalItemIndex);
@@ -481,11 +639,18 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (!hadPendingState)
                 return;
 
-            int terminalRemoved = RemoveDrillFromTerminalOrder();
-            if (dropship == null)
-                dropship = FindDropship();
-            RemoveDrillFromVanillaCargo(dropship);
-            int runtimeRemoved = BreachDrillItem.RemoveAllRuntimeDrills(reason);
+            int terminalRemoved;
+            using (new MoonContractTimingScope("ShadowRaid.Cancel.Terminal"))
+                terminalRemoved = RemoveDrillFromTerminalOrder();
+            using (new MoonContractTimingScope("ShadowRaid.Cancel.Dropship"))
+            {
+                if (dropship == null)
+                    dropship = FindDropship();
+                RemoveDrillFromVanillaCargo(dropship);
+            }
+            int runtimeRemoved;
+            using (new MoonContractTimingScope("ShadowRaid.Cancel.Drills"))
+                runtimeRemoved = BreachDrillItem.RemoveAllRuntimeDrills(reason);
 
             _drillDeliveryRequested = false;
             _drillPendingDropshipSpawn = false;
@@ -512,7 +677,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
             try
             {
-                Terminal terminal = UnityEngine.Object.FindObjectOfType<Terminal>();
+                Terminal terminal = FindTerminal();
                 if (terminal?.orderedItemsFromTerminal == null)
                     return 0;
                 if (!TerminalIndexLooksLikeDrill(terminal, _drillTerminalItemIndex))
@@ -533,7 +698,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         {
             try
             {
-                Terminal terminal = UnityEngine.Object.FindObjectOfType<Terminal>();
+                Terminal terminal = FindTerminal();
                 Item[] buyableItems = terminal?.buyableItemsList;
                 if (buyableItems == null)
                     return false;
@@ -574,24 +739,249 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                    || string.Equals(item.itemName, "Blacksite Drill", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// Landed, generated runtime only, on every peer - or before landing once the warm-up
+        /// (#1498 B5) has finished. Radar and host spawning consume the same settled snapshots. A
+        /// dungeon tile hash or entrance-anchor (count, validated) change retires them and re-arms
+        /// the warm-up; misses retry after five seconds. Existing Core calls are indivisible,
+        /// admitted against the shared budget and timed separately rather than changing the
+        /// shipped Core contract.
+        /// </summary>
+        internal static void UpdateObjectiveMarkerState()
+        {
+            if (Time.unscaledTime < _nextMarkerPreparationAt)
+                return;
+            if (!MarkerPreparationDeferral.TryRun(ContractRuntimeFrameBudget.Shared, Time.frameCount))
+                return;
+
+            try
+            {
+                int dungeonHash;
+                int anchorCount;
+                using (new MoonContractTimingScope("ShadowRaid.Markers.Prepare.Refresh"))
+                {
+                    var round = RoundManager.Instance;
+                    var start = StartOfRound.Instance;
+                    var tiles = round?.dungeonGenerator?.Generator?.CurrentDungeon?.AllTiles;
+                    if (round == null || !round.dungeonCompletedGenerating || start == null
+                        || (!start.shipHasLanded && !_markerWarmComplete) || start.inShipPhase || start.shipIsLeaving
+                        || tiles == null || tiles.Count == 0)
+                    {
+                        ClearObjectiveMarkerState();
+                        return;
+                    }
+
+                    // Match Core's existing tile-identity generation key without requiring a
+                    // new member on the independently shipped Core assembly.
+                    unchecked
+                    {
+                        dungeonHash = 17;
+                        for (int i = 0; i < tiles.Count; i++)
+                            dungeonHash = dungeonHash * 31 + (tiles[i] != null ? tiles[i].GetInstanceID() : 0);
+                    }
+                    // Provisional entrance anchors (Core's #565 fail-open) never blocked room
+                    // selection or authored poses on the synchronous path, so they do not block
+                    // preparation either; validation flips the key so a miss is retried at once
+                    // (Core keeps an already-successful selection).
+                    List<Vector3> entrances = InteriorAnchorService.GetInteriorEntrancePositions();
+                    anchorCount = InteriorAnchorService.AreEntranceAnchorsValidated
+                        ? entrances.Count
+                        : -(entrances.Count + 1);
+                }
+
+                if (!_markerStatePrepared || dungeonHash != _markerDungeonHash || anchorCount != _markerAnchorCount)
+                {
+                    // #1498 B5: a settled key that changed under the warm-up (Core's anchor
+                    // refresh, a new dungeon) leaves verdicts the warm-up never asked for.
+                    if (_markerStatePrepared)
+                        ResetMarkerWarmup();
+                    ClearObjectiveMarkerState();
+                    _markerDungeonHash = dungeonHash;
+                    _markerAnchorCount = anchorCount;
+                }
+                if (_hasCachedPlacement && _cachedSelection.Tile == null)
+                {
+                    _hasCachedPlacement = false;
+                    _cachedSelection = default;
+                    _cachedApproaches = null;
+                    _nextRoomPreparationRetryAt = 0f;
+                }
+                // #1498 B5: the selector ranks every tile, so it waits for the warm-up's cached
+                // verdicts; a cursor still running at landing keeps slicing and the room follows
+                // it. Provisional anchors are never warmed and keep the synchronous path.
+                bool roomVerdictsWarm = _markerWarmComplete || !InteriorAnchorService.AreEntranceAnchorsValidated;
+                if (!_hasCachedPlacement && roomVerdictsWarm && Time.unscaledTime >= _nextRoomPreparationRetryAt)
+                {
+                    using (new MoonContractTimingScope("ShadowRaid.Markers.Prepare.Room"))
+                        TryGetPlacement(out _, out _, emitLog: IsServerRuntime());
+                    _nextRoomPreparationRetryAt = Time.unscaledTime + 5f;
+                }
+                if (_cachedAuthoredContainers == null && Time.unscaledTime >= _nextAuthoredPreparationRetryAt)
+                {
+                    using (new MoonContractTimingScope("ShadowRaid.Markers.Prepare.Authored"))
+                    {
+                        if (AuthoredInteriorPlacementStore.TryResolvePoses(
+                                AuthoredInteriorPlacementKinds.BlacksiteContainer,
+                                out List<AuthoredInteriorPlacementPose> poses) && poses.Count > 0)
+                            _cachedAuthoredContainers = poses;
+                    }
+                    _nextAuthoredPreparationRetryAt = Time.unscaledTime + 5f;
+                }
+                _markerStatePrepared = true;
+            }
+            finally
+            {
+                // A slow, indivisible call cannot consume its own idle interval.
+                _nextMarkerPreparationAt = Time.unscaledTime + 1.5f;
+            }
+        }
+
+        /// <summary>
+        /// #1498 B5: every peer, from the end of generation (the ship is still descending) until
+        /// the room selector's caches are warm. Asks Core the per-tile questions the Shadow Raid
+        /// selector asks of every candidate - strict room verdict, entrance path distance, entrance
+        /// reachability, the cached halves of its per-tile cost - for at most two tiles a pass, in
+        /// the selector's tile order and against the same validated entrance set, so
+        /// Prepare.Room ranks from cached verdicts instead of probing every tile cold on the
+        /// landing frame. Only a validated set is warmed: Core drops every tile verdict once a
+        /// provisional set validates. A new dungeon or a changed entrance set (Core's anchor
+        /// refresh drops the verdicts too) restarts the cursor. The set is re-resolved once per
+        /// pass so a refreshed one can never seed a verdict from the old anchors; that one list
+        /// copy is the warm-up's only allocation and stops when it completes.
+        /// </summary>
+        private static void AdvanceMarkerWarmup()
+        {
+            if (_markerWarmComplete || Time.unscaledTime < _nextMarkerWarmAttemptAt)
+                return;
+
+            RoundManager round = RoundManager.Instance;
+            StartOfRound start = StartOfRound.Instance;
+            if (round == null || start == null || !round.dungeonCompletedGenerating
+                || start.inShipPhase || start.shipIsLeaving || round.dungeonGenerator == null)
+                return;
+            DunGen.Dungeon dungeon = round.dungeonGenerator.Generator?.CurrentDungeon;
+            if (dungeon == null || dungeon.AllTiles == null || dungeon.AllTiles.Count == 0)
+                return;
+            if (!MarkerWarmDeferral.TryRun(ContractRuntimeFrameBudget.Shared, Time.frameCount))
+                return;
+
+            var tiles = dungeon.AllTiles;
+            int frame = Time.frameCount;
+            long passStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                List<Vector3> entrances = InteriorAnchorService.GetInteriorEntrancePositions();
+                if (!InteriorAnchorService.AreEntranceAnchorsValidated)
+                {
+                    _markerWarmEntrances = null;
+                    _nextMarkerWarmAttemptAt = Time.unscaledTime + 0.5f;
+                    return;
+                }
+                if (_markerWarmDungeon != dungeon || _markerWarmTileCount != tiles.Count
+                    || !SameEntranceSet(_markerWarmEntrances, entrances))
+                {
+                    _markerWarmDungeon = dungeon;
+                    _markerWarmTileCount = tiles.Count;
+                    _markerWarmEntrances = entrances;
+                    _markerWarmCursor = 0;
+                }
+
+                for (int warmed = 0; warmed < MarkerWarmTilesPerPass && _markerWarmCursor < tiles.Count;)
+                {
+                    DunGen.Tile tile = tiles[_markerWarmCursor++];
+                    // The selector's own candidate filter: excluded tiles are never asked about.
+                    if (tile == null || InteriorAnchorService.IsTileExcludedFromPlacement(tile))
+                        continue;
+
+                    using (new MoonContractTimingScope("ShadowRaid.Markers.Warm.Tile"))
+                    {
+                        Y4NGZCompany.Facility.Interior.Placement.TileRoomClassifierRuntime.Classify(tile, strictShape: true);
+                        InteriorAnchorService.EstimateTileEntrancePathDistance(tile, _markerWarmEntrances);
+                        InteriorAnchorService.IsTileReachableFromEntrance(tile, _markerWarmEntrances);
+                    }
+                    warmed++;
+                    // A second tile only while the frame still has contract headroom.
+                    if (ContractRuntimeFrameBudget.Shared.Spent(frame) + ContractRuntimeFrameBudget.ElapsedMilliseconds(passStart)
+                        >= ContractRuntimeFrameBudget.FrameBudgetMilliseconds)
+                        break;
+                }
+
+                if (_markerWarmCursor >= tiles.Count)
+                {
+                    _markerWarmComplete = true;
+                    // The room preparation waited on this; it may run on the next pass.
+                    _nextMarkerPreparationAt = 0f;
+                }
+            }
+            finally
+            {
+                ContractRuntimeFrameBudget.Shared.Charge(frame, ContractRuntimeFrameBudget.ElapsedMilliseconds(passStart));
+            }
+        }
+
+        private static void ResetMarkerWarmup()
+        {
+            _markerWarmDungeon = null;
+            _markerWarmTileCount = 0;
+            _markerWarmEntrances = null;
+            _markerWarmCursor = 0;
+            _markerWarmComplete = false;
+            _nextMarkerWarmAttemptAt = 0f;
+            MarkerWarmDeferral.Reset();
+        }
+
+        /// <summary>Order-insensitive, like Core's own anchor-set comparison (1 cm tolerance).</summary>
+        private static bool SameEntranceSet(List<Vector3> a, List<Vector3> b)
+        {
+            if (a == null || b == null || a.Count != b.Count)
+                return false;
+            for (int i = 0; i < a.Count; i++)
+            {
+                bool found = false;
+                for (int j = 0; j < b.Count && !found; j++)
+                    found = (a[i] - b[j]).sqrMagnitude <= 0.0001f;
+                if (!found)
+                    return false;
+            }
+            return true;
+        }
+
+        private static void ClearObjectiveMarkerState()
+        {
+            _cachedSelection = default;
+            _cachedApproaches = null;
+            _hasCachedPlacement = false;
+            _cachedAuthoredContainers = null;
+            _markerStatePrepared = false;
+            _markerDungeonHash = 0;
+            _markerAnchorCount = 0;
+            _nextRoomPreparationRetryAt = 0f;
+            _nextAuthoredPreparationRetryAt = 0f;
+        }
+
         internal static void AddObjectiveMarkers(List<MoonContractObjectiveMarker> markers)
         {
             if (markers == null)
                 return;
-            if (!TryGetPlacement(out InteriorTileSelection selection, out List<InteriorApproachAnchor> approaches, emitLog: false))
-                return;
-
-            markers.Add(new MoonContractObjectiveMarker
+            // Only settled state. A missing room must not hide independently live objectives.
+            using (new MoonContractTimingScope("ShadowRaid.Markers.Room"))
             {
-                Key = "shadow-raid:room",
-                IsArea = true,
-                Label = "SHADOW RAID ROOM",
-                Position = selection.FloorPosition + Vector3.up * 0.85f,
-                Radius = 1.75f,
-                ColorKind = 1,
-                IsComplete = false,
-            });
+                if (_hasCachedPlacement && _cachedSelection.Tile != null)
+                {
+                    markers.Add(new MoonContractObjectiveMarker
+                    {
+                        Key = "shadow-raid:room",
+                        IsArea = true,
+                        Label = "SHADOW RAID ROOM",
+                        Position = _cachedSelection.FloorPosition + Vector3.up * 0.85f,
+                        Radius = 1.75f,
+                        ColorKind = 1,
+                        IsComplete = false,
+                    });
+                }
+            }
 
+            long cratesStart = MoonContractTimingScope.Timestamp();
             List<BreachContainerController> activeContainers = BreachContainerController.GetActiveContainersSnapshot();
             if (activeContainers.Count > 0)
             {
@@ -613,19 +1003,18 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     });
                 }
             }
-            else if (AuthoredInteriorPlacementStore.TryResolvePoses(
-                         AuthoredInteriorPlacementKinds.BlacksiteContainer,
-                         out List<AuthoredInteriorPlacementPose> canonicalContainers)
-                     && canonicalContainers.Count > 0)
+            MoonContractTimingScope.Record("ShadowRaid.Markers.Crates", cratesStart);
+            using (new MoonContractTimingScope("ShadowRaid.Markers.Authored"))
             {
-                for (int i = 0; i < canonicalContainers.Count; i++)
+                for (int i = 0; activeContainers.Count == 0 && _cachedAuthoredContainers != null
+                    && i < _cachedAuthoredContainers.Count; i++)
                 {
                     markers.Add(new MoonContractObjectiveMarker
                     {
                         IsArea = true,
                         Key = $"shadow-raid:placement:{i}",
                         Label = $"SHADOW RAID PLACEMENT {i + 1}",
-                        Position = canonicalContainers[i].WorldPosition + Vector3.up * 0.2f,
+                        Position = _cachedAuthoredContainers[i].WorldPosition + Vector3.up * 0.2f,
                         Radius = 1.2f,
                         ColorKind = 0,
                         IsComplete = false,
@@ -633,6 +1022,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 }
             }
 
+            using var drillTiming = new MoonContractTimingScope("ShadowRaid.Markers.Drills");
             BreachDrillItem drill = FindActiveDrill();
             if (drill != null)
             {
@@ -649,38 +1039,66 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
         }
 
-        private static bool TrySpawnPrototype()
+        /// <summary>
+        /// One placement pass. #1498: no pass does more than one unit of the container and reward
+        /// work - a scan slice, one container's finalize, one container's spawn, or one cache - and
+        /// <paramref name="staged"/> asks for the next unit on the next frame.
+        /// </summary>
+        private static bool TrySpawnPrototype(out bool staged)
         {
+            staged = false;
             List<AuthoredInteriorPlacementPose> canonicalContainers = null;
-            bool hasCanonicalContainers = AuthoredInteriorPlacementStore.TryResolvePoses(
-                AuthoredInteriorPlacementKinds.BlacksiteContainer,
-                out canonicalContainers) && canonicalContainers.Count > 0;
-            if (!hasCanonicalContainers && !_loggedNoAuthoredContainerMatch)
+            bool hasCanonicalContainers = false;
+            // #1498: a staged pass only continues the unit in flight; the authored-pose resolve
+            // and the room pick ran on the pass that started the batch, as they did when the whole
+            // batch was one call. Authored containers are never staged, so a staged container
+            // pass always continues the procedural batch.
+            if (!_stagedPlacementPending)
             {
-                _loggedNoAuthoredContainerMatch = true;
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] No authored Shadow Raid container placement matched this generated interior. Falling back to procedural container placement.");
-            }
+                // #1498: the marker prepare step settled the authored poses and the room; a
+                // pass before it settles waits for the next tick instead of resolving here.
+                if (!_markerStatePrepared)
+                    return false;
+                canonicalContainers = _cachedAuthoredContainers;
+                hasCanonicalContainers = canonicalContainers != null && canonicalContainers.Count > 0;
+                if (!hasCanonicalContainers && !_loggedNoAuthoredContainerMatch)
+                {
+                    _loggedNoAuthoredContainerMatch = true;
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] No authored Shadow Raid container placement matched this generated interior. Falling back to procedural container placement.");
+                }
 
-            if (TryGetPlacement(out InteriorTileSelection selection, out List<InteriorApproachAnchor> approaches, emitLog: true))
-            {
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.ShadowRaid] Chosen Shadow Raid room '{selection.TileName}' with {approaches.Count} approach(s) at center {FormatVector(selection.FloorPosition)}.");
-            }
-            else if (hasCanonicalContainers)
-            {
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.ShadowRaid] Spawning from {canonicalContainers.Count} resolved authored container pose(s); room marker selection was unavailable.");
+                InteriorTileSelection selection = _cachedSelection;
+                List<InteriorApproachAnchor> approaches = _cachedApproaches;
+                if (_hasCachedPlacement && selection.Tile != null)
+                {
+                    ContractsBootstrap.Log?.LogInfo(
+                        $"[MoonContracts.ShadowRaid] Chosen Shadow Raid room '{selection.TileName}' with {approaches.Count} approach(s) at center {FormatVector(selection.FloorPosition)}.");
+                }
+                else if (hasCanonicalContainers)
+                {
+                    ContractsBootstrap.Log?.LogInfo(
+                        $"[MoonContracts.ShadowRaid] Spawning from {canonicalContainers.Count} resolved authored container pose(s); room marker selection was unavailable.");
+                }
             }
 
             bool progressed = false;
             if (!_containersSpawned)
             {
+                bool containersStaged = false;
                 int spawnedContainers = hasCanonicalContainers
                     ? SpawnContainers(canonicalContainers)
-                    : SpawnContainersProcedurally();
+                    : SpawnContainersProcedurally(out containersStaged);
                 _containersSpawned = spawnedContainers > 0;
                 progressed |= _containersSpawned;
-                if (!_containersSpawned)
+                if (_containersSpawned)
+                {
+                    // #1498: the reward stage starts on the next pass, never on one that spawned a container.
+                    staged = true;
+                    return progressed;
+                }
+
+                staged = containersStaged;
+                if (!containersStaged)
                     ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] No Shadow Raid containers were spawned this attempt; will retry while the contract is active.");
             }
 
@@ -691,9 +1109,10 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             // March's own containers still empty.
             if (!_rewardSpawned && _containersSpawned)
             {
-                _rewardSpawned = SpawnRewardPropsInsideContainers();
+                _rewardSpawned = SpawnRewardPropsInsideContainers(out bool rewardsStaged);
                 progressed |= _rewardSpawned;
-                if (!_rewardSpawned)
+                staged = rewardsStaged;
+                if (!_rewardSpawned && !rewardsStaged)
                     ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Shadow Raid container cache prop was not spawned this attempt; will retry while the contract is active.");
             }
 
@@ -789,9 +1208,16 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                 if (_dropshipLandMethod == null)
                     _dropshipLandMethod = AccessTools.Method(typeof(ItemDropship), "LandShipOnServer");
 
-                _dropshipLandMethod?.Invoke(dropship, null);
+                bool landRequested = _dropshipLandMethod != null;
+                if (landRequested)
+                    _dropshipLandMethod.Invoke(dropship, null);
+                else
+                    MoonContractState.WarnItemDropshipMemberMissing(
+                        "LandShipOnServer", "the Shadow Raid drill is queued in the terminal order but the dropship is not called; the drill arrives only if a dropship lands for another order");
+
                 _drillQueuedInVanillaDropship = true;
-                ContractsBootstrap.Log?.LogInfo("[MoonContracts.ShadowRaid] Shadow Raid drill dropship delivery requested through vanilla cargo; will spawn on door open.");
+                if (landRequested)
+                    ContractsBootstrap.Log?.LogInfo("[MoonContracts.ShadowRaid] Shadow Raid drill dropship delivery requested through vanilla cargo; will spawn on door open.");
             }
             catch (Exception e)
             {
@@ -1060,7 +1486,11 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
                     _dropshipItemsToDeliverField = AccessTools.Field(typeof(ItemDropship), "itemsToDeliver");
 
                 if (_dropshipItemsToDeliverField == null)
+                {
+                    MoonContractState.WarnItemDropshipMemberMissing(
+                        "itemsToDeliver", "the Shadow Raid drill cannot be added to the active dropship delivery");
                     return false;
+                }
 
                 var itemsToDeliver = _dropshipItemsToDeliverField.GetValue(dropship) as List<int>;
                 if (itemsToDeliver == null)
@@ -1194,7 +1624,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
 
         private static bool TryGetPlacement(out InteriorTileSelection selection, out List<InteriorApproachAnchor> approaches, bool emitLog)
         {
-            if (_hasCachedPlacement && _cachedApproaches != null)
+            if (_hasCachedPlacement && _cachedApproaches != null && _cachedSelection.Tile != null)
             {
                 selection = _cachedSelection;
                 approaches = _cachedApproaches;
@@ -1236,13 +1666,28 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             int spawned = 0;
             for (int i = 0; i < selectedContainers.Count; i++)
             {
+                using var timing = new MoonContractTimingScope("ShadowRaid.Place.Spawn.Container");
                 AuthoredInteriorPlacementPose pose = selectedContainers[i];
                 BlacksiteContainerPlacementMetadata metadata =
                     AuthoredInteriorPlacementMetadata.ReadContainer(pose.Record?.metadataJson);
                 string containerSize = BreachContainerController.NormalizeContainerSizeName(metadata.containerSize);
                 Vector3 spawnPosition = pose.WorldPosition;
                 Quaternion spawnRotation = Quaternion.Euler(0f, pose.WorldRotation.eulerAngles.y, 0f);
-                if (!InteriorInjectionService.TrySpawnPrefabInstance(containerPrefab, spawnPosition, spawnRotation, out NetworkObject spawnedObject))
+                NetworkObject spawnedObject;
+                bool spawnedInstance;
+                // #1498 B5: the host builds the authored size's visual once (no deferral: the
+                // authored containers still spawn together in this pass).
+                BreachContainerController.BeginHostSpawn(containerSize, deferRuntimeParts: false);
+                try
+                {
+                    spawnedInstance = InteriorInjectionService.TrySpawnPrefabInstance(
+                        containerPrefab, spawnPosition, spawnRotation, out spawnedObject, ContainerSpawnStepNames);
+                }
+                finally
+                {
+                    BreachContainerController.EndHostSpawn();
+                }
+                if (!spawnedInstance)
                 {
                     AuthoredPlacementRoundReport.RecordResolvedButUnused(
                         pose.Record,
@@ -1281,10 +1726,17 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         /// spawns; a failed spawn rolls the claim back. Sizes are chosen by the placer (medium
         /// preferred, downgrading to small only when medium cannot fit; large stays
         /// authored-only) and applied through the same ConfigureRuntime/ApplyContainerSize path
-        /// the authored spawns use.
+        /// the authored spawns use. #1498: the resolved placements spawn one per pass, in
+        /// placement order, from the pass after the search ends; the method returns 0 with
+        /// <paramref name="staged"/> true while a finalize or a spawn is still due, so the contract
+        /// stays uninitialized until every resolved container is spawned.
         /// </summary>
-        private static int SpawnContainersProcedurally()
+        private static int SpawnContainersProcedurally(out bool staged)
         {
+            staged = false;
+            if (_proceduralSpawnBatch != null)
+                return ContinueProceduralSpawnBatch(out staged);
+
             if (Time.time < _nextProceduralContainerSearchAt)
                 return 0;
 
@@ -1295,54 +1747,124 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
 
             int targetCount = ResolveContainerCountForCurrentMoon(int.MaxValue);
-            var placements = new List<BreachContainerPlacement>();
-            if (!BreachContainerPlacer.TryResolveBudgeted(targetCount, placements, out bool scanComplete))
+            List<BreachContainerPlacement> placements = ResolvedPlacementScratch;
+            placements.Clear();
+            // #1498 B5: the scan phase also prepares one pooled visual per procedural size, each on
+            // a pass of its own, so the spawns adopt a prepared visual on warm materials.
+            bool warmedVisual;
+            using (new MoonContractTimingScope("ShadowRaid.Place.Warm.Visual"))
+                warmedVisual = BreachContainerController.WarmPooledVisual("medium")
+                               || BreachContainerController.WarmPooledVisual("small");
+            if (warmedVisual)
             {
-                // A still-in-flight scan resumes on the next 1.5 s spawn tick; only a completed
-                // scan that produced nothing backs off. The full scan is physics-heavy and a
-                // facility with no fitting room will not grow one in 1.5 seconds, so back off
-                // well past the room-spawn retry cadence.
-                if (!scanComplete)
-                    return 0;
-
-                _nextProceduralContainerSearchAt = Time.time + 30f;
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Procedural container search found no valid placement this attempt; next search in 30s.");
+                staged = true;
                 return 0;
             }
 
-            int spawned = 0;
-            for (int i = 0; i < placements.Count; i++)
+            if (!BreachContainerPlacer.TryResolveBudgeted(targetCount, placements, out bool scanComplete))
             {
-                BreachContainerPlacement placement = placements[i];
-                if (!InteriorInjectionService.TrySpawnPrefabInstance(containerPrefab, placement.Position, placement.Rotation, out NetworkObject spawnedObject))
+                // A still-in-flight search resumes on the next pass: a scan slice on the next 1.5 s
+                // spawn tick, a container finalize (#1498) on the next frame. Only a completed
+                // search that produced nothing backs off. The full scan is physics-heavy and a
+                // facility with no fitting room will not grow one in 1.5 seconds, so back off
+                // well past the room-spawn retry cadence.
+                if (!scanComplete)
                 {
-                    BreachContainerPlacer.ReleaseReservation(placement);
-                    ContractsBootstrap.Log?.LogWarning(
-                        $"[MoonContracts.ShadowRaid] Procedural Shadow Raid container spawn failed in '{placement.TileName}'; reservation released.");
-                    continue;
+                    staged = BreachContainerPlacer.IsFinalizing;
+                    return 0;
                 }
 
-                GameObject containerObject = spawnedObject != null ? spawnedObject.gameObject : null;
-                if (containerObject != null)
-                {
-                    containerObject.SetActive(true);
-                    var container = containerObject.GetComponent<BreachContainerController>();
-                    if (container != null)
-                        container.ConfigureRuntime(placement.SizeName);
-
-                    // #949 S11H U1: see SpawnContainers.
-                    TrackSpawnedObject(spawnedObject, ShadowRaidObjectKind.Container);
-                    if (spawnedObject != null)
-                        PlacedContainerIdsThisRound.Add(spawnedObject.NetworkObjectId);
-                }
-
-                spawned++;
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.ShadowRaid] Spawned procedural Shadow Raid container {spawned}/{placements.Count} size={placement.SizeName} tile='{placement.TileName}' score={placement.Score:0.0} at {FormatVector(placement.Position)}.");
+                _nextProceduralContainerSearchAt = Time.time + 30f;
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.ShadowRaid] Procedural container search found no valid placement this attempt; next search in 30s (search {BreachContainerPlacer.LastSearchCounts}).");
+                return 0;
             }
 
+            // #1498: the pass that finalized the last container spawns nothing; the containers
+            // spawn one per pass from the next one.
+            _proceduralSpawnBatch = new ProceduralSpawnBatch(
+                new List<BreachContainerPlacement>(placements),
+                containerPrefab,
+                CurrentDungeon(),
+                BreachContainerPlacer.LastSearchCounts);
+            placements.Clear();
+            staged = true;
+            return 0;
+        }
+
+        /// <summary>
+        /// #1498: one pass of the procedural spawn batch - the next resolved placement is spawned,
+        /// or its claim released when the spawn fails. The batch's spawn count comes back once its
+        /// last placement is handled; until then the method returns 0 with
+        /// <paramref name="staged"/> true.
+        /// </summary>
+        private static int ContinueProceduralSpawnBatch(out bool staged)
+        {
+            staged = false;
+            ProceduralSpawnBatch batch = _proceduralSpawnBatch;
+            // #1498: placements resolved in a dungeon that has since been regenerated or unloaded
+            // would spawn at the old coordinates, so their claims go back unspawned. A batch that
+            // spawned nothing is dropped and the next attempt runs the normal path (authored
+            // poses, then a fresh search) on the current dungeon; one that spawned completes
+            // with what it spawned.
+            DunGen.Dungeon dungeon = CurrentDungeon();
+            if (dungeon == null || !ReferenceEquals(batch.Dungeon, dungeon))
+            {
+                int released = ReleaseUnspawnedPlacements(batch);
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.ShadowRaid] The dungeon changed under the procedural container spawn batch; released {released} unspawned placement(s) after {batch.Spawned} spawn(s).");
+                if (batch.Spawned == 0)
+                {
+                    _proceduralSpawnBatch = null;
+                    return 0;
+                }
+            }
+
+            // #1498 B5: the previous pass's container adds its deferred carving obstacles as this
+            // pass's whole unit, so they never share a pass with the next spawn.
+            BreachContainerController pendingParts = batch.PendingRuntimeParts;
+            batch.PendingRuntimeParts = null;
+            if (pendingParts != null && pendingParts.HasDeferredRuntimeParts)
+            {
+                using (new MoonContractTimingScope("ShadowRaid.Place.Spawn.Container.Finish"))
+                    pendingParts.CompleteDeferredRuntimeParts();
+                staged = true;
+                return 0;
+            }
+
+            if (batch.NextIndex < batch.Placements.Count)
+            {
+                // #1498 B5: a size the pool lacks is prepared on its own pass, before its spawn.
+                bool warmedVisual;
+                using (new MoonContractTimingScope("ShadowRaid.Place.Spawn.Container.Warm"))
+                    warmedVisual = BreachContainerController.WarmPooledVisual(batch.Placements[batch.NextIndex].SizeName);
+                if (warmedVisual)
+                {
+                    staged = true;
+                    return 0;
+                }
+
+                // Advanced before the spawn, so a placement is never attempted twice.
+                BreachContainerPlacement placement = batch.Placements[batch.NextIndex++];
+                using (new MoonContractTimingScope("ShadowRaid.Place.Spawn.Container"))
+                    SpawnProceduralContainer(batch, placement);
+                if (batch.PendingRuntimeParts != null)
+                {
+                    staged = true;
+                    return 0;
+                }
+            }
+
+            if (batch.NextIndex < batch.Placements.Count)
+            {
+                staged = true;
+                return 0;
+            }
+
+            _proceduralSpawnBatch = null;
+            int spawned = batch.Spawned;
             ContractsBootstrap.Log?.LogInfo(
-                $"[MoonContracts.ShadowRaid] Spawned {spawned} procedural Shadow Raid container(s) from {placements.Count} resolved placement(s).");
+                $"[MoonContracts.ShadowRaid] Spawned {spawned} procedural Shadow Raid container(s) from {batch.Placements.Count} resolved placement(s); search {batch.SearchCounts}.");
             // Placements resolved but every networked spawn failed: without the backoff this
             // exit would re-run the physics-heavy scan on every 1.5 s spawn tick.
             if (spawned == 0)
@@ -1350,78 +1872,234 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return spawned;
         }
 
-        private static bool SpawnRewardPropsInsideContainers()
+        /// <summary>
+        /// #1498: gives back the claims of the batch's placements not yet handed to a spawn and
+        /// marks them consumed. Returns how many were released.
+        /// </summary>
+        private static int ReleaseUnspawnedPlacements(ProceduralSpawnBatch batch)
         {
-            if (!BreachHardDriveItemRegistry.TryGet(out Item hardDriveItem))
+            int released = 0;
+            for (; batch.NextIndex < batch.Placements.Count; batch.NextIndex++)
             {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Failed to resolve the Shadow Raid hard drive item.");
-                return false;
+                BreachContainerPlacer.ReleaseReservation(batch.Placements[batch.NextIndex]);
+                released++;
             }
 
-            // #949 S11H U1: this round's placement result, not the global snapshot.
-            List<BreachContainerController> containers = ResolveRewardCandidateContainers();
-            if (containers.Count == 0)
+            return released;
+        }
+
+        private static DunGen.Dungeon CurrentDungeon()
+        {
+            return RoundManager.Instance?.dungeonGenerator?.Generator?.CurrentDungeon;
+        }
+
+        /// <summary>
+        /// Spawns one resolved placement. #1498: exception-safe, because the batch hands one
+        /// placement per pass and a throw must not strand it: a container whose spawn or setup
+        /// throws is discarded (despawned if it reached the network), its claim released, and it
+        /// counts as a failed spawn.
+        /// </summary>
+        private static void SpawnProceduralContainer(ProceduralSpawnBatch batch, BreachContainerPlacement placement)
+        {
+            NetworkObject spawnedObject = null;
+            try
             {
-                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.ShadowRaid] Cannot spawn Shadow Raid loot because round {ShadowRaidRoundRegistry.CurrentRound} has no live container of its own (placed={PlacedContainerIdsThisRound.Count}).");
-                return false;
-            }
-
-            int objectiveIndex = SelectObjectiveContainerIndex(containers.Count);
-            Item goldBarItem = ResolveGoldBarItem();
-            if (containers.Count > 1 && goldBarItem == null)
-            {
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Cannot configure non-objective embedded caches because the Gold bar item was not found.");
-                return false;
-            }
-
-            int spawned = 0;
-            bool hardDriveConfigured = false;
-            bool allCachesConfigured = true;
-            for (int i = 0; i < containers.Count; i++)
-            {
-                BreachContainerController container = containers[i];
-                if (container == null)
-                    continue;
-
-                ShadowRaidCargoCrate crate = container.EnsureEmbeddedCacheServer(out NetworkObject cacheNetworkObject);
-                if (crate == null)
-                    continue;
-
-                // #949 S11H U1
-                TrackSpawnedObject(cacheNetworkObject, ShadowRaidObjectKind.Crate);
-
-                bool objectiveContainer = i == objectiveIndex;
-                Item containedItem = objectiveContainer
-                    ? hardDriveItem
-                    : goldBarItem;
-                bool configured = false;
-                if (crate != null && containedItem != null)
+                bool spawnedInstance;
+                // #1498 B5: the host builds the placement's size and shell once and leaves the
+                // carving obstacles to the batch's next pass.
+                BreachContainerController.BeginHostSpawn(placement.SizeName, deferRuntimeParts: true);
+                try
                 {
-                    configured = crate.ConfigureContainedItemServer(containedItem, objectiveContainer);
-                    if (objectiveContainer && configured)
+                    spawnedInstance = InteriorInjectionService.TrySpawnPrefabInstance(
+                        batch.Prefab, placement.Position, placement.Rotation, out spawnedObject, ContainerSpawnStepNames);
+                    GameObject spawnedContainer = spawnedInstance && spawnedObject != null ? spawnedObject.gameObject : null;
+                    if (spawnedContainer != null)
                     {
-                        hardDriveConfigured = true;
-                        // #949 S11H U1: the drive is spawned inside the crate, so this is the
-                        // first frame the host knows its id. Only the objective drive is
-                        // tracked: the non-objective caches hold vanilla scrap, which the game
-                        // owns and the round reset has no business despawning.
-                        TrackConfiguredDrive(crate);
+                        spawnedContainer.SetActive(true);
+                        var configured = spawnedContainer.GetComponent<BreachContainerController>();
+                        if (configured != null)
+                        {
+                            configured.ConfigureRuntime(placement.SizeName);
+                            if (configured.HasDeferredRuntimeParts)
+                                batch.PendingRuntimeParts = configured;
+                        }
                     }
                 }
-                if (!configured)
-                    allCachesConfigured = false;
+                finally
+                {
+                    BreachContainerController.EndHostSpawn();
+                }
+                if (!spawnedInstance)
+                {
+                    BreachContainerPlacer.ReleaseReservation(placement);
+                    ContractsBootstrap.Log?.LogWarning(
+                        $"[MoonContracts.ShadowRaid] Procedural Shadow Raid container spawn failed in '{placement.TileName}'; reservation released.");
+                    return;
+                }
 
-                spawned++;
-                ContractsBootstrap.Log?.LogInfo(
-                    $"[MoonContracts.ShadowRaid] Configured embedded military cache in Shadow Raid container {i + 1} with {(objectiveContainer ? "hard drive" : "Gold bar")} (configured={configured}) at {FormatVector(crate.transform.position)}.");
+                GameObject containerObject = spawnedObject != null ? spawnedObject.gameObject : null;
+                if (containerObject != null)
+                {
+                    // #949 S11H U1: see SpawnContainers.
+                    TrackSpawnedObject(spawnedObject, ShadowRaidObjectKind.Container);
+                    if (spawnedObject != null)
+                        PlacedContainerIdsThisRound.Add(spawnedObject.NetworkObjectId);
+                }
+            }
+            catch (Exception e)
+            {
+                MoonContractCatchReporter.Report(
+                    "shadow-raid-procedural-container-spawn",
+                    $"[MoonContracts.ShadowRaid] Procedural Shadow Raid container spawn threw in '{placement.TileName}'; container discarded, reservation released",
+                    e,
+                    includeStackOnFirst: true);
+                batch.PendingRuntimeParts = null;
+                DiscardFailedContainer(spawnedObject);
+                BreachContainerPlacer.ReleaseReservation(placement);
+                return;
             }
 
-            if (!hardDriveConfigured)
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Embedded military cache props were prepared, but the objective hard drive was not configured.");
-            if (!allCachesConfigured)
-                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] One or more embedded military caches did not receive their required contained item.");
+            batch.Spawned++;
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.ShadowRaid] Spawned procedural Shadow Raid container {batch.Spawned}/{batch.Placements.Count} size={placement.SizeName} tile='{placement.TileName}' score={placement.Score:0.0} at {FormatVector(placement.Position)}.");
+        }
 
-            return spawned > 0 && hardDriveConfigured && allCachesConfigured;
+        /// <summary>
+        /// #1498: removes a container whose spawn or setup threw, so no half-configured container
+        /// stands in the world without its claim. Its id may already sit in the round's lists;
+        /// both read liveness, so a despawned entry is skipped there.
+        /// </summary>
+        private static void DiscardFailedContainer(NetworkObject spawnedObject)
+        {
+            if (spawnedObject == null)
+                return;
+
+            try
+            {
+                if (spawnedObject.IsSpawned)
+                    spawnedObject.Despawn(destroy: true);
+                else
+                    UnityEngine.Object.Destroy(spawnedObject.gameObject);
+            }
+            catch (Exception e)
+            {
+                MoonContractCatchReporter.Report(
+                    "shadow-raid-procedural-container-discard",
+                    "[MoonContracts.ShadowRaid] Discarding a failed procedural Shadow Raid container threw",
+                    e);
+            }
+        }
+
+        /// <summary>
+        /// #1498: one pass of the reward stage. The first pass resolves this round's containers,
+        /// the objective index and the items exactly as the one-call stage did; every pass then
+        /// stocks one container's embedded cache, in placement order. While containers remain
+        /// the method returns false with <paramref name="staged"/> true; the last pass returns the
+        /// stage's verdict, and a failed stage starts a fresh batch on the next attempt.
+        /// </summary>
+        private static bool SpawnRewardPropsInsideContainers(out bool staged)
+        {
+            using var timing = new MoonContractTimingScope("ShadowRaid.Place.Rewards");
+            staged = false;
+            // #1498: a batch begun in another dungeon is rebuilt from this round's live containers
+            // (the caches already stocked are ensured, not stocked twice).
+            if (_rewardBatch != null && !ReferenceEquals(_rewardBatch.Dungeon, CurrentDungeon()))
+                _rewardBatch = null;
+            if (_rewardBatch == null)
+            {
+                if (!BreachHardDriveItemRegistry.TryGet(out Item hardDriveItem))
+                {
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Failed to resolve the Shadow Raid hard drive item.");
+                    return false;
+                }
+
+                // #949 S11H U1: this round's placement result, not the global snapshot.
+                List<BreachContainerController> containers = ResolveRewardCandidateContainers();
+                if (containers.Count == 0)
+                {
+                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts.ShadowRaid] Cannot spawn Shadow Raid loot because round {ShadowRaidRoundRegistry.CurrentRound} has no live container of its own (placed={PlacedContainerIdsThisRound.Count}).");
+                    return false;
+                }
+
+                int objectiveIndex = SelectObjectiveContainerIndex(containers.Count);
+                List<ContainerLootChoice> loot = ResolveContainerLoot();
+                if (containers.Count > 1 && loot.Count == 0)
+                    return false;
+                _rewardBatch = new RewardBatch(containers, objectiveIndex, hardDriveItem, loot, CurrentDungeon());
+            }
+
+            RewardBatch batch = _rewardBatch;
+            if (!StockEmbeddedCache(batch, batch.NextIndex))
+            {
+                staged = true;
+                return false;
+            }
+            // Advanced after the cache, so a throw retries this container; the cache and its item
+            // are ensured, which every retry of the one-call stage relied on as well.
+            batch.NextIndex++;
+            if (batch.NextIndex < batch.Containers.Count)
+            {
+                staged = true;
+                return false;
+            }
+
+            _rewardBatch = null;
+            if (!batch.HardDriveConfigured)
+                ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Embedded military cache props were prepared, but the objective hard drive was not configured.");
+
+            return batch.Stocked > 0 && batch.HardDriveConfigured;
+        }
+
+        /// <summary>#1498: the one-call reward loop's body for container <paramref name="index"/> of the batch.</summary>
+        private static bool StockEmbeddedCache(RewardBatch batch, int index)
+        {
+            BreachContainerController container = batch.Containers[index];
+            if (container == null)
+                return false;
+
+            ShadowRaidCargoCrate crate;
+            NetworkObject cacheNetworkObject;
+            using (new MoonContractTimingScope("ShadowRaid.Place.Spawn.Cache"))
+                crate = container.EnsureEmbeddedCacheServer(out cacheNetworkObject);
+            if (crate == null)
+                return false;
+
+            // #949 S11H U1
+            TrackSpawnedObject(cacheNetworkObject, ShadowRaidObjectKind.Crate);
+
+            bool objectiveContainer = index == batch.ObjectiveIndex;
+            Item containedItem = objectiveContainer
+                ? batch.HardDriveItem
+                : batch.Loot[index].Item;
+            bool configured = false;
+            if (crate != null && containedItem != null)
+            {
+                using (new MoonContractTimingScope("ShadowRaid.Place.Spawn.Item"))
+                    configured = objectiveContainer
+                        ? crate.ConfigureContainedItemServer(containedItem, objectiveHardDrive: true)
+                        : crate.ConfigureContainedLootServer(containedItem, batch.Loot[index].Count, container);
+                if (objectiveContainer && configured)
+                {
+                    batch.HardDriveConfigured = true;
+                    // #949 S11H U1: the drive is spawned inside the crate, so this is the
+                    // first frame the host knows its id. Only the objective drive is
+                    // tracked: the non-objective caches hold vanilla scrap, which the game
+                    // owns and the round reset has no business despawning.
+                    TrackConfiguredDrive(crate);
+                }
+            }
+            if (!configured)
+                return false;
+            StockedContainers[container.NetworkId] = container;
+            ContainerEncounters.Stock(container.NetworkId, objectiveContainer);
+            if (container.IsOpen)
+                ContainerEncounters.Open(container.NetworkId);
+            ResolveContainerEncounter(container.NetworkId);
+
+            batch.Stocked++;
+            ContractsBootstrap.Log?.LogInfo(
+                $"[MoonContracts.ShadowRaid] Configured embedded military cache in Shadow Raid container {index + 1} with '{containedItem.itemName}' (configured={configured}) at {FormatVector(crate.transform.position)}.");
+            return true;
         }
 
         /// <summary>
@@ -1476,6 +2154,65 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             }
 
             TrackSpawnedObject(driveObject, ShadowRaidObjectKind.Drive);
+        }
+
+        /// <summary>#1498: resolved procedural placements awaiting their spawn, one per pass, in placement order.</summary>
+        private sealed class ProceduralSpawnBatch
+        {
+            internal readonly List<BreachContainerPlacement> Placements;
+            internal readonly GameObject Prefab;
+
+            /// <summary>The dungeon the placements were resolved in; a batch outliving it spawns nothing more.</summary>
+            internal readonly DunGen.Dungeon Dungeon;
+            internal readonly string SearchCounts;
+            internal int NextIndex;
+            internal int Spawned;
+            // #1498 B5: the container spawned on the last pass whose shell and carve are still due.
+            internal BreachContainerController PendingRuntimeParts;
+
+            internal ProceduralSpawnBatch(List<BreachContainerPlacement> placements, GameObject prefab, DunGen.Dungeon dungeon, string searchCounts)
+            {
+                Placements = placements;
+                Prefab = prefab;
+                Dungeon = dungeon;
+                SearchCounts = searchCounts;
+            }
+        }
+
+        /// <summary>
+        /// #1498: the reward stage in flight. Its containers, objective index and items are
+        /// resolved once, when it starts, so every cache is stocked against the choice the
+        /// one-call stage made.
+        /// </summary>
+        private sealed class RewardBatch
+        {
+            internal readonly List<BreachContainerController> Containers;
+            internal readonly int ObjectiveIndex;
+            internal readonly Item HardDriveItem;
+            internal readonly ContainerLootChoice[] Loot;
+
+            /// <summary>The dungeon current when the stage started; a batch outliving it is rebuilt.</summary>
+            internal readonly DunGen.Dungeon Dungeon;
+            internal int NextIndex;
+            internal int Stocked;
+            internal bool HardDriveConfigured;
+
+            internal RewardBatch(List<BreachContainerController> containers, int objectiveIndex, Item hardDriveItem, List<ContainerLootChoice> loot, DunGen.Dungeon dungeon)
+            {
+                Containers = containers;
+                ObjectiveIndex = objectiveIndex;
+                HardDriveItem = hardDriveItem;
+                Loot = new ContainerLootChoice[containers.Count];
+                var weights = new List<WeightedLootEntry>(loot.Count);
+                foreach (ContainerLootChoice choice in loot)
+                    weights.Add(new WeightedLootEntry(choice.Item.itemName, choice.Weight, choice.Count));
+                for (int i = 0; i < containers.Count; i++)
+                {
+                    if (i == objectiveIndex) continue;
+                    Loot[i] = loot[WeightedLootPool.PickIndex(weights, UnityEngine.Random.value)];
+                }
+                Dungeon = dungeon;
+            }
         }
 
         private static List<AuthoredInteriorPlacementPose> SelectAuthoredContainerPoses(List<AuthoredInteriorPlacementPose> authoredContainers)
@@ -1555,6 +2292,44 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             return seed;
         }
 
+        private readonly struct ContainerLootChoice
+        {
+            internal readonly Item Item;
+            internal readonly int Weight;
+            internal readonly int Count;
+            internal ContainerLootChoice(Item item, int weight, int count)
+            {
+                Item = item;
+                Weight = weight;
+                Count = count;
+            }
+        }
+
+        private static List<ContainerLootChoice> ResolveContainerLoot()
+        {
+            var choices = new List<ContainerLootChoice>();
+            var items = StartOfRound.Instance?.allItemsList?.itemsList;
+            foreach (WeightedLootEntry entry in ContractsBootstrap.ShadowRaidBalance
+                .GetContainerLootEntries(MoonContractState.GetCurrentRiskTier().ToString()))
+            {
+                Item resolved = items?.FirstOrDefault(item => IsSpawnableItem(item)
+                    && string.Equals(item.itemName, entry.Name, StringComparison.OrdinalIgnoreCase));
+                if (resolved != null)
+                    choices.Add(new ContainerLootChoice(resolved, entry.Weight, entry.Count));
+                else
+                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts.ShadowRaid] Container loot '{entry.Name}' is not a locally spawnable item.");
+            }
+            if (choices.Count == 0)
+            {
+                Item fallback = ResolveGoldBarItem();
+                if (fallback != null)
+                    choices.Add(new ContainerLootChoice(fallback, 1, 1));
+                else
+                    ContractsBootstrap.Log?.LogWarning("[MoonContracts.ShadowRaid] Container loot has no usable entry or spawnable Gold bar fallback.");
+            }
+            return choices;
+        }
+
         private static Item ResolveGoldBarItem()
         {
             var items = StartOfRound.Instance?.allItemsList?.itemsList;
@@ -1580,6 +2355,7 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
         {
             return item != null
                 && item.spawnPrefab != null
+                && item.spawnPrefab.GetComponent<NetworkObject>() != null
                 && item.spawnPrefab.GetComponent<GrabbableObject>() != null;
         }
 
@@ -1609,19 +2385,23 @@ namespace Y4NGZCompany.Contracts.ShadowRaid
             if (dropship == null)
                 return false;
 
-            try
-            {
-                if (_dropshipDoorsOpenedField == null)
-                    _dropshipDoorsOpenedField = AccessTools.Field(typeof(ItemDropship), "shipDoorsOpened");
+            if (_dropshipDoorsOpenedField == null)
+                _dropshipDoorsOpenedField = AccessTools.Field(typeof(ItemDropship), "shipDoorsOpened");
 
-                return _dropshipDoorsOpenedField != null
-                    && _dropshipDoorsOpenedField.GetValue(dropship) is bool open
-                    && open;
-            }
-            catch
+            if (_dropshipDoorsOpenedField == null)
             {
+                // Polled every 0.5 s: the latch keeps the missing-member line from being rebuilt per poll.
+                if (!_loggedMissingDoorsOpenedField)
+                {
+                    _loggedMissingDoorsOpenedField = true;
+                    MoonContractState.WarnItemDropshipMemberMissing(
+                        "shipDoorsOpened", "Shadow Raid cannot tell when the dropship doors open, so the door-open drill spawn never triggers");
+                }
+
                 return false;
             }
+
+            return _dropshipDoorsOpenedField.GetValue(dropship) is bool open && open;
         }
 
         private static Vector3 GetDropshipItemSpawnPosition(IList<Transform> spawnPositions)

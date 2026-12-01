@@ -7,14 +7,22 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\ShipSystemsConfigSchema.cs" Link="ShipSystemsConfigSchema.cs" />
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Core\Y4NGZCompanyConfigMigration.cs" Link="Y4NGZCompanyConfigMigration.cs" />
-    <Compile Include="..\..\src\Y4NGZCore\Core\Configuration\SplitConfigImporter.cs" Link="SplitConfigImporter.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Core\ContractedConfigSections.cs" Link="ContractedConfigSections.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Core\EscalationConfigDefaults.cs" Link="EscalationConfigDefaults.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\Payload\PayloadCartMotionMath.cs" Link="PayloadCartMotionMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Configuration\ConfigValuesFile.cs" Link="ConfigValuesFile.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\SplitAssemblyDiagnostics.cs" Link="SplitAssemblyDiagnostics.cs" />
-    <Compile Include="..\..\src\Y4NGZShipSystems\ShipSystems\ShipSystemsConfigMigration.cs" Link="ShipSystemsConfigMigration.cs" />
-    <Compile Include="..\..\src\Y4NGZTerminalUpgrades\TerminalUpgrades\TerminalUpgradesConfigMigration.cs" Link="TerminalUpgradesConfigMigration.cs" />
-    <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\MonitorTakeoverConfigMigration.cs" Link="MonitorTakeoverConfigMigration.cs" />
     <Compile Include="..\..\src\Y4NGZMonitorTakeover\Core\MonitorTakeoverConfigSchemaMigration.cs" Link="MonitorTakeoverConfigSchemaMigration.cs" />
-    <Compile Include="..\..\src\Y4NGZCore\Core\Y4NGZCompanyPaths.cs" Link="Y4NGZCompanyPaths.cs" />
+    <Compile Include="..\..\src\Y4NGZUI\Theme\HudThemeConfigMigration.cs" Link="HudThemeConfigMigration.cs" />
+    <Compile Include="..\..\src\Y4NGZUI\Hud\StationHudConfigMigration.cs" Link="StationHudConfigMigration.cs" />
+    <Compile Include="..\..\src\Y4NGZUI\Theme\UiConfigSectionMigration.cs" Link="UiConfigSectionMigration.cs" />
+    <Compile Include="..\..\src\Y4NGZUI\Hud\HudRetiredKeyMigration.cs" Link="HudRetiredKeyMigration.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Bootstrap\CctvConfigSurfaceMigration.cs" Link="CctvConfigSurfaceMigration.cs" />
+    <Compile Include="..\..\src\LethalCCTV\Bootstrap\StashLootPools.cs" Link="StashLootPools.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\WeightedLootPool.cs" Link="WeightedLootPool.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXConfigMigration.cs" Link="BloodFXConfigMigration.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXConfigSections.cs" Link="BloodFXConfigSections.cs" />
   </ItemGroup>
 </Project>

@@ -1,5 +1,6 @@
 using System;
 using BepInEx.Logging;
+using Y4NGZCore.Diagnostics;
 
 namespace Y4NGZCore
 {
@@ -53,8 +54,15 @@ namespace Y4NGZCore
                 {
                     return provider();
                 }
-                catch
+                catch (Exception ex)
                 {
+                    if (LogGate.Once("Y4NGZCore.Diagnostics.placementRejectProvider", LogScope.Session))
+                    {
+                        Log.LogWarning(
+                            $"[Y4NGZCore.Diagnostics] The placement-reject logging toggle threw {ex.GetType().Name}: {ex.Message}; " +
+                            "detailed placement-reject logging stays off; later failures are not logged; check the plugin that registered DetailedPlacementRejectLoggingProvider.");
+                    }
+
                     return false;
                 }
             }

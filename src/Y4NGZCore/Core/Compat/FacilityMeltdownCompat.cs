@@ -46,17 +46,10 @@ namespace Y4NGZCompany.Core.Compat
 
         private static readonly bool _isLoaded = Chainloader.PluginInfos.ContainsKey(PLUGIN_GUID);
 
-        // The GUID Meltdown attributes the sequence to in its own log line
-        // ("<mod> has begun a meltdown!"), passed to MeltdownAPI.StartMeltdown. Spelled
-        // out rather than referenced: this bridge moved into Y4NGZCore in #393 and can no
-        // longer see Plugin.Guid, but the string a player reads must not change.
-        private const string OwnPluginGuid = "com.y4ngz.company";
-
         private static bool _resolved;
         private static bool _listenerRegistered;
         private static Type _apiType;
         private static PropertyInfo _meltdownStartedProperty;
-        private static MethodInfo _startMeltdownMethod;
 
         // InteriorAlarmFixture.Update runs once per fixture per frame and the animator
         // sample is shared by all of them, so cache it for the frame instead of
@@ -68,8 +61,8 @@ namespace Y4NGZCompany.Core.Compat
 
         /// <summary>
         /// Raised once per meltdown, on every client, when Meltdown's own start sequence
-        /// fires. This bridge is shared (Defuse on one side, CCTV security on the other),
-        /// so the reaction is a registration seam rather than a hard call into either.
+        /// fires. Any number of consumers may react (CCTV security today), so the reaction
+        /// is a registration seam rather than a hard call into one of them.
         /// Handlers are invoked inside a try/catch: Meltdown calls us from a combined
         /// delegate mid-sequence, and one bad handler must not abort the rest.
         /// </summary>
@@ -104,46 +97,6 @@ namespace Y4NGZCompany.Core.Compat
                     _meltdownStartedProperty = null;
                     return false;
                 }
-            }
-        }
-
-        // #220: start the meltdown sequence. Verified against the shipped 2.7.5 DLL as
-        // `public static void MeltdownAPI.StartMeltdown(string modGUID)`; the parameterless
-        // overload is accepted too in case a future build adds one, because this is resolved
-        // by name rather than bound at compile time.
-        //
-        // Server-authoritative by contract, not by check: Meltdown's own handler fans the
-        // sequence out to clients via StartMeltdownClientRpc, so callers must invoke this on
-        // the host only. Returns false when Meltdown is absent or already running, which is
-        // the caller's cue that only the local blast will happen.
-        public static bool TryStartMeltdown()
-        {
-            if (!_isLoaded) return false;
-
-            ResolveTypes();
-            if (_startMeltdownMethod == null) return false;
-
-            if (IsMeltdownRunning)
-            {
-                CoreDiagnostics.Log?.LogInfo(
-                    "[LethalCCTV] FacilityMeltdown already running; not starting a second sequence.");
-                return true;
-            }
-
-            try
-            {
-                object[] args = _startMeltdownMethod.GetParameters().Length == 1
-                    ? new object[] { OwnPluginGuid }
-                    : new object[0];
-                _startMeltdownMethod.Invoke(null, args);
-                CoreDiagnostics.Log?.LogInfo("[LethalCCTV] FacilityMeltdown sequence started.");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                CoreDiagnostics.Log?.LogWarning(
-                    $"[LethalCCTV] FacilityMeltdown StartMeltdown failed: {ex.Message}");
-                return false;
             }
         }
 
@@ -219,12 +172,6 @@ namespace Y4NGZCompany.Core.Compat
             if (_meltdownStartedProperty == null)
                 CoreDiagnostics.Log?.LogWarning(
                     "[LethalCCTV] FacilityMeltdown MeltdownStarted not found; alarm-fixture sync inert.");
-
-            _startMeltdownMethod = _apiType.GetMethod(
-                "StartMeltdown", BindingFlags.Public | BindingFlags.Static);
-            if (_startMeltdownMethod == null)
-                CoreDiagnostics.Log?.LogWarning(
-                    "[LethalCCTV] FacilityMeltdown StartMeltdown not found; Defuse detonation will use the local blast only.");
         }
 
         private static void RegisterMeltdownListener()

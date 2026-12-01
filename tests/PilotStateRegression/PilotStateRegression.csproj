@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Y4NGZPerformance#45: the real pilot snapshot and the JSON layer it writes through,
+         executed directly rather than copied. UnityEngineStubs.cs beside this file supplies
+         the UnityEngine.Object surface and the shared Vector3 stub the two sources compile against. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Pilot\PilotState.cs" Link="PilotState.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Y4NGZJson.cs" Link="Y4NGZJson.cs" />
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+  </ItemGroup>
+</Project>

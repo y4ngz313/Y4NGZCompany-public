@@ -308,8 +308,9 @@ namespace Y4NGZCore.Modules.Monitor
         bool IsAvailable { get; }
 
         /// <summary>
-        /// Neutral hardware metadata for ownership dumps and for holders that must know whether
-        /// their renderers are volatile. See <see cref="MonitorSurfaceInfo"/>.
+        /// The binding's description of its surface: neutral hardware metadata, including
+        /// whether its renderers are volatile. See <see cref="MonitorSurfaceInfo"/>. No Core
+        /// code reads it today.
         /// </summary>
         MonitorSurfaceInfo Info { get; }
     }

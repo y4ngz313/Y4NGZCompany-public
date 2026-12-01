@@ -1,0 +1,2 @@
+# name	left	bottom	right	top (px). The sheet is one sprite; its cells are in hud-sprites.rects.tsv.
+hud-sprites	0	0	0	0

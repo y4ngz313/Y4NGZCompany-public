@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using BepInEx;
 using UnityEngine;
@@ -43,8 +44,9 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private AudioClip _ember2;
         private WasteDisposalIncineratorController.IncineratorState _state;
         private bool _hasState;
-        private bool _doorIsOpen;
-        private bool _hasDoorState;
+        private IncineratorDoorTransition _feedDoor;
+        private IncineratorDoorTransition _ashDoor;
+        private static readonly HashSet<string> MissingClips = new HashSet<string>();
 
         internal void Initialize(Transform socket)
         {
@@ -99,13 +101,29 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
         internal void SetDoorOpen(bool open)
         {
-            bool changed = _hasDoorState && _doorIsOpen != open;
-            _doorIsOpen = open;
-            _hasDoorState = true;
-            if (!changed || _oneShot == null)
-                return;
+            if (_feedDoor.ChangeTo(open))
+                PlayDoorCue(open);
+        }
+
+        internal void SetAshDoorOpen(bool open)
+        {
+            if (_ashDoor.ChangeTo(open))
+                PlayDoorCue(open);
+        }
+
+        private void PlayDoorCue(bool open)
+        {
             AudioClip clip = open ? _doorOpenClip : _doorClose;
-            if (clip != null) _oneShot.PlayOneShot(clip, 0.72f);
+            if (clip != null && _oneShot != null)
+                _oneShot.PlayOneShot(clip, 0.72f);
+            else
+                WarnMissingClip(open ? "door_open.wav" : "door_close.wav");
+        }
+
+        private static void WarnMissingClip(string fileName)
+        {
+            if (MissingClips.Add(fileName))
+                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.WasteDisposal] Required audio unavailable: {fileName}");
         }
 
         internal void PlayStartButton()
@@ -248,7 +266,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             yield return LoadClip("bake_complete.ogg", value => _complete = value);
             yield return LoadClip("button_start.ogg", value => _buttonStart = value);
             yield return LoadClip("button_stop.ogg", value => _buttonStop = value);
-            yield return LoadClip("door_open.ogg", value => _doorOpenClip = value);
+            yield return LoadClip("door_open.wav", value => _doorOpenClip = value, "door_open.ogg");
             yield return LoadClip("door_close.wav", value => _doorClose = value);
             yield return LoadClip("item_place_01.ogg", value => _itemPlace1 = value);
             yield return LoadClip("item_place_02.wav", value => _itemPlace2 = value);
@@ -265,7 +283,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 PlayIdle();
         }
 
-        private IEnumerator LoadClip(string fileName, Action<AudioClip> assign)
+        private IEnumerator LoadClip(string fileName, Action<AudioClip> assign, string looseFallback = null)
         {
             AudioClip bundled = CompressedContractAudio.Load("contracts/" + AudioFolder + "/" + fileName);
             if (bundled != null)
@@ -274,10 +292,10 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 yield break;
             }
 
-            string path = ResolveAudioPath(fileName);
+            string path = ResolveAudioPath(fileName) ?? (looseFallback != null ? ResolveAudioPath(looseFallback) : null);
             if (string.IsNullOrEmpty(path))
             {
-                ContractsBootstrap.Log?.LogWarning($"[MoonContracts.WasteDisposal] Audio file missing: {fileName}");
+                WarnMissingClip(fileName);
                 yield break;
             }
 
@@ -286,13 +304,16 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 yield return request.SendWebRequest();
                 if (request.result != UnityWebRequest.Result.Success)
                 {
-                    ContractsBootstrap.Log?.LogWarning($"[MoonContracts.WasteDisposal] Failed loading '{fileName}': {request.error}");
+                    WarnMissingClip(fileName);
                     yield break;
                 }
 
                 AudioClip clip = DownloadHandlerAudioClip.GetContent(request);
                 if (clip == null)
+                {
+                    WarnMissingClip(fileName);
                     yield break;
+                }
                 clip.name = "LGU_Incinerator_" + Path.GetFileNameWithoutExtension(fileName);
                 assign?.Invoke(clip);
             }

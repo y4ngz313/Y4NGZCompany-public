@@ -3,18 +3,35 @@ using BepInEx.Configuration;
 using UnityEngine;
 
 using Y4NGZCompany.Experience.UITheme;
+using Y4NGZUI.Themes.Immersive;
 
 namespace Y4NGZUI
 {
     public static class UiTheme
     {
-        private const string ConfigSection = "06 - UI Theme";
+        internal const string ConfigSection = "Theme";
+        private const string VanillaColorTheme = "Vanilla";
+
+        // #1882: the one Color Theme string <-> preset table that parsing, writing, validation and the accepted
+        // values share, in the settings dropdown's order. Names compare case-insensitively; an unknown name is
+        // colour preset Vanilla (HudColorPreset.Default).
+        private static readonly (string Name, HudColorPreset Preset)[] ColorThemes =
+        {
+            (VanillaColorTheme, HudColorPreset.Default),
+            ("Green", HudColorPreset.Green),
+            ("Blue", HudColorPreset.Blue),
+            ("Signal", HudColorPreset.Signal),
+            ("Mint", HudColorPreset.Mint),
+        };
 
         public static ConfigEntry<string> ColorTheme { get; private set; }
-        public static ConfigEntry<bool> GlobalUiOverhaul { get; private set; }
-        public static ConfigEntry<bool> VanillaUiRecoloringEnabled { get; private set; }
-        public static ConfigEntry<bool> RuntimeSweepsEnabled { get; private set; }
-        public static ConfigEntry<float> RuntimeSweepIntervalSeconds { get; private set; }
+
+        /// <summary>
+        /// #1523: the client-local HUD theme the player saved. Internal on purpose: Core publishes
+        /// it as <c>UiThemeState.RequestedHudTheme</c>, and other assemblies read the theme they
+        /// follow through <c>UiThemeState.CurrentHudTheme</c> (Vanilla under Immersive), never this entry.
+        /// </summary>
+        internal static ConfigEntry<HudTheme> HudThemeSetting { get; private set; }
 
         // Cross-assembly presentation hook: a consumer (Y4NGZUpgrades) marks hotbar
         // slot indices as "protected" so the vanilla polish can tint them without
@@ -48,46 +65,59 @@ namespace Y4NGZUI
             }
         }
 
-        /// <summary>Raised only when the selected palette changes or a newly-created UI asks for a refresh.</summary>
+        /// <summary>
+        /// Raised only when the effective palette changes (a preset change, or a switch that moves the active HUD theme
+        /// into or out of Vanilla, Immersive included) or a newly-created UI asks for a refresh. Carries <see cref="CurrentPreset"/>.
+        /// </summary>
         public static event Action<HudColorPreset> ThemeChanged;
 
         private static ConfigFile _config;
         private static bool _hasPreview;
         private static HudColorPreset _previewPreset;
         private static bool _writingConfig;
-        private static bool _globalUiOverhaulEnabled = true;
+
+        // The HUD Theme value at bind or at the last change: the old value the theme change line names.
+        private static HudTheme _hudThemeSeen;
+
+        // The effective preset this type last handed its own listeners; a Core ThemeChanged that moves it (an active
+        // HUD theme change) is re-raised here once, a publish of ours is not.
+        private static HudColorPreset _raisedPreset;
 
         /// <summary>
-        /// #615 task 4.1: the client-local master switch for this mod's <em>general</em> UI
-        /// presentation. False restores vanilla/general presentation.
+        /// #615 task 4.1, live since #1523: true while this client's HUD theme is anything but
+        /// <see cref="HudTheme.Vanilla"/>. Kept as the read side of the retired, startup-latched
+        /// master switch for the consumers that already probe it - the Core
+        /// <c>UiThemeCommands</c> probe installed in <see cref="BindConfig"/> and, through it,
+        /// Contracted's legacy facade. Nothing in this assembly gates on it any more: each
+        /// Y4NGZUI surface asks <c>HudSurfaceOwnership</c> whether it owns that surface, and the
+        /// theme is one input to that answer.
         ///
-        /// <para><b>Latched, not live.</b> The value is read once in <see cref="BindConfig"/> and
-        /// cached here for the rest of the process. Two of the four gated surfaces
-        /// (<c>NativeHudColorSettings</c>'s injected settings block and
-        /// <c>NativePlayerHudSettingsControls</c>' rows) are built into the game's own settings
-        /// hierarchy at <c>QuickMenuManager.Start</c>/<c>MenuManager.Start</c> and have no removal
-        /// path once built, so a live flip could only ever half-apply. The other two (the
-        /// first-party player HUD and the vanilla recolor/polish) could take one, but a switch
-        /// that applies to half its surfaces immediately and half at the next restart is worse
-        /// than one that is honestly startup-only. Latching makes the answer the same for all
-        /// four, and the config description says a restart is required.</para>
-        ///
-        /// <para><b>What it must NOT change.</b> Every palette member on this type, the
-        /// <see cref="ThemeChanged"/> event, <see cref="ProtectedSlotResolver"/> and the
-        /// <c>UiThemeState</c> publish are all deliberately outside the gate: Y4NGZUpgrades
-        /// resolves this type by name, and Ship Systems / Monitor Takeover read the palette
-        /// through <c>UiThemeState</c>. Those consumers keep seeing exactly the configured
-        /// palette family — the same value they would see with the switch on — because the
-        /// switch gates <em>this</em> assembly's general-UI application sites, never the
-        /// palette itself.</para>
+        /// <para><b>The theme and the color preset (#1523).</b> The color preset applies only under
+        /// <see cref="HudTheme.Vanilla"/>. Under any other active theme, Immersive included, <see cref="CurrentPreset"/>,
+        /// every palette member, the <see cref="ThemeChanged"/> payload and the <c>UiThemeState</c>
+        /// palette are <see cref="HudColorPreset.Default"/>: Y4NGZUpgrades
+        /// (which resolves this type by name), Ship Systems and Monitor Takeover (which read
+        /// <c>UiThemeState</c>) get the Default palette, and the vanilla recolor stands down. The
+        /// configured value (<see cref="RequestedPreset"/>) is never rewritten by the theme and comes back
+        /// on Vanilla. <see cref="ProtectedSlotResolver"/> and the <c>UiThemeState</c> preset publish stay
+        /// outside the theme.</para>
         /// </summary>
-        public static bool GlobalUiOverhaulEnabled => _globalUiOverhaulEnabled;
+        public static bool GlobalUiOverhaulEnabled => UiThemeState.CurrentHudTheme != HudTheme.Vanilla;
 
-        public static HudColorPreset CurrentPreset => _hasPreview ? _previewPreset : ReadConfiguredPreset();
+        /// <summary>
+        /// #1523: the color preset the player chose: the showing preview, otherwise the configured one.
+        /// Kept under every HUD theme; it applies only while the active HUD theme is Vanilla (see <see cref="CurrentPreset"/>).
+        /// </summary>
+        public static HudColorPreset RequestedPreset => _hasPreview ? _previewPreset : ReadConfiguredPreset();
+
+        /// <summary>
+        /// The effective color preset every palette member draws from: <see cref="RequestedPreset"/>
+        /// while the active HUD theme is Vanilla, otherwise <see cref="HudColorPreset.Default"/>.
+        /// </summary>
+        public static HudColorPreset CurrentPreset => UiThemeState.PresetApplies ? RequestedPreset : HudColorPreset.Default;
         public static bool HasPreview => _hasPreview;
-        public static UiColorTheme CurrentTheme => ThemeForPreset(CurrentPreset);
+        public static UiColorTheme CurrentTheme => UiThemeState.ThemeForPreset(CurrentPreset);
         public static UiPalette Palette => UiPalette.For(CurrentTheme);
-        public static bool OrangeMode => CurrentTheme == UiColorTheme.Orange;
         public static bool GreenMode => CurrentTheme == UiColorTheme.Green;
         public static bool BlueMode => CurrentTheme == UiColorTheme.Blue;
 
@@ -95,10 +125,14 @@ namespace Y4NGZUI
         public static Color Dim => Palette.Dim;
         public static Color Faint => Palette.Faint;
         public static Color Panel => Palette.Panel;
+        public static Color Backplate => Palette.Backplate;
+        public static Color Border => Palette.Border;
         public static Color White => Palette.White;
         public static Color Muted => Palette.Muted;
         public static Color Warning => Palette.Warning;
         public static Color Danger => Palette.Danger;
+        public static Color Secondary => Palette.Secondary;
+        public static Color Ink => Palette.Ink;
 
         public static string AccentHex => Palette.AccentHex;
         public static string DimHex => Palette.DimHex;
@@ -113,66 +147,61 @@ namespace Y4NGZUI
             ColorTheme = _config.Bind(
                 ConfigSection,
                 "Color Theme",
-                "Orange",
+                VanillaColorTheme,
                 new ConfigDescription(
-                    "Universal client-side UI palette.",
-                    new AcceptableValueList<string>("Orange", "Green", "Blue")));
+                    "Color preset for the HUD and mod menus under the Vanilla theme. Vanilla keeps the game's colors; "
+                    + "Green, Blue, Signal and Mint recolor the HUD by role. Other themes use their own colors and keep this value for when you switch back.",
+                    new AcceptableValueList<string>(ColorThemeNames())));
 
             if (!IsValidColorTheme(ColorTheme.Value))
             {
-                ColorTheme.Value = "Orange";
+                ColorTheme.Value = VanillaColorTheme;
                 _config.Save();
             }
 
-            // #615 task 4.1. Client-local: it changes only this client's presentation, is never
-            // synced and is never host-authoritative. New section entry in the existing,
-            // byte-frozen "06 - UI Theme" section — no existing key is renamed or re-typed.
-            //
-            // Read ONCE, here, into _globalUiOverhaulEnabled. Everything downstream reads the
-            // latched field, so a mid-session edit of the config file cannot leave half the
-            // surfaces overhauled and half vanilla. The description says so.
-            GlobalUiOverhaul = _config.Bind(
+            // #1523: client-local, never synced, never host-authoritative. Replaces the retired
+            // startup-latched master-switch bool (HudThemeConfigMigration carried a persisted
+            // value across before this Bind). Live: the published theme re-resolves HUD surface
+            // ownership in Core, and each owned surface stands down or comes back on its
+            // OwnershipChanged. Core draws Vanilla while the saved theme's package is missing and
+            // never writes that fallback back here.
+            HudThemeSetting = _config.Bind(
                 ConfigSection,
-                "Enable Global UI Overhaul",
-                true,
-                "Client-local master switch for this mod's GENERAL UI presentation: the first-party "
-                + "player HUD, the vanilla HUD/scan/hotbar recoloring and polish, the general terminal "
-                + "recoloring, and the custom UI settings controls added to the pause and main menus. "
-                + "False restores vanilla presentation for all of those. It does NOT affect contract "
-                + "UI (the contract HUD, the performance report and the contract quota delta), the "
-                + "shared palette other Y4NGZ mods read, or the Ship Systems and Monitor Takeover "
-                + "feature UI - those keep working exactly as configured. Applied at startup only: "
-                + "restart the game (or reload into the main menu before joining) after changing it.");
-            _globalUiOverhaulEnabled = GlobalUiOverhaul.Value;
-
-            VanillaUiRecoloringEnabled = _config.Bind(
-                ConfigSection,
-                "Vanilla UI Recoloring Enabled",
-                false,
-                "Legacy backing value for the native HUD COLOR setting. False selects Default; true applies the configured color to vanilla HUD elements.");
-
-            RuntimeSweepsEnabled = _config.Bind(
-                ConfigSection,
-                "Runtime Theme Sweeps Enabled",
-                false,
-                "Retired compatibility setting. Recoloring is event-driven and this value is ignored.");
-            RuntimeSweepIntervalSeconds = _config.Bind(
-                ConfigSection,
-                "Runtime Theme Sweep Interval Seconds",
-                8f,
-                new ConfigDescription(
-                    "Retired compatibility setting. Runtime recolor sweeps are no longer performed.",
-                    new AcceptableValueRange<float>(2f, 30f)));
+                HudThemeConfigMigration.HudThemeKey,
+                HudTheme.Vanilla,
+                "HUD theme. Vanilla keeps the game's HUD and applies the color preset. "
+                + "Hairline replaces it with a new HUD design and its own colors, which other Y4NGZ mods' menus follow too. "
+                + "Immersive puts the chat, your health and stamina, the clock, compass, hotbar, control tips and the landing's moon card on your helmet's visor and keeps the game's HUD everywhere else. "
+                + "Each appears once its theme files are installed, and a saved theme that is missing shows Vanilla without changing this value. "
+                + "A theme may also restyle the contract card, the alert belt and the CCTV overlays. Applies immediately; no restart needed.");
+            _hudThemeSeen = HudThemeSetting.Value;
 
             ColorTheme.SettingChanged += OnConfigSettingChanged;
-            VanillaUiRecoloringEnabled.SettingChanged += OnConfigSettingChanged;
+            HudThemeSetting.SettingChanged += OnHudThemeSettingChanged;
+
+            // Core re-raises its ThemeChanged when an active HUD theme change (a publish or a package
+            // registry change) moves the effective preset; this hands that change to this type's
+            // listeners once. Subscribed before the seeds so a theme that is already active at bind
+            // is tracked too.
+            _raisedPreset = CurrentPreset;
+            UiThemeState.ThemeChanged += OnCoreThemeChanged;
 
             // #613 task 2.1: seed Y4NGZCore with the configured palette. Readers outside this
             // assembly are push-fed (see RaiseThemeChanged), and RaiseThemeChanged only runs on a
             // change — so without this line a Ship Systems that never saw the player touch the
             // theme would render the Default palette while Contracted rendered the configured
-            // one. Pre-split it read CurrentPreset directly and had no such window.
-            UiThemeState.Publish(CurrentPreset);
+            // one. Pre-split it read CurrentPreset directly and had no such window. #1523: the
+            // requested preset; Core derives the effective one from the HUD theme.
+            UiThemeState.Publish(RequestedPreset);
+
+            // #1523: seed Core with the saved HUD theme, after the preset so the first skin it
+            // describes carries the right accent. This is the requested theme: Core draws it once
+            // its package is available and Vanilla until then. In Awake this only records the theme:
+            // Core re-resolves surface ownership on a theme change only once something has asked
+            // for it, and nothing does before HUDManager.Start. A saved Immersive also arms the
+            // Immersive frame.
+            UiThemeState.PublishHudTheme(HudThemeSetting.Value);
+            ImmersiveFrame.Sync();
 
             // #731: the write side, for assemblies that may not reference this one. Contracted's
             // legacy facade (Y4NGZCompany.Experience.UITheme.UiTheme) forwards Refresh and the
@@ -203,6 +232,11 @@ namespace Y4NGZUI
 
         public static void PreviewPreset(HudColorPreset preset)
         {
+            // The preset applies only while the active theme is Vanilla; a preview under any other theme would tint
+            // nothing, so it is ignored rather than left pending for a later switch.
+            if (!UiThemeState.PresetApplies)
+                return;
+
             preset = NormalizePreset(preset);
             if (_hasPreview && _previewPreset == preset)
                 return;
@@ -247,52 +281,21 @@ namespace Y4NGZUI
 
         private static HudColorPreset ReadConfiguredPreset()
         {
-            if (VanillaUiRecoloringEnabled == null || !VanillaUiRecoloringEnabled.Value)
-                return HudColorPreset.Default;
-
-            switch (ParseColorTheme(ColorTheme != null ? ColorTheme.Value : null))
-            {
-                case UiColorTheme.Blue:
-                    return HudColorPreset.Blue;
-                case UiColorTheme.Green:
-                    return HudColorPreset.Green;
-                default:
-                    return HudColorPreset.Orange;
-            }
+            return ParseColorTheme(ColorTheme != null ? ColorTheme.Value : null);
         }
 
-        private static UiColorTheme ThemeForPreset(HudColorPreset preset)
-        {
-            switch (preset)
-            {
-                case HudColorPreset.Blue:
-                    return UiColorTheme.Blue;
-                case HudColorPreset.Green:
-                    return UiColorTheme.Green;
-                default:
-                    return UiColorTheme.Orange;
-            }
-        }
-
-        private static HudColorPreset NormalizePreset(HudColorPreset preset)
-        {
-            return preset < HudColorPreset.Default || preset > HudColorPreset.Blue
-                ? HudColorPreset.Default
-                : preset;
-        }
+        // #1523 S1: undefined values, including the retired Orange (1), are color preset Vanilla.
+        private static HudColorPreset NormalizePreset(HudColorPreset preset) => HudColorPresets.Normalize(preset);
 
         private static void WriteConfiguredPreset(HudColorPreset preset)
         {
-            if (_config == null || ColorTheme == null || VanillaUiRecoloringEnabled == null)
+            if (_config == null || ColorTheme == null)
                 return;
 
             _writingConfig = true;
             try
             {
-                VanillaUiRecoloringEnabled.Value = preset != HudColorPreset.Default;
-                ColorTheme.Value = ThemeForPreset(preset).ToString();
-                if (RuntimeSweepsEnabled != null)
-                    RuntimeSweepsEnabled.Value = false;
+                ColorTheme.Value = ColorThemeValue(preset);
                 _config.Save();
             }
             finally
@@ -310,9 +313,50 @@ namespace Y4NGZUI
             RaiseThemeChanged();
         }
 
+        // The hot switch. Core reads an out-of-range value as Vanilla, ignores a repeat, resolves
+        // the effective theme (Vanilla while the package is missing), re-resolves surface
+        // ownership and only then raises SkinChanged, so every owned surface has already stood
+        // down or come back when skin listeners run. The change is logged, then the Immersive frame
+        // arms or stands down for the saved value.
+        private static void OnHudThemeSettingChanged(object sender, EventArgs args)
+        {
+            HudTheme theme = HudThemeSetting.Value;
+            UiThemeState.PublishHudTheme(theme);
+            LogHudThemeChange(theme);
+            ImmersiveFrame.Sync();
+        }
+
+        /// <summary>
+        /// One Info line when <paramref name="theme"/>, the saved HUD Theme just published, differs from the value at
+        /// bind or at the last line, naming the theme whose package is active after the publish. Called by every path
+        /// that publishes a changed saved theme.
+        /// </summary>
+        internal static void LogHudThemeChange(HudTheme theme)
+        {
+            if (theme == _hudThemeSeen)
+                return;
+
+            HudThemePackage active = HudThemePackages.Active;
+            UiPlugin.Log?.LogInfo($"[Y4NGZUI] HUD Theme changed: {_hudThemeSeen} -> {theme} "
+                + $"(active theme {(active != null ? active.Theme : HudTheme.Vanilla)})");
+            _hudThemeSeen = theme;
+        }
+
+        // Core raised ThemeChanged. A publish from RaiseThemeChanged has already recorded its preset, so only an
+        // active HUD theme change reaches this type's listeners from here.
+        private static void OnCoreThemeChanged(HudColorPreset published)
+        {
+            HudColorPreset preset = CurrentPreset;
+            if (preset == _raisedPreset)
+                return;
+
+            NotifyListeners(preset);
+        }
+
         private static void RaiseThemeChanged()
         {
             HudColorPreset preset = CurrentPreset;
+            _raisedPreset = preset;
 
             // #613 task 2.1: republish to Y4NGZCore before this assembly's own listeners run.
             // Ship Systems moved to Y4NGZShipSystems.dll and can no longer subscribe to the event
@@ -321,17 +365,25 @@ namespace Y4NGZUI
             // already correct for anything a local listener does while it repaints.
             //
             // This is a push, never a pull: UiThemeState never calls back into this type. That is
-            // what lets a profile with no Contracted installed still have a defined palette —
-            // UiThemeState simply stays at HudColorPreset.Default, which is what this property
-            // itself returns whenever vanilla-UI recolouring is off.
+            // what lets a profile with no Y4NGZUI installed keep Core's neutral default
+            // until a producer publishes its first active preset.
+            //
+            // #1523: the requested preset, never the effective one: Core derives the effective preset
+            // from its own HUD theme, so a saved Green survives a theme package that later goes away.
             //
             // Ordering note: Ship Systems' one listener (MonitorRowDirector.OnThemeChanged) used
             // to run interleaved with Contracted's listeners in subscription order and now runs
             // ahead of all of them. Verified safe: it only repaints the monitor row's own cards
             // from the palette, reads nothing another listener writes, and writes nothing another
             // listener reads.
-            UiThemeState.Publish(preset);
+            UiThemeState.Publish(RequestedPreset);
 
+            NotifyListeners(preset);
+        }
+
+        private static void NotifyListeners(HudColorPreset preset)
+        {
+            _raisedPreset = preset;
             Action<HudColorPreset> handlers = ThemeChanged;
             if (handlers == null)
                 return;
@@ -350,20 +402,49 @@ namespace Y4NGZUI
             }
         }
 
-        private static UiColorTheme ParseColorTheme(string value)
+        // #1523 (V2): the saved string and the enum round-trip one to one. "Vanilla" is the stock-color
+        // choice and is Core's HudColorPreset.Default; an unknown value falls back to it, the default.
+        // #1523 (D3): Default draws Core's authored Vanilla table (the stock HUD's inks) on every
+        // non-stock reader of the shared palette; the stock HUD itself stays untinted (StockTintPolicy).
+        // #1523 S1: the Orange preset is retired; HudThemeConfigMigration rewrites a saved Orange to Vanilla
+        // before this binds, and one that still arrives reads as Vanilla here.
+        // #1882: every name comes from ColorThemes.
+        private static HudColorPreset ParseColorTheme(string value)
         {
-            if (string.Equals(value, "Blue", System.StringComparison.OrdinalIgnoreCase))
-                return UiColorTheme.Blue;
-            if (string.Equals(value, "Green", System.StringComparison.OrdinalIgnoreCase))
-                return UiColorTheme.Green;
-            return UiColorTheme.Orange;
+            foreach ((string name, HudColorPreset preset) in ColorThemes)
+            {
+                if (string.Equals(value, name, StringComparison.OrdinalIgnoreCase))
+                    return preset;
+            }
+            return HudColorPreset.Default;
+        }
+
+        private static string ColorThemeValue(HudColorPreset preset)
+        {
+            foreach ((string name, HudColorPreset value) in ColorThemes)
+            {
+                if (value == preset)
+                    return name;
+            }
+            return VanillaColorTheme;
         }
 
         private static bool IsValidColorTheme(string value)
         {
-            return string.Equals(value, "Orange", System.StringComparison.OrdinalIgnoreCase)
-                || string.Equals(value, "Green", System.StringComparison.OrdinalIgnoreCase)
-                || string.Equals(value, "Blue", System.StringComparison.OrdinalIgnoreCase);
+            foreach ((string name, HudColorPreset _) in ColorThemes)
+            {
+                if (string.Equals(value, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private static string[] ColorThemeNames()
+        {
+            var names = new string[ColorThemes.Length];
+            for (int i = 0; i < names.Length; i++)
+                names[i] = ColorThemes[i].Name;
+            return names;
         }
     }
 }

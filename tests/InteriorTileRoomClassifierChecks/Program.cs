@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using Y4NGZCompany.Facility.Interior;
 using Y4NGZCompany.Facility.Interior.Placement;
+using static Checks;
 
 namespace InteriorTileRoomClassifierChecks
 {
@@ -493,12 +494,6 @@ namespace InteriorTileRoomClassifierChecks
                 _failed++;
                 Console.Error.WriteLine($"FAIL: {name}: {ex.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
     }
 }

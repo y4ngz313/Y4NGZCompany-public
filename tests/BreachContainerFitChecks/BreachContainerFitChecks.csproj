@@ -8,5 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\ShadowRaid\BreachContainerFitMath.cs" Link="BreachContainerFitMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\PlacementGridMath.cs" Link="PlacementGridMath.cs" />
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
   </ItemGroup>
 </Project>

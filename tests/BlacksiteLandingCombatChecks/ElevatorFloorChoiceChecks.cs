@@ -472,11 +472,39 @@ public static class BlacksiteElevatorFloorChoiceChecks
             await NextFrame();
             Check((bool)Prop(operatorNavigator, "HasRoute"), Row + ": the operator is under way to the car, " + RouteOf(operatorNavigator));
             Tick();
+            // #1788 W3-S2: since #1510 one Tick evaluates members for at most EvaluateSliceMilliseconds and marks the rest
+            // dirty (PassDeferred); production finishes the pass on the following frames. Do the same, one Tick per member at most.
+            int plannerTicks = 1;
+            while ((bool)Prop(planner, "PassDeferred") && plannerTicks <= members.Count) { await NextFrame(); Tick(); plannerTicks++; }
+            Check(!(bool)Prop(planner, "PassDeferred"), Row + ": the planner finishes its deferred first pass within " + plannerTicks + " ticks");
+            // Diagnostic only (computed once; a failing read prints <err:...> and never changes pass/fail).
+            string Safe(Func<string> read) { try { return read(); } catch (Exception e) { return "<err:" + e.GetType().Name + ": " + e.Message + ">"; } }
+            string MemberDiag(EnemyAI member) => Safe(() =>
+            {
+                object[] args = { member.NetworkObjectId, null };
+                bool has = (bool)tryAssignment.Invoke(planner, args);
+                string assignment = has ? "kind=" + Get(args[1], "Kind") + ",dest=" + Get(args[1], "Destination") + ",goal=" + Get(args[1], "GoalKind") : "none";
+                return member.name + "{assign=" + has + "(" + assignment + "),follow=" + (FollowOf(member) != null) + "}";
+            });
+            string diag = "ticks=" + plannerTicks + " " + Safe(() => "PassDeferred=" + Prop(planner, "PassDeferred")) + " " + MemberDiag(operatorMember)
+                + " " + MemberDiag(escorts[0]) + " " + MemberDiag(sweeper)
+                + " duty=" + Safe(() =>
+                {
+                    var duties = (System.Collections.IDictionary)Get(planner, "_duties");
+                    return duties.Contains(OperatorId) ? "AttemptOpen=" + Prop(Get(duties[OperatorId], "Budget"), "AttemptOpen") : "none";
+                })
+                + " operatorHasRoute=" + Safe(() => Prop(operatorNavigator, "HasRoute").ToString())
+                + " escortAFocus=" + Safe(() =>
+                {
+                    object focus = resolveFocus.Invoke(manifest, new object[] { escorts[0], null, null, null });
+                    return Prop(focus, "Kind") + " (" + Prop(focus, "Reason") + ")";
+                });
+            Debug.Log("[S3P1] " + diag);
             var before = new (Vector3 Destination, int Sequence)[escorts.Length];
             for (int i = 0; i < escorts.Length; i++)
             {
                 object follow = FollowOf(escorts[i]);
-                Check(follow != null, Row + ": " + escorts[i].name + " holds a follow on the reserved operator");
+                Check(follow != null, Row + ": " + escorts[i].name + " holds a follow on the reserved operator | " + diag);
                 Check(Get(follow, "Target").ToString() == "Anchor" && (ulong)Get(follow, "AnchorId") == OperatorId,
                     Row + ": " + escorts[i].name + "'s follow targets the operator, saw target=" + Get(follow, "Target")
                     + ", anchor=" + Get(follow, "AnchorId"));

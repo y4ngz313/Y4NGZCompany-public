@@ -8,16 +8,25 @@ namespace Y4NGZUI
     {
         private const int VignetteSize = 256;
         private const float FlashDecay = 2.8f;
+        // #1789 (S1, D1): vanilla's CriticalHealthVolume weight peaks at 0.584 on a small hit and holds 0.778 while
+        // critical; the vignette and the hit flash together stay under that band, additive to it.
+        private const float MaxEdgeAlpha = 0.4f;
+        // #1789 (S1, D1): edge-only. Zero alpha inside this fraction of the half-diagonal, so the centre never tints.
+        private const float ClearCentreFraction = 0.55f;
 
         private static PlayerDangerHud _instance;
         private static Texture2D _vignetteTexture;
         private static AudioClip _heartbeatClip;
 
         private RawImage _vignette;
+        // The host's edge layer this instance was built on; null when built on the canvas root before the host existed.
+        private RectTransform _layer;
+        private bool _shown;
         private float _damageFlashAlpha;
         private float _nextHeartbeatTime;
 
-        public static void UpdatePlayerState(PlayerControllerB player)
+        // Internal keeps Y4NGZUpgrades' name-only Public|Static bridge inert (null lookup); DangerFeedbackDriver owns updates (#1789).
+        internal static void UpdatePlayerState(PlayerControllerB player)
         {
             if (!GameplayUiVisibility.IsVisible || !DangerHudSettings.Enabled)
             {
@@ -30,7 +39,8 @@ namespace Y4NGZUI
             hud.UpdateForPlayer(player);
         }
 
-        public static void PulseDamage(int damageNumber)
+        // Internal keeps Y4NGZUpgrades' name-only Public|Static bridge inert (null lookup); LocalHitFeedback owns hits (#1789).
+        internal static void PulseDamage(int damageNumber)
         {
             if (!GameplayUiVisibility.IsVisible || !DangerHudSettings.Enabled) return;
 
@@ -39,14 +49,15 @@ namespace Y4NGZUI
             hud._damageFlashAlpha = Mathf.Max(
                 hud._damageFlashAlpha,
                 Mathf.Lerp(0.12f, 0.38f, Mathf.Clamp01(damageNumber / 80f)));
-            hud.gameObject.SetActive(true);
+            hud.SetShown(true);
         }
 
         public static void DestroyInstance()
         {
-            if (_instance == null) return;
-            Object.Destroy(_instance.gameObject);
+            PlayerDangerHud instance = _instance;
             _instance = null;
+            if (instance != null)
+                Object.Destroy(instance.gameObject);
         }
 
         public static void SetPresentationVisible(bool visible)
@@ -58,12 +69,17 @@ namespace Y4NGZUI
         private static void HideInstance()
         {
             if (_instance == null) return;
-            _instance.gameObject.SetActive(false);
+            _instance.SetShown(false);
         }
 
         private static PlayerDangerHud Ensure()
         {
-            if (_instance != null) return _instance;
+            RectTransform layer = CurrentEdgeLayer();
+            if (_instance != null && ReferenceEquals(_instance._layer, layer))
+                return _instance;
+
+            // Gone with its canvas, or built before the current host: rebuild on the current layer.
+            DestroyInstance();
             if (HUDManager.Instance == null || HUDManager.Instance.playerScreenTexture == null)
                 return null;
 
@@ -71,9 +87,10 @@ namespace Y4NGZUI
             if (canvas == null) return null;
 
             GameObject go = new GameObject("Y4NGZ_PlayerDangerHud");
-            go.transform.SetParent(ResolveParent(canvas), worldPositionStays: false);
+            go.transform.SetParent(layer != null ? layer : canvas.transform, worldPositionStays: false);
 
             PlayerDangerHud hud = go.AddComponent<PlayerDangerHud>();
+            hud._layer = layer;
             hud.Build();
             _instance = hud;
             return hud;
@@ -82,14 +99,14 @@ namespace Y4NGZUI
         /// <summary>
         /// The edge-alert layer sits above the host's player-info layer, so the vignette keeps
         /// the draw order it had as a late canvas child while inheriting the shared
-        /// GameplayUiVisibility fade. The canvas root remains the fallback for the frames
-        /// before the host exists.
+        /// GameplayUiVisibility fade. Null (a destroyed layer included) before the host exists:
+        /// the canvas root is the fallback for those frames.
         /// </summary>
-        private static Transform ResolveParent(Canvas canvas)
+        private static RectTransform CurrentEdgeLayer()
         {
             GameplayHudHost host = GameplayHudHost.Instance;
             RectTransform layer = host != null ? host.EdgeAlertLayer : null;
-            return layer != null ? layer : canvas.transform;
+            return layer != null ? layer : null;
         }
 
         private void Build()
@@ -118,30 +135,51 @@ namespace Y4NGZUI
             if (!playerValid)
             {
                 _damageFlashAlpha = 0f;
-                _vignette.color = Y4ngzUiStyle.WithAlpha(Y4ngzUiStyle.Danger, 0f);
-                gameObject.SetActive(false);
+                ApplyAlpha(0f);
                 return;
             }
 
+            // The health danger level is computed whenever the master is on (this runs only then): the vignette draws it
+            // only with Low Health Vignette on, the heartbeat plays on it with Heartbeat on, each independent of the other.
             int threshold = Mathf.Clamp(DangerHudSettings.LowHealthThreshold, 1, 99);
             float healthDanger = 0f;
-            if (DangerHudSettings.LowHealthEnabled && player.health <= threshold)
-            {
+            if (player.health <= threshold)
                 healthDanger = Mathf.Clamp01((threshold - Mathf.Max(player.health, 1)) / (float)threshold);
+            float vignetteDanger = DangerHudSettings.LowHealthEnabled ? healthDanger : 0f;
+
+            // No vignette level and no flash left: no clock reads and no writes to a hidden overlay.
+            if (vignetteDanger <= 0f && _damageFlashAlpha <= 0f)
+            {
+                ApplyAlpha(0f);
             }
+            else
+            {
+                float pulse = vignetteDanger > 0f
+                    ? Mathf.Abs(Mathf.Sin(Time.unscaledTime * Mathf.Lerp(2.2f, 4.8f, vignetteDanger))) * 0.06f
+                    : 0f;
 
-            float pulse = healthDanger > 0f
-                ? Mathf.Abs(Mathf.Sin(Time.unscaledTime * Mathf.Lerp(2.2f, 4.8f, healthDanger))) * 0.06f
-                : 0f;
-
-            _damageFlashAlpha = Mathf.MoveTowards(_damageFlashAlpha, 0f, Time.unscaledDeltaTime * FlashDecay);
-            float alpha = Mathf.Clamp01(_damageFlashAlpha + healthDanger * 0.18f + pulse);
-
-            _vignette.color = Y4ngzUiStyle.WithAlpha(Y4ngzUiStyle.Danger, alpha);
-            gameObject.SetActive(alpha > 0.01f);
+                _damageFlashAlpha = Mathf.MoveTowards(_damageFlashAlpha, 0f, Time.unscaledDeltaTime * FlashDecay);
+                ApplyAlpha(Mathf.Min(_damageFlashAlpha + vignetteDanger * 0.18f + pulse, MaxEdgeAlpha));
+            }
 
             if (healthDanger > 0.45f && DangerHudSettings.HeartbeatEnabled)
                 TryPlayHeartbeat(healthDanger);
+        }
+
+        // A hidden overlay keeps alpha 0, so it is written only while shown or on the way out.
+        private void ApplyAlpha(float alpha)
+        {
+            bool shown = alpha > 0.01f;
+            if (shown || _shown)
+                _vignette.color = Y4ngzUiStyle.WithAlpha(Y4ngzUiStyle.Danger, shown ? alpha : 0f);
+            SetShown(shown);
+        }
+
+        private void SetShown(bool shown)
+        {
+            if (_shown == shown) return;
+            _shown = shown;
+            gameObject.SetActive(shown);
         }
 
         private void TryPlayHeartbeat(float danger)
@@ -165,7 +203,9 @@ namespace Y4NGZUI
             };
 
             float center = (VignetteSize - 1) * 0.5f;
-            float inner = center * 0.46f;
+            // Clear inside the fraction of the half-diagonal; full by the middle of each edge, so the tint
+            // stays a border at every aspect the texture is stretched to.
+            float inner = center * 1.41421356f * ClearCentreFraction;
             float fade = center - inner;
             Color[] pixels = new Color[VignetteSize * VignetteSize];
 
@@ -177,7 +217,7 @@ namespace Y4NGZUI
                     float dy = y - center;
                     float dist = Mathf.Sqrt(dx * dx + dy * dy);
                     float a = Mathf.Clamp01((dist - inner) / fade);
-                    a = a * a;
+                    a = a * a * (3f - 2f * a);
                     pixels[y * VignetteSize + x] = new Color(1f, 1f, 1f, a);
                 }
             }

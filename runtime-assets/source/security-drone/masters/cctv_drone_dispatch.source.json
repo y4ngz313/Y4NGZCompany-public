@@ -1,0 +1,6 @@
+{
+  "pack": "Rohhsa NETCROSIS 1",
+  "file": "76_ALARM.wav",
+  "licence": "Pack README: \"Use these as you wish. Crediting is not necessary but certainly welcomed.\"",
+  "processing": "mono, 48 kHz, first 0.80 s with a 20 ms fade-out, peak -1 dBFS"
+}

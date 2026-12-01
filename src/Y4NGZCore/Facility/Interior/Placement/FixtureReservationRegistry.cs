@@ -153,6 +153,38 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             out FixtureReservationHandle handle,
             out FixtureReservationConflict conflict)
         {
+            return TryReserveEntry(label, source, footprint, position, rotation, false, out handle, out conflict);
+        }
+
+        /// <summary>
+        /// Claims an obstacle volume such as another mod's prop or a decoration. An obstacle
+        /// claim blocks overlap for every placer exactly like <c>TryReserve</c>,
+        /// but <see cref="GetNearestReservationCenterDistance"/> ignores it, so it never pushes
+        /// fixtures away through the fixture separation or crowding scores. Reserving the same
+        /// label and source at approximately the same volume again returns the existing handle.
+        /// </summary>
+        public static bool TryReserveObstacle(
+            string label,
+            string source,
+            FixtureFootprint footprint,
+            Vector3 position,
+            Quaternion rotation,
+            out FixtureReservationHandle handle,
+            out FixtureReservationConflict conflict)
+        {
+            return TryReserveEntry(label, source, footprint, position, rotation, true, out handle, out conflict);
+        }
+
+        private static bool TryReserveEntry(
+            string label,
+            string source,
+            FixtureFootprint footprint,
+            Vector3 position,
+            Quaternion rotation,
+            bool isObstacle,
+            out FixtureReservationHandle handle,
+            out FixtureReservationConflict conflict)
+        {
             string safeLabel = Normalize(label, "unlabeled-fixture");
             string safeSource = Normalize(source, safeLabel);
             FixtureReservationObb candidate = CreateObb(footprint, position, rotation);
@@ -173,7 +205,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 }
 
                 long id = _nextId++;
-                Reservations.Add(new ReservationEntry(id, safeLabel, safeSource, candidate));
+                Reservations.Add(new ReservationEntry(id, safeLabel, safeSource, candidate, isObstacle));
                 handle = new FixtureReservationHandle(id, safeLabel);
                 conflict = default;
                 return true;
@@ -222,7 +254,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                     if (entry == null)
                     {
                         long id = _nextId++;
-                        entry = new ReservationEntry(id, candidate.Label, candidate.Source, candidate.Obb);
+                        entry = new ReservationEntry(id, candidate.Label, candidate.Source, candidate.Obb, false);
                         Reservations.Add(entry);
                     }
 
@@ -263,20 +295,22 @@ namespace Y4NGZCompany.Facility.Interior.Placement
 
         /// <summary>
         /// Horizontal (XZ) distance from <paramref name="position"/> to the nearest live
-        /// reservation's OBB center. Positive infinity means there is no live reservation;
-        /// zero means a fixture is directly above/below this point and still needs separation.
+        /// fixture reservation's OBB center. Obstacle claims from <see cref="TryReserveObstacle"/>
+        /// are ignored. Positive infinity means there is no live fixture reservation; zero means
+        /// a fixture is directly above/below this point and still needs separation.
         /// </summary>
         public static float GetNearestReservationCenterDistance(Vector3 position)
         {
             lock (Sync)
             {
-                if (Reservations.Count == 0)
-                    return float.PositiveInfinity;
-
-                float nearestSquared = float.MaxValue;
+                float nearestSquared = float.PositiveInfinity;
                 for (int i = 0; i < Reservations.Count; i++)
                 {
-                    Vector3 center = Reservations[i].Obb.Center;
+                    ReservationEntry entry = Reservations[i];
+                    if (entry.IsObstacle)
+                        continue;
+
+                    Vector3 center = entry.Obb.Center;
                     float dx = center.x - position.x;
                     float dz = center.z - position.z;
                     float distanceSquared = dx * dx + dz * dz;
@@ -429,13 +463,15 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             internal readonly string Label;
             internal readonly string Source;
             internal readonly FixtureReservationObb Obb;
+            internal readonly bool IsObstacle;
 
-            internal ReservationEntry(long id, string label, string source, FixtureReservationObb obb)
+            internal ReservationEntry(long id, string label, string source, FixtureReservationObb obb, bool isObstacle)
             {
                 Id = id;
                 Label = label;
                 Source = source;
                 Obb = obb;
+                IsObstacle = isObstacle;
             }
         }
 

@@ -11,6 +11,7 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
     {
         internal const float VerticalFov = 75f;
         internal const float Aspect = 4f / 3f;
+        internal const float FeedNearClipM = 0.1f;
         private const float FloorStep = 0.5f;
         private const int MaxFloorPatches = 192;
         // TryFloor's body samples above a patch.
@@ -104,7 +105,15 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
             if (tile == null || !ByTile.TryGetValue(tile, out Room room) || room.FloorReady) return;
             ReadHazardBounds();
             var pending = new Queue<Vector3>();
-            var visited = new HashSet<Vector3Int>();
+            // Each key is enqueued once. Its first entry is the one a FIFO dequeue would
+            // keep, so a later patch with the same key needs none of its probes.
+            var queued = new HashSet<Vector3Int>();
+            Vector3Int Key(Vector3 patch)
+            {
+                Vector3 local = tile.transform.InverseTransformPoint(patch);
+                return new Vector3Int(Mathf.RoundToInt(local.x / FloorStep),
+                    Mathf.RoundToInt(local.y / FloorStep), Mathf.RoundToInt(local.z / FloorStep));
+            }
             if (tile.UsedDoorways != null)
             foreach (Doorway door in tile.UsedDoorways)
             {
@@ -114,7 +123,7 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
                 Vector3 intoRoom = -door.transform.forward;
                 intoRoom.y = 0f;
                 Vector3 seed = door.transform.position + intoRoom.normalized * 0.6f;
-                if (TryFloor(room, seed, out Vector3 floor)) pending.Enqueue(floor);
+                if (TryFloor(room, seed, out Vector3 floor) && queued.Add(Key(floor))) pending.Enqueue(floor);
             }
             Vector3 right = tile.transform.right; right.y = 0f; right.Normalize();
             Vector3 forward = tile.transform.forward; forward.y = 0f; forward.Normalize();
@@ -122,10 +131,6 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
             while (pending.Count > 0 && room.Floor.Count < MaxFloorPatches)
             {
                 Vector3 floor = pending.Dequeue();
-                Vector3 local = tile.transform.InverseTransformPoint(floor);
-                var key = new Vector3Int(Mathf.RoundToInt(local.x / FloorStep),
-                    Mathf.RoundToInt(local.y / FloorStep), Mathf.RoundToInt(local.z / FloorStep));
-                if (!visited.Add(key)) continue;
                 room.Floor.Add(floor);
                 foreach (Vector3 direction in directions)
                 {
@@ -133,10 +138,13 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
                     if (next.x < room.Bounds.min.x || next.x > room.Bounds.max.x ||
                         next.z < room.Bounds.min.z || next.z > room.Bounds.max.z) continue;
                     if (!TryFloor(room, next, out Vector3 supported)) continue;
+                    Vector3Int key = Key(supported);
+                    if (queued.Contains(key)) continue;
                     if (!TryFloor(room, (floor + supported) * 0.5f, out _)) continue;
                     Vector3 from = floor + Vector3.up * 0.65f;
                     Vector3 to = supported + Vector3.up * 0.65f;
                     if (Raycast(from, (to - from).normalized, (to - from).magnitude, out _)) continue;
+                    queued.Add(key);
                     pending.Enqueue(supported);
                 }
             }
@@ -256,11 +264,11 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
         }
 
         internal static bool ValidateView(Vector3 origin, Quaternion rotation, float paddingDegrees,
-            out float requiredDistance, out string reason)
-            => ValidateView(origin, rotation, paddingDegrees, out requiredDistance, out _, out reason);
+            out float requiredDistance, out string reason, bool runtimePan = false)
+            => ValidateView(origin, rotation, paddingDegrees, out requiredDistance, out _, out reason, runtimePan);
 
         internal static bool ValidateView(Vector3 origin, Quaternion rotation, float paddingDegrees,
-            out float requiredDistance, out int nearWalls, out string reason)
+            out float requiredDistance, out int nearWalls, out string reason, bool runtimePan = false)
         {
             requiredDistance = 0f;
             nearWalls = 0;
@@ -269,11 +277,18 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
             for (int y = -2; y <= 2; y++)
             for (int x = -2; x <= 2; x++)
             {
-                Vector3 direction = rotation * new Vector3(x * 0.5f * tanY * Aspect, y * 0.5f * tanY, 1f).normalized;
+                Vector3 localDirection = new Vector3(x * 0.5f * tanY * Aspect, y * 0.5f * tanY, 1f).normalized;
+                Vector3 direction = rotation * localDirection;
                 if (!Raycast(origin, direction, _probeDistance, out RaycastHit hit))
                 { reason = $"frustum-escape sample={x},{y} direction={direction:F3}"; return false; }
                 if (hit.distance < 0.08f)
                 { reason = $"lens-embedded collider={hit.collider.name} layer={hit.collider.gameObject.layer}"; return false; }
+                if (hit.distance < FeedNearClipM / localDirection.z)
+                {
+                    PlacementGateTally.RejectNearPlane(runtimePan);
+                    reason = $"near-plane-clip collider={hit.collider.name} layer={hit.collider.gameObject.layer}";
+                    return false;
+                }
                 if (hit.distance < 2f) nearWalls++;
                 requiredDistance = Mathf.Max(requiredDistance, hit.distance + 1f);
             }
@@ -348,7 +363,7 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
                     if (budget <= 0) break;
                     budget--;
                     Quaternion rotation = Quaternion.Euler(_basePitch + cell.y * 2f, _baseYaw + cell.x * 2f, 0f);
-                    valid = CameraPlacementSafety.ValidateView(_origin, rotation, 2f, out float distance, out _) &&
+                    valid = CameraPlacementSafety.ValidateView(_origin, rotation, 2f, out float distance, out _, runtimePan: true) &&
                         CameraPlacementSafety.HasPlayableView(_tile, _origin, rotation);
                     _sectors[cell] = valid;
                     if (valid) RequiredDistance = Mathf.Max(RequiredDistance, distance);
@@ -364,7 +379,7 @@ namespace Y4NGZCompany.Facility.Cameras.Placement
                     if (budget <= 0) break;
                     budget--;
                     Quaternion actual = Quaternion.Euler(_basePitch + p, _baseYaw + y, 0f);
-                    bool exactValid = CameraPlacementSafety.ValidateView(_origin, actual, 0f, out float exactDistance, out _) &&
+                    bool exactValid = CameraPlacementSafety.ValidateView(_origin, actual, 0f, out float exactDistance, out _, runtimePan: true) &&
                         CameraPlacementSafety.HasPlayableView(_tile, _origin, actual);
                     _exactPoses[exactCell] = exactValid ? exactDistance : -1f;
                     if (exactValid)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using GameNetcodeStuff;
 using Unity.Netcode;
 using UnityEngine;
+using Y4NGZCore.Diagnostics;
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
 using Y4NGZCompany.Contracts.ShadowRaid;
@@ -64,7 +65,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         private int _placementSequence;
 
         /// <summary>
-        /// #406. Server-only: the client whose START press committed the burn now running; the
+        /// Server-only: the client whose START press committed the burn now running; the
         /// completion is credited to them. The rule is the start press rather than a "dominant
         /// loader" because two people loading equal value has no deterministic winner, while the
         /// press is a single unambiguous server-observed act. <c>ulong.MaxValue</c> (a debug start,
@@ -89,8 +90,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         internal int StagedValue => _stagedValue.Value;
         internal int StagedCount => _stagedCount.Value;
         internal int BurnedValue => _burnedValue.Value;
-        internal int BurnedCount => _burnedCount.Value;
-        internal float CycleDurationSeconds => _cycleDuration.Value > 0f ? _cycleDuration.Value : CalculateBurnDuration(_stagedValue.Value);
+        internal float CycleDurationSeconds => _cycleDuration.Value;
         internal float RepairHoldSeconds => Mathf.Max(0.5f, _repairHoldSeconds.Value);
         internal float RemainingSeconds
         {
@@ -102,7 +102,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                     return Mathf.Max(0f, _pausedRemaining.Value);
                 if (State == IncineratorState.Complete)
                     return 0f;
-                return CalculateBurnDuration(_stagedValue.Value);
+                return _cycleDuration.Value;
             }
         }
         internal bool IsComplete => State == IncineratorState.Complete;
@@ -156,6 +156,8 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
         public override void OnNetworkDespawn()
         {
+            if (IsServer && State != IncineratorState.Complete)
+                RestoreCommittedItems();
             _state.OnValueChanged -= OnByteChanged;
             _doorOpen.OnValueChanged -= OnBoolChanged;
             _targetPercent.OnValueChanged -= OnFloatChanged;
@@ -270,7 +272,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 return;
             bool wasPaused = State == IncineratorState.Paused;
             bool accepted = wasPaused ? ServerResumeBurn() : ServerTryStartBurn(senderClientId);
-            // #406: a resume is a continuation of the same burn, so it does not steal the credit
+            // A resume is a continuation of the same burn, so it does not steal the credit
             // from whoever committed it.
             if (accepted) PulseButtonClientRpc(startButton: true);
         }
@@ -286,7 +288,6 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         [ServerRpc(RequireOwnership = false)]
         internal void RequestRepairServerRpc(ServerRpcParams rpcParams = default)
         {
-            // #406: the repairer used to be discarded with the rest of the rpcParams.
             ulong senderClientId = rpcParams.Receive.SenderClientId;
             if (!IsSenderCloseEnough(senderClientId) || !ServerRepair(senderClientId))
                 return;
@@ -356,16 +357,12 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             if (masked == null || masked.isEnemyDead)
                 return;
 
-            try
-            {
-                masked.transform.LookAt(new Vector3(strikePoint.x, masked.transform.position.y, strikePoint.z));
-                masked.transform.eulerAngles = new Vector3(0f, masked.transform.eulerAngles.y, 0f);
-                Animator animator = masked.creatureAnimator != null
-                    ? masked.creatureAnimator
-                    : masked.GetComponentInChildren<Animator>();
-                animator?.SetTrigger("HitEnemy");
-            }
-            catch { }
+            masked.transform.LookAt(new Vector3(strikePoint.x, masked.transform.position.y, strikePoint.z));
+            masked.transform.eulerAngles = new Vector3(0f, masked.transform.eulerAngles.y, 0f);
+            Animator animator = masked.creatureAnimator != null
+                ? masked.creatureAnimator
+                : masked.GetComponentInChildren<Animator>();
+            animator?.SetTrigger("HitEnemy");
         }
 
         /// <summary>
@@ -377,6 +374,12 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
         {
             if (!IsServer || State != IncineratorState.Loading || DoorOpen)
                 return false;
+            if (!ContractScrapValueSync.Ready)
+                return RefuseBurn("scrapSync", "the scrap value sync object is not spawned", starterClientId, StagedCount, StagedValue);
+            if (RoundManager.Instance == null)
+                return RefuseBurn("noRoundManager", "RoundManager.Instance is null", starterClientId, StagedCount, StagedValue);
+            if (!ContractSlagIngotItemRegistry.EnsureRegistered())
+                return RefuseBurn("slagRegistry", "the Fused Slag Ingot item failed to register (ingot visual or icon missing)", starterClientId, StagedCount, StagedValue);
             int stagedValue = ServerCollectEligibleItems(_eligible);
             int stagedCount = _eligible.Count;
             SetStagedTotals(stagedValue, stagedCount);
@@ -393,7 +396,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
                 _committed.Add(committed);
             }
             if (_committed.Count == 0)
-                return false;
+                return RefuseBurn("noCommittedItems", "no staged item could be captured for the burn", starterClientId, stagedCount, stagedValue);
 
             _burnStarterClientId = starterClientId;
             float duration = CalculateBurnDuration(stagedValue);
@@ -407,6 +410,19 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             ScheduleNextPeriodicMalfunction();
             ContractsBootstrap.Log?.LogInfo($"[MoonContracts.WasteDisposal] Burn committed: items={stagedCount}, value={stagedValue}, required={RequiredValue}, duration={duration:0.0}s.");
             return true;
+        }
+
+        private bool RefuseBurn(string reasonKey, string reason, ulong starterClientId, int stagedCount, int stagedValue)
+        {
+            if (LogGate.Once("Contracted.WasteDisposal.burn." + reasonKey))
+            {
+                string presser = ContractProgressionEventIds.IsAttributable(starterClientId) ? "client " + starterClientId : "an unidentified player";
+                ContractsBootstrap.Log?.LogWarning(
+                    $"[MoonContracts.WasteDisposal] Burn start refused for {presser}: {reason}; staged {stagedCount} item(s) worth {stagedValue} of the required {RequiredValue}; " +
+                    "the burn did not start; check the host log for errors from the round start or the ingot registration.");
+            }
+
+            return false;
         }
 
         private bool ServerPauseBurn()
@@ -446,6 +462,19 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
             int committedValue = StagedValue;
             int committedCount = StagedCount;
+            // Publish the replacement before consuming originals. A failed output restores the
+            // captured items and returns to loading, rather than awarding a phantom success.
+            Vector3 outputPosition = transform.TransformPoint(new Vector3(0f, 0.2f, 1.35f));
+            if (!ContractSlagIngotItemRegistry.TrySpawnServer(outputPosition, committedValue))
+            {
+                RestoreCommittedItems();
+                _pausedRemaining.Value = 0f;
+                _burnEndServerTime.Value = 0d;
+                _nextMalfunctionAt = double.PositiveInfinity;
+                _state.Value = (byte)IncineratorState.Loading;
+                _doorOpen.Value = true;
+                return;
+            }
             for (int i = 0; i < _committed.Count; i++)
                 _committed[i]?.DestroyServerObject(this);
             _committed.Clear();
@@ -582,7 +611,9 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
 
         private static float CalculateBurnDuration(int value)
         {
-            return WasteDisposalIncineratorRules.CalculateBurnDurationSeconds(value);
+            return WasteDisposalIncineratorRules.CalculateBurnDurationSeconds(value,
+                ContractsBootstrap.WasteDisposalBalance?.BurnSecondsPerScrapValue.Value
+                ?? WasteDisposalIncineratorRules.DefaultBurnSecondsPerScrapValue);
         }
 
         internal static int CalculateRequiredValue(int moonScrapValue, float targetPercent)
@@ -596,6 +627,7 @@ namespace Y4NGZCompany.Contracts.WasteDisposal
             count = Mathf.Max(0, count);
             if (_stagedValue.Value != value) _stagedValue.Value = value;
             if (_stagedCount.Value != count) _stagedCount.Value = count;
+            _cycleDuration.Value = CalculateBurnDuration(value);
         }
 
         private void RestoreCommittedItems()

@@ -7,6 +7,9 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\ShadowRaid\ShadowRaidRoundRegistry.cs" Link="ShadowRaidRoundRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\ShadowRaid\ShadowRaidContainerEncounters.cs" Link="ShadowRaidContainerEncounters.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\ShadowRaid\ShadowRaidLootCopies.cs" Link="ShadowRaidLootCopies.cs" />
   </ItemGroup>
 </Project>

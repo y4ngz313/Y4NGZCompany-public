@@ -7,6 +7,8 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
     <Compile Include="..\..\src\Y4NGZCompany\Contracts\Payload\PayloadCartFitMath.cs" Link="PayloadCartFitMath.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Facility\Interior\Placement\PlacementGridMath.cs" Link="PlacementGridMath.cs" />
   </ItemGroup>
 </Project>

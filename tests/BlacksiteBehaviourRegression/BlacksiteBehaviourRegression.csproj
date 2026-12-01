@@ -23,6 +23,10 @@
     <!-- #1271 S2: the objective policy's stand and counter predicates read the route reach and the close cause (both Unity-free). -->
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteReachability.Verdict.cs" Link="ReachabilityVerdict.cs" />
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectiveCloseCause.cs" Link="ObjectiveCloseCause.cs" />
+    <!-- #1305 K2: the release decision reads the cart's blocker kind (the shared Vector3 supplies its pose). -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/Payload/PayloadCartBlocker.cs" Link="PayloadCartBlocker.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
     <!-- #948 S12 U3: the egg footprint radius, the carve clamp it goes through and the hostile
          latch are all budgets in the (Unity-free) hazard policy, so the numbers the sapsucker
          avoidance is built on are pinned here rather than restated in a fixture. The arrival and
@@ -80,5 +84,10 @@
          is BlacksiteDeploySlice.MembersPerFrame, so the (Unity-free) touchdown policy comes with it. -->
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteDecisionQueue.cs" Link="DecisionQueue.cs" />
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteTouchdownPolicy.cs" Link="TouchdownPolicy.cs" />
+
+    <!-- #1433 S4: the per-soldier presentation LOD's tier and budget rule (SoldierLodChecks.cs). Unity-free. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSoldierLodPolicy.cs" Link="SoldierLodPolicy.cs" />
+    <!-- #1433 S3: the touchdown policy's deploy slice waits on the Unity-free frame budget. -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/_Shared/ContractRuntimeFrameBudget.cs" Link="ContractRuntimeFrameBudget.cs" />
   </ItemGroup>
 </Project>

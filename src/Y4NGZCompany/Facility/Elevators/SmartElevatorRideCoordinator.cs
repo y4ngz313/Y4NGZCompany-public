@@ -2,6 +2,7 @@ using System;
 using System.Reflection;
 using UnityEngine;
 using UnityEngine.AI;
+using Y4NGZCore.Interop;
 
 namespace Y4NGZCompany.Facility.Elevators;
 
@@ -448,7 +449,7 @@ internal sealed class SmartElevatorRideCoordinator
 
     private static Type ResolveElevatorInterfaceType(object elevator)
     {
-        Type interfaceType = FindType(ElevatorInterfaceTypeName);
+        Type interfaceType = TypeLookup.Find(ElevatorInterfaceTypeName);
         if (interfaceType != null && (elevator == null || interfaceType.IsInstanceOfType(elevator)))
             return interfaceType;
 
@@ -465,29 +466,6 @@ internal sealed class SmartElevatorRideCoordinator
         }
 
         return interfaceType;
-    }
-
-    private static Type FindType(string fullName)
-    {
-        Type type = Type.GetType(fullName, throwOnError: false);
-        if (type != null)
-            return type;
-
-        Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
-        for (int i = 0; i < assemblies.Length; i++)
-        {
-            try
-            {
-                type = assemblies[i].GetType(fullName, throwOnError: false);
-                if (type != null)
-                    return type;
-            }
-            catch
-            {
-            }
-        }
-
-        return null;
     }
 
     private static bool LogElevatorInfoFailure(Action<string> log, Type floorType, Type elevatorType, string missingMember)

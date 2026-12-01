@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../_Shared/TestRun.cs" Link="_Shared/TestRun.cs" />
+    <!-- #1702 D1: the long-range warp fairness rule is a pure, Unity-free and Netcode-free core, so the
+         headless fixture compiles the production source directly. The observer line-of-sight test
+         lives in BundyAIBase (vanilla PlayerControllerB) and is deliberately NOT linked. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyUnseenWarpPolicy.cs" Link="BundyUnseenWarpPolicy.cs" />
+    <!-- #1746 SP5: the blocked-pursuit escalation and pursuit-park rules, pure for the same reason. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyBlockedPursuitPolicy.cs" Link="BundyBlockedPursuitPolicy.cs" />
+    <!-- The stalker kill and stun rules, pure for the same reason. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundyStalkerPolicy.cs" Link="BundyStalkerPolicy.cs" />
+    <!-- The spin attack's revolution schedule, pure for the same reason. -->
+    <Compile Include="../../src/Y4NGZCompany/Escalations/Bundy/BundySpinSchedule.cs" Link="BundySpinSchedule.cs" />
+  </ItemGroup>
+</Project>

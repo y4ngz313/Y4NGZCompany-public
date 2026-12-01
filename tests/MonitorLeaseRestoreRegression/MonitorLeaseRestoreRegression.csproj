@@ -16,5 +16,9 @@
          bridge, which is not decidable off-engine and is not what this suite is
          about. -->
     <Compile Include="..\..\src\Y4NGZCore\Core\Compat\GeneralImprovementsMonitorPropertyBlock.cs" Link="GeneralImprovementsMonitorPropertyBlock.cs" />
+    <!-- The monitor-wall slot and hierarchy decisions: scene-free Core files, run by
+         MonitorWallLookupChecks.cs. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Compat\MonitorWallSlotScoring.cs" Link="MonitorWallSlotScoring.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Compat\MonitorWallHierarchy.cs" Link="MonitorWallHierarchy.cs" />
   </ItemGroup>
 </Project>

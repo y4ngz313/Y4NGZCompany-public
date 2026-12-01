@@ -7,20 +7,14 @@ using HarmonyLib;
 using BepInEx.Configuration;
 using Y4NGZCompany.Bootstrap;
 using Y4NGZCompany.Contracts._Shared;
+using static Checks;
 
 internal static class Program
 {
     private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic;
-    private static int _checks;
     private static Type _moon;
     private static MethodInfo _refresh, _footer;
     private static readonly FixtureBetterMenu Menu = FixtureOptions.Menu;
-
-    private static void Check(bool condition, string message)
-    {
-        if (!condition) throw new Exception(message);
-        _checks++;
-    }
 
     // Modes: (none) full regression; --screenshot-pages prints the #1219 screenshot pages;
     // --unsupported / --unsupported-footer are the child processes for missing APIs;
@@ -75,7 +69,7 @@ internal static class Program
             FooterChecks();
             FormatterChecks();
             LguTakeoverRows.Supported();
-            _checks++;
+            Passed++;
             Check(ContractsBootstrap.Log.Warnings.Count == 0, "Supported fixture produces no adapter warnings.");
 
             foreach (string mode in new[] { "--unsupported", "--unsupported-footer" })
@@ -84,8 +78,8 @@ internal static class Program
                 Check(child.WaitForExit(30000) && child.ExitCode == 0, "Unsupported API process completes safely (" + mode + ").");
             }
             LguTakeoverRows.RunUnsupportedShapes();
-            _checks++;
-            Console.WriteLine($"Moons Plus compatibility: {_checks} checks passed (real Harmony; fixture API, not Unity).");
+            Passed++;
+            Console.WriteLine($"Moons Plus compatibility: {Passed} checks passed (real Harmony; fixture API, not Unity).");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
@@ -129,9 +123,9 @@ internal static class Program
             Check(Item(firstRow).Suffix == FixtureMenuItem.WeatherSuffix, "Concealed route receives no contract hint.");
         }
         Item(firstRow).BaseName = "Gordion (Company)";
-        MoonContractState.Assignments[first] = ("None", "None");
+        MoonContractState.Assignments[first] = ("-", "-");
         Render(firstRow);
-        Check(Item(firstRow).Suffix == FixtureMenuItem.WeatherSuffix, "Company is not mislabeled Salvage.");
+        Check(Item(firstRow).Suffix == FixtureMenuItem.WeatherSuffix, "A no-contract moon (Company) gets no tag, neither Salvage nor '-'.");
     }
 
     // The 45 % pane is reserved only when FilterView actually chose a reel for this page
@@ -279,7 +273,7 @@ internal static class Program
         }
         Add("Experimentation", "Payload Haul", "Payload");
         foreach (string name in new[] { "Assurance", "Vow" }) Add(name, "Salvage", "Salvage");
-        Add("Gordion (Company)", "None", "None", reel: false);
+        Add("Gordion (Company)", "-", "-", reel: false);
         foreach (string name in new[] { "March", "Adamance", "Rend", "Dine" }) Add(name, "Salvage", "Salvage");
         Add("Offense", "Pest Control", "Pest");
         Add("Titan", "Salvage", "Salvage");

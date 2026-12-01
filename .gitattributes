@@ -22,9 +22,13 @@
 # Windows-native tooling - checked out with CRLF. Matches the current working
 # copies, so this changes nothing today; it just stops depending on autocrlf.
 *.ps1             text eol=crlf
+*.cmd             text eol=crlf
 *.csproj          text eol=crlf
 *.props           text eol=crlf
 *.slnx            text eol=crlf
+
+# Git-bash scripts - always LF; a CRLF shebang script breaks under bash.
+*.sh              text eol=lf
 
 # Binary - never convert, never diff. Line-ending conversion silently corrupts
 # these, and there is no useful textual diff to show.

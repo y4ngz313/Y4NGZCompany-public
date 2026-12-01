@@ -100,11 +100,6 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             return Pivot + Right * (i * CellSizeMeters) + Forward * (j * CellSizeMeters);
         }
 
-        internal Vector3 CellCenter(int i, int j)
-        {
-            return GridPoint(i + 0.5f, j + 0.5f);
-        }
-
         internal bool IsClear(int i, int j)
         {
             if (i < 0 || j < 0 || i >= CellsX || j >= CellsZ)

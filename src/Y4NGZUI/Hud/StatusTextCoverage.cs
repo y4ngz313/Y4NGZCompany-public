@@ -1,7 +1,6 @@
 using TMPro;
 using HarmonyLib;
 using UnityEngine;
-using UnityEngine.UI;
 
 using GameNetcodeStuff;
 
@@ -10,22 +9,8 @@ using Y4NGZCompany.Experience.UITheme;
 namespace Y4NGZUI
 {
     /// <summary>
-    /// #703: Y4NGZUI's coverage of the vanilla status readouts. Two independent halves, both gated
-    /// on <see cref="UiCoverageArbiter.IsActive"/> for <see cref="UiCoverageElement.StatusText"/>:
-    /// the persistent hands-full notice is routed into the Y4NGZ prompt stack instead of drawing
-    /// as its own floating line, and the clock readout gains an optional panel backplate.
-    ///
-    /// <para>The elements are re-presented, never rebuilt. The prompt stack is written through
-    /// <see cref="Y4ngzPromptOverlay.SetPersistentPrompt"/>'s public surface only; nothing here
-    /// reaches into the overlay's own layout. The Clock element's <c>targetAlpha</c> is not
-    /// touched at all — vanilla's <c>SetClockVisible</c> owns it, and the backplate lives inside
-    /// the element so it inherits that fade rather than competing with it.</para>
-    ///
-    /// <para>The quota readout needs nothing here: <c>HUDQuotaNumerator</c> and
-    /// <c>HUDQuotaDenominator</c> are already painted by the theme polish pass.</para>
-    ///
-    /// <para>Every path here restores what it found: dropping coverage at runtime, changing a
-    /// key, and teardown all hand the vanilla surfaces back untouched.</para>
+    /// Routes the persistent hands-full notice into the prompt stack while Notifications is
+    /// owned and Hotbar is not. Clock chrome has a separate owner and lifecycle.
     /// </summary>
     internal static class StatusTextCoverage
     {
@@ -38,29 +23,12 @@ namespace Y4NGZUI
         private const string HandsFullPromptText = "Hands full";
 
         private const string TickerObjectName = "Y4NGZUI_StatusTextCoverage";
-        private const string BackplateObjectName = "Y4NGZUI_ClockBackplate";
         private const string PromptCanvasObjectName = "Y4NGZUI_PromptOverlayCanvas";
-
-        // Breathing room the backplate keeps around the clock rects it is derived from.
-        private const float BackplatePadding = 6f;
 
         private static bool _initialized;
 
         private static HUDManager _hud;
-
         private static TMP_Text _handsFullNotice;
-        private static bool _originalNoticeEnabled;
-        private static Color _originalNoticeColor;
-
-        private static HUDElement _clockElement;
-        private static CanvasGroup _clockGroup;
-        private static RectTransform _clockNumberRect;
-        private static RectTransform _clockIconRect;
-
-        private static GameObject _backplate;
-        private static RectTransform _backplateRect;
-        private static Image _backplateImage;
-
         private static StatusTextCoverageTicker _ticker;
 
         private static bool _engaged;
@@ -77,16 +45,16 @@ namespace Y4NGZUI
                 return;
 
             _initialized = true;
-            UiTheme.ThemeChanged += OnThemeChanged;
             UiCoverageSettings.SettingsChanged += OnSettingsChanged;
+            HudSurfaceOwnership.OwnershipChanged += OnOwnershipChanged;
         }
 
         internal static void Shutdown()
         {
             if (_initialized)
             {
-                UiTheme.ThemeChanged -= OnThemeChanged;
                 UiCoverageSettings.SettingsChanged -= OnSettingsChanged;
+                HudSurfaceOwnership.OwnershipChanged -= OnOwnershipChanged;
                 _initialized = false;
             }
 
@@ -113,17 +81,9 @@ namespace Y4NGZUI
 
             _hud = hud;
             _handsFullNotice = hud.holdingTwoHandedItem;
-            _originalNoticeEnabled = _handsFullNotice != null && _handsFullNotice.enabled;
-            _originalNoticeColor = _handsFullNotice != null ? _handsFullNotice.color : Color.white;
-
-            _clockElement = hud.Clock;
-            _clockGroup = _clockElement != null ? _clockElement.canvasGroup : null;
-            _clockNumberRect = hud.clockNumber != null ? hud.clockNumber.rectTransform : null;
-            _clockIconRect = hud.clockIcon != null ? hud.clockIcon.rectTransform : null;
-
             Transform tickerParent = hud.HUDContainer != null ? hud.HUDContainer.transform : null;
-            if (tickerParent == null)
-                tickerParent = _clockGroup != null ? _clockGroup.transform : null;
+            if (tickerParent == null && hud.Clock != null && hud.Clock.canvasGroup != null)
+                tickerParent = hud.Clock.canvasGroup.transform;
             if (tickerParent == null)
             {
                 _hud = null;
@@ -151,16 +111,12 @@ namespace Y4NGZUI
                 return;
             }
 
-            if (!UiCoverageArbiter.IsActive(UiCoverageElement.StatusText))
-            {
-                Disengage();
-                return;
-            }
-
-            _engaged = true;
-
-            MaintainHandsFullNotice();
-            MaintainClockBackplate();
+            bool noticeActive = StatusTextCoverageGate.HandsFullNoticeActive;
+            _engaged = noticeActive;
+            if (noticeActive)
+                MaintainHandsFullNotice();
+            else
+                ReleaseHandsFullPrompt();
         }
 
         /// <summary>
@@ -211,19 +167,21 @@ namespace Y4NGZUI
         }
 
         /// <summary>
-        /// Hands the notice back to vanilla. The TMP's enabled state is restored to what was
-        /// captured at attach, so a notice this module never took stays exactly as it was.
+        /// #1523: hands the notice back with its current vanilla intent, not its attach-time
+        /// value, so a Hotbar takeover cannot hide a carried-item notice or revive a dropped one.
         /// </summary>
         private static void ReleaseHandsFullPrompt()
         {
             if (!_promptRegistered)
                 return;
 
+            bool wanted = _handsFullNotice != null &&
+                (_handsFullNotice.enabled || (_promptRegistered && IsCarryingTwoHanded()));
             _promptRegistered = false;
             Y4ngzPromptOverlay.ClearPersistentPrompt(HandsFullPromptKey);
 
             if (_handsFullNotice != null)
-                _handsFullNotice.enabled = _originalNoticeEnabled;
+                _handsFullNotice.enabled = wanted;
         }
 
         private static bool IsCarryingTwoHanded()
@@ -250,121 +208,16 @@ namespace Y4NGZUI
             return _promptCanvas != null && _promptCanvas.activeInHierarchy;
         }
 
-        private static void MaintainClockBackplate()
-        {
-            bool wanted = (UiCoverageSettings.ClockBackplate?.Value ?? true) && _clockGroup != null;
-            if (!wanted)
-            {
-                DestroyBackplate();
-                return;
-            }
-
-            if (_backplate == null)
-                CreateBackplate();
-            if (_backplate == null)
-                return;
-
-            // Sized on every show rather than once at attach: the clock rects are not guaranteed
-            // to have been laid out when HUDManager.Start runs.
-            SizeBackplate();
-        }
-
-        private static void CreateBackplate()
-        {
-            var root = _clockGroup != null ? _clockGroup.transform as RectTransform : null;
-            if (root == null)
-                return;
-
-            _backplate = new GameObject(BackplateObjectName);
-            _backplateRect = _backplate.AddComponent<RectTransform>();
-            _backplateRect.SetParent(root, false);
-            // First sibling, and inside the Clock element's own root: it inherits the element's
-            // CanvasGroup fade and can never draw over the clock number or icon.
-            _backplateRect.SetSiblingIndex(0);
-            _backplateRect.anchorMin = new Vector2(0.5f, 0.5f);
-            _backplateRect.anchorMax = new Vector2(0.5f, 0.5f);
-            _backplateRect.pivot = new Vector2(0.5f, 0.5f);
-
-            _backplateImage = _backplate.AddComponent<Image>();
-            _backplateImage.color = Y4ngzUiStyle.Panel;
-            _backplateImage.raycastTarget = false;
-        }
-
-        /// <summary>
-        /// Derives the panel from the clock number and icon rects rather than from screen
-        /// coordinates, so it follows whatever layout the element actually has.
-        /// </summary>
-        private static void SizeBackplate()
-        {
-            var root = _clockGroup != null ? _clockGroup.transform as RectTransform : null;
-            if (root == null || _backplateRect == null)
-                return;
-
-            var min = new Vector2(float.MaxValue, float.MaxValue);
-            var max = new Vector2(float.MinValue, float.MinValue);
-            bool any = false;
-
-            Accumulate(_clockNumberRect, root, ref min, ref max, ref any);
-            Accumulate(_clockIconRect, root, ref min, ref max, ref any);
-            if (!any)
-                return;
-
-            min -= new Vector2(BackplatePadding, BackplatePadding);
-            max += new Vector2(BackplatePadding, BackplatePadding);
-
-            _backplateRect.sizeDelta = max - min;
-            _backplateRect.localPosition = (Vector3)((min + max) * 0.5f);
-            _backplateRect.localRotation = Quaternion.identity;
-            _backplateRect.localScale = Vector3.one;
-        }
-
-        private static void Accumulate(
-            RectTransform source, RectTransform root, ref Vector2 min, ref Vector2 max, ref bool any)
-        {
-            if (source == null)
-                return;
-
-            var corners = new Vector3[4];
-            source.GetWorldCorners(corners);
-            for (int i = 0; i < corners.Length; i++)
-            {
-                Vector3 local = root.InverseTransformPoint(corners[i]);
-                min = Vector2.Min(min, local);
-                max = Vector2.Max(max, local);
-            }
-
-            any = true;
-        }
-
-        private static void ApplyTint()
-        {
-            if (_backplateImage != null)
-                _backplateImage.color = Y4ngzUiStyle.Panel;
-        }
-
-        private static void DestroyBackplate()
-        {
-            if (_backplate != null)
-                UnityEngine.Object.Destroy(_backplate);
-
-            _backplate = null;
-            _backplateRect = null;
-            _backplateImage = null;
-        }
-
         /// <summary>Hands the vanilla surfaces back while staying bound to them.</summary>
         private static void Disengage()
         {
             ReleaseHandsFullPrompt();
-            DestroyBackplate();
 
-            if (!_engaged)
-                return;
-
+            // #1523 (D2): the notice's color is deliberately not written back. This module only
+            // toggles its enabled state and never writes the color, while the recolor owns its
+            // tint in every theme, so restoring a color read at attach would paint a stale preset
+            // (or none) over the current Color Theme preset.
             _engaged = false;
-
-            if (_handsFullNotice != null)
-                _handsFullNotice.color = _originalNoticeColor;
         }
 
         /// <summary>Hands the vanilla surfaces back and drops every reference to them.</summary>
@@ -378,26 +231,22 @@ namespace Y4NGZUI
             _ticker = null;
             _hud = null;
             _handsFullNotice = null;
-            _clockElement = null;
-            _clockGroup = null;
-            _clockNumberRect = null;
-            _clockIconRect = null;
             _promptCanvas = null;
-        }
-
-        private static void OnThemeChanged(HudColorPreset preset)
-        {
-            if (_engaged)
-                ApplyTint();
         }
 
         private static void OnSettingsChanged()
         {
-            // Coverage and the backplate switch are both re-read here rather than cached, so a
-            // config edit that turns coverage off restores vanilla on the spot rather than at the
-            // next HUD.
+            // Coverage changes hand the notice back immediately.
             Evaluate();
         }
+
+        // #1523: a HUD theme switch or a re-resolve of either surface restores that feature's
+        // vanilla presentation (or re-engages it) without disturbing the other surface.
+        private static void OnOwnershipChanged()
+        {
+            Evaluate();
+        }
+
     }
 
     /// <summary>

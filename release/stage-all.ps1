@@ -2,16 +2,14 @@
 .SYNOPSIS
     Stage every Y4NGZ Thunderstore package produced by this repository.
 .DESCRIPTION
-    The old single Y4NGZCompany package is now nine independently versioned packages:
+    This repository produces seven independently versioned packages:
 
       Contracted        contracts, escalations, contract UI and performance reports
-      Y4NGZShipSystems  fuel, power and the ship battery
-      Y4NGZTerminalUpgrades custom terminal, store, ship upgrades/refits and monitor row
+      Y4NGZShipSystems  fuel, power, ship upgrades and an optional keyboard terminal
       MonitorTakeover quota milestones, rewards and takeover presentation
       LethalCCTV        cameras, alarms, mainframe, stashes, ship CCTV terminal
       Y4NGZCore         shared placement/runtime core (library, no gameplay of its own)
       BloodVFX          HDRP decal blood and gore
-      Y4NGZAtmosphere   ambience, stings, escalation music
       Y4NGZUI           shared theme, player HUD, prompts, danger feedback and reticles
 
     For each selected package this script builds its project in Release (unless
@@ -32,7 +30,7 @@
     Optional version override for every selected package. Normally omit this and use
     each package definition's independently audited version.
 .PARAMETER Package
-    One or more package names to stage. Defaults to all nine.
+    One or more package names to stage. Defaults to all seven.
 .PARAMETER AllowContractsBundleMismatch
     Stage an lgucontracts.bundle whose SHA-256 differs from the tracked
     runtime-assets\lgucontracts.bundle.sha256 record. The hash gate then warns instead
@@ -48,7 +46,7 @@
 param(
     [string]$Version,
 
-    [ValidateSet("Contracted", "Y4NGZShipSystems", "Y4NGZTerminalUpgrades", "MonitorTakeover", "LethalCCTV", "Y4NGZCore", "Y4NGZUI", "BloodVFX", "Y4NGZAtmosphere")]
+    [ValidateSet("Contracted", "Y4NGZShipSystems", "MonitorTakeover", "LethalCCTV", "Y4NGZCore", "Y4NGZUI", "BloodVFX")]
     [string[]]$Package,
 
     [switch]$SkipBuild,
@@ -70,6 +68,9 @@ param(
     # lands in its own subdirectory: <OutputDir>\<PackageName>\.
     [string]$OutputDir,
 
+    # Optional isolated staging root for dry runs; package folders are created here.
+    [string]$StagingRoot,
+
     # #1262 P6: the hash gate on lgucontracts.bundle warns instead of refusing.
     [switch]$AllowContractsBundleMismatch
 )
@@ -83,7 +84,7 @@ Set-StrictMode -Version Latest
 # upload validation with "No matching package found" (2026-08-22).
 $PackageNamespace = "Y4NGZ313"
 $RepoRoot = Split-Path $PSScriptRoot -Parent
-$StagingRoot = Join-Path $PSScriptRoot "staging"
+if (-not $StagingRoot) { $StagingRoot = Join-Path $PSScriptRoot "staging" }
 
 # Resolve OutputDir default through git (honours Y4NGZ_ARTIFACTS_ROOT).
 if (-not $OutputDir) {
@@ -116,28 +117,40 @@ $BuildDeploySinkRoot = Join-Path $PSScriptRoot "build-deploy-sink"
 # Thunderstore package ids. Soft dependencies are deliberately absent; hard
 # sibling dependencies are listed so a mod manager installs the complete runtime.
 # ---------------------------------------------------------------------------
-$CoreDependency = "$PackageNamespace-Y4NGZCore-1.0.6"
-$CoreDependencyShipPresentation = "$PackageNamespace-Y4NGZCore-1.0.10"
-$ContractedCoreDependency = "$PackageNamespace-Y4NGZCore-1.0.10"
-$CctvCoreDependency = "$PackageNamespace-Y4NGZCore-1.0.10"
+$CoreDependency = "$PackageNamespace-Y4NGZCore-1.0.14"
+# Contracted and LethalCCTV read Core's HUD theme-package registry (HudThemePackages, #1523), first shipped in Core 1.0.12.
+# LethalCCTV also draws through Core's outline module (Y4NGZCompany.ShipSystems.Rendering.Outlines, #1560)
+# and requires Core 1.0.14 to write its halo envelope to Outline.opacity.
+# Contracted also claims other mods' props through FixtureReservationRegistry.TryReserveObstacle (#1702), first shipped in Core 1.0.13.
+# Contracted hands the Hairline round-end report back to the stock report through HudRoundEndVanillaSource.FilledStockRows / HandsReportToStock (#1882), first shipped in Core 1.0.14.
+# Contracted also draws its objective hint through Core's OutlineEffect.AttachRegistryHost, opacity SetTarget and RemoveTarget (#1955), first shipped in Core 1.0.14.
+# Contracted also names its bound keys through Core's BindingLabel, first shipped in Core 1.0.16.
+$ContractedCoreDependency = "$PackageNamespace-Y4NGZCore-1.0.16"
+# LethalCCTV prints bound keys through Core's BindingLabel, first shipped in Core 1.0.16, and keeps its station
+# focus off the round-end card through HudRoundEndCard.Encloses, first shipped in Core 1.0.17.
+$CctvCoreDependency = "$PackageNamespace-Y4NGZCore-1.0.17"
+# ShipSystems prints bound keys through Core's BindingLabel, first shipped in Core 1.0.16.
+$ShipSystemsCoreDependency = "$PackageNamespace-Y4NGZCore-1.0.16"
+# Contracted and Y4NGZUI follow Core's wipe-stamp rule for the vanilla all-dead picture, first shipped in Core 1.0.15.
+# Y4NGZUI reads the Signal and Mint colour presets and the Secondary and Ink palette slots (#1882), first shipped in Core 1.0.14.
+$UiCoreDependency = "$PackageNamespace-Y4NGZCore-1.0.15"
 # Y4NGZUI is deliberately not a variable here (#731): it is an optional companion of
 # every package, Contracted included, so no manifest may list it.
-$InteractionsDependency = "$PackageNamespace-Y4NGZInteractions-1.0.2"
+# Contracted plays the Stranger's chainsaw-finisher victim animation through Y4NGZInteractions; LethalCCTV lists it too.
+$InteractionsDependency = "$PackageNamespace-Y4NGZInteractions-1.0.7"
 
 $PackageDefinitions = [ordered]@{
     "Contracted" = @{
-        Version     = "1.0.0"
+        Version     = "1.0.7"
         ProjectDir  = "src\Y4NGZCompany"
         Project     = "src\Y4NGZCompany\Y4NGZCompany.csproj"
         Assembly    = "Y4NGZCompany.dll"
-        Description = "Contracts on every moon, with rewards, penalties and mid-round escalations."
+        Description = "Objectives on every moon and mid-round escalations."
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",
             "Evaisa-LethalLib-1.2.0",
             "TeamXiaolan-DawnLib-0.9.25",
-            "Sigurd-CSync-5.0.1",
-            "xilophor-LethalNetworkAPI-3.4.2",
-            "Rune580-LethalCompany_InputUtils-0.7.13",
+            $InteractionsDependency,
             $ContractedCoreDependency
         )
         Icon = "release\icons\Contracted.png"
@@ -152,71 +165,49 @@ $PackageDefinitions = [ordered]@{
             "y4ngz-bundy-victim-finishers.manifest.json",
             "y4ngz-bundy-sack.bundle",
             "y4ngz-stranger-employee.bundle",
+            "y4ngz-stranger-saw-fx.bundle",
             "y4ngz-congregants.bundle",
             "y4ngz-congregation-props.bundle",
             "y4ngz-seraphim.bundle",
             "y4ngz-whistleblower.bundle",
             "y4ngz-shadow-raid-surfaces.bundle",
+            "y4ngz-slag-ingot.bundle",
             "y4ngz-pestlever.animationbundle",
-            "y4ngz-pestlever.manifest.json",
-            "contracted-outlineeffect.bundle"
+            "y4ngz-pestlever.manifest.json"
         )
-        Directories = @("ContractAudio", "ContractImages")
+        Directories = @("ContractAudio")
     }
 
     "Y4NGZShipSystems" = @{
         PackageName = "ShipSystems"
-        Version     = "1.0.1"
+        Version     = "1.0.2"
         ProjectDir  = "src\Y4NGZShipSystems"
         Project     = "src\Y4NGZShipSystems\Y4NGZShipSystems.csproj"
         Assembly    = "Y4NGZShipSystems.dll"
-        Description = "Ship fuel and a battery that can break."
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",
             "TeamXiaolan-DawnLib-0.9.25",
-            $CoreDependencyShipPresentation
+            "Rune580-LethalCompany_InputUtils-0.7.13",
+            $ShipSystemsCoreDependency
         )
         Icon = "release\icons\Y4NGZShipSystems.png"
         RootFiles = @(
-            "y4ngz-fuel-chute.bundle",
-            "y4ngz-fuel-items.bundle",
-            "y4ngz-oil-refinery.bundle"
+            "y4ngz-fuel-chute.bundle"
         )
+        RuntimeBundleList = "src\Y4NGZShipSystems\assets\runtime-bundles.txt"
         Directories = @("Audio", "Assets")
-        DirectoryExcludes = @("Assets\Battery\textures\Battery_initialShadingGroup_BaseColor.orig.png")
-    }
-
-    # #666: the custom terminal, the store and its purchase networking, ship
-    # layouts/refits/upgrades with the requisition vote, and the monitor row —
-    # split out of Y4NGZShipSystems so fuel/power and the command surfaces
-    # install independently.
-    "Y4NGZTerminalUpgrades" = @{
-        Version     = "1.0.0"
-        ProjectDir  = "src\Y4NGZTerminalUpgrades"
-        Project     = "src\Y4NGZTerminalUpgrades\Y4NGZTerminalUpgrades.csproj"
-        Assembly    = "Y4NGZTerminalUpgrades.dll"
-        Description = "A custom ship terminal with moons/constellations, a configurable store, purchasable ship upgrades, layout refits, and the monitor-row flight ribbon for Lethal Company."
-        Dependencies = @(
-            "BepInEx-BepInExPack-5.4.2305",
-            "TeamXiaolan-DawnLib-0.9.25",
-            "WhiteSpike-Interactive_Terminal_API-1.3.3",
-            $CoreDependencyShipPresentation
-        )
-        Icon = "release\icons\Y4NGZTerminalUpgrades.png"
-        RootFiles = @()
-        Directories = @()
     }
 
     "MonitorTakeover" = @{
-        Version     = "1.1.0"
+        Version     = "1.1.1"
         ProjectDir  = "src\Y4NGZMonitorTakeover"
         Project     = "src\Y4NGZMonitorTakeover\Y4NGZMonitorTakeover.csproj"
         Assembly    = "Y4NGZMonitorTakeover.dll"
-        Description = "Quota milestone rewards and monitor takeover broadcasts on the ship."
+        Description = "Quota rewards delivered by an in-ship broadcast displayed on the monitors."
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",
-            "TeamXiaolan-DawnLib-0.9.25",
-            $CoreDependencyShipPresentation
+            # Milestone credits use Core's host credits reward provider, added in 1.0.13 (#1702); tick warnings route to this plugin through Core 1.0.14 (#1955).
+            $CoreDependency
         )
         Icon = "release\icons\MonitorTakeover.png"
         RootFiles = @(
@@ -234,17 +225,15 @@ $PackageDefinitions = [ordered]@{
     }
 
     "LethalCCTV" = @{
-        Version     = "1.2.0"
+        Version     = "1.3.8"
         ProjectDir  = "src\LethalCCTV"
         Project     = "src\LethalCCTV\LethalCCTV.csproj"
         Assembly    = "LethalCCTV.dll"
-        Description = "Security cameras, alarms, a hackable mainframe and locked stashes in the facility."
+        Description = "Viewable security cameras, alarms, and locked stashes all controlled by a mainframe in the facility."
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",
-            "Evaisa-LethalLib-1.2.0",
             "TeamXiaolan-DawnLib-0.9.25",
             "Sigurd-CSync-5.0.1",
-            "xilophor-LethalNetworkAPI-3.4.2",
             "Rune580-LethalCompany_InputUtils-0.7.13",
             $InteractionsDependency,
             $CctvCoreDependency
@@ -254,23 +243,21 @@ $PackageDefinitions = [ordered]@{
             "lethalcctv-camera.meshbundle",
             "lethalcctv-fixtures.bundle",
             "lethalcctv-nightvision.shaderbundle",
-            "shipturret.turretbundle",
             "y4ngz-cctv-stationprops.stationbundle",
             "y4ngz-cctv-playeranimations.lethalbundle",
             "y4ngz-cctv-viewmodel.animationbundle",
             "y4ngz-cctv-operator.manifest.json",
             "y4ngz-cctv-operator-viewmodel.manifest.json",
-            "y4ngz-outlineeffect.bundle",
             "camera-placement-reviews.json"
         )
         # ContractAudio\Mainframe rides along since #561: the mainframe is owned by
-        # LethalCCTV and MainframeAudio probes this assembly's folder for its clips
-        # before falling back to Contracted's.
+        # LethalCCTV and only this package ships its clips (authored under
+        # src\LethalCCTV\assets\audio\mainframe, #1702); Contracted no longer carries a copy.
         Directories = @("Audio", "ContractAudio")
     }
 
     "Y4NGZCore" = @{
-        Version     = "1.0.10"
+        Version     = "1.0.18"
         ProjectDir  = "src\Y4NGZCore"
         Project     = "src\Y4NGZCore\Y4NGZCore.csproj"
         Assembly    = "Y4NGZCore.dll"
@@ -283,50 +270,46 @@ $PackageDefinitions = [ordered]@{
             "TeamXiaolan-DawnLib-0.9.25"
         )
         Icon = "release\icons\Y4NGZCore.png"
-        RootFiles = @("interior-authored-placements.json")
+        # #1560: the outline shaders' bundle ships with the Core outline module that loads it
+        # beside Y4NGZCore.dll; LethalCCTV and Ship Systems consume Core's copy (the halo).
+        RootFiles = @("interior-authored-placements.json", "y4ngz-outlinehalo.bundle")
         Directories = @()
     }
 
     "Y4NGZUI" = @{
-        Version     = "1.0.0"
+        Version     = "1.0.3"
         ProjectDir  = "src\Y4NGZUI"
         Project     = "src\Y4NGZUI\Y4NGZUI.csproj"
         Assembly    = "Y4NGZUI.dll"
-        Description = "Centralized Y4NGZ presentation for Lethal Company: shared themes, native player HUD, prompt stack, danger feedback, and provider-driven reticles."
+        Description = "Two new HUD themes, helmet visor effects and an in-game menu to tune every HUD element."
         Dependencies = @(
             "BepInEx-BepInExPack-5.4.2305",
-            $CoreDependency
+            $UiCoreDependency
         )
         Icon = "release\icons\Y4NGZUI.png"
-        RootFiles = @()
-        Directories = @()
+        RootFiles = @("y4ngz-ui-themes.bundle", "y4ngz-ui-visor.bundle", "Y4NGZUI-FONT-LICENSES.txt")
+        # Audio\ holds the helmet and HUD theme sounds, loaded from beside Y4NGZUI.dll.
+        Directories = @("Audio")
     }
 
     "BloodVFX" = @{
-        Version     = "1.0.0"
+        Version     = "1.1.8"
         ProjectDir  = "src\Y4NGZBloodFX"
         Project     = "src\Y4NGZBloodFX\Y4NGZBloodFX.csproj"
         Assembly    = "Y4NGZBloodFX.dll"
-        Description = "Blood and gore that stays on bodies and walls."
-        Dependencies = @("BepInEx-BepInExPack-5.4.2305")
+        Description = "Improved blood effects and gore for player deaths."
+        Dependencies = @(
+            "BepInEx-BepInExPack-5.4.2305",
+            "Evaisa-FixPluginTypesSerialization-1.1.4"
+        )
         Icon = "release\icons\BloodVFX.png"
         RootFiles = @("y4ngz-bloodfx.bundle", "y4ngz-bloodfx.manifest.json")
         Directories = @()
     }
-
-    "Y4NGZAtmosphere" = @{
-        Version     = "1.0.0"
-        ProjectDir  = "src\Y4NGZAtmosphere"
-        Project     = "src\Y4NGZAtmosphere\Y4NGZAtmosphere.csproj"
-        Assembly    = "Y4NGZAtmosphere.dll"
-        Description = "Dynamic atmospheric audio for Lethal Company: ambient machine beds inside the facility, one-shot stings, and escalation music that reacts to what is hunting you."
-        Dependencies = @("BepInEx-BepInExPack-5.4.2305")
-        RootFiles = @()
-        Directories = @("Assets")
-    }
 }
 
-# ShipSystems has an authored manifest so hand-edited listing metadata survives staging.
+# ShipSystems has an authored manifest so hand-edited listing metadata survives staging; its name, version, description and dependencies are replaced from it here.
+# release/check-release-state.ps1 reads Dependencies from the literal above before it applies the manifest, so the key stays.
 $ShipSystemsManifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot "manifests\Y4NGZShipSystems.json") -Raw | ConvertFrom-Json
 $PackageDefinitions["Y4NGZShipSystems"].PackageName = [string]$ShipSystemsManifest.name
 $PackageDefinitions["Y4NGZShipSystems"].Version = [string]$ShipSystemsManifest.version_number
@@ -341,6 +324,22 @@ function Write-Step([string]$Message) {
 function Get-SizeLabel([long]$Bytes) {
     if ($Bytes -ge 1MB) { return ("{0} MB" -f [math]::Round($Bytes / 1MB, 2)) }
     return ("{0} KB" -f [math]::Round($Bytes / 1KB, 1))
+}
+
+# The compiler records the PDB path in each DLL; the PathMap in the build props and MapPatchedPdbPath
+# after netcode-patch map the repository root to /_/. Refuse a staged file that still holds a path of the machine that built it.
+function Assert-NoBuildMachinePath([byte[]]$Bytes, [string]$Label, [string]$RepoRoot) {
+    $texts = @([System.Text.Encoding]::UTF8.GetString($Bytes), [System.Text.Encoding]::Unicode.GetString($Bytes))
+    if ($Bytes.Length -gt 1) {
+        $texts += [System.Text.Encoding]::Unicode.GetString($Bytes, 1, $Bytes.Length - 1)
+    }
+    $root = (($RepoRoot.TrimEnd('\', '/') -split '[\\/]') | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]'
+    foreach ($text in $texts) {
+        $hit = [regex]::Match($text, "[A-Za-z]:[\\/]Users[\\/][\x20-\x7E]*|$root[\x20-\x7E]*", 'IgnoreCase')
+        if ($hit.Success) {
+            throw "Staged file '$Label' carries a build-machine path: $($hit.Value.Substring(0, [Math]::Min($hit.Value.Length, 120)))"
+        }
+    }
 }
 
 function Get-OutputDir([hashtable]$Definition) {
@@ -763,6 +762,43 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath,
         }
     }
 
+    if ($Definition.ContainsKey("RuntimeBundleList")) {
+        $bundleListPath = Join-Path $RepoRoot $Definition.RuntimeBundleList
+        $assetsRoot = Join-Path ([IO.Path]::GetFullPath($StagePath)) "plugins\Assets"
+        $listedBundles = [System.Collections.Generic.HashSet[string]]::new(
+            [System.StringComparer]::OrdinalIgnoreCase)
+        $shippedBundleNames = [System.Collections.Generic.HashSet[string]]::new(
+            [System.StringComparer]::Ordinal)
+        foreach ($rootFile in $Definition.RootFiles) { [void]$shippedBundleNames.Add($rootFile) }
+        foreach ($line in (Get-Content -LiteralPath $bundleListPath)) {
+            $relative = $line.Trim().Replace('\', '/')
+            if (-not $relative) { continue }
+            [void]$listedBundles.Add($relative)
+            [void]$shippedBundleNames.Add([IO.Path]::GetFileName($relative))
+            if (-not (Test-Path -LiteralPath (Join-Path $assetsRoot $relative) -PathType Leaf)) {
+                throw "Missing listed runtime bundle in ${Name}: plugins/Assets/$relative (listed in $($Definition.RuntimeBundleList))"
+            }
+        }
+        foreach ($bundle in (Get-ChildItem -LiteralPath $assetsRoot -Recurse -File -Filter "*bundle")) {
+            $relative = $bundle.FullName.Substring($assetsRoot.Length + 1).Replace('\', '/')
+            if (-not $listedBundles.Contains($relative)) {
+                throw "Unlisted staged runtime bundle in ${Name}: plugins/Assets/$relative (not in $($Definition.RuntimeBundleList))"
+            }
+        }
+
+        # The DLL is independent of the list: deleting a required entry must not silently ship less.
+        # CLI user strings can start on either byte alignment in the assembly.
+        $assemblyBytes = [IO.File]::ReadAllBytes((Join-Path $StagePath $Definition.Assembly))
+        foreach ($offset in @(0, 1)) {
+            $strings = [Text.Encoding]::Unicode.GetString($assemblyBytes, $offset, $assemblyBytes.Length - $offset)
+            foreach ($match in [regex]::Matches($strings, '(?<![A-Za-z0-9_\-.])[a-z0-9][a-z0-9_\-]*\.[a-z]*bundle')) {
+                if (-not $shippedBundleNames.Contains($match.Value)) {
+                    throw "$($Definition.Assembly) loads $($match.Value) but neither RootFiles nor $($Definition.RuntimeBundleList.Replace('\', '/')) ships it"
+                }
+            }
+        }
+    }
+
     # Treat the package definition as an allowlist, not merely a list of required
     # files. This prevents a stale build tree or future broad copy from smuggling a
     # moved module payload into a different package.
@@ -834,6 +870,10 @@ function Test-Package([string]$Name, [hashtable]$Definition, [string]$StagePath,
     $backupName = [System.IO.Path]::GetFileNameWithoutExtension($Definition.Assembly) + "_original.dll"
     if (Test-Path -LiteralPath (Join-Path $StagePath $backupName)) {
         throw "Netcode backup DLL should not be staged: $backupName"
+    }
+
+    foreach ($file in @(Get-ChildItem -LiteralPath $StagePath -Recurse -File | Where-Object { $_.Extension -in '.dll', '.pdb' })) {
+        Assert-NoBuildMachinePath -Bytes ([System.IO.File]::ReadAllBytes($file.FullName)) -Label $file.FullName.Substring($StagePath.Length).TrimStart('\', '/') -RepoRoot $RepoRoot
     }
 
     if ($Name -eq "Contracted") {

@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using DunGen;
 using DunGen.Graph;
 using GameNetcodeStuff;
@@ -40,10 +41,10 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 // the props in the frame before the dungeon event instead (every other timeline gate unchanged), so two builds can
 // be compared on the same world. Declared boundaries: host authority (the
 // RoundManager's IsServer backing field), NetworkObject.Spawn (marks the object spawned), vanilla lifecycle of the
-// restored EntranceTeleport/LungProp and of added InteractTriggers, AddComponent of ScanNodeProperties/InteractTrigger
-// (no-override fixture subclasses: the editor cannot add Assembly-CSharp plugin scripts), TMP settings with a default
+// restored EntranceTeleport/LungProp and of added InteractTriggers, AddComponent of ScanNodeProperties/InteractTrigger/
+// EnemyAICollisionDetect (no-override fixture subclasses: the editor cannot add Assembly-CSharp plugin scripts), TMP settings with a default
 // font built from the game's LiberationSans.ttf, the Input System's editor update, a fresh default BepInEx config,
-// CCTV terminal not purchased.
+// CCTV terminal not purchased (-purchased: purchased, with the ownership read answered by the fixture).
 public class CctvSpawnFixture : MonoBehaviour
 {
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -55,6 +56,7 @@ public class CctvSpawnFixture : MonoBehaviour
     static int _camerasReadyFrame = -1, _camerasReadyCount = -1, _camerasReadyCalls;
     static bool _inShipPhaseAtCamerasReady;
     static readonly Dictionary<int, KeyValuePair<Vector3, Quaternion>> SpawnPoses = new Dictionary<int, KeyValuePair<Vector3, Quaternion>>();
+    static readonly Dictionary<int, Tile> DedupPickTiles = new Dictionary<int, Tile>();
     static readonly HashSet<NetworkObject> FixtureSpawned = new HashSet<NetworkObject>();
     static FieldInfo _networkObjectSpawned;
 
@@ -64,7 +66,7 @@ public class CctvSpawnFixture : MonoBehaviour
     string _output, _mode, _interiorRoot, _stashCaptureDirectory;
     int _seed, _tailFrames;
     float _lengthMultiplier;
-    bool _support, _syncedPropsBeforeEvent;
+    bool _support, _syncedPropsBeforeEvent, _purchased;
     Assembly _cctv, _core;
     Assembly[] _candidates;
     Harmony _harmony;
@@ -146,6 +148,7 @@ public class CctvSpawnFixture : MonoBehaviour
         _tailFrames = int.Parse(Arg("-tailFrames", "120"), Inv);
         _support = !Flag("-noSupport");
         _syncedPropsBeforeEvent = Flag("-syncedPropsBeforeEvent");
+        _purchased = Flag("-purchased");
         CctvSpawnFramePacer.FramePeriodMilliseconds = 1000.0 / double.Parse(Arg("-frameRate", "60"), Inv);
         gameObject.AddComponent<CctvSpawnFramePacer>();
 
@@ -188,8 +191,13 @@ public class CctvSpawnFixture : MonoBehaviour
         DumpStashEvidence();
         yield return ModelLanding();
         MainframePlacementChecks.Dump(_output, Record, CapturedLog);
+        if (Flag("-noMainframeRoute")) MainframePlacementChecks.AssertNoRouteRound(CapturedLog, _exceptions, Record, Fail);
         MainframePlacementChecks.Run(Record, Fail);
-        FeatureOverrides.AssertOwner(_cctv, _output, _support, Flag("-disableMainframe"), Flag("-disableCompanyStashes"), Record);
+        ExteriorEntranceCameraChecks.Run(_cctv, Record, Fail);
+        FeatureOverrides.AssertOwner(_cctv, _output, _support, Flag("-disableMainframe") || Flag("-noMainframeRoute"),
+            Flag("-disableCompanyStashes"), Record);
+        yield return CameraDamageNativeChecks.Run(_cctv, _core, Record, Fail);
+        yield return SecurityDroneHitNativeChecks.Run(_cctv, CapturedLog, Record, Fail);
     }
 
     // ---------------------------------------------------------------- assemblies and config
@@ -283,7 +291,7 @@ public class CctvSpawnFixture : MonoBehaviour
         Type logSource = bepinex.GetType("BepInEx.Logging.ManualLogSource", true);
         MethodInfo log = logSource.GetMethods(All).Single(m => m.Name == "Log" && m.GetParameters().Length == 2);
         _harmony.Patch(log, postfix: new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(LogPostfix), All)));
-        MainframePlacementChecks.Install(_core, _cctv, _harmony, _seed);
+        MainframePlacementChecks.Install(_core, _cctv, _harmony, _seed, Flag("-noMainframeRoute"));
         Type configSyncPlugin = Assembly.Load("com.sigurd.csync").GetType("CSync.Plugin", true);
         PropertyInfo configLogger = configSyncPlugin.GetProperty("Logger", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly);
         configLogger.GetSetMethod(true).Invoke(null, new[] { Activator.CreateInstance(logSource, "CSync") });
@@ -297,20 +305,39 @@ public class CctvSpawnFixture : MonoBehaviour
             SetMember(coreDiagnostics, null, "DetailedPlacementRejectLoggingProvider", new Func<bool>(() => true));
 
         object cctvLog = Activator.CreateInstance(logSource, "LethalCCTV");
-        object configFile = Activator.CreateInstance(bepinex.GetType("BepInEx.Configuration.ConfigFile", true), Path.Combine(configDirectory, "LethalCCTV.fixture.cfg"), true);
+        // -configOverride Section|Key=Value (repeatable): seeded into the fresh cfg text so every Bind reads it as its
+        // initial value (synced entries wrap the local entry's value at construction). Verified after the binds below.
+        List<string[]> configOverrides = ParseConfigOverrides();
+        string configPath = Path.Combine(configDirectory, "LethalCCTV.fixture.cfg");
+        if (configOverrides.Count > 0)
+        {
+            var cfgText = new StringBuilder();
+            foreach (var group in configOverrides.GroupBy(o => o[0]))
+            {
+                cfgText.Append('[').Append(group.Key).Append("]\n\n");
+                foreach (string[] item in group) cfgText.Append(item[1]).Append(" = ").Append(item[2]).Append("\n\n");
+            }
+            File.WriteAllText(configPath, cfgText.ToString());
+        }
+        object configFile = Activator.CreateInstance(bepinex.GetType("BepInEx.Configuration.ConfigFile", true), configPath, true);
         Type bootstrap = T("Y4NGZCompany.Bootstrap.SurveillanceBootstrap");
         SetMember(bootstrap, null, "Log", cctvLog);
         // SurveillanceBootstrap.Initialize order: module config, then the synced CCTV config.
         CallStatic(T("Y4NGZCompany.Bootstrap.CctvModuleConfig"), "Bind", configFile, cctvLog);
         FeatureOverrides.Apply(T("Y4NGZCompany.Bootstrap.CctvModuleConfig"), Flag("-disableMainframe"), Flag("-disableCompanyStashes"), Record);
         SetMember(bootstrap, null, "Config", Activator.CreateInstance(T("Y4NGZCompany.ShipSystems.Surveillance.LethalCCTVConfig"), configFile));
+        VerifyConfigOverrides(bepinex, configFile, configOverrides);
         try { SetMember(bootstrap, null, "SoftDeps", Activator.CreateInstance(T("Y4NGZCompany.Core.Compat.SoftDependencies"))); }
         catch (Exception ex) { Record("FIXTURE_NOTE SoftDependencies not constructed: " + ex.Message); }
 
         // The playtest rounds ran with the CCTV terminal NOT purchased; seed that cached answer for the whole run.
+        // -purchased (#1433) seeds it purchased so the support camera injector runs its search. The fixture has no
+        // NetworkManager, so IsPurchased's live-session gate would answer false before reading the cache: a purchased
+        // run also declares that one ownership read a boundary and answers it true.
         Type unlockable = T("Y4NGZCompany.ShipSystems.Surveillance.CCTVTerminalUnlockable");
-        SetMember(unlockable, null, "_cachedPurchased", false);
+        SetMember(unlockable, null, "_cachedPurchased", _purchased);
         SetMember(unlockable, null, "_purchasedCacheValidUntil", float.MaxValue);
+        if (_purchased) Patch(AccessTools.Method(unlockable, "IsPurchased"), nameof(AnswerPurchased));
 
         // Boundaries. Vanilla lifecycle of the by-value restored components needs a live round/network.
         Patch(AccessTools.Method(typeof(EntranceTeleport), "Awake"), nameof(SkipFixtureVanilla));
@@ -335,6 +362,10 @@ public class CctvSpawnFixture : MonoBehaviour
         MethodInfo baseline = AccessTools.Method(T("Y4NGZCompany.Facility.Cameras.CCTVCamera"), "CaptureBaseline");
         if (baseline != null) _harmony.Patch(baseline, postfix: new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(BaselinePostfix), All)));
         else Record("FIXTURE_NOTE CCTVCamera.CaptureBaseline MISSING; the dump uses the camera's base yaw/pitch");
+        // Observe the sorted pick's actual Tile; acceptance debug logging may be disabled.
+        DedupPickTiles.Clear();
+        MethodInfo dedup = AccessTools.Method(T("Y4NGZCompany.Facility.Cameras.DungeonCameraSpawner"), "NoteCrossInstanceDedup");
+        if (dedup != null) _harmony.Patch(dedup, postfix: new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(DedupPostfix), All)));
 
         // What the plugin does at load (SurveillanceBootstrap.Initialize) that the spawn passes read.
         foreach (string[] load in new[]
@@ -348,6 +379,52 @@ public class CctvSpawnFixture : MonoBehaviour
             Type type = SpawnInstrumentation.FindType(_candidates, load[0]);
             if (type == null) { Record("FIXTURE_NOTE startup " + load[0] + "." + load[1] + " MISSING"); continue; }
             CallStatic(type, load[1]);
+        }
+    }
+
+    // Each -configOverride argument is "Section|Key=Value"; the value may contain '|' or '='.
+    List<string[]> ParseConfigOverrides()
+    {
+        var result = new List<string[]>();
+        string[] args = Environment.GetCommandLineArgs();
+        for (int i = 0; i + 1 < args.Length; i++)
+        {
+            if (args[i] != "-configOverride") continue;
+            string item = args[i + 1];
+            int bar = item.IndexOf('|'), equals = bar < 0 ? -1 : item.IndexOf('=', bar + 1);
+            if (bar <= 0 || equals <= bar + 1) throw new Exception("CONFIG_OVERRIDE malformed '" + item + "' (expected Section|Key=Value)");
+            result.Add(new[] { item.Substring(0, bar), item.Substring(bar + 1, equals - bar - 1), item.Substring(equals + 1) });
+        }
+        return result;
+    }
+
+    // Every override must name a key the measured DLL bound, and the bound value must equal the parsed override.
+    void VerifyConfigOverrides(Assembly bepinex, object configFile, List<string[]> overrides)
+    {
+        if (overrides.Count == 0) return;
+        Type definitionType = bepinex.GetType("BepInEx.Configuration.ConfigDefinition", true);
+        Type converter = bepinex.GetType("BepInEx.Configuration.TomlTypeConverter", true);
+        PropertyInfo indexer = configFile.GetType().GetProperty("Item", new[] { definitionType });
+        var bound = new HashSet<string>();
+        foreach (object definition in (System.Collections.IEnumerable)configFile.GetType().GetProperty("Keys").GetValue(configFile))
+            bound.Add((string)definitionType.GetProperty("Section").GetValue(definition) + "|" + (string)definitionType.GetProperty("Key").GetValue(definition));
+        foreach (string[] item in overrides)
+        {
+            string name = item[0] + "|" + item[1];
+            if (!bound.Contains(name))
+            {
+                Record("CONFIG_OVERRIDE missing " + name);
+                throw new Exception("CONFIG_OVERRIDE missing " + name + ": the measured DLL binds no such config entry");
+            }
+            object entry = indexer.GetValue(configFile, new[] { Activator.CreateInstance(definitionType, item[0], item[1]) });
+            Type settingType = (Type)entry.GetType().GetProperty("SettingType").GetValue(entry);
+            object expected;
+            try { expected = converter.GetMethod("ConvertToValue", new[] { typeof(string), typeof(Type) }).Invoke(null, new object[] { item[2], settingType }); }
+            catch (TargetInvocationException ex) { throw new Exception("CONFIG_OVERRIDE invalid value for " + name + "=" + item[2] + " (" + settingType.Name + "): " + (ex.InnerException ?? ex).Message); }
+            object actual = entry.GetType().GetProperty("BoxedValue").GetValue(entry);
+            if (!Equals(expected, actual))
+                throw new Exception("CONFIG_OVERRIDE not applied for " + name + ": bound value is " + actual + ", override " + item[2]);
+            Record("CONFIG_OVERRIDE applied " + name + "=" + item[2]);
         }
     }
 
@@ -386,10 +463,17 @@ public class CctvSpawnFixture : MonoBehaviour
     static bool SkipFixtureVanilla(object __instance) =>
         !(__instance is FixtureEntranceTeleport || __instance is FixtureLungProp || __instance is FixtureInteractTrigger);
 
+    static bool AnswerPurchased(ref bool __result)
+    {
+        __result = true;
+        return false;
+    }
+
     static readonly Dictionary<Type, Type> GameComponentSubstitutes = new Dictionary<Type, Type>
     {
         { typeof(ScanNodeProperties), typeof(FixtureScanNode) },
         { typeof(InteractTrigger), typeof(FixtureInteractTrigger) },
+        { typeof(EnemyAICollisionDetect), typeof(FixtureEnemyAICollisionDetect) },
     };
     internal static int SubstitutedComponents;
 
@@ -417,6 +501,8 @@ public class CctvSpawnFixture : MonoBehaviour
         int id = __instance.GetInstanceID();
         if (!SpawnPoses.ContainsKey(id)) SpawnPoses[id] = new KeyValuePair<Vector3, Quaternion>(__instance.transform.position, __instance.transform.rotation);
     }
+
+    static void DedupPostfix(int sortedIndex, Tile tile) => DedupPickTiles[sortedIndex] = tile;
 
     static void OnCamerasReady<TCamera>(IReadOnlyList<TCamera> cameras)
     {
@@ -755,6 +841,8 @@ public class CctvSpawnFixture : MonoBehaviour
     {
         var explicitEntries = new List<KeyValuePair<MethodBase, int>>();
         explicitEntries.AddRange(Entries(_spawnerType, "OnDungeonFinished", SpawnInstrumentation.Camera));
+        // #1516: the props are built a slice per frame after the event; empty on builds before it.
+        explicitEntries.AddRange(Entries(_spawnerType, "StepStagedPropPass", SpawnInstrumentation.Camera));
         explicitEntries.AddRange(Entries(T("Y4NGZCompany.Facility.Interior.InteriorSupportSpawner"), "UpdateRuntime", SpawnInstrumentation.Support));
         explicitEntries.AddRange(Entries(T("Y4NGZCompany.Facility.Security.InteriorAlarmSpawner"), "SpawnForRegisteredCameras", SpawnInstrumentation.Alarm));
         var clock = Stopwatch.StartNew();
@@ -765,6 +853,7 @@ public class CctvSpawnFixture : MonoBehaviour
         foreach (string failure in SpawnInstrumentation.PatchFailures.Take(20)) Record("FIXTURE_PATCH_FAILURE " + failure);
         InstallRoundProbes();
         InstallAlarmProbe();
+        InstallSupportSearchSlice();
     }
 
     // Every declared overload of an explicit frame-bucket entry, so a signature change between builds does not matter.
@@ -900,7 +989,8 @@ public class CctvSpawnFixture : MonoBehaviour
             int frame = Time.frameCount;
             // RoundManager.LoadNewLevelWait: WaitUntil(dungeonCompletedGenerating); yield return null; WaitUntil(every
             // player acked FinishedGeneratingLevelServerRpc) - one local host acks inside its own event - then
-            // Debug.Log("Players finished generating the new floor"). The camera pass must be done before this frame.
+            // Debug.Log("Players finished generating the new floor"). #1516: placement completes inside the event; the
+            // staged camera props and CamerasReady follow on later frames, before the descent.
             if (_playersFinishedFrame < 0 && frame >= _eventFrame + 1) _playersFinishedFrame = frame;
             if (_syncedFrame < 0 && frame >= _eventFrame + 2 && Time.time - _eventTime >= 0.3f)
             {
@@ -1085,16 +1175,17 @@ public class CctvSpawnFixture : MonoBehaviour
                " camerasReadyCount=" + _camerasReadyCount + " syncedPropsFrame=" + _syncedFrame + " syncedProps=" + _syncedPropsSpawned +
                " readyForAllFrame=" + _readyForAllFrame + " descentFrame=" + _descentFrame + " alarmDoneFrame=" + _alarmDoneFrame +
                " supportDoneFrame=" + _supportDoneFrame + " endFrame=" + _endFrame);
-        // The load window: the camera pass must complete (CamerasReady) inside vanilla's loading freeze, before the
-        // modelled "Players finished generating the new floor" frame. cameraPassFrames spans the event to CamerasReady.
+        // The load window. #1516: the camera pass places every camera inside the dungeon event, then builds the props a
+        // budgeted slice per frame and raises CamerasReady after the last one; it must do so before the modelled descent,
+        // the frame the host support pass may start. cameraPassFrames spans the event to CamerasReady.
         Record("FIXTURE_LOAD_WINDOW eventFrame=" + _eventFrame + " camerasReadyFrame=" + _camerasReadyFrame + " playersFinishedFrame=" + _playersFinishedFrame +
                " firstTeleportAwakeFrame=" + _firstTeleportAwakeFrame + " syncedFrame=" + _syncedFrame + " descentFrame=" + _descentFrame +
                " inShipPhaseAtCamerasReady=" + (_camerasReadyFrame >= 0 ? _inShipPhaseAtCamerasReady.ToString().ToLowerInvariant() : "n/a") +
                " cameraPassFrames=" + (_camerasReadyFrame >= 0 ? _camerasReadyFrame - _eventFrame + 1 : -1) +
                " syncedPropsBeforeEvent=" + _syncedPropsBeforeEvent.ToString().ToLowerInvariant());
         if (_descentFrame < 0) Fail("inShipPhase never cleared");
-        if (_camerasReadyFrame >= 0 && (_playersFinishedFrame < 0 || _camerasReadyFrame >= _playersFinishedFrame))
-            Fail($"camera pass completed at frame {_camerasReadyFrame}, not before Players finished generating (frame {_playersFinishedFrame})");
+        if (_camerasReadyFrame >= 0 && (_descentFrame < 0 || _camerasReadyFrame >= _descentFrame))
+            Fail($"camera pass completed at frame {_camerasReadyFrame}, not before the descent (frame {_descentFrame})");
         CheckApparatusCamera();
         if (_camerasReadyFrame < 0) Fail("CamerasReady never fired");
         else
@@ -1121,6 +1212,281 @@ public class CctvSpawnFixture : MonoBehaviour
                     : "SPAWN_STEPS dll=" + _cctvSha.Substring(0, 8) + " step=" + step.Name + " MISSING (" + step.Detail + ")");
 
         DumpPlacements();
+        // After the dump, so a red row still leaves placements.txt for the timing-vs-steps and -Compare diffs.
+        try { ReportSupportSearchSlice(); }
+        catch (Exception ex) { Fail("SUPPORT_SEARCH_SLICE report threw: " + ex.GetType().Name + ": " + ex.Message); }
+    }
+
+    // ---------------------------------------------------------------- SUPPORT_SEARCH_SLICE (#1433)
+    //
+    // One step is one MoveNext of InteriorSupportCameraInjector.EnsureCamerasForSupportPosesBudgeted's state machine:
+    // the work the host support coroutine does for the injector in one frame. Its commit calls (instantiate, candidate
+    // diagnostics, both registrations) run in one step by design and are subtracted; what remains is search time.
+    // A unit is the search time between two budget checks (InteriorSupportSpawner.ShouldYieldFrame calls) inside a
+    // step, or between a check and the step's start or end. The timing pass judges units, the overshoot of a step
+    // that yielded past its budget, and how many frames the search was spread over.
+
+    // One probe unit (a direction probe with its safety gates, or one LOS candidate, measured up to 6.61 ms) plus
+    // batch-mode noise: a check cannot split it, so no unit may run longer than budget + allowance.
+    const double SupportSearchAllowanceMs = 5.0;
+    // A step stops at the first check after its budget is spent, so it may run past the budget by its final unit
+    // plus the few instructions between that check and the step's end.
+    const double SupportSearchOvershootToleranceMs = 0.50;
+    // A step with at least this much search time used a frame for the search.
+    const double SupportSearchWorkStepMs = 0.10;
+    // Frames beyond ceil(totalSearchMs / budgetMs): the last partial frame and steps shortened by commits.
+    const int SupportSearchFrameSlack = 3;
+    static readonly double SliceTicksToMs = 1000.0 / Stopwatch.Frequency;
+    static readonly string[][] SliceCommitMethods =
+    {
+        new[] { "Y4NGZCompany.Facility.Cameras.InteriorSupportCameraInjector", "InstantiateAtPose" },
+        new[] { "Y4NGZCompany.Facility.Cameras.CameraPlacementReviewStore", "ApplyCandidateDiagnostics" },
+        new[] { "Y4NGZCompany.Facility.Cameras.QuadCameraAssignment", "RegisterSupplementaryCamera" },
+        new[] { "Y4NGZCompany.Facility.Security.CctvSecurityCameraRegistry", "RegisterSupplementaryCamera" },
+    };
+
+    struct SliceStep
+    {
+        internal int Frame;
+        internal long Ticks, CommitTicks, MaxUnitTicks, FinalUnitTicks;
+        internal bool Gc, EndedOnYield;
+    }
+
+    static readonly List<SliceStep> SliceSteps = new List<SliceStep>();
+    static readonly HashSet<MethodBase> SliceInstantiate = new HashSet<MethodBase>();
+    static int _sliceDepth, _sliceCommitDepth, _sliceGcAtStart, _sliceFrame, _sliceCommits, _sliceSearchCalls, _sliceChecks;
+    static long _sliceStart, _sliceCommitStart, _sliceCommitTicks, _sliceMark, _sliceCommitSinceMark, _sliceMaxUnitTicks, _sliceLastUnitTicks;
+    static bool _sliceLastCheckYielded;
+    string _sliceHookError;
+
+    void InstallSupportSearchSlice()
+    {
+        if (!_purchased || !_support) return;
+        try
+        {
+            Type injector = SpawnInstrumentation.FindType(_candidates, "Y4NGZCompany.Facility.Cameras.InteriorSupportCameraInjector");
+            MethodInfo budgeted = injector?.GetMethods(All | BindingFlags.DeclaredOnly).FirstOrDefault(m => m.Name == "EnsureCamerasForSupportPosesBudgeted");
+            MethodInfo moveNext = budgeted != null ? SpawnInstrumentation.IteratorMoveNext(budgeted) : null;
+            if (moveNext == null)
+            {
+                _sliceHookError = injector == null ? "type InteriorSupportCameraInjector not found"
+                    : budgeted == null ? "InteriorSupportCameraInjector.EnsureCamerasForSupportPosesBudgeted not found"
+                    : "EnsureCamerasForSupportPosesBudgeted is not a compiled iterator";
+                return;
+            }
+            _harmony.Patch(moveNext, prefix: new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(SliceStepPrefix), All)),
+                finalizer: new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(SliceStepFinalizer), All)));
+
+            // Vacuity guard: count candidate searches inside steps. Compute exists in every DLL; ComputeBudgeted only
+            // in builds that slice the search, so either one resolving is enough.
+            Type mount = SpawnInstrumentation.FindType(_candidates, "Y4NGZCompany.Facility.Cameras.Placement.SurfaceMount");
+            var searchTargets = new List<MethodInfo>();
+            if (mount != null)
+            {
+                searchTargets.AddRange(mount.GetMethods(All | BindingFlags.DeclaredOnly).Where(m => m.Name == "Compute" && !m.ContainsGenericParameters));
+                MethodInfo computeBudgeted = mount.GetMethods(All | BindingFlags.DeclaredOnly).FirstOrDefault(m => m.Name == "ComputeBudgeted");
+                MethodInfo computeMoveNext = computeBudgeted != null ? SpawnInstrumentation.IteratorMoveNext(computeBudgeted) : null;
+                if (computeMoveNext != null) searchTargets.Add(computeMoveNext);
+            }
+            if (searchTargets.Count == 0)
+            {
+                _sliceHookError = mount == null ? "type SurfaceMount not found"
+                    : "SurfaceMount.Compute and SurfaceMount.ComputeBudgeted not found";
+                return;
+            }
+            var searchPrefix = new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(SliceSearchPrefix), All));
+            foreach (MethodInfo target in searchTargets) _harmony.Patch(target, prefix: searchPrefix);
+
+            // The budget check every search unit ends at; the unit is the time since the previous check.
+            Type spawner = SpawnInstrumentation.FindType(_candidates, "Y4NGZCompany.Facility.Interior.InteriorSupportSpawner");
+            MethodInfo shouldYield = spawner?.GetMethods(All | BindingFlags.DeclaredOnly)
+                .FirstOrDefault(m => m.Name == "ShouldYieldFrame" && m.ReturnType == typeof(bool) && m.GetParameters().Length == 1);
+            if (shouldYield == null)
+            {
+                _sliceHookError = spawner == null ? "type InteriorSupportSpawner not found"
+                    : "InteriorSupportSpawner.ShouldYieldFrame(SpawnBudgetContext) returning bool not found";
+                return;
+            }
+            _harmony.Patch(shouldYield, postfix: new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(SliceCheckPostfix), All)));
+        }
+        catch (Exception ex)
+        {
+            _sliceHookError = "patch failed: " + ex.GetType().Name + " " + ex.Message;
+            return;
+        }
+
+        var commitPrefix = new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(SliceCommitPrefix), All));
+        var commitFinalizer = new HarmonyMethod(typeof(CctvSpawnFixture).GetMethod(nameof(SliceCommitFinalizer), All));
+        foreach (string[] commit in SliceCommitMethods)
+        {
+            Type type = SpawnInstrumentation.FindType(_candidates, commit[0]);
+            MethodInfo[] methods = type == null ? new MethodInfo[0]
+                : type.GetMethods(All | BindingFlags.DeclaredOnly).Where(m => m.Name == commit[1] && !m.ContainsGenericParameters).ToArray();
+            int patched = 0;
+            foreach (MethodInfo method in methods)
+            {
+                try
+                {
+                    _harmony.Patch(method, prefix: commitPrefix, finalizer: commitFinalizer);
+                    if (commit[1] == "InstantiateAtPose") SliceInstantiate.Add(method);
+                    patched++;
+                }
+                catch (Exception ex) { Record("FIXTURE_NOTE SUPPORT_SEARCH_SLICE commit hook " + commit[1] + " failed: " + ex.GetType().Name + " " + ex.Message); }
+            }
+            // Not fatal: an unhooked commit stays in the search time, which only makes the row stricter.
+            if (patched == 0) Record("FIXTURE_NOTE SUPPORT_SEARCH_SLICE commit hook " + commit[0] + "." + commit[1] + " MISSING; its time counts as search");
+        }
+    }
+
+    static void SliceStepPrefix()
+    {
+        if (!SpawnInstrumentation.Recording || _sliceDepth++ != 0) return;
+        _sliceFrame = Time.frameCount;
+        _sliceCommitTicks = 0;
+        _sliceCommitDepth = 0;
+        _sliceMaxUnitTicks = 0;
+        _sliceLastUnitTicks = 0;
+        _sliceLastCheckYielded = false;
+        _sliceCommitSinceMark = 0;
+        _sliceGcAtStart = GC.CollectionCount(0);
+        _sliceStart = Stopwatch.GetTimestamp();
+        _sliceMark = _sliceStart;
+    }
+
+    static void SliceStepFinalizer()
+    {
+        if (_sliceDepth == 0 || --_sliceDepth != 0) return;
+        long end = Stopwatch.GetTimestamp();
+        long elapsed = end - _sliceStart;
+        // The stretch from the last check (or the step start) to the step's end is a unit too.
+        long tail = Math.Max(0, end - _sliceMark - _sliceCommitSinceMark);
+        SliceSteps.Add(new SliceStep
+        {
+            Frame = _sliceFrame, Ticks = elapsed, CommitTicks = Math.Min(_sliceCommitTicks, elapsed),
+            Gc = GC.CollectionCount(0) != _sliceGcAtStart,
+            MaxUnitTicks = Math.Max(_sliceMaxUnitTicks, tail),
+            EndedOnYield = _sliceLastCheckYielded, FinalUnitTicks = _sliceLastCheckYielded ? _sliceLastUnitTicks : 0,
+        });
+    }
+
+    // Postfix on InteriorSupportSpawner.ShouldYieldFrame: closes the unit that ran since the previous mark.
+    static void SliceCheckPostfix(bool __result)
+    {
+        if (_sliceDepth == 0 || !SpawnInstrumentation.Recording) return;
+        long now = Stopwatch.GetTimestamp();
+        long unit = Math.Max(0, now - _sliceMark - _sliceCommitSinceMark);
+        if (unit > _sliceMaxUnitTicks) _sliceMaxUnitTicks = unit;
+        _sliceLastUnitTicks = unit;
+        _sliceLastCheckYielded = __result;
+        _sliceChecks++;
+        _sliceMark = now;
+        _sliceCommitSinceMark = 0;
+    }
+
+    static void SliceSearchPrefix()
+    {
+        if (_sliceDepth > 0 && SpawnInstrumentation.Recording) _sliceSearchCalls++;
+    }
+
+    static void SliceCommitPrefix(MethodBase __originalMethod)
+    {
+        if (_sliceDepth == 0 || _sliceCommitDepth++ != 0) return;
+        if (SliceInstantiate.Contains(__originalMethod)) _sliceCommits++;
+        _sliceCommitStart = Stopwatch.GetTimestamp();
+    }
+
+    static void SliceCommitFinalizer()
+    {
+        if (_sliceCommitDepth == 0 || --_sliceCommitDepth != 0) return;
+        long commit = Stopwatch.GetTimestamp() - _sliceCommitStart;
+        _sliceCommitTicks += commit;
+        _sliceCommitSinceMark += commit;
+    }
+
+    void ReportSupportSearchSlice()
+    {
+        string budgetError = null;
+        double budgetMs = double.NaN;
+        Type spawner = SpawnInstrumentation.FindType(_candidates, "Y4NGZCompany.Facility.Interior.InteriorSupportSpawner");
+        FieldInfo budgetField = spawner?.GetField("SpawnFrameBudgetMilliseconds", All);
+        if (budgetField == null) budgetError = "InteriorSupportSpawner.SpawnFrameBudgetMilliseconds not found in the measured LethalCCTV.dll";
+        else budgetMs = Convert.ToDouble(budgetField.IsLiteral ? budgetField.GetRawConstantValue() : budgetField.GetValue(null), Inv);
+
+        var search = new List<double>();
+        double maxSearch = 0, totalSearch = 0, commitMax = 0, maxUnit = 0, maxOvershoot = 0;
+        int worstFrame = -1, overshootFrame = -1, gcSkipped = 0, workSteps = 0;
+        foreach (SliceStep step in SliceSteps)
+        {
+            double searchMs = (step.Ticks - step.CommitTicks) * SliceTicksToMs;
+            totalSearch += searchMs;
+            commitMax = Math.Max(commitMax, step.CommitTicks * SliceTicksToMs);
+            if (searchMs >= SupportSearchWorkStepMs) workSteps++;
+            if (step.Gc) { gcSkipped++; continue; }
+            search.Add(searchMs);
+            maxSearch = Math.Max(maxSearch, searchMs);
+            double unitMs = step.MaxUnitTicks * SliceTicksToMs;
+            if (unitMs > maxUnit || worstFrame < 0) { maxUnit = unitMs; worstFrame = step.Frame; }
+            if (!step.EndedOnYield) continue;
+            double overshoot = searchMs - budgetMs - step.FinalUnitTicks * SliceTicksToMs;
+            if (overshoot > maxOvershoot || overshootFrame < 0) { maxOvershoot = overshoot; overshootFrame = step.Frame; }
+        }
+        search.Sort();
+        double p95 = search.Count == 0 ? 0 : search[Math.Max(0, (int)Math.Ceiling(0.95 * search.Count) - 1)];
+        int maxWorkSteps = budgetError == null && budgetMs > 0 ? (int)Math.Ceiling(totalSearch / budgetMs) + SupportSearchFrameSlack : -1;
+
+        bool unitOver = maxUnit > budgetMs + SupportSearchAllowanceMs;
+        bool overshootOver = overshootFrame >= 0 && maxOvershoot > SupportSearchOvershootToleranceMs;
+        bool framesOver = workSteps > maxWorkSteps;
+        string verdict, reason = null;
+        if (!_purchased) { verdict = "SKIP"; reason = "terminal-unpurchased"; }
+        else if (!_support) { verdict = "SKIP"; reason = "support-disabled"; }
+        else if (_sliceHookError != null) { verdict = "FAIL"; reason = "hook-missing"; }
+        else if (budgetError != null) { verdict = "FAIL"; reason = "budget-missing"; }
+        else if (SliceSteps.Count == 0) { verdict = "FAIL"; reason = "no-steps"; }
+        else if (_sliceSearchCalls == 0) { verdict = "FAIL"; reason = "no-search"; }
+        else if (_sliceChecks == 0) { verdict = "FAIL"; reason = "no-checks"; }
+        else if (search.Count == 0) { verdict = "FAIL"; reason = "every-step-gc"; }
+        else if (_mode != "timing") verdict = "INFO";
+        else
+        {
+            var broken = new List<string>();
+            if (unitOver) broken.Add("unit");
+            if (overshootOver) broken.Add("overshoot");
+            if (framesOver) broken.Add("frames");
+            verdict = broken.Count == 0 ? "PASS" : "FAIL";
+            if (broken.Count > 0) reason = string.Join(",", broken.ToArray());
+        }
+
+        Record("SUPPORT_SEARCH_SLICE pass=" + _mode + " dll=" + _cctvSha.Substring(0, 8) + " steps=" + SliceSteps.Count +
+               " searchCalls=" + _sliceSearchCalls + " checks=" + _sliceChecks + " workSteps=" + workSteps +
+               " maxWorkSteps=" + (maxWorkSteps < 0 ? "n/a" : maxWorkSteps.ToString(Inv)) +
+               " maxUnitMs=" + F2(maxUnit) + " maxOvershootMs=" + (overshootFrame < 0 ? "n/a" : F2(maxOvershoot)) +
+               " maxSearchStepMs=" + F2(maxSearch) + " p95SearchStepMs=" + F2(p95) + " totalSearchMs=" + F2(totalSearch) +
+               " commits=" + _sliceCommits + " commitMaxMs=" + F2(commitMax) + " gcSkipped=" + gcSkipped +
+               " budgetMs=" + (budgetError == null ? F2(budgetMs) : "n/a") + " allowanceMs=" + F2(SupportSearchAllowanceMs) +
+               " verdict=" + verdict + " worstFrame=" + worstFrame + (reason != null ? " reason=" + reason : string.Empty));
+
+        // The row must not pass vacuously: a purchased run that measured nothing is a failure in either pass.
+        if (reason == "hook-missing") Fail("SUPPORT_SEARCH_SLICE cannot hook the support camera search: " + _sliceHookError);
+        else if (reason == "budget-missing") Fail("SUPPORT_SEARCH_SLICE " + budgetError);
+        else if (reason == "no-steps") Fail("SUPPORT_SEARCH_SLICE recorded no injector step on a purchased run: the support camera search never ran");
+        else if (reason == "no-search")
+            Fail("SUPPORT_SEARCH_SLICE the injector ran " + SliceSteps.Count + " step(s) but no SurfaceMount candidate search happened inside them: the row measured nothing");
+        else if (reason == "no-checks")
+            Fail("SUPPORT_SEARCH_SLICE the injector searched " + _sliceSearchCalls + " time(s) in " + SliceSteps.Count +
+                 " step(s) but never called InteriorSupportSpawner.ShouldYieldFrame inside them: the unit cannot be measured");
+        else if (reason == "every-step-gc") Fail("SUPPORT_SEARCH_SLICE every injector step (" + gcSkipped + ") saw a gen-0 GC; no step left to judge");
+        else if (verdict == "FAIL")
+        {
+            if (unitOver)
+                Fail("SUPPORT_SEARCH_SLICE search ran " + F2(maxUnit) + " ms between two budget checks at frame " + worstFrame +
+                     ", over budget " + F2(budgetMs) + " ms + allowance " + F2(SupportSearchAllowanceMs) + " ms");
+            if (overshootOver)
+                Fail("SUPPORT_SEARCH_SLICE step at frame " + overshootFrame + " ran " + F2(maxOvershoot) + " ms past budget + its final unit");
+            if (framesOver)
+                Fail("SUPPORT_SEARCH_SLICE search spread " + F2(totalSearch) + " ms over " + workSteps + " frames; budget " + F2(budgetMs) +
+                     " ms allows at most " + maxWorkSteps + " (ceil + slack " + SupportSearchFrameSlack + "): the budget is not being used");
+        }
     }
 
     // Owning tile, else the parent tile, else the smallest tile whose bounds contain the object (tile AABBs overlap).
@@ -1252,6 +1618,348 @@ public class CctvSpawnFixture : MonoBehaviour
         // camera-mounts.txt carries the #1367 P1 free-standing oracle: a dump that cannot run must not pass silently.
         try { DumpMounts(cameraComponents); }
         catch (Exception ex) { Fail("mount oracle: camera-mounts.txt not written: " + ex.GetType().Name + ": " + ex.Message); }
+        ReportPlacementNative();
+    }
+
+    struct PlacementPose
+    {
+        public Component Camera;
+        public int Index;
+        public Tile Tile;
+        public Vector3 Position, LocalForward;
+        public Quaternion Rotation;
+        public string MountClass;
+        public bool KeptBest;
+    }
+
+    struct PlacementBox
+    {
+        public Vector3 Center, HalfExtents, Right, Up, Forward;
+        public readonly Vector3 Axis(int index) => index == 0 ? Right : index == 1 ? Up : Forward;
+    }
+
+    struct PlacementRenderer
+    {
+        public Renderer Renderer;
+        public PlacementBox Box;
+        public string Token;
+        public Transform TokenOwner;
+    }
+
+    void ReportPlacementNative()
+    {
+        int passed = 0, failed = 0;
+        List<PlacementPose> cameras = null;
+        Exception setupError = null;
+        try
+        {
+            cameras = new List<PlacementPose>();
+            if (!(GetMember(_spawnerType, _spawner, "SpawnedCameras") is IEnumerable spawned))
+                throw new Exception("interior SpawnedCameras is unavailable");
+            foreach (Component camera in spawned)
+            {
+                string source = GetMember(_cctvCameraType, camera, "PlacementSource") as string ?? string.Empty;
+                string label = GetMember(_cctvCameraType, camera, "ResolvedLabel") as string;
+                if (source.StartsWith("support", StringComparison.OrdinalIgnoreCase) ||
+                    source.StartsWith("exterior", StringComparison.OrdinalIgnoreCase) || label == "EXT") continue;
+                var tile = GetMember(_cctvCameraType, camera, "OwningTile") as Tile;
+                if (tile == null) throw new Exception("interior camera has no owning tile: " + camera.name);
+                if (!SpawnPoses.TryGetValue(camera.GetInstanceID(), out KeyValuePair<Vector3, Quaternion> pose))
+                    throw new Exception("interior camera has no captured spawn pose: " + camera.name);
+                cameras.Add(new PlacementPose
+                {
+                    Camera = camera, Index = Convert.ToInt32(GetMember(_cctvCameraType, camera, "CameraIndex"), Inv),
+                    Tile = tile, Position = pose.Key, Rotation = pose.Value,
+                    LocalForward = Quaternion.Inverse(tile.transform.rotation) * (pose.Value * Vector3.forward),
+                });
+            }
+            cameras.Sort((a, b) => a.Index.CompareTo(b.Index));
+        }
+        catch (Exception ex) { setupError = ex; }
+        RunPlacementRow("cross-instance-dedup", () =>
+        {
+            if (setupError != null) throw setupError;
+            return CheckCrossInstanceDedup(cameras);
+        }, ref passed, ref failed);
+        RunPlacementRow("fixture-renderer-gate", () =>
+        {
+            if (setupError != null) throw setupError;
+            CheckFixtureRenderers(cameras);
+            return true;
+        }, ref passed, ref failed);
+        Record("PLACEMENT_NATIVE passed=" + passed + " failed=" + failed);
+    }
+
+    // False means the dedup row had no repeated prefab to measure, not a passing assertion.
+    void RunPlacementRow(string name, Func<bool> check, ref int passed, ref int failed)
+    {
+        try
+        {
+            bool covered = check();
+            if (covered) passed++;
+            Record("PLACEMENT_NATIVE row=" + name + " status=" + (covered ? "PASS" : "SKIP-no-duplicates"));
+        }
+        catch (Exception ex)
+        {
+            failed++;
+            while (ex is TargetInvocationException && ex.InnerException != null) ex = ex.InnerException;
+            Record("PLACEMENT_NATIVE row=" + name + " status=FAIL reason=" + Token(ex.Message));
+            Fail("placement native " + name + ": " + ex.Message);
+        }
+    }
+
+    bool CheckCrossInstanceDedup(List<PlacementPose> cameras)
+    {
+        var acceptPattern = new Regex(@"\b(?:SURFACE_ACCEPT|REVIEWED_POSE_ACCEPT) cam=(\d+) tile=(\d+)\b");
+        var mountPattern = new Regex(@"\bmount=(Wall|Corner|Ceiling|DoorwayHeader)\b");
+        var keptPattern = new Regex(@"\bCROSS_INSTANCE_DEDUP tile=(\d+)\b.*\bresult=kept-best(?:\s|$)");
+        var acceptedMounts = new Dictionary<int, string>();
+        var keptTiles = new HashSet<Tile>();
+        foreach (string line in CapturedLog)
+        {
+            Match accept = acceptPattern.Match(line);
+            if (accept.Success)
+            {
+                int camera = int.Parse(accept.Groups[1].Value, Inv);
+                Match mount = mountPattern.Match(line);
+                if (mount.Success) acceptedMounts[camera] = mount.Groups[1].Value;
+            }
+            Match kept = keptPattern.Match(line);
+            if (kept.Success)
+            {
+                int pick = int.Parse(kept.Groups[1].Value, Inv);
+                if (!DedupPickTiles.TryGetValue(pick, out Tile tile) || tile == null)
+                    throw new Exception("kept-best log has no tile identity for pick " + pick);
+                keptTiles.Add(tile);
+            }
+        }
+
+        Type store = SpawnInstrumentation.FindType(_candidates, "Y4NGZCompany.Facility.Interior.Placement.Authored.AuthoredInteriorPlacementStore");
+        MethodInfo normalizeMethod = store?.GetMethod("NormalizeTileNameForMatch", All, null, new[] { typeof(string) }, null);
+        Func<string, string> normalize = normalizeMethod == null ? NormalizePlacementTileName :
+            (Func<string, string>)Delegate.CreateDelegate(typeof(Func<string, string>), normalizeMethod);
+        var groups = new Dictionary<string, List<PlacementPose>>(StringComparer.OrdinalIgnoreCase);
+        foreach (PlacementPose original in cameras)
+        {
+            PlacementPose pose = original;
+            pose.MountClass = acceptedMounts.TryGetValue(pose.Index, out string mount) ? mount : PlacementMountClass(pose.Camera);
+            // tile= is the sorted pick index, NOT the prefab name or AllTiles index.
+            pose.KeptBest = keptTiles.Contains(pose.Tile);
+            string name = normalize(pose.Tile.name);
+            if (!groups.TryGetValue(name, out List<PlacementPose> group)) groups.Add(name, group = new List<PlacementPose>());
+            group.Add(pose);
+        }
+
+        int repeated = 0, pairs = 0, keptBest = 0, violations = 0;
+        foreach (KeyValuePair<string, List<PlacementPose>> entry in groups)
+        {
+            List<PlacementPose> group = entry.Value;
+            if (group.Count < 2) continue;
+            repeated++;
+            for (int later = 1; later < group.Count; later++)
+                for (int earlier = 0; earlier < later; earlier++)
+                {
+                    PlacementPose a = group[earlier], b = group[later];
+                    float angle = Vector3.Angle(a.LocalForward, b.LocalForward);
+                    pairs++;
+                    if (angle >= 35f || a.MountClass != b.MountClass) continue;
+                    if (b.KeptBest) { keptBest++; continue; }
+                    violations++;
+                    Record("PLACEMENT_NATIVE duplicate tile=" + Token(entry.Key) + " earlierCamera=" + a.Index +
+                           " laterCamera=" + b.Index + " laterTile=" + IndexOfTile(_runtime.Generator.CurrentDungeon.AllTiles, b.Tile) +
+                           " mount=" + b.MountClass + " angleDeg=" + angle.ToString("F3", Inv));
+                }
+        }
+        Record("PLACEMENT_NATIVE dedup cameras=" + cameras.Count + " groups=" + repeated + " pairs=" + pairs +
+               " keptBestPairs=" + keptBest + " violations=" + violations);
+        if (violations != 0) throw new Exception(violations + " repeated local aims lack a later-instance kept-best record");
+        return repeated != 0;
+    }
+
+    static string NormalizePlacementTileName(string value)
+    {
+        string normalized = (value ?? string.Empty).Trim();
+        while (normalized.Length > 0)
+        {
+            string next = Regex.Replace(normalized, @"(?:\s*\(\s*clone\s*\)\s*|\s*\(\s*\d+\s*\)\s*|[_\s-]+\d+\s*)$",
+                string.Empty, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).TrimEnd();
+            if (next == normalized) break;
+            normalized = next;
+        }
+        return normalized;
+    }
+
+    string PlacementMountClass(Component camera)
+    {
+        string source = GetMember(_cctvCameraType, camera, "PlacementSource") as string ?? string.Empty;
+        if (source.StartsWith("authored", StringComparison.OrdinalIgnoreCase)) return "Wall";
+        if ((GetMember(_cctvCameraType, camera, "PlacementAimProfile") as string) == "hallway-doorway-header") return "DoorwayHeader";
+        if (Convert.ToString(GetMember(_cctvCameraType, camera, "MountMode"), Inv) == "Ceiling") return "Ceiling";
+        if ((GetMember(_cctvCameraType, camera, "PlacementTier") as string) == "reviewed")
+        {
+            int corner = Convert.ToInt32(GetMember(_cctvCameraType, camera, "PlacementCornerId") ?? -1, Inv);
+            return corner >= 0 && corner < 300 && corner / 100 == 1 ? "Corner" : "Wall";
+        }
+        string kind = GetMember(_cctvCameraType, camera, "PlacementSurfaceKind") as string;
+        if (kind == "Wall" || kind == "Corner" || kind == "Ceiling") return kind;
+        throw new Exception("camera " + GetMember(_cctvCameraType, camera, "CameraIndex") + " has no mount class");
+    }
+
+    void CheckFixtureRenderers(List<PlacementPose> cameras)
+    {
+        if (cameras.Count == 0) throw new Exception("no interior cameras to check");
+        Type surface = SpawnInstrumentation.FindType(_candidates, "Y4NGZCompany.Facility.Cameras.Placement.SurfaceMount");
+        FieldInfo bodyField = surface?.GetField("CameraBodyOverlapHalfExtentsM", All);
+        Vector3 half = new Vector3(0.22f, 0.18f, 0.30f);
+        if (bodyField != null)
+        {
+            if (!bodyField.IsStatic || !(bodyField.GetValue(null) is Vector3 value))
+                throw new Exception("CameraBodyOverlapHalfExtentsM is not a static Vector3");
+            half = value;
+        }
+        if (!(half.x > 0f && half.y > 0f && half.z > 0f) || float.IsInfinity(half.sqrMagnitude))
+            throw new Exception("camera body half extents are invalid");
+        string[] tokens = ResolveVetoTokens(out _, out string tokenError);
+        if (tokens == null) throw new Exception(tokenError);
+        tokens = tokens.Concat(new[] { "pipe", "vent", "duct", "beam", "cable" }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var excludedRoots = new HashSet<Transform>();
+        Type visualType = SpawnInstrumentation.FindType(_candidates, "Y4NGZCompany.Facility.Cameras.CCTVCameraVisual");
+        foreach (Component camera in Object.FindObjectsByType(_cctvCameraType, FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            excludedRoots.Add(camera.transform);
+            Component visual = visualType == null ? null : camera.GetComponent(visualType);
+            if (visual != null && GetMember(visualType, visual, "_visualRoot") is GameObject root && root != null)
+                excludedRoots.Add(root.transform);
+        }
+        var renderersByTile = new Dictionary<Tile, List<PlacementRenderer>>();
+        int checkedRenderers = 0, overlaps = 0, skippedShells = 0;
+        foreach (PlacementPose camera in cameras)
+        {
+            if (!renderersByTile.TryGetValue(camera.Tile, out List<PlacementRenderer> renderers))
+            {
+                renderers = new List<PlacementRenderer>();
+                foreach (Renderer renderer in camera.Tile.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (renderer == null || !renderer.gameObject.activeInHierarchy ||
+                        !PlacementFixtureName(renderer.transform, camera.Tile.transform, tokens, excludedRoots, out string token, out Transform tokenOwner) ||
+                        !PlacementRendererBox(renderer, out PlacementBox box)) continue;
+                    if (box.HalfExtents.x >= 2f && box.HalfExtents.y >= 2f && box.HalfExtents.z >= 2f)
+                    {
+                        skippedShells++;
+                        Record("PLACEMENT_NATIVE skipped-shell tile=" + Token(camera.Tile.name) +
+                               " tileIndex=" + IndexOfTile(_runtime.Generator.CurrentDungeon.AllTiles, camera.Tile) +
+                               " renderer=" + Token(renderer.name) + " path=" + Token(HierarchyPath(renderer.transform)) +
+                               " halfExtents=" + Fmt3(box.HalfExtents));
+                        continue;
+                    }
+                    renderers.Add(new PlacementRenderer { Renderer = renderer, Box = box, Token = token, TokenOwner = tokenOwner });
+                }
+                renderersByTile.Add(camera.Tile, renderers);
+            }
+            var body = new PlacementBox
+            {
+                Center = camera.Position, HalfExtents = half, Right = camera.Rotation * Vector3.right,
+                Up = camera.Rotation * Vector3.up, Forward = camera.Rotation * Vector3.forward,
+            };
+            foreach (PlacementRenderer fixture in renderers)
+            {
+                checkedRenderers++;
+                if (!PlacementBoxesOverlap(body, fixture.Box)) continue;
+                overlaps++;
+                Record("PLACEMENT_NATIVE overlap tile=" + Token(camera.Tile.name) + " tileIndex=" + IndexOfTile(_runtime.Generator.CurrentDungeon.AllTiles, camera.Tile) +
+                       " camera=" + camera.Index + " renderer=" + Token(fixture.Renderer.name) +
+                       " path=" + Token(HierarchyPath(fixture.Renderer.transform)) + " token=" + Token(fixture.Token) +
+                       " tokenOwner=" + Token(HierarchyPath(fixture.TokenOwner)) + " rendererType=" + fixture.Renderer.GetType().Name +
+                       " body=" + PlacementBoxText(body) + " fixture=" + PlacementBoxText(fixture.Box));
+            }
+        }
+        string tally = "n/a";
+        var tallyPattern = new Regex(@"\bPLACEMENT_GATE_TALLY fixtureRenderer=(\d+)\b");
+        foreach (string line in CapturedLog)
+        {
+            Match match = tallyPattern.Match(line);
+            if (match.Success) tally = match.Groups[1].Value;
+        }
+        Record("PLACEMENT_NATIVE fixture-renderer cameras=" + cameras.Count + " rendererChecks=" + checkedRenderers +
+               " overlaps=" + overlaps + " skippedShells=" + skippedShells + " bodyHalfExtents=" + Fmt3(half) + " fixtureRenderer=" + tally);
+        if (overlaps != 0) throw new Exception(overlaps + " camera bodies overlap fixture mesh-local bounds");
+    }
+
+    static bool PlacementFixtureName(Transform renderer, Transform tile, string[] tokens, HashSet<Transform> excludedRoots,
+        out string matchedToken, out Transform tokenOwner)
+    {
+        matchedToken = null;
+        tokenOwner = null;
+        for (Transform node = renderer; node != null && node != tile; node = node.parent)
+        {
+            if (excludedRoots.Contains(node)) return false;
+            if (node.GetComponent<Tile>() != null) break;
+            if (matchedToken != null) continue;
+            foreach (string token in tokens)
+            {
+                if (node.name.IndexOf(token, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                matchedToken = token;
+                tokenOwner = node;
+                break;
+            }
+        }
+        return matchedToken != null;
+    }
+
+    static bool PlacementRendererBox(Renderer renderer, out PlacementBox box)
+    {
+        box = default;
+        Bounds local;
+        if (renderer is SkinnedMeshRenderer skinned)
+        {
+            if (skinned.sharedMesh == null) return false;
+            local = skinned.localBounds;
+        }
+        else if (renderer is MeshRenderer)
+        {
+            MeshFilter filter = renderer.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null) return false;
+            local = filter.sharedMesh.bounds;
+        }
+        else return false;
+        Transform transform = renderer.transform;
+        Vector3 scale = transform.lossyScale;
+        box = new PlacementBox
+        {
+            Center = transform.TransformPoint(local.center),
+            HalfExtents = Vector3.Scale(local.extents, new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z))),
+            Right = transform.right, Up = transform.up, Forward = transform.forward,
+        };
+        return true;
+    }
+
+    static string PlacementBoxText(in PlacementBox box) => "center:" + Fmt3(box.Center) + ",half:" + Fmt3(box.HalfExtents) +
+        ",right:" + Fmt3(box.Right) + ",up:" + Fmt3(box.Up) + ",forward:" + Fmt3(box.Forward);
+
+    // Independent 15-axis SAT on the body and mesh-local renderer OBBs.
+    // Do not call the production gate, whose absence is precisely what the base run tests.
+    static bool PlacementBoxesOverlap(in PlacementBox body, in PlacementBox fixture)
+    {
+        Vector3 delta = fixture.Center - body.Center;
+        for (int i = 0; i < 3; i++)
+        {
+            Vector3 bodyAxis = body.Axis(i), fixtureAxis = fixture.Axis(i);
+            if (PlacementBoxesSeparated(bodyAxis, delta, body, fixture) ||
+                PlacementBoxesSeparated(fixtureAxis, delta, body, fixture)) return false;
+            for (int j = 0; j < 3; j++)
+                if (PlacementBoxesSeparated(Vector3.Cross(bodyAxis, fixture.Axis(j)), delta, body, fixture)) return false;
+        }
+        return true;
+    }
+
+    static bool PlacementBoxesSeparated(Vector3 axis, Vector3 delta, in PlacementBox body, in PlacementBox fixture)
+    {
+        if (axis.sqrMagnitude < 1e-12f) return false;
+        float bodyRadius = body.HalfExtents.x * Mathf.Abs(Vector3.Dot(axis, body.Right)) +
+            body.HalfExtents.y * Mathf.Abs(Vector3.Dot(axis, body.Up)) + body.HalfExtents.z * Mathf.Abs(Vector3.Dot(axis, body.Forward));
+        float fixtureRadius = fixture.HalfExtents.x * Mathf.Abs(Vector3.Dot(axis, fixture.Right)) +
+            fixture.HalfExtents.y * Mathf.Abs(Vector3.Dot(axis, fixture.Up)) + fixture.HalfExtents.z * Mathf.Abs(Vector3.Dot(axis, fixture.Forward));
+        return Mathf.Abs(Vector3.Dot(axis, delta)) > bodyRadius + fixtureRadius;
     }
 
     // The pose-only ALARM lines above remain unchanged so -Compare still works
@@ -1754,8 +2462,7 @@ public class CctvSpawnFixture : MonoBehaviour
             {
                 GameObject stash = stashes[i];
                 Component controller = stash.GetComponent(stashType);
-                string source = prefab == null ? "unknown" :
-                    prefab.name.StartsWith("MoonContracts_CompanyStashPrefab", StringComparison.Ordinal) ? "fallback" : "bundled";
+                string source = prefab == null ? "unknown" : "bundled";
                 lines.Add(StashEvidence.Measure(stash, controller, source));
                 if (_stashCaptureDirectory != null && _mode == "timing")
                 {

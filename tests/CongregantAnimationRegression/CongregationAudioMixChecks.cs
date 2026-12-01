@@ -1,11 +1,11 @@
 using System;
 using Y4NGZCompany.Escalations.Congregation;
+using static Checks;
 
 // #1336: ceremony audio ranges (Lawson's D2) and the chant choir cap. Thresholds are asserted on the
 // curve Unity evaluates from the profile's keyframes, not only on the profile's own interpolation.
 internal static class CongregationAudioMixChecks
 {
-    static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
     static bool Near(double a, double b, double tolerance) => Math.Abs(a - b) <= tolerance;
 
     // Unity's AnimationCurve: cubic Hermite per segment on normalized time, clamped outside the keys.

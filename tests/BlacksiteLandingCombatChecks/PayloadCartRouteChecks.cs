@@ -20,7 +20,6 @@ public static class PayloadCartRouteChecks
         private readonly MethodInfo prove;
         private readonly MethodInfo describe;
         private readonly MethodInfo proveLinkFree;
-        private readonly MethodInfo contiguous;
         private readonly object scratch;
         internal Query(Assembly assembly)
         {
@@ -28,7 +27,6 @@ public static class PayloadCartRouteChecks
             prove = AccessTools.Method(route, "Prove");
             describe = AccessTools.Method(route, "Describe");
             proveLinkFree = AccessTools.Method(route, "ProveLinkFree");
-            contiguous = AccessTools.Method(route, "IsSurfaceContiguous");
             scratch = Activator.CreateInstance(assembly.GetType(Ns + "PayloadCartRouteScratch", true), true);
         }
         /// <summary>The pose every row proves from: the chassis faced away from the goal.</summary>
@@ -78,9 +76,8 @@ public static class PayloadCartRouteChecks
         }
         /// <summary>Where the last refusal was measured (a <c>link</c>'s near corner).</summary>
         internal Vector3 RefusedAt => (Vector3)ScratchField("RefusedAt").GetValue(scratch);
-        /// <summary>#1283: a <c>link</c> refusal's far corner and where the forward surface ray from the near one stopped.</summary>
+        /// <summary>#1283: a <c>link</c> refusal's far corner (<see cref="RefusedAt"/> is the near one).</summary>
         internal Vector3 RefusedTo => (Vector3)ScratchField("RefusedTo").GetValue(scratch);
-        internal Vector3 RefusedHit => (Vector3)ScratchField("RefusedHit").GetValue(scratch);
         /// <summary>The name of what refused the last proof, or null.</summary>
         internal string BlockerName
         {
@@ -92,9 +89,6 @@ public static class PayloadCartRouteChecks
         }
         /// <summary>#1271 D1: the production diagnostic line for the last refusal (PayloadCartRoute.Describe).</summary>
         internal string Describe(string refusal) => (string)describe.Invoke(null, new object[] { refusal, scratch });
-        /// <summary>The production surface test between two corners, on every area.</summary>
-        internal bool Contiguous(Vector3 a, Vector3 b)
-            => (bool)contiguous.Invoke(null, new object[] { a, b, NavMesh.AllAreas });
         private FieldInfo ScratchField(string name)
         {
             FieldInfo field = AccessTools.Field(scratch.GetType(), name);
@@ -219,7 +213,6 @@ public static class PayloadCartRouteChecks
             Object.DestroyImmediate(root);
             Physics.SyncTransforms();
         }
-        RunTinyGap(assembly);
         RunBentCorridor(assembly);
         // #1271 D1, #1305 C1 (D6): the Payload spawn always places a cart. #1305 H2 (R22): the haul's own
         // oracle, Prove to the main door, gates every ranked pose; only the main-entrance last resort may be unproved.
@@ -245,6 +238,11 @@ public static class PayloadCartRouteChecks
         SpawnRow("PastTheTileCap", RunPastTheTileCap);
         SpawnRow("MarchRound2Band", RunMarchRound2Band);
         SpawnRow("VowLibraryProofGate", RunVowLibraryProofGate);
+        // #1305 J1 (R26): a NavMesh seam over continuous floor is no link, alone and in the Rend round-2 replay,
+        // and nor is a walkable slope the leg's straight line leaves.
+        SpawnRow("Seam", RunSeam);
+        SpawnRow("SlopeLeg", RunSlopeLeg);
+        SpawnRow("RendRound2", RunRendRound2);
         // #1271 D1 (InteriorAnchorService): a tall tile's probe reaches its floor, and the tile an
         // entrance anchor stands in is reachable by definition.
         RunTallTileProbeSnap();
@@ -302,53 +300,362 @@ public static class PayloadCartRouteChecks
         }
     }
 
-    private static void RunTinyGap(Assembly assembly)
+    // ---- #1305 J1 (R26): NavMesh seams --------------------------------------------------------------
+    //
+    // A floor of several NavMesh surfaces, the way tiles meet: one vanilla-agent bake per box, each
+    // over the scene's WHOLE geometry and clipped by its box, and one floor collider across each seam,
+    // so where two boxes meet the floor runs on and neither mesh ends at a geometry edge. Each box's
+    // clipped edge is measured on the seam's doorway centre line with that bake alone loaded: a
+    // NavMesh.Raycast from SeamProbe inside the box towards SeamProbe past the plane stops where its
+    // mesh ends, however far a rebake moved the face. The ray can also stop inside the one bake: the
+    // 2026-10-06 head rerun's Seam ray stopped at x 298.667, 1.33 m short of the plane, where a NavMesh
+    // tile border falls (ten 29.867 m tiles of the 0.35 m agent from the origin). So where that bake's
+    // mesh carries on SeamHop past a stop, the ray resumes there (at most MaxSeamHops times). A high
+    // box whose edge stands more than SeamTolerance off its low neighbour's is rebaked with that face
+    // moved by the difference (at most MaxSeamRebakes times), so the seam is sub-centimetre whether
+    // Unity's clip insets the edge or not; every pass's edges, inner borders and box faces go into the
+    // premise messages. Unity does not join separate NavMeshData: a seam the walking path cannot cross
+    // gets one walkable-area NavMesh.AddLink between points SeamInset either side of it. Premises per
+    // seam: the edges meet within SeamTolerance; the floor is continuous across it (physics); both ends
+    // sample onto walkable area; and the NavMesh.Raycast from the low end stops at the border short of
+    // the high end, where the pre-R26 surface test refused a link.
+    private const float SeamTolerance = .01f, SeamInset = .004f, SeamProbe = 1.5f, SeamHop = .05f;
+    private const int MaxSeamRebakes = 3, MaxSeamHops = 8;
+
+    /// <summary>One seam: the boxes below and above its plane, the plane's axis (0 x, 2 z) and the doorway's centre on it at floor height.</summary>
+    private struct SeamSpec
     {
-        var root = new GameObject("CartRouteTinyGap");
-        NavMeshData data = null;
-        NavMeshDataInstance mesh = default;
-        NavMeshLinkInstance link = default;
-        try
+        internal readonly int Low, High, Axis;
+        internal readonly Vector3 Door;
+        internal SeamSpec(int low, int high, int axis, Vector3 door) { Low = low; High = high; Axis = axis; Door = door; }
+    }
+
+    private sealed class SeamedNavMesh
+    {
+        private readonly NavMeshData[] data;
+        private readonly NavMeshDataInstance[] meshes;
+        private readonly List<NavMeshLinkInstance> links = new List<NavMeshLinkInstance>();
+        /// <summary>Per seam after <see cref="Build"/>: its two ends, inside the low and the high box, and the measured width (high edge minus low edge).</summary>
+        internal readonly Vector3[] LowEnd, HighEnd;
+        internal readonly float[] Width;
+        internal int Rebaked, Linked;
+
+        internal SeamedNavMesh(int boxes, int seams)
         {
-            Box(root, "LeftFloor", new Vector3(28.95f, -.25f, 0), new Vector3(2, .5f, 4));
-            Box(root, "RightFloor", new Vector3(31.05f, -.25f, 0), new Vector3(2, .5f, 4));
+            data = new NavMeshData[boxes];
+            meshes = new NavMeshDataInstance[boxes];
+            LowEnd = new Vector3[seams];
+            HighEnd = new Vector3[seams];
+            Width = new float[seams];
+        }
+
+        internal string Widths() => string.Join(",", Width.Select(w => w.ToString("0.000")));
+
+        /// <summary>Bakes, measures and joins every seam; a high box it rebakes has its face moved in <paramref name="boxes"/>.</summary>
+        internal void Build(GameObject root, Bounds[] boxes, SeamSpec[] seams, string row)
+        {
             Physics.SyncTransforms();
             var sources = new List<NavMeshBuildSource>();
             UnityEngine.AI.NavMeshBuilder.CollectSources(root.transform, 1 << 8,
                 NavMeshCollectGeometry.RenderMeshes, 0, new List<NavMeshBuildMarkup>(), sources);
-            var settings = NavMesh.GetSettingsByIndex(0);
-            settings.agentRadius = .01f;
-            settings.overrideVoxelSize = true;
-            settings.voxelSize = .005f;
-            settings.minRegionArea = .01f;
-            data = UnityEngine.AI.NavMeshBuilder.BuildNavMeshData(settings, sources,
-                new Bounds(new Vector3(30, 0, 0), new Vector3(6, 4, 6)), Vector3.zero, Quaternion.identity);
-            Check(data != null, "tiny-gap bake returned no data");
-            mesh = NavMesh.AddNavMeshData(data);
-            Check(NavMesh.SamplePosition(new Vector3(29.95f, 0, 0), out NavMeshHit left, .1f, NavMesh.AllAreas),
-                "tiny-gap left edge missing");
-            Check(NavMesh.SamplePosition(new Vector3(30.05f, 0, 0), out NavMeshHit right, .1f, NavMesh.AllAreas),
-                "tiny-gap right edge missing");
-            float span = Vector3.Distance(left.position, right.position);
-            Check(span > 0f && span < .2f && NavMesh.Raycast(left.position, right.position, out _, NavMesh.AllAreas),
-                "fixture must have a real disconnected surface gap below 0.2m, span=" + span);
-            link = NavMesh.AddLink(new NavMeshLinkData
+            NavMeshBuildSettings settings = VanillaAgent();
+            for (int b = 0; b < boxes.Length; b++) Bake(b, settings, sources, boxes[b], row);
+            var history = new List<string>[seams.Length];
+            for (int s = 0; s < seams.Length; s++) history[s] = new List<string>();
+            for (int pass = 0; ; pass++)
             {
-                startPosition = left.position, endPosition = right.position,
-                agentTypeID = settings.agentTypeID, bidirectional = true, costModifier = -1f
-            });
-            Check(link.valid, "tiny-gap link was not added");
+                var moved = new bool[boxes.Length];
+                for (int s = 0; s < seams.Length; s++)
+                {
+                    SeamSpec seam = seams[s];
+                    LowEnd[s] = EdgeAlone(seam.Low, seam, 1f, row, out bool lowEnded, out int lowHops);
+                    HighEnd[s] = EdgeAlone(seam.High, seam, -1f, row, out bool highEnded, out int highHops);
+                    Width[s] = HighEnd[s][seam.Axis] - LowEnd[s][seam.Axis];
+                    string axis = seam.Axis == 0 ? "x" : "z";
+                    history[s].Add("pass " + pass + ": low bake " + seam.Low + " edge " + axis + "=" + LowEnd[s][seam.Axis].ToString("0.000")
+                        + (lowEnded ? "" : " (mesh runs on)") + (lowHops > 0 ? " past " + lowHops + " inner border(s)" : "")
+                        + " at box face " + boxes[seam.Low].max[seam.Axis].ToString("0.000")
+                        + ", high bake " + seam.High + " edge " + axis + "=" + HighEnd[s][seam.Axis].ToString("0.000")
+                        + (highEnded ? "" : " (mesh runs on)") + (highHops > 0 ? " past " + highHops + " inner border(s)" : "")
+                        + " at box face " + boxes[seam.High].min[seam.Axis].ToString("0.000"));
+                    if (pass == MaxSeamRebakes || Mathf.Abs(Width[s]) <= SeamTolerance) continue;
+                    Vector3 min = boxes[seam.High].min;
+                    min[seam.Axis] -= Width[s];
+                    boxes[seam.High].SetMinMax(min, boxes[seam.High].max);
+                    moved[seam.High] = true;
+                }
+                if (Array.IndexOf(moved, true) < 0) break;
+                for (int b = 0; b < boxes.Length; b++)
+                    if (moved[b]) Bake(b, settings, sources, boxes[b], row);
+                Rebaked++;
+            }
+            for (int b = 0; b < data.Length; b++) meshes[b] = NavMesh.AddNavMeshData(data[b]);
+            var path = new NavMeshPath();
+            for (int s = 0; s < seams.Length; s++)
+            {
+                SeamSpec seam = seams[s];
+                string at = "seam " + s + " at " + seam.Door.ToString("F2");
+                Check(Mathf.Abs(Width[s]) <= SeamTolerance, row + " premise: " + at + " is sub-centimetre; the two bakes' edges on the doorway's"
+                    + " centre line stand " + Width[s].ToString("0.000") + " m apart after " + Rebaked + " rebake(s): " + string.Join("; ", history[s]));
+                float lowEdge = LowEnd[s][seam.Axis], highEdge = HighEnd[s][seam.Axis];
+                Vector3 low = LowEnd[s], high = HighEnd[s];
+                low[seam.Axis] = Mathf.Min(lowEdge, highEdge) - SeamInset;
+                high[seam.Axis] = Mathf.Max(lowEdge, highEdge) + SeamInset;
+                LowEnd[s] = low;
+                HighEnd[s] = high;
+                Check(FloorlessRun(low, high) == 0f, row + " premise: the floor is continuous across " + at);
+                Check(NavMesh.SamplePosition(low, out NavMeshHit lowHit, .05f, NavMesh.AllAreas) && (lowHit.mask & 1) != 0
+                    && NavMesh.SamplePosition(high, out NavMeshHit highHit, .05f, NavMesh.AllAreas) && (highHit.mask & 1) != 0,
+                    row + " premise: both ends of " + at + ", " + low.ToString("F3") + " and " + high.ToString("F3") + ", stand on walkable NavMesh");
+                bool stitched = NavMesh.CalculatePath(low, high, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete;
+                bool stopped = NavMesh.Raycast(low, high, out NavMeshHit border, NavMesh.AllAreas);
+                Check(stopped && Flat(border.position, high) > SeamInset * .5f, row + " premise: the NavMesh.Raycast across " + at + " from "
+                    + low.ToString("F3") + " stops at the border short of " + high.ToString("F3") + ", saw " + (stopped ? "a hit at " : "no hit, at ")
+                    + border.position.ToString("F3") + (stitched ? " (Unity joined the two bakes)" : "") + " after " + Rebaked + " rebake(s): "
+                    + string.Join("; ", history[s]));
+                if (!stitched)
+                {
+                    NavMeshLinkInstance link = NavMesh.AddLink(new NavMeshLinkData
+                    {
+                        startPosition = low, endPosition = high, agentTypeID = settings.agentTypeID,
+                        bidirectional = true, costModifier = -1f, area = 0
+                    });
+                    Check(link.valid, row + " premise: the sub-centimetre link across " + at + " was not added");
+                    links.Add(link);
+                    Linked++;
+                }
+                Check(NavMesh.CalculatePath(low, high, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete,
+                    row + " premise: " + at + " joins for pathfinding, saw " + path.status);
+            }
+        }
+
+        private void Bake(int b, NavMeshBuildSettings settings, List<NavMeshBuildSource> sources, Bounds box, string row)
+        {
+            if (data[b] != null) Object.DestroyImmediate(data[b]);
+            data[b] = UnityEngine.AI.NavMeshBuilder.BuildNavMeshData(settings, sources, box, Vector3.zero, Quaternion.identity);
+            Check(data[b] != null, row + " premise: the bake over " + box.min.ToString("F2") + ".." + box.max.ToString("F2") + " returned no data");
+        }
+
+        // One bake's edge on the seam's doorway centre line, that bake loaded alone: a NavMesh.Raycast
+        // from SeamProbe inside its box towards SeamProbe past the plane stops where its mesh ends. A
+        // stop the same mesh carries on SeamHop past is a border inside the bake (a tile border), and the
+        // ray resumes from there; hops counts them. When the ray runs on to the far end (or past
+        // MaxSeamHops borders), the far end is returned and ended is false.
+        private Vector3 EdgeAlone(int b, SeamSpec seam, float outward, string row, out bool ended, out int hops)
+        {
+            NavMeshDataInstance alone = NavMesh.AddNavMeshData(data[b]);
+            try
+            {
+                Vector3 inside = seam.Door, past = seam.Door;
+                inside[seam.Axis] -= outward * SeamProbe;
+                past[seam.Axis] += outward * SeamProbe;
+                Check(NavMesh.SamplePosition(inside, out NavMeshHit start, .3f, NavMesh.AllAreas),
+                    row + " premise: bake " + b + " has NavMesh " + SeamProbe + " m inside the doorway " + seam.Door.ToString("F2")
+                    + ", at " + inside.ToString("F2"));
+                Vector3 from = start.position;
+                for (hops = 0; hops <= MaxSeamHops; hops++)
+                {
+                    if (!NavMesh.Raycast(from, past, out NavMeshHit edge, NavMesh.AllAreas)) break;
+                    Vector3 beyond = edge.position;
+                    beyond[seam.Axis] += outward * SeamHop;
+                    if (!NavMesh.SamplePosition(beyond, out NavMeshHit on, .2f, NavMesh.AllAreas) || Flat(on.position, beyond) > SeamTolerance)
+                    {
+                        ended = true;
+                        return edge.position;
+                    }
+                    from = on.position;
+                }
+                ended = false;
+                return past;
+            }
+            finally
+            {
+                NavMesh.RemoveNavMeshData(alone);
+            }
+        }
+
+        internal void Release()
+        {
+            foreach (NavMeshLinkInstance link in links)
+                if (link.valid) NavMesh.RemoveLink(link);
+            links.Clear();
+            for (int b = 0; b < data.Length; b++)
+            {
+                if (meshes[b].valid) NavMesh.RemoveNavMeshData(meshes[b]);
+                if (data[b] != null) Object.DestroyImmediate(data[b]);
+                data[b] = null;
+            }
+        }
+    }
+
+    // ---- CartRoutes/Seam (#1305 J1 (R26)) -----------------------------------------------------------
+    //
+    // The 2026-10-05 evening playtest's cart placer ran 94 route proofs: 2 passed and 63 refused
+    // noCartRoute:link where the floor ran on, because the pre-R26 test demanded that a NavMesh.Raycast
+    // between two consecutive path corners end exactly on the other corner, which a polygon border
+    // fails. R26: a leg is a link only where it leaves the mesh. The scene around (300, 0, 0), floor top
+    // y 0: one floor box x -44..8, z -4..4 (one continuous collider) and a 0.4 m wall 3 m high across it
+    // on x = 0 with a 3 m doorway (z -1.5..1.5), wider than the cart. Two bakes clipped at x = 0
+    // (SeamedNavMesh) meet in the doorway, within 0.5 m of that plane, with a sub-centimetre seam.
+    // Premises: the walking path from the cart pose 40 m behind the seam to the door goal 4 m past it is
+    // complete; two consecutive corners straddle the seam, both on walkable area, and the NavMesh.Raycast
+    // from the near one stops at the border short of the far one. Prove passes; the pre-R26 test refused
+    // noCartRoute:link there.
+    private static readonly Vector3 SeamOrigin = new Vector3(300f, 0f, 0f);
+
+    private static void RunSeam(Assembly assembly)
+    {
+        const string Row = "#1305 J1 (R26)";
+        Vector3 o = SeamOrigin;
+        var query = new Query(assembly);
+        var root = new GameObject("CartRouteSeam");
+        var seamed = new SeamedNavMesh(2, 1);
+        try
+        {
+            Span(root, "Floor", o, -44f, 8f, -.5f, 0f, -4f, 4f);
+            Span(root, "WallSouth", o, -.2f, .2f, 0f, 3f, -4f, -1.5f);
+            Span(root, "WallNorth", o, -.2f, .2f, 0f, 3f, 1.5f, 4f);
+            seamed.Build(root, new[] { MinMax(o, -46f, 0f, -2f, 4f, -6f, 6f), MinMax(o, 0f, 10f, -2f, 4f, -6f, 6f) },
+                new[] { new SeamSpec(0, 1, 0, o) }, Row);
+            float plane = (seamed.LowEnd[0].x + seamed.HighEnd[0].x) * .5f;
+            Check(Mathf.Abs(plane - o.x) <= .5f, Row + " premise: the two bakes meet at their clip plane, local x 0, saw local x "
+                + (plane - o.x).ToString("0.000") + " after " + seamed.Rebaked + " rebake(s)");
+
+            Vector3 from = o + new Vector3(-40f, 0f, 0f), goal = o + new Vector3(4f, 0f, 0f);
             var walking = new NavMeshPath();
-            Check(NavMesh.CalculatePath(left.position, right.position, NavMesh.AllAreas, walking)
-                && walking.status == NavMeshPathStatus.PathComplete, "tiny-gap link must complete the walking route");
-            var contiguous = AccessTools.Method(assembly.GetType(Ns + "PayloadCartRoute", true), "IsSurfaceContiguous");
-            Check(!(bool)contiguous.Invoke(null, new object[] { left.position, right.position, NavMesh.AllAreas }),
-                "short disconnected link accepted as contiguous surface");
-            Debug.Log("PASS CartRoutes/TinyGap: rejected disconnected link, span=" + span.ToString("0.000"));
+            Check(NavMesh.CalculatePath(from, goal, NavMesh.AllAreas, walking) && walking.status == NavMeshPathStatus.PathComplete,
+                Row + " premise: the walking path from the cart pose across the seam to the door goal is complete, saw " + walking.status);
+            Vector3[] corners = walking.corners;
+            string cornerList = string.Join(" ", corners.Select(c => (c - o).ToString("F3")));
+            int cross = Array.FindIndex(corners, c => c.x > plane);
+            Check(cross > 0, Row + " premise: two consecutive walking corners straddle the seam at local x "
+                + (plane - o.x).ToString("0.000") + ", corners (local) [" + cornerList + "]");
+            Vector3 near = corners[cross - 1], far = corners[cross];
+            Check(NavMesh.SamplePosition(near, out NavMeshHit nearHit, .05f, NavMesh.AllAreas) && (nearHit.mask & 1) != 0
+                && NavMesh.SamplePosition(far, out NavMeshHit farHit, .05f, NavMesh.AllAreas) && (farHit.mask & 1) != 0,
+                Row + " premise: the corners either side of the seam, " + near.ToString("F3") + " and " + far.ToString("F3")
+                + ", stand on walkable NavMesh");
+            bool stopped = NavMesh.Raycast(near, far, out NavMeshHit border, NavMesh.AllAreas);
+            Check(stopped && Flat(border.position, far) > SeamInset * .5f, Row + " premise: the NavMesh.Raycast from " + near.ToString("F3")
+                + " stops at the border short of " + far.ToString("F3") + ", saw " + (stopped ? "a hit at " : "no hit, at ")
+                + border.position.ToString("F3"));
+
+            bool proven = query.Prove(from, goal, out string refusal);
+            Check(proven, Row + ": the cart route through the doorway over continuous floor crosses a sub-centimetre NavMesh seam ("
+                + Flat(near, far).ToString("0.000") + " m between its corners) and must prove; refused " + query.Describe(refusal)
+                + "; walking corners (local) [" + cornerList + "]");
+            Debug.Log("PASS CartRoutes/Seam: proved across seam at " + ((near + far) * .5f).ToString("F3") + " corners=" + query.Corners().Length
+                + ", seam=" + seamed.Width[0].ToString("0.000") + "m, leg=" + Flat(near, far).ToString("0.000") + "m, links=" + seamed.Linked
+                + ", rebaked=" + seamed.Rebaked);
         }
         finally
         {
-            if (link.valid) NavMesh.RemoveLink(link);
+            seamed.Release();
+            Object.DestroyImmediate(root);
+            Physics.SyncTransforms();
+        }
+    }
+
+    // ---- CartRoutes/SlopeLeg (#1305 J1 (R26)) -------------------------------------------------------
+    //
+    // A NavMesh path climbs a walkable slope without a corner: its string pulling is horizontal, so a
+    // straight corridor over a ramp or a hump is one leg, and the straight 3D line between its two
+    // corners runs through the air over the ramp's foot or through the hump under its crest. R26's link
+    // test asks whether the leg leaves the mesh; a probe on that 3D line stands farther than its 1 m
+    // reach from the floor there and finds no mesh, so a test that samples the line refuses a walkable
+    // slope as a link. The probe must follow the mesh's height. The scene around (400, 0, 0), one
+    // vanilla-agent bake, layer 8 boxes 4 m wide with no walls, every slope 1.5 m over 6 m (14.0
+    // degrees, inside the motor's step, wheel-normal and pitch rules), slope boxes 2 m deep:
+    //   * ramp, z -2..2: floor top y 0 over x -2..48, the ramp x 48..54, floor top y 1.5 over x 54..60;
+    //     cart pose (0, 0, 0), goal (55.5, 1.5, 0);
+    //   * hump, z 8..12: floor top y 0 over x -2..6, up to a 1.5 m crest at x 12, down to y 0 at x 18,
+    //     floor top y 0 over x 18..26; cart pose (0, 0, 10), goal (24, 0, 10).
+    // The ramp's lower flat is 48 m, not 6 m: between 6 m flats the straight line strays at most
+    // rise x 6 / 18 = 0.5 m from the floor, while 48 m of flat and a goal 1.5 m onto the upper floor
+    // put it rise x 48 / 55.5 = 1.30 m over the ramp's foot. Premises per case: the walking path is
+    // complete with exactly 2 corners, and the straight line between them stands at least
+    // SlopeGapPremise off the floor top somewhere (physics rays). Verdict: Prove passes in both cases.
+    private static readonly Vector3 SlopeOrigin = new Vector3(400f, 0f, 0f);
+    private const float SlopeGapPremise = 1.2f, SlopeDepth = 2f;
+
+    /// <summary>A layer 8 box <see cref="SlopeDepth"/> deep whose top face runs from local (x0, y0) to (x1, y1) over z0..z1, local to <paramref name="origin"/>.</summary>
+    private static GameObject Slope(GameObject parent, string name, Vector3 origin,
+        float x0, float y0, float x1, float y1, float z0, float z1)
+    {
+        Vector3 run = new Vector3(x1 - x0, y1 - y0, 0f);
+        Quaternion tilt = Quaternion.FromToRotation(Vector3.right, run);
+        Vector3 top = origin + new Vector3((x0 + x1) * .5f, (y0 + y1) * .5f, (z0 + z1) * .5f);
+        GameObject box = Box(parent, name, top - tilt * Vector3.up * (SlopeDepth * .5f), new Vector3(run.magnitude, SlopeDepth, z1 - z0));
+        box.transform.rotation = tilt;
+        return box;
+    }
+
+    /// <summary>
+    /// #1305 J1 (R26): the straight leg's largest vertical distance from the floor top over or under
+    /// it, physics only (a ray down from 10 m above each point, every 0.05 m), never the production
+    /// link test.
+    /// </summary>
+    private static float LineGap(Vector3 a, Vector3 b, out Vector3 widest)
+    {
+        float gap = 0f;
+        widest = a;
+        int steps = Mathf.Max(1, Mathf.CeilToInt(Flat(a, b) / .05f));
+        for (int k = 0; k <= steps; k++)
+        {
+            Vector3 point = Vector3.Lerp(a, b, k / (float)steps);
+            if (!Physics.Raycast(point + Vector3.up * 10f, Vector3.down, out RaycastHit floor, 20f, 1 << 8, QueryTriggerInteraction.Ignore))
+                continue;
+            float off = Mathf.Abs(point.y - floor.point.y);
+            if (off > gap) { gap = off; widest = point; }
+        }
+        return gap;
+    }
+
+    private static void RunSlopeLeg(Assembly assembly)
+    {
+        const string Row = "#1305 J1 (R26)";
+        Vector3 o = SlopeOrigin;
+        var query = new Query(assembly);
+        var root = new GameObject("CartRouteSlopeLeg");
+        NavMeshData data = null;
+        NavMeshDataInstance mesh = default;
+        try
+        {
+            Span(root, "RampLow", o, -2f, 48f, -.5f, 0f, -2f, 2f);
+            Slope(root, "Ramp", o, 48f, 0f, 54f, 1.5f, -2f, 2f);
+            Span(root, "RampHigh", o, 54f, 60f, -.5f, 1.5f, -2f, 2f);
+            Span(root, "HumpWest", o, -2f, 6f, -.5f, 0f, 8f, 12f);
+            Slope(root, "HumpUp", o, 6f, 0f, 12f, 1.5f, 8f, 12f);
+            Slope(root, "HumpDown", o, 12f, 1.5f, 18f, 0f, 8f, 12f);
+            Span(root, "HumpEast", o, 18f, 26f, -.5f, 0f, 8f, 12f);
+            mesh = BakeAgent(root, MinMax(o, -4f, 62f, -3f, 5f, -4f, 14f), out data, out _);
+
+            string ProveLeg(string name, Vector3 from, Vector3 goal)
+            {
+                var walking = new NavMeshPath();
+                Check(NavMesh.CalculatePath(from, goal, NavMesh.AllAreas, walking) && walking.status == NavMeshPathStatus.PathComplete,
+                    Row + " " + name + " premise: the walking path from the cart pose to the goal is complete, saw " + walking.status);
+                Vector3[] corners = walking.corners;
+                string cornerList = string.Join(" ", corners.Select(c => (c - o).ToString("F2")));
+                Check(corners.Length == 2, Row + " " + name + " premise: the straight corridor's walking path is one leg of exactly 2"
+                    + " corners, saw (local) [" + cornerList + "]");
+                float gap = LineGap(corners[0], corners[1], out Vector3 widest);
+                Check(gap >= SlopeGapPremise, Row + " " + name + " premise: the straight line between the two corners stands at least "
+                    + SlopeGapPremise + " m off the floor somewhere, saw at most " + gap.ToString("0.00") + " m at local "
+                    + (widest - o).ToString("F2") + ", corners (local) [" + cornerList + "]");
+                bool proven = query.Prove(from, goal, out string refusal);
+                Check(proven, Row + " " + name + ": the cart route over the walkable slope stays on the mesh between its two corners (the"
+                    + " straight line stands " + gap.ToString("0.00") + " m off the floor at local " + (widest - o).ToString("F2")
+                    + ") and must prove; refused " + query.Describe(refusal) + "; corners (local) [" + cornerList + "]");
+                return name + " proved corners=" + corners.Length + " lineGap=" + gap.ToString("0.00") + "m";
+            }
+
+            string ramp = ProveLeg("ramp", o, o + new Vector3(55.5f, 1.5f, 0f));
+            string hump = ProveLeg("hump", o + new Vector3(0f, 0f, 10f), o + new Vector3(24f, 0f, 10f));
+            Debug.Log("PASS CartRoutes/SlopeLeg: " + ramp + "; " + hump);
+        }
+        finally
+        {
             if (mesh.valid) NavMesh.RemoveNavMeshData(mesh);
             if (data != null) Object.DestroyImmediate(data);
             Object.DestroyImmediate(root);
@@ -459,9 +766,6 @@ public static class PayloadCartRouteChecks
             Vector3[] corners = query.Corners();
             Check(corners.Length >= 2, "the proven detour has corners, saw " + corners.Length);
             string cornerList = string.Join(" ", corners.Select(corner => (corner - o).ToString("F1")));
-            for (int i = 1; i < corners.Length; i++)
-                Check(query.Contiguous(corners[i - 1], corners[i]),
-                    "proven corners " + (i - 1) + "-" + i + " are not joined by surface: " + cornerList);
             Check(!OverPit(corners), "a proven corner or leg lies over the pit: " + cornerList);
             float detour = Length(corners);
             Check(detour > pitCrossing && detour - pitCrossing >= 12f,
@@ -493,14 +797,14 @@ public static class PayloadCartRouteChecks
                 + (maskedFound ? masked.status.ToString() : "none"));
 
             // (c) The same pit with its link on the walkable area: inside the cart's mask, and still
-            // refused for what it is, two corners with no surface between them.
+            // refused for what it is, #1305 R26: a leg that leaves the mesh over the pit.
             NavMesh.RemoveLink(link);
             link = Link(0);
             Check(NavMesh.CalculatePath(from, goal, cartMask, masked)
                 && masked.status == NavMeshPathStatus.PathComplete && OverPit(masked.corners),
                 "a walkable-area link joins the floors inside the cart's mask");
             Check(!query.Prove(from, goal, out string walkableRefusal) && walkableRefusal == "noCartRoute:link",
-                "#1262 P1: a walkable-area link is still refused as a surface gap: " + walkableRefusal + " " + query.Where());
+                "#1262 P1, #1305 R26: a walkable-area link over the pit is still refused as a leg that leaves the mesh: " + walkableRefusal + " " + query.Where());
             Debug.Log("PASS CartRoutes/WalkableLink: rejected reason=" + walkableRefusal
                 + ", link area=0 (inside the cart mask), span=" + span.ToString("0.00") + ", surface=disconnected");
         }
@@ -519,7 +823,7 @@ public static class PayloadCartRouteChecks
     // route half either finds no cart path (`path`) or a link-free route round the pit that never
     // takes it. Whether the chassis then fits that route is the footprint's own verdict (on the real
     // tile the walkway round the pit refuses `sweep` against a rail), never `link`. A pit link on the
-    // walkable area is inside the mask and is still caught by what it is (`link`).
+    // walkable area is inside the mask and is still caught by what it is (`link`, #1305 R26: its leg leaves the mesh over the pit).
     public static void RunPitLinks(Assembly assembly, GameObject tile)
     {
         var query = new Query(assembly);
@@ -538,6 +842,9 @@ public static class PayloadCartRouteChecks
             if (!NavMesh.CalculatePath(start, end, NavMesh.AllAreas, walking)
                 || walking.status != NavMeshPathStatus.PathComplete
                 || !NavMesh.Raycast(start, end, out _, NavMesh.AllAreas)) continue;
+            // #1305 J1 (R26): only a link over a real void, by the fixture's own physics test, is a pit link.
+            float voidRun = FloorlessRun(start, end);
+            if (voidRun < VoidPremiseMetres) continue;
             string outcome;
             if (link.area == jump)
             {
@@ -552,8 +859,6 @@ public static class PayloadCartRouteChecks
                             || (Vector3.Distance(a, end) < 1f && Vector3.Distance(b, start) < 1f);
                         Check(!crosses, "LargeForkTileB Jump-area pit link " + link.name + " was taken by the cart route, corners "
                             + (i - 1) + "-" + i + ": " + a.ToString("F2") + " -> " + b.ToString("F2"));
-                        Check(query.Contiguous(a, b), "LargeForkTileB Jump-area pit link " + link.name + ": route corners "
-                            + (i - 1) + "-" + i + " are not joined by surface: " + a.ToString("F2") + " -> " + b.ToString("F2"));
                     }
                     outcome = "route round the pit, corners=" + corners.Length + ", length=" + Length(corners).ToString("0.00") + "m";
                 }
@@ -572,14 +877,16 @@ public static class PayloadCartRouteChecks
             {
                 bool proven = query.Prove(start, end, out string refusal);
                 Check(!proven && refusal == "noCartRoute:link", "LargeForkTileB walkable-area pit link " + link.name
-                    + " accepted or wrong refusal: " + refusal + " " + query.Where());
+                    + " over a " + voidRun.ToString("0.00") + " m floorless void accepted or wrong refusal: " + refusal + " " + query.Where());
                 outcome = "rejected reason=" + refusal;
             }
             rows++;
             Debug.Log("PASS CartRoutes/LargeForkTileB: " + outcome + ", link=" + link.name + ", area=" + link.area
-                + ", span=" + Vector3.Distance(start, end).ToString("0.00") + ", walking=PathComplete, surface=disconnected");
+                + ", span=" + Vector3.Distance(start, end).ToString("0.00") + ", walking=PathComplete, surface=disconnected, void="
+                + voidRun.ToString("0.00") + "m");
         }
-        Check(rows > 0, "LargeForkTileB has no proven flat pit link; cannot claim the playtest mechanism");
+        Check(rows > 0, "LargeForkTileB has no proven flat pit link over a real void (at least " + VoidPremiseMetres
+            + " m with no floor, by physics); cannot claim the playtest mechanism");
     }
 
     // =========================================================================================
@@ -599,17 +906,18 @@ public static class PayloadCartRouteChecks
     // TileRoomClassifierRuntime reads it as a room or a hallway. The scenes are layer 8 boxes baked
     // with RunCorridors' vanilla agent. The placer's grid and gates and the anchor probes read
     // StartOfRound's physics mask, which BlacksiteParityChecks.Run sets for the group (1107298561, the
-    // vanilla collidersAndRoomMaskAndDefault).
+    // vanilla collidersAndRoomMaskAndDefault). NewTile, Seal, Span, BakeAgent, MainDoor, Anchors and the
+    // PastTheTileCap and NoFit scenes are internal: BreachContainerPlacementChecks (ContainerScan) builds on them.
     // =========================================================================================
 
-    private static DunGen.Tile NewTile(GameObject scene, string name)
+    internal static DunGen.Tile NewTile(GameObject scene, string name)
     {
         var root = new GameObject(name);
         root.transform.SetParent(scene.transform, false);
         return root.AddComponent<DunGen.Tile>();
     }
 
-    private static void Seal(DunGen.Tile tile)
+    internal static void Seal(DunGen.Tile tile)
     {
         var renderers = tile.GetComponentsInChildren<Renderer>();
         Bounds bounds = renderers[0].bounds;
@@ -620,27 +928,54 @@ public static class PayloadCartRouteChecks
     }
 
     /// <summary>A layer 8 box over the given ranges, local to <paramref name="origin"/>.</summary>
-    private static GameObject Span(GameObject parent, string name, Vector3 origin,
+    internal static GameObject Span(GameObject parent, string name, Vector3 origin,
         float x0, float x1, float y0, float y1, float z0, float z1)
         => Box(parent, name, origin + new Vector3((x0 + x1) * .5f, (y0 + y1) * .5f, (z0 + z1) * .5f),
             new Vector3(x1 - x0, y1 - y0, z1 - z0));
 
-    private static NavMeshDataInstance BakeAgent(GameObject root, Bounds bounds, out NavMeshData data, out int agentTypeID)
+    /// <summary>#1305 J1 (R26): a bake box over the given ranges, local to <paramref name="origin"/>.</summary>
+    private static Bounds MinMax(Vector3 origin, float x0, float x1, float y0, float y1, float z0, float z1)
     {
-        Physics.SyncTransforms();
-        var sources = new List<NavMeshBuildSource>();
-        UnityEngine.AI.NavMeshBuilder.CollectSources(root.transform, 1 << 8,
-            NavMeshCollectGeometry.RenderMeshes, 0, new List<NavMeshBuildMarkup>(), sources);
+        var box = new Bounds();
+        box.SetMinMax(origin + new Vector3(x0, y0, z0), origin + new Vector3(x1, y1, z1));
+        return box;
+    }
+
+    /// <summary>The vanilla agent the spawn and seam scenes bake with: radius 0.35, height 1, slope 55.9, climb 0.8.</summary>
+    private static NavMeshBuildSettings VanillaAgent()
+    {
         var settings = NavMesh.GetSettingsByIndex(0);
         settings.agentRadius = .35f;
         settings.agentHeight = 1f;
         settings.agentSlope = 55.9f;
         settings.agentClimb = .8f;
         settings.minRegionArea = 2f;
+        return settings;
+    }
+
+    internal static NavMeshDataInstance BakeAgent(GameObject root, Bounds bounds, out NavMeshData data, out int agentTypeID)
+    {
+        Physics.SyncTransforms();
+        var sources = new List<NavMeshBuildSource>();
+        UnityEngine.AI.NavMeshBuilder.CollectSources(root.transform, 1 << 8,
+            NavMeshCollectGeometry.RenderMeshes, 0, new List<NavMeshBuildMarkup>(), sources);
+        NavMeshBuildSettings settings = VanillaAgent();
         agentTypeID = settings.agentTypeID;
         data = UnityEngine.AI.NavMeshBuilder.BuildNavMeshData(settings, sources, bounds, Vector3.zero, Quaternion.identity);
         Check(data != null, root.name + " bake returned no data");
         return NavMesh.AddNavMeshData(data);
+    }
+
+    /// <summary>The main door: entrance 0, inside, standing at <paramref name="at"/>.</summary>
+    internal static void MainDoor(GameObject scene, Vector3 at)
+    {
+        var door = new GameObject("InsideMainEntrance");
+        door.transform.SetParent(scene.transform, false);
+        door.transform.position = at;
+        var entrance = door.AddComponent<FixtureEntrance>();
+        entrance.entranceId = 0;
+        entrance.isEntranceToBuilding = false;
+        entrance.entrancePoint = door.transform;
     }
 
     /// <summary>InteriorAnchorService's path question: both ends sampled 12 m onto the mesh, a complete path.</summary>
@@ -657,6 +992,29 @@ public static class PayloadCartRouteChecks
     }
 
     private static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
+
+    // #1305 J1 (R26): a link fixture's void, by physics: at least this much of the leg between the
+    // link's two corners has no floor under it (the narrowest, Level1Flow's floor gap, is 0.5 m).
+    private const float VoidPremiseMetres = .4f;
+
+    /// <summary>
+    /// #1305 J1 (R26): the fixtures' own floor test, physics only, never the production link test: the
+    /// longest run of the straight leg from <paramref name="a"/> to <paramref name="b"/>, sampled every
+    /// 0.05 m, with no layer 8 floor within 2 m under it.
+    /// </summary>
+    private static float FloorlessRun(Vector3 a, Vector3 b)
+    {
+        float length = Flat(a, b), run = 0f, longest = 0f;
+        int steps = Mathf.Max(1, Mathf.CeilToInt(length / .05f));
+        for (int k = 0; k <= steps; k++)
+        {
+            Vector3 point = Vector3.Lerp(a, b, k / (float)steps);
+            bool floor = Physics.Raycast(point + Vector3.up * .5f, Vector3.down, 2.5f, 1 << 8, QueryTriggerInteraction.Ignore);
+            run = floor ? 0f : run + length / steps;
+            longest = Mathf.Max(longest, run);
+        }
+        return longest;
+    }
 
     private static string GateMask() => StartOfRound.Instance != null
         ? StartOfRound.Instance.collidersAndRoomMaskAndDefault + " (StartOfRound)"
@@ -751,7 +1109,7 @@ public static class PayloadCartRouteChecks
     }
 
     /// <summary>#1271 D1: InteriorAnchorService's tile verdicts (Y4NGZCore), by reflection.</summary>
-    private static class Anchors
+    internal static class Anchors
     {
         private static readonly Type Service =
             Type.GetType("Y4NGZCompany.Facility.Interior.InteriorAnchorService, Y4NGZCore", true);
@@ -777,8 +1135,8 @@ public static class PayloadCartRouteChecks
     // placer ranked SmallPillarRoom(Clone) 27.4 m, DoubleDoorRoom(Clone) 40.3 m and
     // 4x4ServerRoomTile(Clone) 45.0 m by the walk from the nearest entrance and put the cart in
     // SmallPillarRoom at (-33.7,-225.8,146.9) yaw 0, entrance=fire. Every haul then refused
-    // noCartRoute:link at (-9.7,-225.8,132.0) to (12.1,-225.8,132.0), hit (7.2,-225.8,132.0). The scene
-    // replays it in world coordinates, floor tops at y -225.8, walls 3 m high:
+    // noCartRoute:link at (-9.7,-225.8,132.0) to (12.1,-225.8,132.0). The scene replays it in world
+    // coordinates, floor tops at y -225.8, walls 3 m high:
     //   * StartRoom(Clone) x -16.4..-0.4, z 58..74 with the main door (a FixtureEntrance, entrance 0,
     //     inside) at (-8.36, -225.8, 65.89). The log's door stands at y -219.46, on a 6.3 m rise the
     //     scene does not model, so the door stands on the floor under it;
@@ -796,7 +1154,6 @@ public static class PayloadCartRouteChecks
     private static readonly Vector3 VowOrigin = new Vector3(0f, -225.8f, 0f);
     private static readonly Vector3 VowLinkNear = new Vector3(-9.7f, -225.8f, 132.0f);
     private static readonly Vector3 VowLinkFar = new Vector3(12.1f, -225.8f, 132.0f);
-    private static readonly Vector3 VowLinkHit = new Vector3(7.2f, -225.8f, 132.0f);
     private static readonly Vector3 VowCartPose = new Vector3(-33.7f, -225.8f, 146.9f);
 
     private static void RunVowRound1(Assembly assembly)
@@ -843,14 +1200,15 @@ public static class PayloadCartRouteChecks
             foreach (var tile in tiles) Seal(tile);
             mesh = BakeAgent(scene, new Bounds(o + new Vector3(-19.8f, 1f, 108f), new Vector3(76f, 8f, 104f)), out data, out int agent);
 
-            // The log's two corners stand on the strip's and the corridor's NavMesh with no surface
-            // between them, and the one link on the walkable area joins exactly them.
+            // The log's two corners stand on the strip's and the corridor's NavMesh with a void between
+            // them (no floor under the leg, by physics), and the one link on the walkable area joins exactly them.
             Check(NavMesh.SamplePosition(VowLinkNear, out NavMeshHit nearEdge, .3f, NavMesh.AllAreas),
                 "#1305 E1 premise: the log's near corner " + VowLinkNear.ToString("F1") + " stands on the strip's NavMesh");
             Check(NavMesh.SamplePosition(VowLinkFar, out NavMeshHit farEdge, .3f, NavMesh.AllAreas),
                 "#1305 E1 premise: the log's far corner " + VowLinkFar.ToString("F1") + " stands on the corridor's NavMesh");
-            Check(!query.Contiguous(nearEdge.position, farEdge.position),
-                "#1305 E1 premise: no surface across the void, corners " + nearEdge.position.ToString("F2") + " and " + farEdge.position.ToString("F2"));
+            float voidRun = FloorlessRun(nearEdge.position, farEdge.position);
+            Check(voidRun >= VoidPremiseMetres, "#1305 E1 premise: a void with no floor lies across the leg between corners "
+                + nearEdge.position.ToString("F2") + " and " + farEdge.position.ToString("F2") + ", floorless run " + voidRun.ToString("0.00") + " m");
             link = NavMesh.AddLink(new NavMeshLinkData
             {
                 startPosition = VowLinkNear, endPosition = VowLinkFar,
@@ -884,10 +1242,9 @@ public static class PayloadCartRouteChecks
             bool pillarProven = query.Prove(VowCartPose + Vector3.up * lift, Quaternion.identity, door, out string pillarRefusal);
             string pillarText = pillarProven ? "proven" : query.Describe(pillarRefusal);
             Check(!pillarProven && pillarRefusal == "noCartRoute:link"
-                && Vector3.Distance(query.RefusedAt, VowLinkNear) < .3f && Vector3.Distance(query.RefusedTo, VowLinkFar) < .3f
-                && Vector3.Distance(query.RefusedHit, VowLinkHit) < .3f,
+                && Vector3.Distance(query.RefusedAt, VowLinkNear) < .3f && Vector3.Distance(query.RefusedTo, VowLinkFar) < .3f,
                 "#1305 E1 premise: Prove from the log's SmallPillarRoom pose to the main door refuses the log's link at "
-                + VowLinkNear.ToString("F1") + " to " + VowLinkFar.ToString("F1") + " hit " + VowLinkHit.ToString("F1") + ", saw " + pillarText);
+                + VowLinkNear.ToString("F1") + " to " + VowLinkFar.ToString("F1") + ", saw " + pillarText);
             Vector3 sideCentre = o + new Vector3(-8.4f, 0f, 80f);
             Check(query.Prove(sideCentre + Vector3.up * lift, door, out string sideRefusal),
                 "#1305 E1 premise: SmallRoom2 has a cart route to the main door, saw " + query.Describe(sideRefusal));
@@ -994,14 +1351,15 @@ public static class PayloadCartRouteChecks
             foreach (var tile in tiles) Seal(tile);
             mesh = BakeAgent(scene, new Bounds(o + new Vector3(-4.2f, 1f, 80.9f), new Vector3(52f, 8f, 50f)), out data, out int agent);
 
-            // The log's two corners stand on the corridor's and StartRoom's NavMesh with no surface
-            // between them, and the one link on the walkable area joins exactly them.
+            // The log's two corners stand on the corridor's and StartRoom's NavMesh with a void between
+            // them (no floor under the leg, by physics), and the one link on the walkable area joins exactly them.
             Check(NavMesh.SamplePosition(TitanLinkNear, out NavMeshHit nearEdge, .3f, NavMesh.AllAreas),
                 "#1305 C1 (D6) premise: the log's near corner " + TitanLinkNear.ToString("F1") + " stands on the corridor's NavMesh");
             Check(NavMesh.SamplePosition(TitanLinkFar, out NavMeshHit farEdge, .3f, NavMesh.AllAreas),
                 "#1305 C1 (D6) premise: the log's far corner " + TitanLinkFar.ToString("F1") + " stands on StartRoom's NavMesh");
-            Check(!query.Contiguous(nearEdge.position, farEdge.position),
-                "#1305 C1 (D6) premise: no surface across the void, corners " + nearEdge.position.ToString("F2") + " and " + farEdge.position.ToString("F2"));
+            float voidRun = FloorlessRun(nearEdge.position, farEdge.position);
+            Check(voidRun >= VoidPremiseMetres, "#1305 C1 (D6) premise: a void with no floor lies across the leg between corners "
+                + nearEdge.position.ToString("F2") + " and " + farEdge.position.ToString("F2") + ", floorless run " + voidRun.ToString("0.00") + " m");
             link = NavMesh.AddLink(new NavMeshLinkData
             {
                 startPosition = TitanLinkNear, endPosition = TitanLinkFar,
@@ -1155,14 +1513,16 @@ public static class PayloadCartRouteChecks
             foreach (var tile in tiles) Seal(tile);
             mesh = BakeAgent(scene, new Bounds(o + new Vector3(1f, 1.5f, 23f), new Vector3(26f, 8f, 76f)), out data, out int agent);
 
-            // The gap north of DoubleDoorRoom: an edge on each side, no surface between them, and one
-            // link on the walkable area (inside the cart's mask) across it.
+            // The gap north of DoubleDoorRoom: an edge on each side, no floor between them (by physics),
+            // and one link on the walkable area (inside the cart's mask) across it.
             Check(NavMesh.SamplePosition(o + new Vector3(0f, 0f, 32.6f), out NavMeshHit roomEdge, 1f, NavMesh.AllAreas),
                 "#1271 D1 premise: DoubleDoorRoom's north doorway has NavMesh");
             Check(NavMesh.SamplePosition(o + new Vector3(0f, 0f, 33.5f), out NavMeshHit wingEdge, 1f, NavMesh.AllAreas),
                 "#1271 D1 premise: SmallLRoom's south doorway has NavMesh");
-            Check(wingEdge.position.z - roomEdge.position.z > .5f && !query.Contiguous(roomEdge.position, wingEdge.position),
-                "#1271 D1 premise: no surface across the floor gap, edges " + roomEdge.position.ToString("F2") + " and " + wingEdge.position.ToString("F2"));
+            float gapRun = FloorlessRun(roomEdge.position, wingEdge.position);
+            Check(wingEdge.position.z - roomEdge.position.z > .5f && gapRun >= VoidPremiseMetres,
+                "#1271 D1 premise: no floor across the floor gap, edges " + roomEdge.position.ToString("F2") + " and " + wingEdge.position.ToString("F2")
+                + ", floorless run " + gapRun.ToString("0.00") + " m");
             link = NavMesh.AddLink(new NavMeshLinkData
             {
                 startPosition = roomEdge.position, endPosition = wingEdge.position,
@@ -1397,11 +1757,11 @@ public static class PayloadCartRouteChecks
     //
     // Vow (RubberRoomsFlow) of the 2026-10-05 playtest (playtest-2026-10-05-1141 LogOutput.log
     // 3169-3182): all eight ranked poses refused noCartRoute:link, the first Library(Clone) at
-    // (-6.85,-219.57,94.65), its break between (-12.5,-219.6,102.2) and (-12.5,-219.6,103.9), hit
-    // (-12.5,-219.6,102.9); the placer held that unproved pose and published PAYLOAD_SPAWN
-    // source=clearance-scan:Library(Clone) entrancePath=86.6m band=in proved=0/8. The scene keeps the
-    // main door, Library's pose and its break in world coordinates (floor tops at y -219.6, no walls);
-    // the log's other tiles and its six breaks are laid out freely behind that one break:
+    // (-6.85,-219.57,94.65), its break between (-12.5,-219.6,102.2) and (-12.5,-219.6,103.9); the
+    // placer held that unproved pose and published PAYLOAD_SPAWN source=clearance-scan:Library(Clone)
+    // entrancePath=86.6m band=in proved=0/8. The scene keeps the main door, Library's pose and its
+    // break in world coordinates (floor tops at y -219.6, no walls); the log's other tiles and its six
+    // breaks are laid out freely behind that one break:
     //   * StartRoom(Clone), a 2.4 m square x -9.56..-7.16, z 64.69..67.09 round the main door (a
     //     FixtureEntrance, entrance 0, inside) at (-8.36, -219.46, 65.89): too small for any tier, so
     //     the main-entrance room holds no fitted rectangle while routes through it prove;
@@ -1424,7 +1784,6 @@ public static class PayloadCartRouteChecks
     private static readonly Vector3 LibraryPose = new Vector3(-6.85f, -219.57f, 94.65f);
     private static readonly Vector3 LibraryLinkNear = new Vector3(-12.5f, -219.6f, 102.2f);
     private static readonly Vector3 LibraryLinkFar = new Vector3(-12.5f, -219.6f, 103.9f);
-    private static readonly Vector3 LibraryLinkHit = new Vector3(-12.5f, -219.6f, 102.9f);
     private const float LibraryLogWalk = 86.6f;
 
     private static void RunVowLibraryProofGate(Assembly assembly)
@@ -1472,14 +1831,15 @@ public static class PayloadCartRouteChecks
             foreach (var tile in tiles) Seal(tile);
             mesh = BakeAgent(scene, new Bounds(o + new Vector3(-24f, 1f, 87f), new Vector3(116f, 8f, 54f)), out data, out int agent);
 
-            // The log's two corners stand on the island's and the north hall's NavMesh with no surface
-            // between them, and the one link on the walkable area joins exactly them.
+            // The log's two corners stand on the island's and the north hall's NavMesh with a void between
+            // them (no floor under the leg, by physics), and the one link on the walkable area joins exactly them.
             Check(NavMesh.SamplePosition(LibraryLinkNear, out NavMeshHit nearEdge, .3f, NavMesh.AllAreas),
                 "#1305 H2 premise: the log's near corner " + LibraryLinkNear.ToString("F1") + " stands on the island's NavMesh");
             Check(NavMesh.SamplePosition(LibraryLinkFar, out NavMeshHit farEdge, .3f, NavMesh.AllAreas),
                 "#1305 H2 premise: the log's far corner " + LibraryLinkFar.ToString("F1") + " stands on the north hall's NavMesh");
-            Check(!query.Contiguous(nearEdge.position, farEdge.position),
-                "#1305 H2 premise: no surface across the break, corners " + nearEdge.position.ToString("F2") + " and " + farEdge.position.ToString("F2"));
+            float voidRun = FloorlessRun(nearEdge.position, farEdge.position);
+            Check(voidRun >= VoidPremiseMetres, "#1305 H2 premise: a void with no floor lies across the break between corners "
+                + nearEdge.position.ToString("F2") + " and " + farEdge.position.ToString("F2") + ", floorless run " + voidRun.ToString("0.00") + " m");
             link = NavMesh.AddLink(new NavMeshLinkData
             {
                 startPosition = LibraryLinkNear, endPosition = LibraryLinkFar,
@@ -1519,7 +1879,7 @@ public static class PayloadCartRouteChecks
             Check(!libraryProven && libraryRefusal == "noCartRoute:link"
                 && Vector3.Distance(query.RefusedAt, LibraryLinkNear) < .3f && Vector3.Distance(query.RefusedTo, LibraryLinkFar) < .3f,
                 "#1305 H2 premise: Prove from the log's Library pose to the main door refuses the log's link at "
-                + LibraryLinkNear.ToString("F1") + " to " + LibraryLinkFar.ToString("F1") + " hit " + LibraryLinkHit.ToString("F1") + ", saw " + libraryText);
+                + LibraryLinkNear.ToString("F1") + " to " + LibraryLinkFar.ToString("F1") + ", saw " + libraryText);
             Anchors.Reset();
             object sideOnly = placer.Resolve(new List<DunGen.Tile> { start, side }, entrances);
             placed.Add(sideOnly);
@@ -1575,6 +1935,160 @@ public static class PayloadCartRouteChecks
         }
     }
 
+    // ---- CartRoutes/RendRound2 (#1305 J1 (R26), replay) ---------------------------------------------
+    //
+    // Rend (Manor) of the 2026-10-05 evening playtest: the placer ranked BirthdayRoomTile(Clone) first
+    // (pose (14.77,-226.56,70.78), entrancePath 95.2 m), BathroomTileContainer second and
+    // LibraryTile(Clone) third (pose (8.29,-219.54,86.07), 65.4 m); every ranked pose refused
+    // noCartRoute:link on ordinary floor (Library at (7.4,-219.6,95.2) to (6.2,-219.6,95.2)), and the
+    // main-entrance room's last resort, ManorStartRoomSmall(Clone) at (2.52,-212.56,57.53) yaw 270,
+    // refused noCartRoute:link at (9.9,-212.6,58.8) to (10.1,-212.6,59.1) and spawned unproved
+    // (PAYLOAD_SPAWN source=entrance-room:ManorStartRoomSmall(Clone):full entrancePath=15.6m
+    // band=shallow proved=0/53 route=unproved:lastResort refusal=noCartRoute:link). The scene keeps the
+    // three poses' x and z and flattens every floor onto the entrance storey (floor tops at y -212.56;
+    // the log's storeys at -219.54 and -226.56 and the ramps between them are not modelled), walls 3 m
+    // high:
+    //   * ManorStartRoomSmall(Clone) x -3..10, z 52..64 round the last-resort pose, its east wall on
+    //     x = 10 with a 3 m doorway (z 57.5..60.5) across the log's last-resort break;
+    //   * floor that is no tile: a vestibule x 10..22, z 52..66 with the main door (a FixtureEntrance,
+    //     entrance 0, inside) at (18, -212.56, 59), 15.6 m of walk from the last-resort pose;
+    //   * BirthdayRoomTile(Clone) x 10..20, z 66..76 round its pose, through a 3 m doorway
+    //     (x 13.5..16.5) in the wall on z = 66;
+    //   * LibraryTile(Clone) x 0..14, z 76..92 round its pose, through a 3 m doorway (x 10.5..13.5) in
+    //     the wall on z = 76 into BirthdayRoomTile.
+    // Bathroom is left out and the walks are not the log's (the row prints the order). The four areas
+    // are four bakes clipped at the walls' centre planes (SeamedNavMesh), and a floor collider that is
+    // no tile runs 2 m either side of each wall plane through its doorway, as CartRoutes/Seam's one
+    // floor runs across its seam; so each doorway is a sub-centimetre seam, as in CartRoutes/Seam, and
+    // every ranked route and the last resort's crosses at least one. The row proves the two ranked log
+    // poses (faced away from the door) and the last resort's (yaw 270) to the main door itself, then
+    // runs the placer. R26: no ranked refusal and not the last resort's is noCartRoute:link (every route
+    // crosses floor that runs on through the seams); a ranked pose proves and takes the cart
+    // (clearance-scan, RouteProved), or every ranked refusal is physical (sweep, ledge, step, door or
+    // turn; path is connectivity, not physics); never the unproved last resort while a ranked pose
+    // proves. The pre-R26 test refused every one of them as a link, the log's outcome.
+    private static readonly Vector3 RendOrigin = new Vector3(0f, -212.56f, 0f);
+    private static readonly Vector3 RendDoor = new Vector3(18f, -212.56f, 59f);
+    private static readonly Vector3 RendBirthdayPose = new Vector3(14.77f, -212.56f, 70.78f);
+    private static readonly Vector3 RendLibraryPose = new Vector3(8.29f, -212.56f, 86.07f);
+    private static readonly Vector3 RendLastResortPose = new Vector3(2.52f, -212.56f, 57.53f);
+    private static readonly string[] PhysicalRefusals =
+        { "noCartRoute:sweep", "noCartRoute:ledge", "noCartRoute:step", "noCartRoute:door", "noCartRoute:turn" };
+
+    private static void RunRendRound2(Assembly assembly)
+    {
+        const string Row = "#1305 J1 (R26) Rend";
+        Vector3 o = RendOrigin;
+        var placer = new Placer(assembly);
+        var query = new Query(assembly);
+        float lift = SpawnLift(assembly);
+        var scene = new GameObject("CartRouteRendRound2");
+        var seamed = new SeamedNavMesh(4, 3);
+        object spawn = null;
+        try
+        {
+            DunGen.Tile start = NewTile(scene, "ManorStartRoomSmall(Clone)");
+            Span(start.gameObject, "Floor", o, -3f, 10f, -.5f, 0f, 52f, 64f);
+            Span(start.gameObject, "WallEastSouth", o, 9.8f, 10.2f, 0f, 3f, 52f, 57.5f);
+            Span(start.gameObject, "WallEastNorth", o, 9.8f, 10.2f, 0f, 3f, 60.5f, 64f);
+            var floors = new GameObject("Floors");
+            floors.transform.SetParent(scene.transform, false);
+            Span(floors, "Vestibule", o, 10f, 22f, -.5f, 0f, 52f, 66f);
+            // One floor collider across each doorway's seam plane, as CartRoutes/Seam's floor crosses its seam.
+            Span(floors, "ThresholdEast", o, 8f, 12f, -.5f, 0f, 57.5f, 60.5f);
+            Span(floors, "ThresholdBirthday", o, 13.5f, 16.5f, -.5f, 0f, 64f, 68f);
+            Span(floors, "ThresholdLibrary", o, 10.5f, 13.5f, -.5f, 0f, 74f, 78f);
+            DunGen.Tile birthday = NewTile(scene, "BirthdayRoomTile(Clone)");
+            Span(birthday.gameObject, "Floor", o, 10f, 20f, -.5f, 0f, 66f, 76f);
+            Span(birthday.gameObject, "WallSouthWest", o, 10f, 13.5f, 0f, 3f, 65.8f, 66.2f);
+            Span(birthday.gameObject, "WallSouthEast", o, 16.5f, 20f, 0f, 3f, 65.8f, 66.2f);
+            Span(birthday.gameObject, "WallNorthEast", o, 13.5f, 20f, 0f, 3f, 75.8f, 76.2f);
+            DunGen.Tile library = NewTile(scene, "LibraryTile(Clone)");
+            Span(library.gameObject, "Floor", o, 0f, 14f, -.5f, 0f, 76f, 92f);
+            Span(library.gameObject, "WallSouthWest", o, 0f, 10.5f, 0f, 3f, 75.8f, 76.2f);
+            var tiles = new List<DunGen.Tile> { start, birthday, library };
+            foreach (var tile in tiles) Seal(tile);
+            // Bakes: 0 ManorStartRoomSmall, 1 the vestibule, 2 BirthdayRoomTile, 3 LibraryTile.
+            var seams = new[]
+            {
+                new SeamSpec(0, 1, 0, o + new Vector3(10f, 0f, 59f)),
+                new SeamSpec(1, 2, 2, o + new Vector3(15f, 0f, 66f)),
+                new SeamSpec(2, 3, 2, o + new Vector3(12f, 0f, 76f)),
+            };
+            seamed.Build(scene, new[]
+            {
+                MinMax(o, -5f, 10f, -2f, 4f, 50f, 64f),
+                MinMax(o, 10f, 24f, -2f, 4f, 50f, 66f),
+                MinMax(o, 10f, 20f, -2f, 4f, 66f, 76f),
+                MinMax(o, -2f, 14f, -2f, 4f, 76f, 94f),
+            }, seams, Row);
+
+            var host = new GameObject("InsideMainEntrance");
+            host.transform.SetParent(scene.transform, false);
+            host.transform.position = RendDoor;
+            var entrance = host.AddComponent<FixtureEntrance>();
+            entrance.entranceId = 0;
+            entrance.isEntranceToBuilding = false;
+            entrance.entrancePoint = host.transform;
+            var entrances = new List<Vector3> { RendDoor };
+            Vector3 goal = placer.MainDoor();
+            Check(Vector3.Distance(goal, RendDoor) < .01f,
+                Row + " premise: the squad's insideMain resolver answers this row's entrance 0, the main door, saw " + goal.ToString("F2"));
+
+            Anchors.Reset();
+            var order = placer.Order(tiles, entrances);
+            string ranking = string.Join(" ", order.Select(c => "'" + c.Name + "'(" + (c.Room ? "room" : "transit") + ","
+                + c.Walk.ToString("0.0") + "m" + (c.Walkable ? "" : ",unwalkable") + ")"));
+            Check(order.Count == 2 && order.All(c => c.Walkable) && order.Any(c => c.Name == birthday.name) && order.Any(c => c.Name == library.name),
+                Row + " premise: the ranked candidates are BirthdayRoomTile and LibraryTile, each walking to the main door across the doorway seams: " + ranking);
+
+            // The log's poses, each proved to the main door by the haul's own oracle.
+            var ranked = new List<string>();
+            bool rankedProves = false, rankedPhysical = true, linked = false;
+            foreach (var (tile, pose) in new[] { (birthday, RendBirthdayPose), (library, RendLibraryPose) })
+            {
+                bool proven = query.Prove(pose + Vector3.up * lift, RendDoor, out string refusal);
+                rankedProves |= proven;
+                rankedPhysical &= proven || Array.IndexOf(PhysicalRefusals, refusal) >= 0;
+                linked |= !proven && refusal == "noCartRoute:link";
+                ranked.Add(tile.name + "=" + (proven ? "proven" : query.Describe(refusal)));
+            }
+            bool lastProven = query.Prove(RendLastResortPose + Vector3.up * lift, Quaternion.Euler(0f, 270f, 0f), RendDoor, out string lastRefusal);
+            string lastText = start.name + "=" + (lastProven ? "proven" : query.Describe(lastRefusal));
+            linked |= !lastProven && lastRefusal == "noCartRoute:link";
+
+            Anchors.Reset();
+            spawn = placer.Resolve(tiles, entrances);
+            string tileName = placer.Read<string>(spawn, "TileName");
+            string source = placer.Read<string>(spawn, "Source");
+            bool routeProved = placer.Read<bool>(spawn, "RouteProved");
+            int proofs = placer.Read<int>(spawn, "RouteProofs");
+            string routeRefusal = placer.Read<string>(spawn, "RouteRefusal");
+            string saw = "TileName='" + tileName + "' Source=" + source + " RouteProved=" + routeProved + " RouteProofs=" + proofs
+                + " RouteRefusal=" + (routeRefusal ?? "null") + "; ranked [" + string.Join(" ", ranked) + "]; lastResort " + lastText
+                + "; order " + ranking;
+            Check(!linked && routeRefusal != "noCartRoute:link", Row + ": a ranked pose, the last resort or the placer refused"
+                + " noCartRoute:link where the floor runs on through the doorway seams, saw " + saw);
+            bool unprovedLastResort = !routeProved && (source == "entrance-room" || source == "entrance-floor");
+            Check(!(unprovedLastResort && rankedProves),
+                Row + ": the cart spawned on the unproved main-entrance last resort while a ranked pose proves, saw " + saw);
+            Check((source == "clearance-scan" && routeProved) || rankedPhysical,
+                Row + ": no ranked pose took the cart with its route proved across the doorway seams, and not every ranked refusal is"
+                + " physical (sweep, ledge, step, door or turn), saw " + saw);
+            Debug.Log("PASS CartRoutes/RendRound2: tile='" + tileName + "' source=" + source + " proved=" + (routeProved ? 1 : 0) + "/" + proofs
+                + " order=" + ranking + "; ranked [" + string.Join(" ", ranked) + "]; lastResort " + lastText
+                + "; seams=" + seams.Length + " widths=[" + seamed.Widths() + "] links=" + seamed.Linked + " rebaked=" + seamed.Rebaked);
+        }
+        finally
+        {
+            if (spawn != null) placer.Release(spawn);
+            Anchors.Reset();
+            seamed.Release();
+            Object.DestroyImmediate(scene);
+            Physics.SyncTransforms();
+        }
+    }
+
     // ---- CartRoutes/PastTheTileCap (#1305) -------------------------------------------------------
     //
     // Every candidate is scanned; no tile cap stops the scan short of a holding tile. The scene
@@ -1591,6 +2105,34 @@ public static class PayloadCartRouteChecks
     private static readonly Vector3 CapOrigin = new Vector3(0f, 0f, 1200f);
     private const int CapClosets = 25;
 
+    /// <summary>
+    /// The scene above with <paramref name="closets"/> closets: StartRoom, the closets, then LoadingHallway, sealed and baked,
+    /// with the main door at <paramref name="anchor"/>. Returns the tiles in that order.
+    /// </summary>
+    internal static List<DunGen.Tile> BuildCapScene(GameObject scene, int closets,
+        out NavMeshDataInstance mesh, out NavMeshData data, out Vector3 anchor)
+    {
+        Vector3 o = CapOrigin;
+        DunGen.Tile start = NewTile(scene, "StartRoom(Clone)");
+        Span(start.gameObject, "Floor", o, -6f, 0f, -.5f, 0f, -6f, 6f);
+        DunGen.Tile hall = NewTile(scene, "LoadingHallway(Clone)");
+        Span(hall.gameObject, "Floor", o, 0f, 8f, -.5f, 0f, -4f, 4f);
+        var tiles = new List<DunGen.Tile> { start };
+        for (int k = 0; k < closets; k++)
+        {
+            DunGen.Tile closet = NewTile(scene, "Closet" + k.ToString("00") + "(Clone)");
+            float x0 = -6f + 1.9f * k;
+            Span(closet.gameObject, "Floor", o, x0, x0 + 1.9f, -.5f, 0f, 6f, 19f);
+            tiles.Add(closet);
+        }
+        tiles.Add(hall);
+        foreach (var tile in tiles) Seal(tile);
+        mesh = BakeAgent(scene, new Bounds(o + new Vector3(17.75f, 1f, 6.5f), new Vector3(52f, 6f, 28f)), out data, out _);
+        anchor = o + new Vector3(-3f, 0f, 0f);
+        MainDoor(scene, anchor);
+        return tiles;
+    }
+
     private static void RunPastTheTileCap(Assembly assembly)
     {
         Vector3 o = CapOrigin;
@@ -1601,30 +2143,8 @@ public static class PayloadCartRouteChecks
         object spawn = null;
         try
         {
-            DunGen.Tile start = NewTile(scene, "StartRoom(Clone)");
-            Span(start.gameObject, "Floor", o, -6f, 0f, -.5f, 0f, -6f, 6f);
-            DunGen.Tile hall = NewTile(scene, "LoadingHallway(Clone)");
-            Span(hall.gameObject, "Floor", o, 0f, 8f, -.5f, 0f, -4f, 4f);
-            var tiles = new List<DunGen.Tile> { start };
-            for (int k = 0; k < CapClosets; k++)
-            {
-                DunGen.Tile closet = NewTile(scene, "Closet" + k.ToString("00") + "(Clone)");
-                float x0 = -6f + 1.9f * k;
-                Span(closet.gameObject, "Floor", o, x0, x0 + 1.9f, -.5f, 0f, 6f, 19f);
-                tiles.Add(closet);
-            }
-            tiles.Add(hall);
-            foreach (var tile in tiles) Seal(tile);
-            mesh = BakeAgent(scene, new Bounds(o + new Vector3(17.75f, 1f, 6.5f), new Vector3(52f, 6f, 28f)), out data, out _);
-
-            Vector3 anchor = o + new Vector3(-3f, 0f, 0f);
-            var door = new GameObject("InsideMainEntrance");
-            door.transform.SetParent(scene.transform, false);
-            door.transform.position = anchor;
-            var entrance = door.AddComponent<FixtureEntrance>();
-            entrance.entranceId = 0;
-            entrance.isEntranceToBuilding = false;
-            entrance.entrancePoint = door.transform;
+            var tiles = BuildCapScene(scene, CapClosets, out mesh, out data, out Vector3 anchor);
+            DunGen.Tile hall = tiles[tiles.Count - 1];
             var entrances = new List<Vector3> { anchor };
             Vector3 goal = placer.MainDoor();
             Check(Vector3.Distance(goal, anchor) < .01f,
@@ -1633,7 +2153,7 @@ public static class PayloadCartRouteChecks
             Anchors.Reset();
             var order = placer.Order(tiles, entrances);
             int hallRank = order.FindIndex(c => c.Name == hall.name);
-            Check(tiles[tiles.Count - 1] == hall && order.Count == CapClosets + 1 && hallRank >= 0 && !order[hallRank].Room
+            Check(hall.name == "LoadingHallway(Clone)" && order.Count == CapClosets + 1 && hallRank >= 0 && !order[hallRank].Room
                 && order[hallRank].Walkable && order.Count(c => c.Walkable) == 1
                 && order.Count(c => c.Room && c.Name.StartsWith("Closet", StringComparison.Ordinal)) == CapClosets,
                 "#1305 premise: all 26 tiles are scanned, LoadingHallway (a transit tile, given last) the only one with a fitted,"
@@ -1675,6 +2195,31 @@ public static class PayloadCartRouteChecks
     private static readonly Vector3 NoFitOrigin = new Vector3(0f, 0f, 1500f);
     private const int NoFitClosets = 3;
 
+    /// <summary>
+    /// The scene above: StartRoom, then the closets, sealed and baked, with the main door at <paramref name="anchor"/>.
+    /// Returns the tiles in that order.
+    /// </summary>
+    internal static List<DunGen.Tile> BuildNoFitScene(GameObject scene,
+        out NavMeshDataInstance mesh, out NavMeshData data, out Vector3 anchor)
+    {
+        Vector3 o = NoFitOrigin;
+        DunGen.Tile start = NewTile(scene, "StartRoom(Clone)");
+        Span(start.gameObject, "Floor", o, -4f, 4f, -.5f, 0f, -6f, 6f);
+        var tiles = new List<DunGen.Tile> { start };
+        for (int k = 0; k < NoFitClosets; k++)
+        {
+            DunGen.Tile closet = NewTile(scene, "Closet" + k + "(Clone)");
+            float x0 = -4f + 1.9f * k;
+            Span(closet.gameObject, "Floor", o, x0, x0 + 1.9f, -.5f, 0f, 6f, 19f);
+            tiles.Add(closet);
+        }
+        foreach (var tile in tiles) Seal(tile);
+        mesh = BakeAgent(scene, new Bounds(o + new Vector3(0f, 1f, 6.5f), new Vector3(12f, 6f, 29f)), out data, out _);
+        anchor = o + new Vector3(0f, 0f, -4f);
+        MainDoor(scene, anchor);
+        return tiles;
+    }
+
     private static void RunNoFit(Assembly assembly, bool cluttered)
     {
         Vector3 o = NoFitOrigin;
@@ -1687,27 +2232,8 @@ public static class PayloadCartRouteChecks
         string expected = cluttered ? "entrance-floor" : "entrance-room";
         try
         {
-            DunGen.Tile start = NewTile(scene, "StartRoom(Clone)");
-            Span(start.gameObject, "Floor", o, -4f, 4f, -.5f, 0f, -6f, 6f);
-            var tiles = new List<DunGen.Tile> { start };
-            for (int k = 0; k < NoFitClosets; k++)
-            {
-                DunGen.Tile closet = NewTile(scene, "Closet" + k + "(Clone)");
-                float x0 = -4f + 1.9f * k;
-                Span(closet.gameObject, "Floor", o, x0, x0 + 1.9f, -.5f, 0f, 6f, 19f);
-                tiles.Add(closet);
-            }
-            foreach (var tile in tiles) Seal(tile);
-            mesh = BakeAgent(scene, new Bounds(o + new Vector3(0f, 1f, 6.5f), new Vector3(12f, 6f, 29f)), out data, out _);
-
-            Vector3 anchor = o + new Vector3(0f, 0f, -4f);
-            var door = new GameObject("InsideMainEntrance");
-            door.transform.SetParent(scene.transform, false);
-            door.transform.position = anchor;
-            var entrance = door.AddComponent<FixtureEntrance>();
-            entrance.entranceId = 0;
-            entrance.isEntranceToBuilding = false;
-            entrance.entrancePoint = door.transform;
+            var tiles = BuildNoFitScene(scene, out mesh, out data, out Vector3 anchor);
+            DunGen.Tile start = tiles[0];
             var entrances = new List<Vector3> { anchor };
             Vector3 goal = placer.MainDoor();
             Check(Vector3.Distance(goal, anchor) < .01f,

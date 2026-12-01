@@ -2,20 +2,15 @@
 .SYNOPSIS
     RETIRED. Staged the pre-split, single-package Y4NGZCompany build. Use stage-all.ps1.
 .DESCRIPTION
-    This script stages the PRE-#393 package layout: one Y4NGZCompany.dll carrying the
-    contracts, CCTV, blood FX, atmosphere and core code together, with every asset from
-    all five of those areas in one Thunderstore package.
+    This script stages the PRE-#393 package layout: one Y4NGZCompany.dll carrying
+    every subsystem and its assets in one Thunderstore package.
 
-    That layout no longer exists. Since #393 the assembly is five plugins in five
-    packages (Contracted, LethalCCTV, Y4NGZCore, Y4NGZBloodFX, Y4NGZAtmosphere), each
-    with its own DLL, its own assets, its own manifest and its own dependency list.
-    Running this script would build a Y4NGZCompany.dll that no longer contains the CCTV
-    or blood FX or audio code, then fail looking for the CCTV and blood FX payloads that
-    those projects now own - and if it somehow succeeded it would publish a package that
-    silently drops four fifths of the mod.
+    That layout no longer exists. Each current package has its own DLL, assets,
+    manifest and dependency list. This script cannot produce those split packages.
 
-    Use release\stage-all.ps1 instead. It stages all five packages, or any subset via
-    -Package, with the same -Version / -SkipBuild / -NoZip / -Verify switches.
+    Use release\stage-all.ps1 instead. It stages this repository's seven packages,
+    or any subset via -Package, with the same -Version / -SkipBuild / -NoZip / -Verify
+    switches.
 
     Kept, rather than deleted, only as the reference for the layout decisions stage-all
     inherits: root-level loose payload plus plugins\ for whole directories, the
@@ -50,7 +45,7 @@ if (-not $IUnderstandThisStagesThePreSplitLayout) {
 stage-y4ngz-company.ps1 is RETIRED.
 
 It stages the pre-#393 single-package layout, which the source tree no longer builds.
-Use release\stage-all.ps1, which stages all five packages:
+Use release\stage-all.ps1, which stages this repository's seven packages:
 
     .\stage-all.ps1 -Version $Version
 
@@ -88,8 +83,7 @@ $OptionalIntegrations = @(
     "TerminalStuff",
     "LethalConstellations",
     "PathfindingLib",
-    "FacilityMeltdown",
-    "Y4NGZInteractions"
+    "FacilityMeltdown"
 )
 
 $RequiredPayloadFiles = @(
@@ -104,7 +98,7 @@ $RequiredPayloadFiles = @(
     "y4ngz-cctv-operator.manifest.json",
     "y4ngz-cctv-viewmodel.animationbundle",
     "y4ngz-cctv-operator-viewmodel.manifest.json",
-    "y4ngz-outlineeffect.bundle",
+    "y4ngz-outlinehalo.bundle",
     "y4ngz-bloodfx.bundle",
     "y4ngz-bloodfx.manifest.json",
     "y4ngz-bundy-victim-finishers.animationbundle",
@@ -113,7 +107,6 @@ $RequiredPayloadFiles = @(
     "y4ngz-shadow-raid-surfaces.bundle",
     "y4ngz-fuel-chute.bundle",
     "y4ngz-fuel-items.bundle",
-    "y4ngz-oil-refinery.bundle",
     "shipturret.turretbundle",
     "camera-placement-reviews.json",
     "interior-authored-placements.json"

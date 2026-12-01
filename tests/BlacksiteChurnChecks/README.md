@@ -4,7 +4,7 @@ Headless suite for #1219 slice B and #1233 S2. Run it with
 `tests/run-regressions.ps1 -Suite BlacksiteChurnChecks -Configuration Debug` or
 `dotnet run --project tests/BlacksiteChurnChecks`. Python is not needed.
 
-It pins `.claude/skills/blacksite-log-forensics/blacksite-churn.py` to round 3 of the 2026-09-26
+It pins `.claude/skills/blacksite-log-replay/blacksite-churn.py` to round 3 of the 2026-09-26
 playtest, the round where members 0-3 alternated `Infiltrate`/`Escort` and re-crossed the main
 entrance 166 times, pins the entrance gate's `[UAT][Entrance] event=refused` line, and drives the
 mission-world rules the host applies (`BlacksiteMissionWorld`: the squad's world is the objective's

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- ManualLogSource carries the bridge's Info line; BepInEx's build assets suppress copying BepInEx.dll. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Y4NGZCore\Core\Interop\TypeLookup.cs" Link="TypeLookup.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Interop\InteractionsBridge.cs" Link="InteractionsBridge.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Diagnostics\LogGate.cs" Link="LogGate.cs" />
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
+  </ItemGroup>
+</Project>

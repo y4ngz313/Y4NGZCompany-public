@@ -1,0 +1,12 @@
+{
+    "prompt":  "A heavy steel door slab falling flat onto a concrete floor, one loud flat slam with a deep metallic boom and a brief sheet-metal rattle, then a short gritty scrape as it slides a few centimetres and stops, dry, close-miked, no reverb, no room, no music, no background ambience, isolated sound effect",
+    "model":  "eleven_text_to_sound_v3",
+    "duration_seconds":  1.5,
+    "loop":  false,
+    "prompt_influence":  0.3,
+    "output_format":  "mp3_44100_192",
+    "generatedUtc":  "2026-11-12T18:15:39.1929487Z",
+    "peak_dbfs":  -1.500263,
+    "cue_id":  "door_land",
+    "take":  1
+}

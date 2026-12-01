@@ -2,5 +2,5 @@
     "MonitorTakeover": { "namespace": "Y4NGZ313", "name": "MonitorTakeover", "full_name": "Y4NGZ313-MonitorTakeover", "latest": { "name": "MonitorTakeover", "full_name": "Y4NGZ313-MonitorTakeover-1.0.1", "version_number": "1.0.1" } },
     "LethalCCTV": { "namespace": "Y4NGZ313", "name": "LethalCCTV", "full_name": "Y4NGZ313-LethalCCTV", "latest": { "name": "LethalCCTV", "full_name": "Y4NGZ313-LethalCCTV-1.2.0", "version_number": "1.2.0" } },
     "BloodVFX": { "namespace": "Y4NGZ313", "name": "BloodVFX", "full_name": "Y4NGZ313-BloodVFX", "latest": { "name": "BloodVFX", "full_name": "Y4NGZ313-BloodVFX-1.0.0", "version_number": "1.0.0" } },
-    "Y4NGZAtmosphere": { "namespace": "Y4NGZ313", "name": "Y4NGZAtmosphere", "full_name": "Y4NGZ313-Y4NGZAtmosphere", "latest": { "name": "Y4NGZAtmosphere", "full_name": "Y4NGZ313-Y4NGZAtmosphere-1.0.0", "version_number": "1.0.0" } }
+    "Y4NGZFixturePackage": { "namespace": "Y4NGZ313", "name": "Y4NGZFixturePackage", "full_name": "Y4NGZ313-Y4NGZFixturePackage", "latest": { "name": "Y4NGZFixturePackage", "full_name": "Y4NGZ313-Y4NGZFixturePackage-1.0.0", "version_number": "1.0.0" } }
 }

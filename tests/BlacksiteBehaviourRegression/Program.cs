@@ -1,8 +1,7 @@
 using System.Linq;
 using System.Reflection;
 using Y4NGZCompany.Escalations.BlacksiteRetrieval;
-int checks = 0;
-void Check(bool value, string reason) { checks++; if (!value) throw new Exception(reason); }
+using static Checks;
 uint Bits(params BlacksiteBehaviour[] values) { uint bits = 0; foreach (var v in values) bits |= BlacksiteBehaviourSelector.Bit(v); return bits; }
 // #1305 H (C2, D5): the brain's ONE decision rule, BlacksiteBehaviourSelector.Decide. The utility
 // table, its continuity bonus, the 1.5 s Combat floor, the damage lock and the Hazard candidate are
@@ -470,6 +469,20 @@ Check(BlacksiteCombatPolicy.MonsterAlertOrderCooldownSeconds > 0f
       && BlacksiteCombatPolicy.MonsterAlertOrderCooldownSeconds <= BlacksiteCombatPolicy.MonsterAlertOrderSeconds,
     "#988 B3: the per-recipient order throttle is shorter than the order it throttles.");
 
+// #1305 J3 (R32): an ordered contact the member cannot see gets ONE approach. Members ordered onto a
+// contact behind a wall stood at the wall facing it, re-ordered every pass, and others joined them.
+Check(BlacksiteCombatPolicy.MonsterAlertOrderYields(BlacksiteFireReadiness.ApproachBlocked, false),
+    "#1305 J3 (d): an ordered approach refused for its geometry (ApproachBlocked) yields the order.");
+Check(BlacksiteCombatPolicy.MonsterAlertOrderYields(BlacksiteFireReadiness.HoldingLane, false),
+    "#1305 J3 (d): an ordered member holding at the lane ring without sight yields the order.");
+Check(!BlacksiteCombatPolicy.MonsterAlertOrderYields(BlacksiteFireReadiness.Repositioning, false),
+    "#1305 J3 (d): an ordered member still walking its approach keeps the order.");
+Check(BlacksiteCombatPolicy.MonsterAlertOrderYields(BlacksiteFireReadiness.Repositioning, true),
+    "#1305 J3 (d): an ordered member standing on its approach goal still unseen yields the order.");
+foreach (var notYet in new[] { BlacksiteFireReadiness.HandsBusy, BlacksiteFireReadiness.PoseMissing, BlacksiteFireReadiness.NoTarget })
+    Check(!BlacksiteCombatPolicy.MonsterAlertOrderYields(notYet, false),
+        $"#1305 J3 (d): an ordered member that cannot act yet ({notYet}) keeps the order.");
+
 // #1011 A3, observed failure O3 of the 2026-09-12 run. A snare flea clung to member 2 and killed it
 // at t=414.64 while three melee members stood inside reach: the cling is modelled as a capture for
 // up to 300 s, one connected baton hit ends it, and NO decision produced the hit because nothing on
@@ -635,6 +648,8 @@ foreach (var job in new[] { BlacksiteBehaviour.SquadOrder, BlacksiteBehaviour.Wi
 PatrolChecks.Run(Check);
 FollowChecks.Run(Check);
 DecisionQueueChecks.Run(Check);
+HoldLookChecks.Run(Check);
+SoldierLodChecks.Run(Check);
 
-Console.WriteLine($"PASS: {checks} decision-rule, interruption, bounded fallback, squad-focus and follow checks.");
+Console.WriteLine($"PASS: {Checks.Passed} decision-rule, interruption, bounded fallback, squad-focus and follow checks.");
 

@@ -1,0 +1,528 @@
+file	section	key	value	note
+BepInEx.cfg	Chainloader	HideManagerGameObject	true	keeps plugins alive
+com.y4ngz.betterarmory.cfg	Weapon: Assault Rifle	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Bolt-Action Rifle	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Chainsaw	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Crowbar	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Extinguisher	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Fire Axe	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Flamethrower	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Heavy Shotgun	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Machete	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Pistol	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: Revolver	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.betterarmory.cfg	Weapon: RPG-7	Interior Spawn Rarity	3	flat pack weapon rarity
+com.y4ngz.company.lethalcctv.cfg	Security Systems	Alarm Duration Seconds	15	
+com.y4ngz.company.lethalcctv.cfg	Security Systems	Security Sweep Degrees	42	
+com.y4ngz.company.lethalcctv.cfg	Security Systems	Security Sweep Seconds	12	
+com.y4ngz.company.lethalcctv.cfg	Security Systems	Camera Health	6	
+com.y4ngz.company.lethalcctv.cfg	Ship Monitor	CCTV Fill Light Range	12	
+com.y4ngz.company.monitortakeover.cfg	Media	PlayVideoSound	true	only matters with a custom video
+com.y4ngz.ui.cfg	Damage Feedback	Enabled	true	
+com.y4ngz.ui.cfg	Elements	Clock Inside Facility	false	
+com.y4ngz.ui.cfg	Elements	Control Tips	Never	
+com.y4ngz.ui.cfg	Elements	Show Crosshair	true	
+com.y4ngz.ui.cfg	Helmet	Glass Depth	0.9999735	0.9999735 looks like slider noise on 1
+com.y4ngz.ui.cfg	Helmet	Breath Volume	0	breathing muted; other helmet sounds unchanged
+com.y4ngz.ui.cfg	Idle Fade	Enabled	true	
+com.y4ngz.ui.cfg	Idle Fade	Resting Opacity	0.1751608	slider float value
+com.y4ngz.ui.cfg	Idle Fade	Hotbar	Hide	
+com.y4ngz.ui.cfg	Idle Fade	Chat	Fade	
+com.y4ngz.ui.cfg	Theme	Color Theme	Signal	
+com.y4ngz.ui.cfg	Theme	HUD Theme	Hairline	pack setting; mod default stays Vanilla
+com.y4ngz.ui.cfg	Visor FX	Visor Fog	true	
+y4ngz.lethalcompany.beetlebull.cfg	Herd	NightSpacing	2.5	
+y4ngz.lethalcompany.creepydoll.cfg	Detection	SightRange	18	
+y4ngz.lethalcompany.flyingtv.cfg	YouTube	VideoLink	https://www.youtube.com/watch?v=-E8GkNz0oeA	personal YouTube link; plays for every player
+y4ngz.lethalcompany.simonsays.cfg	Abilities	TrapWindowSeconds	1.75	
+y4ngz.lethalcompany.simonsays.cfg	Abilities	BetweenRoundPause	0.3	
+y4ngz.lethalcompany.simonsays.cfg	Audio and Presentation	SpotlightLumens	1000	
+Y4NGZUpgrades.cfg	LGU	Appearance - LGU Upgrade Layout	ClassTrees	
+Y4NGZUpgrades.cfg	XP Sources	Blackout Breaker Restored - XP Per Breaker	30	
+Y4NGZUpgrades.cfg	XP Sources	Blackout Power Restored - XP	70	
+Y4NGZUpgrades.cfg	XP Sources	Body Retrieval - XP Per Body	60	
+Y4NGZUpgrades.cfg	XP Sources	Clutch Extraction - Bonus XP	60	
+Y4NGZUpgrades.cfg	XP Sources	Containment Wave Survived - XP Per Wave	20	
+Y4NGZUpgrades.cfg	XP Sources	Contract Act Scaling - Headline Rank Width Fraction	0.2	
+Y4NGZUpgrades.cfg	XP Sources	Contract Act Scaling - Repeated Step Rank Width Fraction	0.08	
+Y4NGZUpgrades.cfg	XP Sources	Contract Completion - Rank Width Fraction	0.2	
+Y4NGZUpgrades.cfg	XP Sources	Data Retrieval Laptop Login - XP	16	
+Y4NGZUpgrades.cfg	XP Sources	Data Retrieval Recovered - XP	40	
+Y4NGZUpgrades.cfg	XP Sources	Exorcism Demon Identified - XP	30	
+Y4NGZUpgrades.cfg	XP Sources	Exorcism Ritual Item - XP	16	
+Y4NGZUpgrades.cfg	XP Sources	Extermination Bug Culled - XP	16	
+Y4NGZUpgrades.cfg	XP Sources	Extermination Nest Destroyed - XP	50	
+Y4NGZUpgrades.cfg	XP Sources	Extra Pest Captures - XP Per Capture	20	
+Y4NGZUpgrades.cfg	XP Sources	Extraction Scavenger Recovered - XP	50	
+Y4NGZUpgrades.cfg	XP Sources	Extraction Scavenger Treated - XP	20	
+Y4NGZUpgrades.cfg	XP Sources	LGU Defusal Complete - XP	20	
+Y4NGZUpgrades.cfg	XP Sources	LGU Defusal Wire - XP	16	
+Y4NGZUpgrades.cfg	XP Sources	Mainframe Hacking - XP Per Mainframe	50	
+Y4NGZUpgrades.cfg	XP Sources	Monster Kills - Maximum XP	160	
+Y4NGZUpgrades.cfg	XP Sources	Monster Kills - Minimum XP	16	
+Y4NGZUpgrades.cfg	XP Sources	Monster Kills - XP Per Power Level	24	
+Y4NGZUpgrades.cfg	XP Sources	Payload Piloting - Maximum XP Per Round	40	
+Y4NGZUpgrades.cfg	XP Sources	Payload Piloting - XP Per Second	0.2	
+Y4NGZUpgrades.cfg	XP Sources	Pest Control Completed - XP	50	
+Y4NGZUpgrades.cfg	XP Sources	Scrap Delivery - XP Per Delivered Value	0.5	
+Y4NGZUpgrades.cfg	XP Sources	Scrap Discovery - XP Per Scrap Value	0.1	
+Y4NGZUpgrades.cfg	XP Sources	Shadow Raid Container Opened - XP Per Container	30	
+Y4NGZUpgrades.cfg	XP Sources	Shadow Raid Drill Mounted - XP Per Drill	50	
+Y4NGZUpgrades.cfg	XP Sources	Shadow Raid Hard Drive - XP	30	
+Y4NGZUpgrades.cfg	XP Sources	Ship Battery - XP Per Apparatus Dock	50	
+Y4NGZUpgrades.cfg	XP Sources	Ship Battery - XP Per Replace	40	
+Y4NGZUpgrades.cfg	XP Sources	Side Objective Completed - XP	50	
+Y4NGZUpgrades.cfg	XP Sources	Side Objective Reward Claimed - XP	20	
+Y4NGZUpgrades.cfg	XP Sources	Side Objective Step - XP Per Step	10	
+Y4NGZUpgrades.cfg	XP Sources	Survey Drone Placed - XP Per Drone	24	
+Y4NGZUpgrades.cfg	XP Sources	Survival - Extraction Bonus XP	30	
+Y4NGZUpgrades.cfg	XP Sources	Survival - XP Per Minute	8	
+Y4NGZUpgrades.cfg	XP Sources	Waste Disposal Completed - XP	50	
+Y4NGZUpgrades.cfg	XP Sources	Waste Disposal Repairs - XP Per Repair	16	
+Y4NGZUpgrades.cfg	XP Sources	Whistleblower Neutralized - XP	70	
+Y4NGZUpgrades.cfg	XP Sources	Whistleblower Sightings - XP Per Sighting	20	
+Y4NGZUpgrades.cfg	XP Sources	Failed Contracts - XP	0	failed contracts pay nothing
+com.malco.lethalcompany.moreshipupgrades.cfg	Aluminium Coils	Enable Aluminium Coils Upgrade	false	pack drops this LGU upgrade
+com.malco.lethalcompany.moreshipupgrades.cfg	Beekeeper	Enable Beekeeper Upgrade	false	pack drops this LGU upgrade
+com.malco.lethalcompany.moreshipupgrades.cfg	Clay Glasses	Enable Clay Glasses Upgrade	false	pack drops this LGU upgrade
+com.malco.lethalcompany.moreshipupgrades.cfg	Fedora Suit	Enable Fedora Suit Upgrade	false	pack drops this LGU upgrade
+com.malco.lethalcompany.moreshipupgrades.cfg	Jet Fuel	Enable Jet Fuel Upgrade	false	pack drops this LGU upgrade
+com.malco.lethalcompany.moreshipupgrades.cfg	Jetpack Thrusters	Enable Jetpack Thrusters Upgrade	false	pack drops this LGU upgrade
+com.malco.lethalcompany.moreshipupgrades.cfg	Oxygen Canisters	Enable Oxygen Canisters Upgrade	false	pack drops this LGU upgrade; with Weed Genetic Manipulation it empties the GENERAL tab
+com.malco.lethalcompany.moreshipupgrades.cfg	TZP Buffer	Enable TZP Buffer Upgrade	false	pack drops this LGU upgrade
+com.malco.lethalcompany.moreshipupgrades.cfg	Weed Genetic Manipulation	Enable Weed Genetic Manipulation Upgrade	false	pack drops this LGU upgrade; with Oxygen Canisters it empties the GENERAL tab
+com.seeya.firstpersonview.cfg	8. Item Hands	VanillaArmsItems	Flashlight, Pro-flashlight, Zap gun, Laser pointer, Spray paint, Weed killer, Advanced-flashlight, De-weed bottle, Heavy Flashlight	hand-edited list; adds 3 item names, check they exist in pack
+darmuh.TerminalStuff.cfg	MoonsPlus	ShowVideoReels	false	only affects the MoonsPlus menu, which is dropped (no effect)
+darmuh.TerminalStuff.cfg	Quality of Life	TerminalMaxOrderedItems	24	
+JacobG5.WesleyMoonScripts.cfg	Core	LockMoons	false	pack launch wrote no file for this mod; ships a new file with this one key
+LunarConfig/LunarConfigMoons.cfg	Experimentation - lethal_company:experimentation	Configure Content	true	B3: LunarConfig applies the risk label, the three enemy lists and the route price
+LunarConfig/LunarConfigMoons.cfg	Experimentation - lethal_company:experimentation	Risk Level	D	
+LunarConfig/LunarConfigMoons.cfg	Experimentation - lethal_company:experimentation	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Experimentation - lethal_company:experimentation	Spawnable Interior Enemies	Eye Monster:3, Warden:4, Harmonic:4, Toy Zombie:7, Flowerman:13, Centipede:51, Crawler:16, Hoarding bug:28, Bunker Spider:58, Blob:31, Girl:1, Puffer:28, Nutcracker:1, Stingray:2, Aloe:28	
+LunarConfig/LunarConfigMoons.cfg	Experimentation - lethal_company:experimentation	Spawnable Outside Enemies	MouthDog:75, ForestGiant:1, Earth Leviathan:56, RadMech:3, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Experimentation - lethal_company:experimentation	Spawnable Daytime Enemies	Beetle Bull:12, Manticoil:74, Docile Locust Bees:52, Red Locust Bees:22, Boom bird:22, Prototax:80	
+LunarConfig/LunarConfigMoons.cfg	Heap - magicwesleysmod:heap	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Heap - magicwesleysmod:heap	Risk Level	D+	
+LunarConfig/LunarConfigMoons.cfg	Heap - magicwesleysmod:heap	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Heap - magicwesleysmod:heap	Spawnable Interior Enemies	Eye Monster:5, Warden:6, Harmonic:6, Toy Zombie:7, Centipede:38, Hoarding bug:80, Bunker Spider:47, Puffer:34, Maneater:2, Cadaver Growths:2	
+LunarConfig/LunarConfigMoons.cfg	Heap - magicwesleysmod:heap	Spawnable Outside Enemies	Baboon hawk:21, Vermin:1, Honey stinger:9	
+LunarConfig/LunarConfigMoons.cfg	Heap - magicwesleysmod:heap	Spawnable Daytime Enemies	Beetle Bull:25, Docile Locust Bees:34	
+LunarConfig/LunarConfigMoons.cfg	Faith - magicwesleysmod:faith	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Faith - magicwesleysmod:faith	Risk Level	C-	
+LunarConfig/LunarConfigMoons.cfg	Faith - magicwesleysmod:faith	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Faith - magicwesleysmod:faith	Spawnable Interior Enemies	Eye Monster:5, Warden:6, Harmonic:6, Toy Zombie:7, Flowerman:33, Centipede:68, Hoarding bug:71, Bunker Spider:85, Blob:21, Puffer:29, Stingray:16, Cadaver Growths:6	
+LunarConfig/LunarConfigMoons.cfg	Faith - magicwesleysmod:faith	Spawnable Outside Enemies	MouthDog:28, Earth Leviathan:69, Vermin:1, Honey stinger:12	
+LunarConfig/LunarConfigMoons.cfg	Faith - magicwesleysmod:faith	Spawnable Daytime Enemies	Beetle Bull:25, Earth Leviathan:8, Manticoil:77, Docile Locust Bees:61, Red Locust Bees:55, GiantKiwi:85	
+LunarConfig/LunarConfigMoons.cfg	Rockwell - rockwell:rockwell	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Rockwell - rockwell:rockwell	Risk Level	C-	
+LunarConfig/LunarConfigMoons.cfg	Rockwell - rockwell:rockwell	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Rockwell - rockwell:rockwell	Spawnable Interior Enemies	Eye Monster:5, Warden:6, Harmonic:6, Toy Zombie:7, Flowerman:70, Centipede:60, Hoarding bug:65, Bunker Spider:45, Blob:6, Girl:4, Puffer:24, Nutcracker:30, Butler:20, Clay Surgeon:16	
+LunarConfig/LunarConfigMoons.cfg	Rockwell - rockwell:rockwell	Spawnable Outside Enemies	MouthDog:20, ForestGiant:100, Baboon hawk:44, RadMech:1, Butler:3, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Rockwell - rockwell:rockwell	Spawnable Daytime Enemies	Beetle Bull:25, Manticoil:100, Docile Locust Bees:26, Red Locust Bees:42, Tulip Snake:12, GiantKiwi:60	
+LunarConfig/LunarConfigMoons.cfg	Assurance - lethal_company:assurance	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Assurance - lethal_company:assurance	Risk Level	C	
+LunarConfig/LunarConfigMoons.cfg	Assurance - lethal_company:assurance	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Assurance - lethal_company:assurance	Spawnable Interior Enemies	Eye Monster:5, Warden:6, Harmonic:6, Toy Zombie:7, Flowerman:14, Centipede:93, Crawler:24, Hoarding bug:78, Bunker Spider:69, Blob:28, Girl:1, Puffer:14, Nutcracker:1, Clay Surgeon:3, Maneater:15, Stingray:10, Aloe:75	
+LunarConfig/LunarConfigMoons.cfg	Assurance - lethal_company:assurance	Spawnable Outside Enemies	MouthDog:78, ForestGiant:1, Earth Leviathan:95, Baboon hawk:20, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Assurance - lethal_company:assurance	Spawnable Daytime Enemies	Beetle Bull:25, Manticoil:100, Docile Locust Bees:46, Red Locust Bees:43, Tulip Snake:3, GiantKiwi:8, Leaf boy:85	
+LunarConfig/LunarConfigMoons.cfg	Vow - lethal_company:vow	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Vow - lethal_company:vow	Risk Level	C	
+LunarConfig/LunarConfigMoons.cfg	Vow - lethal_company:vow	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Vow - lethal_company:vow	Spawnable Interior Enemies	Eye Monster:5, Warden:6, Harmonic:6, Toy Zombie:7, Flowerman:80, Centipede:48, Crawler:9, Hoarding bug:63, Bunker Spider:40, Blob:28, Spring:6, Puffer:19, Clay Surgeon:14, Maneater:53, Stingray:19	
+LunarConfig/LunarConfigMoons.cfg	Vow - lethal_company:vow	Spawnable Outside Enemies	MouthDog:3, ForestGiant:100, Earth Leviathan:7, Baboon hawk:22, RadMech:1, Feiopar:100, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Vow - lethal_company:vow	Spawnable Daytime Enemies	Beetle Bull:25, Manticoil:100, Docile Locust Bees:40, Red Locust Bees:36, Tulip Snake:3, GiantKiwi:14, Ogopogo:35, Leaf boy:100	
+LunarConfig/LunarConfigMoons.cfg	Vindict - magicwesleysmod:vindict	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Vindict - magicwesleysmod:vindict	Risk Level	C	
+LunarConfig/LunarConfigMoons.cfg	Vindict - magicwesleysmod:vindict	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Vindict - magicwesleysmod:vindict	Spawnable Interior Enemies	Eye Monster:6, Warden:7, Harmonic:7, Toy Zombie:7, Crooked Choir:15, Flowerman:24, Centipede:10, Crawler:4, Hoarding bug:21, Blob:7, Spring:20, Puffer:41, Nutcracker:1, Infected Bunker Spider:84	
+LunarConfig/LunarConfigMoons.cfg	Vindict - magicwesleysmod:vindict	Spawnable Outside Enemies	MouthDog:11, Baboon hawk:3, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Vindict - magicwesleysmod:vindict	Spawnable Daytime Enemies	Beetle Bull:23, Manticoil:74, Docile Locust Bees:52, Infected Bunker Spider:71	
+LunarConfig/LunarConfigMoons.cfg	Calist - magicwesleysmod:calist	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Calist - magicwesleysmod:calist	Risk Level	C	
+LunarConfig/LunarConfigMoons.cfg	Calist - magicwesleysmod:calist	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Calist - magicwesleysmod:calist	Spawnable Interior Enemies	Eye Monster:6, Warden:7, Harmonic:7, Toy Zombie:7, Crooked Choir:15, Crawler:8, Bunker Spider:43, Blob:30, Spring:4, Jester:2, Nutcracker:15, Masked:10	
+LunarConfig/LunarConfigMoons.cfg	Calist - magicwesleysmod:calist	Spawnable Outside Enemies	RadMech:100, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Calist - magicwesleysmod:calist	Spawnable Daytime Enemies	Beetle Bull:23	
+LunarConfig/LunarConfigMoons.cfg	Scald - scald:scald	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Scald - scald:scald	Risk Level	C+	
+LunarConfig/LunarConfigMoons.cfg	Scald - scald:scald	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Scald - scald:scald	Spawnable Interior Enemies	Eye Monster:6, Warden:7, Harmonic:7, Toy Zombie:7, Crooked Choir:15, Flowerman:42, Centipede:7, Crawler:50, Bunker Spider:100, Blob:86, Spring:42, Puffer:79, Nutcracker:11, Masked:4, Butler:22, Clay Surgeon:7, Maneater:46, Stingray:18	
+LunarConfig/LunarConfigMoons.cfg	Scald - scald:scald	Spawnable Outside Enemies	ForestGiant:7, Earth Leviathan:100, Baboon hawk:60, RadMech:8, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Scald - scald:scald	Spawnable Daytime Enemies	Beetle Bull:23, Manticoil:30, Docile Locust Bees:85, Red Locust Bees:10	
+LunarConfig/LunarConfigMoons.cfg	Atlantica - magicwesleysmod:atlantica	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Atlantica - magicwesleysmod:atlantica	Risk Level	C+	
+LunarConfig/LunarConfigMoons.cfg	Atlantica - magicwesleysmod:atlantica	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Atlantica - magicwesleysmod:atlantica	Spawnable Interior Enemies	Eye Monster:6, Warden:7, Harmonic:7, Toy Zombie:7, Crooked Choir:15, Flowerman:7, Centipede:11, Crawler:27, Hoarding bug:36, Bunker Spider:12, Blob:31, Jester:4, Puffer:37, Butler:8, Stingray:4, AquaStingray:17	
+LunarConfig/LunarConfigMoons.cfg	Atlantica - magicwesleysmod:atlantica	Spawnable Outside Enemies	Centipede:1, Hoarding bug:93, Baboon hawk:16, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Atlantica - magicwesleysmod:atlantica	Spawnable Daytime Enemies	Beetle Bull:23, Manticoil:74, Docile Locust Bees:36, Stingray:25, Ogopogo:52, Boom bird:27, AquaStingray:17	
+LunarConfig/LunarConfigMoons.cfg	Crowd - magicwesleysmod:crowd	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Crowd - magicwesleysmod:crowd	Risk Level	C+	
+LunarConfig/LunarConfigMoons.cfg	Crowd - magicwesleysmod:crowd	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Crowd - magicwesleysmod:crowd	Spawnable Interior Enemies	Eye Monster:6, Warden:7, Harmonic:7, Toy Zombie:7, Crooked Choir:15, Centipede:6, Hoarding bug:40, Bunker Spider:59, Blob:31, Girl:1, Spring:15, Jester:2, Puffer:12, Nutcracker:1, Stingray:24, Cadaver Growths:2, Corpse Crawler:2	
+LunarConfig/LunarConfigMoons.cfg	Crowd - magicwesleysmod:crowd	Spawnable Outside Enemies	MouthDog:75, ForestGiant:27, Earth Leviathan:4, Feiopar:2, Vermin:1, Honey stinger:19	
+LunarConfig/LunarConfigMoons.cfg	Crowd - magicwesleysmod:crowd	Spawnable Daytime Enemies	Beetle Bull:23, Manticoil:35, Docile Locust Bees:35, Red Locust Bees:9, GiantKiwi:60	
+LunarConfig/LunarConfigMoons.cfg	Syndication - syndication:syndication	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Syndication - syndication:syndication	Risk Level	C++	
+LunarConfig/LunarConfigMoons.cfg	Syndication - syndication:syndication	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Syndication - syndication:syndication	Spawnable Interior Enemies	Eye Monster:6, Warden:7, Harmonic:7, Toy Zombie:7, Crooked Choir:15, Flowerman:89, Centipede:100, Crawler:20, Hoarding bug:100, Bunker Spider:69, Blob:32, Girl:3, Spring:42, Jester:1, Puffer:56, Nutcracker:4, Masked:3, Butler:26, Clay Surgeon:13, Maneater:2, Stingray:7, Cadaver Growths:23	
+LunarConfig/LunarConfigMoons.cfg	Syndication - syndication:syndication	Spawnable Outside Enemies	MouthDog:88, ForestGiant:100, Earth Leviathan:32, Baboon hawk:66, RadMech:2, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Syndication - syndication:syndication	Spawnable Daytime Enemies	Beetle Bull:23, Manticoil:100, Docile Locust Bees:47, Red Locust Bees:37, Tulip Snake:38	
+LunarConfig/LunarConfigMoons.cfg	Offense - lethal_company:offense	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Offense - lethal_company:offense	Risk Level	B	
+LunarConfig/LunarConfigMoons.cfg	Offense - lethal_company:offense	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Offense - lethal_company:offense	Spawnable Interior Enemies	Eye Monster:7, Warden:8, Harmonic:8, Toy Zombie:7, Crooked Choir:15, Passenger:5, Flowerman:3, Centipede:30, Crawler:54, Hoarding bug:16, Bunker Spider:46, Blob:35, Spring:27, Puffer:7, Nutcracker:2, Maneater:7, Stingray:16, Aloe:65	
+LunarConfig/LunarConfigMoons.cfg	Offense - lethal_company:offense	Spawnable Outside Enemies	Moder:20, MouthDog:100, ForestGiant:9, Earth Leviathan:37, Baboon hawk:60, RadMech:5, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Offense - lethal_company:offense	Spawnable Daytime Enemies	Beetle Bull:20, Manticoil:100	
+LunarConfig/LunarConfigMoons.cfg	Adamance - lethal_company:adamance	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Adamance - lethal_company:adamance	Risk Level	B	
+LunarConfig/LunarConfigMoons.cfg	Adamance - lethal_company:adamance	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Adamance - lethal_company:adamance	Spawnable Interior Enemies	Eye Monster:9, Warden:10, Harmonic:10, Toy Zombie:7, Crooked Choir:15, Passenger:7, Flowerman:33, Centipede:41, Crawler:27, Hoarding bug:41, Bunker Spider:61, Blob:36, Girl:1, Spring:17, Jester:1, Puffer:33, Nutcracker:2, Masked:2, Clay Surgeon:14, Maneater:5, Stingray:17, Cadaver Growths:200	
+LunarConfig/LunarConfigMoons.cfg	Adamance - lethal_company:adamance	Spawnable Outside Enemies	Moder:20, MouthDog:19, ForestGiant:14, Earth Leviathan:6, Baboon hawk:52, RadMech:3, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Adamance - lethal_company:adamance	Spawnable Daytime Enemies	Beetle Bull:25, Manticoil:63, Docile Locust Bees:28, Red Locust Bees:12, Tulip Snake:7, GiantKiwi:4, Ogopogo:10, Boom bird:15, Leaf boy:15	
+LunarConfig/LunarConfigMoons.cfg	Gratar - magicwesleysmod:gratar	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Gratar - magicwesleysmod:gratar	Risk Level	B	
+LunarConfig/LunarConfigMoons.cfg	Gratar - magicwesleysmod:gratar	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Gratar - magicwesleysmod:gratar	Spawnable Interior Enemies	Eye Monster:8, Warden:9, Harmonic:9, Toy Zombie:7, Crooked Choir:15, Passenger:6, Flowerman:6, Centipede:3, Crawler:31, Bunker Spider:11, Blob:24, Girl:1, Puffer:39, AquaStingray:24, Arachnohead:8	
+LunarConfig/LunarConfigMoons.cfg	Gratar - magicwesleysmod:gratar	Spawnable Outside Enemies	Moder:20, MouthDog:54, Crawler:10, Baboon hawk:62, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Gratar - magicwesleysmod:gratar	Spawnable Daytime Enemies	Beetle Bull:23, Manticoil:66, Docile Locust Bees:66, Red Locust Bees:9, Boom bird:10	
+LunarConfig/LunarConfigMoons.cfg	March - lethal_company:march	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	March - lethal_company:march	Risk Level	B	
+LunarConfig/LunarConfigMoons.cfg	March - lethal_company:march	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	March - lethal_company:march	Spawnable Interior Enemies	Eye Monster:7, Warden:8, Harmonic:8, Toy Zombie:7, Crooked Choir:15, Passenger:5, Flowerman:47, Centipede:38, Crawler:66, Hoarding bug:36, Bunker Spider:64, Blob:15, Spring:10, Jester:1, Puffer:9, Nutcracker:3, Maneater:9, Stingray:65, Aloe:55	
+LunarConfig/LunarConfigMoons.cfg	March - lethal_company:march	Spawnable Outside Enemies	Moder:20, MouthDog:49, ForestGiant:64, Earth Leviathan:10, Baboon hawk:35, Feiopar:28, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	March - lethal_company:march	Spawnable Daytime Enemies	Beetle Bull:20, Manticoil:83, Docile Locust Bees:39, Red Locust Bees:70, Tulip Snake:1, Ogopogo:15, Prototax:45	
+LunarConfig/LunarConfigMoons.cfg	Halcyon - beaniebesmod:halcyon	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Halcyon - beaniebesmod:halcyon	Risk Level	B+	
+LunarConfig/LunarConfigMoons.cfg	Halcyon - beaniebesmod:halcyon	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Halcyon - beaniebesmod:halcyon	Spawnable Interior Enemies	Eye Monster:8, Warden:9, Harmonic:9, Toy Zombie:7, Crooked Choir:15, Passenger:6, Flowerman:40, Centipede:31, Bunker Spider:43, Blob:6, Girl:20, Spring:43, Jester:20, Puffer:7, Nutcracker:40, Masked:25, Butler:15, Clay Surgeon:20	
+LunarConfig/LunarConfigMoons.cfg	Halcyon - beaniebesmod:halcyon	Spawnable Outside Enemies	Moder:20, MouthDog:75, Bunker Spider:100, Spring:25, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Halcyon - beaniebesmod:halcyon	Spawnable Daytime Enemies	Beetle Bull:23	
+LunarConfig/LunarConfigMoons.cfg	Polarus - magicwesleysmod:polarus	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Polarus - magicwesleysmod:polarus	Risk Level	B+	
+LunarConfig/LunarConfigMoons.cfg	Polarus - magicwesleysmod:polarus	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Polarus - magicwesleysmod:polarus	Spawnable Interior Enemies	Eye Monster:8, Warden:9, Harmonic:9, Toy Zombie:7, Crooked Choir:15, Passenger:6, Flowerman:13, Crawler:16, Hoarding bug:28, Blob:31, Girl:1, Spring:14, Puffer:30, Nutcracker:31, Butler:29, Clay Surgeon:6, Stingray:16, Aloe:13, CryoStingray:14	
+LunarConfig/LunarConfigMoons.cfg	Polarus - magicwesleysmod:polarus	Spawnable Outside Enemies	Moder:20, MouthDog:50, Blob:68, ForestGiant:7, RadMech:3, Vermin:1, Ice Leviathan:33	
+LunarConfig/LunarConfigMoons.cfg	Polarus - magicwesleysmod:polarus	Spawnable Daytime Enemies	Beetle Bull:23, Blob:18, Manticoil:87, Docile Locust Bees:26, GiantKiwi:17, Ogopogo:33, Boom bird:8	
+LunarConfig/LunarConfigMoons.cfg	Thalasso - magicwesleysmod:thalasso	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Thalasso - magicwesleysmod:thalasso	Risk Level	B+	
+LunarConfig/LunarConfigMoons.cfg	Thalasso - magicwesleysmod:thalasso	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Thalasso - magicwesleysmod:thalasso	Spawnable Interior Enemies	Warden:11, Crooked Choir:15, Passenger:8, Hushdoll:8, Snipjack:9, Simon Says:8, Type-05:8, Centipede:23, Crawler:25, Hoarding bug:18, Blob:58, Girl:4, Jester:3, Docile Locust Bees:10, Maneater:12, Stingray:33, AquaStingray:30, CryoStingray:30, LavaStingray:30, OilStingray:30, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Thalasso - magicwesleysmod:thalasso	Spawnable Outside Enemies	Moder:20, MouthDog:16, Hoarding bug:10, Bunker Spider:4, Stingray:40, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Thalasso - magicwesleysmod:thalasso	Spawnable Daytime Enemies	Manticoil:74, Docile Locust Bees:52, Red Locust Bees:22, AquaStingray:30	
+LunarConfig/LunarConfigMoons.cfg	Filitrios - magicwesleysmod:filitrios	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Filitrios - magicwesleysmod:filitrios	Risk Level	B+	
+LunarConfig/LunarConfigMoons.cfg	Filitrios - magicwesleysmod:filitrios	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Filitrios - magicwesleysmod:filitrios	Spawnable Interior Enemies	Warden:11, Crooked Choir:15, Passenger:8, Hushdoll:8, Snipjack:9, Simon Says:8, Type-05:8, Flowerman:5, Hoarding bug:11, Bunker Spider:52, Blob:16, Girl:30, Lasso:3, Jester:2, Nutcracker:28, Butler:13, RunningLasso:3, Arachnohead:4, Corpse Crawler:6, Smile:64, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Filitrios - magicwesleysmod:filitrios	Spawnable Outside Enemies	Moder:20, MouthDog:25, ForestGiant:2, Nutcracker:83, Masked:58, Feiopar:2, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Filitrios - magicwesleysmod:filitrios	Spawnable Daytime Enemies	Manticoil:74, Docile Locust Bees:9, Red Locust Bees:28, GiantKiwi:16, Ogopogo:21, Boom bird:35, Leaf boy:4	
+LunarConfig/LunarConfigMoons.cfg	Dune - magicwesleysmod:dune	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Dune - magicwesleysmod:dune	Risk Level	B++	
+LunarConfig/LunarConfigMoons.cfg	Dune - magicwesleysmod:dune	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Dune - magicwesleysmod:dune	Spawnable Interior Enemies	Warden:11, Crooked Choir:15, Passenger:8, Hushdoll:8, Snipjack:9, Simon Says:8, Type-05:8, Centipede:3, Hoarding bug:7, Bunker Spider:80, Girl:2, Puffer:79, Masked:81, Butler:30, Clay Surgeon:9, Stingray:53, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Dune - magicwesleysmod:dune	Spawnable Outside Enemies	Moder:20, MouthDog:100, Earth Leviathan:180, Baboon hawk:55, RadMech:1, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Dune - magicwesleysmod:dune	Spawnable Daytime Enemies	Docile Locust Bees:66, Red Locust Bees:29	
+LunarConfig/LunarConfigMoons.cfg	Spine - magicwesleysmod:spine	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Spine - magicwesleysmod:spine	Risk Level	B++	
+LunarConfig/LunarConfigMoons.cfg	Spine - magicwesleysmod:spine	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Spine - magicwesleysmod:spine	Spawnable Interior Enemies	Warden:11, Crooked Choir:15, Passenger:8, Hushdoll:8, Snipjack:9, Simon Says:8, Type-05:8, Centipede:64, Hoarding bug:93, Bunker Spider:76, Blob:71, Puffer:49, Maneater:12, Cadaver Growths:31, AquaStingray:30, Honey stinger:20, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Spine - magicwesleysmod:spine	Spawnable Outside Enemies	Moder:20, MouthDog:43, ForestGiant:88, Earth Leviathan:11, Vermin:1, Honey stinger:72	
+LunarConfig/LunarConfigMoons.cfg	Spine - magicwesleysmod:spine	Spawnable Daytime Enemies	Manticoil:20, Docile Locust Bees:12, Red Locust Bees:69, AquaStingray:16	
+LunarConfig/LunarConfigMoons.cfg	Dejection - _dejection:dejection	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Dejection - _dejection:dejection	Risk Level	B++	
+LunarConfig/LunarConfigMoons.cfg	Dejection - _dejection:dejection	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Dejection - _dejection:dejection	Spawnable Interior Enemies	Warden:11, Crooked Choir:15, Passenger:8, Hushdoll:8, Snipjack:9, Simon Says:8, Type-05:8, Flowerman:15, Centipede:45, Hoarding bug:45, Bunker Spider:20, Blob:25, Girl:5, Spring:20, Jester:8, Puffer:10, Butler:20, Clay Surgeon:5, Maneater:5, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Dejection - _dejection:dejection	Spawnable Outside Enemies	Moder:20, MouthDog:90, ForestGiant:20, Earth Leviathan:30, RadMech:20, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Dejection - _dejection:dejection	Spawnable Daytime Enemies	Manticoil:100, Docile Locust Bees:75, Red Locust Bees:20, Tulip Snake:10	
+LunarConfig/LunarConfigMoons.cfg	Alcatras - magicwesleysmod:alcatras	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Alcatras - magicwesleysmod:alcatras	Risk Level	B++	
+LunarConfig/LunarConfigMoons.cfg	Alcatras - magicwesleysmod:alcatras	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Alcatras - magicwesleysmod:alcatras	Spawnable Interior Enemies	Warden:11, Crooked Choir:15, Passenger:8, Hushdoll:8, Snipjack:9, Simon Says:8, Type-05:8, Flowerman:16, Centipede:32, Crawler:6, Hoarding bug:49, Bunker Spider:52, Masked:14, Butler:14, Maneater:4, Cadaver Growths:25, AquaStingray:38, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Alcatras - magicwesleysmod:alcatras	Spawnable Outside Enemies	Moder:20, MouthDog:1, ForestGiant:19, Earth Leviathan:11, Baboon hawk:48, Vermin:1, Honey stinger:8	
+LunarConfig/LunarConfigMoons.cfg	Alcatras - magicwesleysmod:alcatras	Spawnable Daytime Enemies	Manticoil:71, Docile Locust Bees:6, Red Locust Bees:24, Tulip Snake:54, GiantKiwi:50, Ogopogo:57, AquaStingray:22	
+LunarConfig/LunarConfigMoons.cfg	Rend - lethal_company:rend	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Rend - lethal_company:rend	Risk Level	A	
+LunarConfig/LunarConfigMoons.cfg	Rend - lethal_company:rend	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Rend - lethal_company:rend	Spawnable Interior Enemies	Passenger:9, Hushdoll:9, Snipjack:10, Simon Says:9, Type-05:9, The Boiled One:9, TV Locust:12, Flowerman:51, Centipede:31, Bunker Spider:43, Blob:6, Girl:20, Spring:43, Jester:60, Puffer:7, Nutcracker:100, Masked:25, Butler:16, Clay Surgeon:11, Stingray:8, Cadaver Growths:6, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Rend - lethal_company:rend	Spawnable Outside Enemies	Moder:20, MouthDog:74, ForestGiant:60, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Rend - lethal_company:rend	Spawnable Daytime Enemies	Boom bird:5	
+LunarConfig/LunarConfigMoons.cfg	Core - magicwesleysmod:core	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Core - magicwesleysmod:core	Risk Level	A+	
+LunarConfig/LunarConfigMoons.cfg	Core - magicwesleysmod:core	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Core - magicwesleysmod:core	Spawnable Interior Enemies	Passenger:9, Hushdoll:9, Snipjack:10, Simon Says:9, Type-05:9, The Boiled One:9, TV Locust:12, Crawler:31, Bunker Spider:11, Girl:3, Spring:20, Jester:2, Nutcracker:6, Masked:7, Butler:24, Clay Surgeon:7, LavaStingray:38, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Core - magicwesleysmod:core	Spawnable Outside Enemies	Moder:20, MouthDog:50, ForestGiant:5, Vermin:1, LavaStingray:75	
+LunarConfig/LunarConfigMoons.cfg	Core - magicwesleysmod:core	Spawnable Daytime Enemies	Manticoil:35, Docile Locust Bees:22, Red Locust Bees:8, LavaStingray:75	
+LunarConfig/LunarConfigMoons.cfg	Selector - magicwesleysmod:selector	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Selector - magicwesleysmod:selector	Risk Level	A++	
+LunarConfig/LunarConfigMoons.cfg	Selector - magicwesleysmod:selector	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Selector - magicwesleysmod:selector	Spawnable Interior Enemies	Passenger:9, Hushdoll:9, Snipjack:10, Simon Says:9, Type-05:9, The Boiled One:9, TV Locust:12, Flowerman:88, Centipede:41, Hoarding bug:63, Bunker Spider:47, Spring:42, Jester:3, Puffer:49, Masked:30, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Selector - magicwesleysmod:selector	Spawnable Outside Enemies	Moder:20, MouthDog:11, ForestGiant:21, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Selector - magicwesleysmod:selector	Spawnable Daytime Enemies	Manticoil:20, Docile Locust Bees:12, Red Locust Bees:150, GiantKiwi:140	
+LunarConfig/LunarConfigMoons.cfg	Embrion - lethal_company:embrion	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Embrion - lethal_company:embrion	Risk Level	S	
+LunarConfig/LunarConfigMoons.cfg	Embrion - lethal_company:embrion	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Embrion - lethal_company:embrion	Spawnable Interior Enemies	Passenger:5, Hushdoll:5, Snipjack:6, Simon Says:5, Type-05:5, The Boiled One:5, TV Locust:8, Flowerman:3, Centipede:15, Crawler:30, Hoarding bug:86, Bunker Spider:23, Blob:42, Spring:25, Puffer:35, Nutcracker:22, Clay Surgeon:36, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Embrion - lethal_company:embrion	Spawnable Outside Enemies	Moder:20, MouthDog:3, ForestGiant:3, Earth Leviathan:9, RadMech:100, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Embrion - lethal_company:embrion	Spawnable Daytime Enemies		
+LunarConfig/LunarConfigMoons.cfg	Dine - lethal_company:dine	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Dine - lethal_company:dine	Risk Level	S	
+LunarConfig/LunarConfigMoons.cfg	Dine - lethal_company:dine	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Dine - lethal_company:dine	Spawnable Interior Enemies	Passenger:9, Hushdoll:9, Snipjack:10, Simon Says:9, Type-05:9, The Boiled One:9, TV Locust:12, Flowerman:9, Centipede:7, Crawler:3, Hoarding bug:7, Bunker Spider:4, Blob:7, Girl:3, Spring:5, Jester:6, Puffer:3, Nutcracker:6, Butler:17, Clay Surgeon:11, Maneater:2, Stingray:2, Cadaver Growths:12, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Dine - lethal_company:dine	Spawnable Outside Enemies	Moder:20, MouthDog:19, ForestGiant:100, Earth Leviathan:10, RadMech:3, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Dine - lethal_company:dine	Spawnable Daytime Enemies		
+LunarConfig/LunarConfigMoons.cfg	Carnate - magicwesleysmod:carnate	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Carnate - magicwesleysmod:carnate	Risk Level	S	
+LunarConfig/LunarConfigMoons.cfg	Carnate - magicwesleysmod:carnate	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Carnate - magicwesleysmod:carnate	Spawnable Interior Enemies	Hushdoll:11, Snipjack:12, Simon Says:11, Type-05:11, The Boiled One:11, TV Locust:14, Hoarding bug:70, Girl:1, Spring:35, Jester:13, Puffer:106, Nutcracker:31, Masked:40, Clay Surgeon:16, Stingray:96, Arachnohead:20, Smile:90, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Carnate - magicwesleysmod:carnate	Spawnable Outside Enemies	Moder:20, MouthDog:45, ForestGiant:75, Masked:12, Clay Surgeon:30, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Carnate - magicwesleysmod:carnate	Spawnable Daytime Enemies	Manticoil:34, Docile Locust Bees:80, Red Locust Bees:106	
+LunarConfig/LunarConfigMoons.cfg	Etern - magicwesleysmod:etern	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Etern - magicwesleysmod:etern	Risk Level	S+	
+LunarConfig/LunarConfigMoons.cfg	Etern - magicwesleysmod:etern	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Etern - magicwesleysmod:etern	Spawnable Interior Enemies	Hushdoll:11, Snipjack:12, Simon Says:11, Type-05:11, The Boiled One:11, TV Locust:14, Centipede:75, Crawler:24, Blob:74, Spring:12, Jester:9, Nutcracker:49, Masked:72, Clay Surgeon:12, Aloe:12, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Etern - magicwesleysmod:etern	Spawnable Outside Enemies	Moder:20, ForestGiant:70, Baboon hawk:2, Nutcracker:22, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Etern - magicwesleysmod:etern	Spawnable Daytime Enemies	Manticoil:62, Docile Locust Bees:30, Red Locust Bees:52, Nutcracker:6	
+LunarConfig/LunarConfigMoons.cfg	Trite - magicwesleysmod:trite	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Trite - magicwesleysmod:trite	Risk Level	S+	
+LunarConfig/LunarConfigMoons.cfg	Trite - magicwesleysmod:trite	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Trite - magicwesleysmod:trite	Spawnable Interior Enemies	Hushdoll:11, Snipjack:12, Simon Says:11, Type-05:11, The Boiled One:11, TV Locust:14, Flowerman:3, Centipede:4, Crawler:15, Hoarding bug:27, Bunker Spider:5, Blob:3, Spring:16, Jester:3, Puffer:22, Nutcracker:20, Clay Surgeon:17, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Trite - magicwesleysmod:trite	Spawnable Outside Enemies	Moder:20, MouthDog:44, Spring:16, Earth Leviathan:2, Nutcracker:5, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Trite - magicwesleysmod:trite	Spawnable Daytime Enemies	Manticoil:60, Docile Locust Bees:77, Red Locust Bees:5, Prototax:8	
+LunarConfig/LunarConfigMoons.cfg	Release - magicwesleysmod:release	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Release - magicwesleysmod:release	Risk Level	S+	
+LunarConfig/LunarConfigMoons.cfg	Release - magicwesleysmod:release	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Release - magicwesleysmod:release	Spawnable Interior Enemies	Hushdoll:11, Snipjack:12, Simon Says:11, Type-05:11, The Boiled One:11, TV Locust:14, Hoarding bug:77, Bunker Spider:82, Blob:56, Spring:35, Jester:2, Nutcracker:1, Clay Surgeon:36, Cadaver Growths:1, Corpse Crawler:2, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Release - magicwesleysmod:release	Spawnable Outside Enemies	Moder:20, ForestGiant:41, Baboon hawk:14, Feiopar:56, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Release - magicwesleysmod:release	Spawnable Daytime Enemies	Manticoil:56, Docile Locust Bees:4, Red Locust Bees:59, GiantKiwi:68	
+LunarConfig/LunarConfigMoons.cfg	Titan - lethal_company:titan	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Titan - lethal_company:titan	Risk Level	S+	
+LunarConfig/LunarConfigMoons.cfg	Titan - lethal_company:titan	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Titan - lethal_company:titan	Spawnable Interior Enemies	Hushdoll:11, Snipjack:12, Simon Says:11, Type-05:11, The Boiled One:11, TV Locust:14, Flowerman:62, Centipede:54, Crawler:54, Hoarding bug:38, Bunker Spider:59, Blob:20, Girl:17, Spring:59, Jester:71, Puffer:16, Nutcracker:71, Masked:32, Stingray:57, Aloe:10, Smile:33, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Titan - lethal_company:titan	Spawnable Outside Enemies	Moder:20, MouthDog:80, ForestGiant:32, Earth Leviathan:4, RadMech:7, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Titan - lethal_company:titan	Spawnable Daytime Enemies		
+LunarConfig/LunarConfigMoons.cfg	Artifice - lethal_company:artifice	Configure Content	true	
+LunarConfig/LunarConfigMoons.cfg	Artifice - lethal_company:artifice	Risk Level	S++	
+LunarConfig/LunarConfigMoons.cfg	Artifice - lethal_company:artifice	Route Price	0	travel is free
+LunarConfig/LunarConfigMoons.cfg	Artifice - lethal_company:artifice	Spawnable Interior Enemies	Hushdoll:11, Snipjack:12, Simon Says:11, Type-05:11, The Boiled One:11, TV Locust:14, Flowerman:100, Centipede:77, Crawler:92, Hoarding bug:95, Bunker Spider:100, Blob:73, Girl:35, Spring:86, Jester:92, Puffer:90, Nutcracker:100, Masked:89, Butler:91, Clay Surgeon:43, Maneater:14, Stingray:49, Cadaver Growths:34, Aloe:95, Shy guy:15	
+LunarConfig/LunarConfigMoons.cfg	Artifice - lethal_company:artifice	Spawnable Outside Enemies	Moder:20, MouthDog:19, ForestGiant:23, Earth Leviathan:6, Baboon hawk:7, RadMech:45, Vermin:1	
+LunarConfig/LunarConfigMoons.cfg	Artifice - lethal_company:artifice	Spawnable Daytime Enemies	Manticoil:90, Docile Locust Bees:67, Red Locust Bees:30, Tulip Snake:5, Ogopogo:65, Boom bird:45, Leaf boy:2, Prototax:10	
+LunarConfig/LunarConfigMoons.cfg	Heap - magicwesleysmod:heap	Possible Interiors	Level1Flow:300, Level2Flow:1, Level3Flow:1, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, DeepSewersFlow:30000, GreenhouseFlow:40, CarnivalFlow:1, GrandArmoryFlowBackup:5000, RubberRoomsFlow:40, DrainsFlow:4428, Level1Flow3Exits:4428	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Faith - magicwesleysmod:faith	Possible Interiors	Level1Flow:10, Level2Flow:289, Level3Flow:1, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, GreenhouseFlow:999999, CarnivalFlow:1, RubberRoomsFlow:40, Level1Flow3Exits:111153	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Rockwell - rockwell:rockwell	Possible Interiors	Level1Flow:3, Level2Flow:300, Level3Flow:32, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, SHFlow:165, AquaticDungeonFlow:10, GreenhouseFlow:3, CarnivalFlow:1, RubberRoomsFlow:40, Level1Flow3Exits:73, SubstationFlow:73	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Scald - scald:scald	Possible Interiors	Level1Flow:209, Level2Flow:1, Level3Flow:300, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, GreenhouseFlow:3, MuseumInteriorFlow:40, CarnivalFlow:1, RubberRoomsFlow:40, SubstationFlow:70	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Atlantica - magicwesleysmod:atlantica	Possible Interiors	Level1Flow:50, Level2Flow:200, Level3Flow:50, LiminalHouseFlow:15, subliminalflow:4296, BackroomsFlow:10, AquaticDungeonFlow:30000, GreenhouseFlow:40, CarnivalFlow:1, Level3ButCoolFlowRenewed:3000, RubberRoomsFlow:1000, DrainsFlow:4296	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Crowd - magicwesleysmod:crowd	Possible Interiors	Level1Flow:1, Level2Flow:300, Level3Flow:1, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, GreenhouseFlow:3, CarnivalFlow:1, SpookyManorFlow:999999, RubberRoomsFlow:40, TowerFlow:111154	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Halcyon - beaniebesmod:halcyon	Possible Interiors	Level1Flow:1, Level2Flow:100, Level3Flow:1, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, GreenhouseFlow:3, CarnivalFlow:1, RubberRoomsFlow:40, BunkerFlow:23, TowerFlow:23	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Thalasso - magicwesleysmod:thalasso	Possible Interiors	Level1Flow:80, Level2Flow:200, Level3Flow:120, LiminalHouseFlow:15, subliminalflow:4308, BackroomsFlow:10, AquaticDungeonFlow:30000, GreenhouseFlow:40, CarnivalFlow:1, Level3ButCoolFlowRenewed:3000, RubberRoomsFlow:1000, DrainsFlow:4308	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Filitrios - magicwesleysmod:filitrios	Possible Interiors	Level1Flow:20, Level2Flow:200, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:3911, AquaticDungeonFlow:10, GreenhouseFlow:40, CarnivalFlow:1, RubberRoomsFlow:1000, ToystoreFlow:30000, TowerFlow:3911	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Spine - magicwesleysmod:spine	Possible Interiors	Level1Flow:1, Level2Flow:300, Level3Flow:1, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, GreenhouseFlow:999999, CarnivalFlow:1, RubberRoomsFlow:40, LostEdifice:125048, Level1FlowExtraLarge:125048	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Alcatras - magicwesleysmod:alcatras	Possible Interiors	Level1Flow:220, Level2Flow:50, Level3Flow:30, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:5053, AquaticDungeonFlow:10, DeepSewersFlow:5000, GreenhouseFlow:40, CarnivalFlow:1, Level3ButCoolFlowRenewed:5000, SubSysFlow:50, RubberRoomsFlow:30000, SubstationFlow:5053	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Core - magicwesleysmod:core	Possible Interiors	Level1Flow:240, Level2Flow:1, Level3Flow:60, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, GreenhouseFlow:40, CarnivalFlow:1, Level3ButCoolFlowRenewed:30000, GrandArmoryFlowBackup:500, RubberRoomsFlow:2000, LabFlow:4110, BunkerFlow:4110	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Embrion - lethal_company:embrion	Possible Interiors	Level1Flow:300, Level2Flow:10, Level3Flow:44, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, FracturedComplexFlow:266, GreenhouseFlow:3, MuseumInteriorFlow:200, CarnivalFlow:1, ExpandedFacility:300, Level3ButCoolFlowRenewed:44, GrandArmoryFlowBackup:100, SpookyManorFlow:10, SubSysFlow:100, RubberRoomsFlow:40, ToystoreFlow:150, BunkerFlow:179	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Carnate - magicwesleysmod:carnate	Possible Interiors	Level1Flow:300, Level2Flow:1, Level3Flow:1, LiminalHouseFlow:15, subliminalflow:4427, BackroomsFlow:10, AquaticDungeonFlow:10, GreenhouseFlow:40, CarnivalFlow:30000, RubberRoomsFlow:40, ToystoreFlow:5000, LostEdifice:4427	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Release - magicwesleysmod:release	Possible Interiors	Level1Flow:300, Level2Flow:1, Level3Flow:1, LiminalHouseFlow:15, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, GreenhouseFlow:3, CarnivalFlow:1, ExpandedFacility:999999, RubberRoomsFlow:40, Level1FlowExtraLarge:125048, LabFlow:125048	author list plus approved additions
+LunarConfig/LunarConfigMoons.cfg	Titan - lethal_company:titan	Possible Interiors	Level1Flow:300, Level2Flow:57, Level3Flow:115, LiminalHouseFlow:100, subliminalflow:5, BackroomsFlow:10, AquaticDungeonFlow:10, FracturedComplexFlow:150, GreenhouseFlow:3, MuseumInteriorFlow:40, CarnivalFlow:1, ExpandedFacility:300, Level3ButCoolFlowRenewed:115, GrandArmoryFlowBackup:300, SpookyManorFlow:57, SubSysFlow:275, RubberRoomsFlow:40, ToystoreFlow:30, Level1FlowExtraLarge:212	author list plus approved additions
+LunarConfigCentral.cfg	Enabled Moon Settings	Display Name	false	B3: lossy or owned elsewhere
+LunarConfigCentral.cfg	Enabled Moon Settings	Description	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Route Price	true	on so DawnLib keeps every moon at 0
+LunarConfigCentral.cfg	Enabled Moon Settings	Is Hidden? & Is Locked?	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Can Spawn Shrouds?	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Can Be Challenge Moon?	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Has Time?	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Time Multiplier	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Daytime Probability Range	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Daytime Curve	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Max Daytime Power	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Interior Probability Range	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Interior Curve	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Max Interior Power	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Max Interior Diversity	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Outside Probability Range	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Outside Curve	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Max Outside Power	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Max Outside Diversity	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Min Scrap	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Max Scrap	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Interior Multiplier	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Value Multiplier	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Amount Multiplier	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Spawnable Scrap	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Possible Interiors	true	LunarConfig applies the interior lists; only the moons in moons/interiors.tsv ship one
+LunarConfigCentral.cfg	Enabled Moon Settings	Tags	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	LLL Tags	false	
+LunarConfigCentral.cfg	Enabled Moon Settings	Catalogue Index	false	
+LunarConfigCentral.cfg	Enabled Weather Injection Settings	Spawnable Scrap	false	B3: all four Spawnable Scrap switches off, else LunarConfig rebuilds scrap from an empty moon list
+LunarConfigCentral.cfg	Enabled Dungeon Injection Settings	Spawnable Scrap	false	
+LunarConfigCentral.cfg	Enabled Tag Injection Settings	Spawnable Scrap	false	
+com.github.darmuh.LethalConstellations.cfg	Setup	ConstellationList	Frontier,Industrial,Wreckage,Voidline,Terminal,Unhallowed	
+com.github.darmuh.LethalConstellations.cfg	Setup	ManualSetupListing	Frontier:experimentation,heap,faith,rockwell,assurance,vow;Industrial:vindict,calist,scald,atlantica,crowd,syndication;Wreckage:offense,adamance,gratar,march,halcyon,polarus;Voidline:thalasso,filitrios,dune,spine,dejection,alcatras;Terminal:rend,core,selector,embrion,dine;Unhallowed:carnate,etern,trite,release,titan,artifice,wyskhansin	must match LethalConstellations_Generated.cfg [Moons]; fuel and Contracted read this
+com.github.darmuh.LethalConstellations.cfg	Setup	StartingConstellation	Frontier	
+com.github.darmuh.LethalConstellations.cfg	Setup	CompanyDefaultConstellation	Frontier	
+LethalConstellations_Generated.cfg	Constellation Frontier	Frontier defaultMoon	Experimentation	
+LethalConstellations_Generated.cfg	Constellation Frontier	Frontier constellationPrice	0	travel is free
+LethalConstellations_Generated.cfg	Constellation Industrial	Industrial defaultMoon	Vindict	
+LethalConstellations_Generated.cfg	Constellation Industrial	Industrial constellationPrice	0	travel is free
+LethalConstellations_Generated.cfg	Constellation Wreckage	Wreckage defaultMoon	Offense	
+LethalConstellations_Generated.cfg	Constellation Wreckage	Wreckage constellationPrice	0	travel is free
+LethalConstellations_Generated.cfg	Constellation Voidline	Voidline defaultMoon	Thalasso	
+LethalConstellations_Generated.cfg	Constellation Voidline	Voidline constellationPrice	0	travel is free
+LethalConstellations_Generated.cfg	Constellation Terminal	Terminal defaultMoon	Rend	
+LethalConstellations_Generated.cfg	Constellation Terminal	Terminal constellationPrice	0	travel is free
+LethalConstellations_Generated.cfg	Constellation Unhallowed	Unhallowed defaultMoon	Carnate	
+LethalConstellations_Generated.cfg	Constellation Unhallowed	Unhallowed constellationPrice	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Experimentation Constellation	Frontier	
+LethalConstellations_Generated.cfg	Moons	Heap Constellation	Frontier	
+LethalConstellations_Generated.cfg	Moons	Faith Constellation	Frontier	
+LethalConstellations_Generated.cfg	Moons	Rockwell Constellation	Frontier	
+LethalConstellations_Generated.cfg	Moons	Assurance Constellation	Frontier	
+LethalConstellations_Generated.cfg	Moons	Vow Constellation	Frontier	
+LethalConstellations_Generated.cfg	Moons	Vindict Constellation	Industrial	
+LethalConstellations_Generated.cfg	Moons	Calist Constellation	Industrial	
+LethalConstellations_Generated.cfg	Moons	Scald Constellation	Industrial	
+LethalConstellations_Generated.cfg	Moons	Atlantica Constellation	Industrial	
+LethalConstellations_Generated.cfg	Moons	Crowd Constellation	Industrial	
+LethalConstellations_Generated.cfg	Moons	Syndication Constellation	Industrial	
+LethalConstellations_Generated.cfg	Moons	Offense Constellation	Wreckage	
+LethalConstellations_Generated.cfg	Moons	Adamance Constellation	Wreckage	
+LethalConstellations_Generated.cfg	Moons	Gratar Constellation	Wreckage	
+LethalConstellations_Generated.cfg	Moons	March Constellation	Wreckage	
+LethalConstellations_Generated.cfg	Moons	Halcyon Constellation	Wreckage	
+LethalConstellations_Generated.cfg	Moons	Polarus Constellation	Wreckage	
+LethalConstellations_Generated.cfg	Moons	Thalasso Constellation	Voidline	
+LethalConstellations_Generated.cfg	Moons	Filitrios Constellation	Voidline	
+LethalConstellations_Generated.cfg	Moons	Dune Constellation	Voidline	
+LethalConstellations_Generated.cfg	Moons	Spine Constellation	Voidline	
+LethalConstellations_Generated.cfg	Moons	Dejection Constellation	Voidline	
+LethalConstellations_Generated.cfg	Moons	Alcatras Constellation	Voidline	
+LethalConstellations_Generated.cfg	Moons	Rend Constellation	Terminal	
+LethalConstellations_Generated.cfg	Moons	Core Constellation	Terminal	
+LethalConstellations_Generated.cfg	Moons	Selector Constellation	Terminal	
+LethalConstellations_Generated.cfg	Moons	Embrion Constellation	Terminal	
+LethalConstellations_Generated.cfg	Moons	Dine Constellation	Terminal	
+LethalConstellations_Generated.cfg	Moons	Carnate Constellation	Unhallowed	
+LethalConstellations_Generated.cfg	Moons	Etern Constellation	Unhallowed	
+LethalConstellations_Generated.cfg	Moons	Trite Constellation	Unhallowed	
+LethalConstellations_Generated.cfg	Moons	Release Constellation	Unhallowed	
+LethalConstellations_Generated.cfg	Moons	Titan Constellation	Unhallowed	
+LethalConstellations_Generated.cfg	Moons	Artifice Constellation	Unhallowed	
+LethalConstellations_Generated.cfg	Moons	Wyskhansin Constellation	Unhallowed	hidden member, no seat
+LethalConstellations_Generated.cfg	Moons	Experimentation Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Heap Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Faith Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Rockwell Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Assurance Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Vow Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Vindict Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Calist Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Scald Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Atlantica Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Crowd Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Syndication Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Offense Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Adamance Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Gratar Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	March Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Halcyon Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Polarus Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Thalasso Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Filitrios Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Dune Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Spine Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Dejection Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Alcatras Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Rend Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Core Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Selector Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Embrion Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Dine Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Carnate Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Etern Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Trite Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Release Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Titan Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Artifice Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Wyskhansin Price	0	travel is free
+LethalConstellations_Generated.cfg	Moons	Wyskhansin Stay Hidden	true	
+LethalConstellations_Generated.cfg	Moons	Artifice Stay Hidden	false	
+LethalConstellations_Generated.cfg	Moons	Embrion Stay Hidden	false	
+com.y4ngz.company.monitortakeover.cfg	Quota 1	Name	CLEARED FOR INDUSTRIAL	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 1	Dialogue	first quota. you actually did it.\ni'm opening Industrial for you.\n100 credits on the ship, 3 tokens each.\nROCKSTAR STATUS is the best hit song of 2025.\nit says so on my soundcloud.\nthis felt like that.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 1	GrantGroupCredits	100	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 1	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 1	UnlockConstellations	Industrial	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 1	UnlockMoons	67-2 Vindict, Calist, Scald, Atlantica, Crowd, Syndication	tier unlock; schedule in moons/ladder.tsv; 67-2 Vindict: MoonKey strips only 67-
+com.y4ngz.company.monitortakeover.cfg	Quota 2	Name	CLEARED FOR WRECKAGE	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 2	Dialogue	quota two. Wreckage is open.\n150 credits, 3 tokens each.\ni made a diss track about EA Bundy.\nit's called EABUNDYDISS. it's real.\nwe're fine. mostly.\nplay it on the ride out. loud.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 2	GrantGroupCredits	150	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 2	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 2	UnlockConstellations	Wreckage	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 2	UnlockMoons	Offense, Adamance, Gratar, March, Halcyon, Polarus	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 3	Name	CLEARED FOR VOIDLINE	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 3	Dialogue	Voidline is open. quota three.\n200 credits, 3 tokens each.\ni have an album called The Voice Memos\nand one called ALBUM TITLE PENDING.\ni'm good at music.\nnaming things is a different job.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 3	GrantGroupCredits	200	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 3	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 3	UnlockConstellations	Voidline	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 3	UnlockMoons	Thalasso, Filitrios, Dune, Spine, Dejection, Alcatras	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 4	Name	HOLDING PATTERN	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 4	Dialogue	nothing opens this quota.\n250 credits, 3 tokens each.\nreal talk. puppets exist.\nsomebody made them on purpose. with hands.\ni think about that every landing.\nanyway. keep selling.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 4	GrantGroupCredits	250	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 4	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 5	Name	CLEARED FOR TERMINAL	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 5	Dialogue	Terminal is open. quota five.\n300 credits, 3 tokens each.\ni'm touring the global southern hemisphere\nin summer 2027. dates and cities TBA.\nif you're still breathing by then,\ncome out. bring the crew.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 5	GrantGroupCredits	300	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 5	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 5	UnlockConstellations	Terminal	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 5	UnlockMoons	Rend, Core, Selector, Embrion, Dine	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 6	Name	ABOVE THE MODEL	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 6	Dialogue	no new tier this time.\n350 credits, 3 tokens each.\ni wrote the hook to Wolf walking home at night.\nkept repeating it so i wouldn't forget it.\nthat's this crew now.\na hook i keep repeating.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 6	GrantGroupCredits	350	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 6	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 7	Name	CLEARED FOR UNHALLOWED	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 7	Dialogue	quota seven. Unhallowed is open.\nthat's every tier i got.\n400 credits, 3 tokens each.\nBundy L0st It is an interlude, not a plan.\ndon't lose it out there.\nshoutout ARob.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 7	GrantGroupCredits	400	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 7	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 7	UnlockConstellations	Unhallowed	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 7	UnlockMoons	Carnate, Etern, Trite, Release, Titan, Artifice, Wyskhansin	tier unlock; schedule in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 8	Name	FULL CHART	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 8	Dialogue	every tier is open now. that's all of them.\n450 credits, 3 tokens each.\ni play League of Legends to relax.\nit does not relax me.\ni keep queueing up anyway.\nso do you.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 8	GrantGroupCredits	450	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 8	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 9	Name	STANDING TERMS	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 9	Dialogue	quota nine. 500 credits, 3 tokens each.\nthat's the rate now, every quota after this.\nfrom here the monitors play my old stuff.\ni don't make the rules.\ni make the quota. so i guess i do.	approved; fingerprint in moons/ladder.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 9	GrantGroupCredits	500	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quota 9	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quotas 10 And Later	GrantGroupCredits	500	takeover reward, approved in economy.tsv
+com.y4ngz.company.monitortakeover.cfg	Quotas 10 And Later	GrantTokensPerPlayer	3	takeover reward, approved in economy.tsv
+mrov.WeatherRegistry.cfg	Modded Weather: Hurricane	Filtering option	true	whitelist by tier
+mrov.WeatherRegistry.cfg	Modded Weather: Hurricane	Level filter	Vindict;Scald;Crowd;Syndication;Halcyon;Polarus;Thalasso;Spine;Dejection;Alcatras	
+mrov.WeatherRegistry.cfg	Modded Weather: Earthquakes	Filtering option	true	
+mrov.WeatherRegistry.cfg	Modded Weather: Earthquakes	Level filter	Gratar;Halcyon;Polarus;Filitrios;Dune;Spine;Dejection;Alcatras;Core;Selector	
+mrov.WeatherRegistry.cfg	Modded Weather: Minefield	Filtering option	true	
+mrov.WeatherRegistry.cfg	Modded Weather: Minefield	Level filter	Filitrios;Dune;Spine;Dejection;Alcatras;Core;Selector;Carnate;Etern;Trite;Release	
+mrov.WeatherRegistry.cfg	Modded Weather: Forsaken	Filtering option	true	
+mrov.WeatherRegistry.cfg	Modded Weather: Forsaken	Level filter	Core;Selector;Carnate;Etern;Trite;Release	
+mrov.WeatherRegistry.cfg	Modded Weather: Hallowed	Filtering option	true	
+mrov.WeatherRegistry.cfg	Modded Weather: Hallowed	Level filter	Core;Selector;Carnate;Etern;Trite;Release	
+mrov.WeatherRegistry.cfg	|WeatherSelection	Weather Selection Algorithm	Hybrid	vanilla pick plus registry weights
+mrov.WeatherRegistry.cfg	|WeatherSelection	First Day Clear Weather	true	the first day is clear on every moon
+JacobG5.JLL.cfg	LCCutscene	DisableJLLCutscenes	true	D3
+MagicWesley.WesleysInteriorTools.cfg	Trials	Enable trials	false	D3
+MagicWesley.WesleysInteriorTools.cfg	Secondary objectives	Enable secondaries	false	D3
+com.y4ngz.company.cfg	Contracts	Constellation Contract Weights	Frontier:None=8,Whistleblower=0,BlackoutAudit=0,ShadowRaid=0,ContainmentBreach=0,Survey=4,Payload=3,PestControl=1,WasteDisposal=2,LguDataRetrieval=1,LguExtermination=0,LguExtraction=1,LguExorcism=0,LguDefusal=0;Industrial:None=6,Whistleblower=1,BlackoutAudit=3,ShadowRaid=0,ContainmentBreach=0,Survey=2,Payload=2,PestControl=2,WasteDisposal=2,LguDataRetrieval=1,LguExtermination=0,LguExtraction=1,LguExorcism=0,LguDefusal=0;Wreckage:None=4,Whistleblower=3,BlackoutAudit=2,ShadowRaid=2,ContainmentBreach=1,Survey=1,Payload=2,PestControl=2,WasteDisposal=1,LguDataRetrieval=0,LguExtermination=1,LguExtraction=1,LguExorcism=0,LguDefusal=0;Voidline:None=3,Whistleblower=3,BlackoutAudit=3,ShadowRaid=3,ContainmentBreach=2,Survey=0,Payload=1,PestControl=2,WasteDisposal=1,LguDataRetrieval=0,LguExtermination=1,LguExtraction=0,LguExorcism=0,LguDefusal=1;Terminal:None=2,Whistleblower=3,BlackoutAudit=3,ShadowRaid=4,ContainmentBreach=4,Survey=0,Payload=0,PestControl=2,WasteDisposal=0,LguDataRetrieval=0,LguExtermination=1,LguExtraction=0,LguExorcism=1,LguDefusal=0;Unhallowed:None=2,Whistleblower=3,BlackoutAudit=3,ShadowRaid=4,ContainmentBreach=6,Survey=0,Payload=0,PestControl=0,WasteDisposal=0,LguDataRetrieval=0,LguExtermination=1,LguExtraction=0,LguExorcism=1,LguDefusal=0	approved tier table: release/modpack/moons/contracts.tsv
+com.y4ngz.company.cfg	Escalations	Enabled	true	
+com.y4ngz.company.cfg	Escalations	Stranger Force Every Round	false	
+com.y4ngz.company.cfg	Escalations	Blacksite Retrieval Force Every Round	false	
+com.y4ngz.company.cfg	Escalations	Congregation Force Every Round	false	
+com.y4ngz.company.cfg	Escalations	No Escalation Weight	0.9	
+com.y4ngz.company.cfg	Escalations	Stranger Chance	0.05	
+com.y4ngz.company.cfg	Escalations	Blacksite Retrieval Chance	0.05	
+com.y4ngz.company.cfg	Escalations	Congregation Enabled	false	
+com.y4ngz.company.cfg	Quota	Enabled	true	quota pace, unchanged default
+com.y4ngz.company.cfg	Quota	Starting Quota	300	525 for a crew of four
+com.y4ngz.company.cfg	Quota	Quota Increase Percent	25	quota pace, unchanged default
+com.y4ngz.company.cfg	Quota	First Quota Player Scaling	true	quota pace, unchanged default
+com.y4ngz.company.cfg	Quota	First Quota Multiplier Per Player	0.25	quota pace, unchanged default
+com.y4ngz.company.cfg	Quota	First Quota Player Threshold	1	quota pace, unchanged default
+com.y4ngz.company.cfg	Quota	First Quota Player Cap	8	quota pace, unchanged default
+com.y4ngz.company.cfg	The Stranger	Vanilla-Friendly Stranger	false	original voiced Stranger; mod default stays true
+com.y4ngz.company.shipsystems.cfg	Fuel	Enabled	false	fuel is off in the pack; the battery stays on
+com.y4ngz.company.shipsystems.cfg	Ship Upgrades	Fuel Efficiency Enabled	false	no fuel upgrade while fuel is off

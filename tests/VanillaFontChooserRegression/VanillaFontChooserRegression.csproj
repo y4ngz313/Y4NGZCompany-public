@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+<ItemGroup>
+<!-- #1614: the HUD font choice is Unity-free; VanillaFonts.cs (the TMP scan, cache and material
+     look carry) is deliberately NOT linked. -->
+<Compile Include="../../src/Y4NGZCore/Experience/Fonts/VanillaFontChooser.cs" Link="VanillaFontChooser.cs" />
+<Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" />
+</ItemGroup>
+</Project>

@@ -1595,11 +1595,12 @@ public static class WitnessCaptureChecks
             // released once. C13's own mission, transport, director, manifest, planner, member and
             // witness, continued from the march: the member still holds him.
             //
-            // Production: the board's Drop (through DropCarrier, its external entry), the release and
+            // Production: the board's Release (through DropCarrier, its external entry), the release and
             // its hand-off bind, his retry in UpdateServerBehaviour, Refresh, AssignReservations,
             // SelectOperator, the planner's tick with its claim-ledger sweep, and the seat's hold and
             // hand-back (EnterShipHoldServer, LeaveShipHoldServer). Emulated: the drop's trigger
-            // (DropCarrier is called the way the transport leaving without its carrier calls it, so the
+            // (DropCarrier is called the way the transport leaving without its carrier calls it - #1305 J2:
+            // cause HolderLost - so the
             // member stays alive and eligible); the hole (his body is put 3 m up beside the lane,
             // outside the bake, in the frame of the release, and later onto the lane); and in the last
             // stage the seat's hold and hand-back are driven directly in one step, as R2 A1b drives
@@ -1697,7 +1698,12 @@ public static class WitnessCaptureChecks
                 Physics.SyncTransforms();
                 int custodyFrom = CustodyLines.Count;
                 missionIsServer.SetValue(autoMission, true);
-                try { dropCarrier.Invoke(autoBoard, new object[] { member, UnboundRow + ": the transport left without its carrier" }); }
+                try
+                {
+                    dropCarrier.Invoke(autoBoard, new object[] { member,
+                        Enum.Parse(assembly.GetType(Ns + "BlacksiteReleaseCause", true), "HolderLost"),
+                        UnboundRow + ": the transport left without its carrier" });
+                }
                 finally { missionIsServer.SetValue(autoMission, false); }
                 float releasedAt = Time.time;
                 string breakLine = CustodyFor(custodyFrom).Find(line => line.Contains("event=broken")) ?? "no event=broken line";

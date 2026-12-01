@@ -1,5 +1,6 @@
 using System;
 using Y4NGZCompany.Contracts.ShadowRaid;
+using static Checks;
 
 namespace BreachContainerFitChecks
 {
@@ -712,12 +713,6 @@ namespace BreachContainerFitChecks
                 _failed++;
                 Console.Error.WriteLine($"FAIL: {name}: {exception.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
     }
 }

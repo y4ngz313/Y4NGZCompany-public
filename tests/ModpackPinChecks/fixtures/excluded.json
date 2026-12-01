@@ -1,0 +1,8 @@
+{
+  "packages": {
+    "Y4NGZ313-Y4NGZDiagnostics": { "is_deprecated": false, "latest": { "version_number": "1.0.0" }, "versions": { "1.0.0": { "is_active": true } } },
+    "Y4NGZ313-Y4NGZDebugTools": { "is_deprecated": false, "latest": { "version_number": "1.0.0" }, "versions": { "1.0.0": { "is_active": true } } },
+    "Y4NGZ313-Y4NGZPerformance": { "is_deprecated": false, "latest": { "version_number": "1.0.0" }, "versions": { "1.0.0": { "is_active": true } } }
+  },
+  "profile": { "name": "Y4NGZCompany", "mods": [ { "fullName": "ShaosilGaming-GeneralImprovements-1.5.5", "enabled": false }, { "fullName": "TeamXiaolan-DawnLib-0.9.27", "enabled": true } ] }
+}

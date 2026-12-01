@@ -1,0 +1,37 @@
+tier	seat	moon	label	lunar_section	planet_name	author_step
+Frontier	1	Experimentation	D	Experimentation - lethal_company:experimentation	41 Experimentation	0
+Frontier	2	Heap	D+	Heap - magicwesleysmod:heap	455 Heap	
+Frontier	3	Faith	C-	Faith - magicwesleysmod:faith	29 Faith	
+Frontier	4	Rockwell	C-	Rockwell - rockwell:rockwell	161 Rockwell	
+Frontier	5	Assurance	C	Assurance - lethal_company:assurance	220 Assurance	1
+Frontier	6	Vow	C	Vow - lethal_company:vow	56 Vow	1
+Industrial	1	Vindict	C	Vindict - magicwesleysmod:vindict	67-2 Vindict	
+Industrial	2	Calist	C	Calist - magicwesleysmod:calist	235 Calist	
+Industrial	3	Scald	C+	Scald - scald:scald	989 Scald	
+Industrial	4	Atlantica	C+	Atlantica - magicwesleysmod:atlantica	44 Atlantica	
+Industrial	5	Crowd	C+	Crowd - magicwesleysmod:crowd	328 Crowd	
+Industrial	6	Syndication	C++	Syndication - syndication:syndication	113 Syndication	
+Wreckage	1	Offense	B	Offense - lethal_company:offense	21 Offense	2
+Wreckage	2	Adamance	B	Adamance - lethal_company:adamance	20 Adamance	3
+Wreckage	3	Gratar	B	Gratar - magicwesleysmod:gratar	147 Gratar	
+Wreckage	4	March	B	March - lethal_company:march	61 March	2
+Wreckage	5	Halcyon	B+	Halcyon - beaniebesmod:halcyon	5 Halcyon	
+Wreckage	6	Polarus	B+	Polarus - magicwesleysmod:polarus	94 Polarus	
+Voidline	1	Thalasso	B+	Thalasso - magicwesleysmod:thalasso	4 Thalasso	
+Voidline	2	Filitrios	B+	Filitrios - magicwesleysmod:filitrios	141 Filitrios	
+Voidline	3	Dune	B++	Dune - magicwesleysmod:dune	426 Dune	
+Voidline	4	Spine	B++	Spine - magicwesleysmod:spine	733 Spine	
+Voidline	5	Dejection	B++	Dejection - _dejection:dejection	13 Dejection	
+Voidline	6	Alcatras	B++	Alcatras - magicwesleysmod:alcatras	240 Alcatras	
+Terminal	1	Rend	A	Rend - lethal_company:rend	85 Rend	4
+Terminal	2	Core	A+	Core - magicwesleysmod:core	842 Core	
+Terminal	3	Selector	A++	Selector - magicwesleysmod:selector	452 Selector	
+Terminal	4	Embrion	S	Embrion - lethal_company:embrion	5 Embrion	2
+Terminal	5	Dine	S	Dine - lethal_company:dine	7 Dine	4
+Unhallowed	1	Carnate	S	Carnate - magicwesleysmod:carnate	934 Carnate	
+Unhallowed	2	Etern	S+	Etern - magicwesleysmod:etern	154 Etern	
+Unhallowed	3	Trite	S+	Trite - magicwesleysmod:trite	132 Trite	
+Unhallowed	4	Release	S+	Release - magicwesleysmod:release	214 Release	
+Unhallowed	5	Titan	S+	Titan - lethal_company:titan	8 Titan	5
+Unhallowed	6	Artifice	S++	Artifice - lethal_company:artifice	68 Artifice	5
+Unhallowed	hidden	Wyskhansin		Wyskhansin - granductor:wyskhansin	812 Wyskhansin	

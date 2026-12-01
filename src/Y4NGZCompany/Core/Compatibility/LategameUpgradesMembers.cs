@@ -228,7 +228,7 @@ namespace Y4NGZCompany.Core.Compatibility
             new LguMemberRequirement(BombDefusalType, BombStateChangeClientRpcMethod, LguMemberKind.Method, false, "Private", 1, false,
                 "counting wires as they are cut, and detecting a detonation"),
             new LguMemberRequirement(BombDefusalType, BombTimerField, LguMemberKind.Field, false, "Private", -1, false,
-                "the device's own countdown, for the DEADLINE status line"),
+                "the device's own countdown, for the DETONATION status line"),
 
             new LguMemberRequirement(UpgradeBusType, null, LguMemberKind.Type, false, "Public", -1, false,
                 "the configuration root"),

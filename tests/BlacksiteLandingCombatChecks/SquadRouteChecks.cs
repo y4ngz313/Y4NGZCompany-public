@@ -57,6 +57,7 @@ public static class BlacksiteSquadRouteChecks
     // has been explored, which is the window R4 measures and the one U4 (#957) takes over.
     private const float Window = 130f;
     private const float Far = 1e6f;         // "still in the future" sentinel for a held deadline
+    private const float StampTieBreak = 1e-3f; // see Deadlines.AdvanceStamp: 1 ms, far below the .25 s tick
 
     private static readonly HashSet<GameObject> Owned = new HashSet<GameObject>();
     private static readonly Dictionary<object, int> IssuesByNavigator = new Dictionary<object, int>();
@@ -198,6 +199,15 @@ public static class BlacksiteSquadRouteChecks
         /// A "since" field: production writes Time.time and reads it back as Time.time - stamp.
         /// The aged value this writes is remembered, so the fixture's own write is not mistaken for
         /// a fresh one on the next tick and the stamp really does age.
+        ///
+        /// An aged stamp is written <see cref="StampTieBreak"/> older than its whole-tick age. The
+        /// route beat is stepOff + slot * HeadwaySeconds, and 5 * 0.6f is 3.0000001 before it is
+        /// stored: on a whole-tick age of 3.00 s production's own Time.time >= beat then hinges on
+        /// the magnitude of the clock this fixture inherits. At Time.time 0 (a fresh editor) the
+        /// 1.2e-7 survives and member 5 steps off one tick late; at Time.time 157 (where the All
+        /// chain reaches this fixture) it rounds away, as it does on every live mission clock, and
+        /// the run diverges from there. The offset resolves the tie the live way whatever clock is
+        /// inherited; it is far below a tick, so no comparison that is not a tie moves.
         /// </summary>
         internal void AdvanceStamp(string key, Func<float> read, Action<float> write, float now)
         {
@@ -206,6 +216,7 @@ public static class BlacksiteSquadRouteChecks
             if (!ours && value >= Time.time - .0001f) _stamp[key] = now;
             if (!_stamp.TryGetValue(key, out float stamp)) return;
             float aged = Time.time - (now - stamp);
+            if (now > stamp) aged -= StampTieBreak;
             write(aged);
             _written[key] = aged;
         }
@@ -459,7 +470,7 @@ public static class BlacksiteSquadRouteChecks
             // ---------------------------------------------------------------------------------
             // The run. One minute of simulated time at the planner's quarter-second pass, driving the
             // production board and the production navigator exactly as BlacksiteSoldierAI's own
-            // SearchLastKnown execution does (BlacksiteSoldierAI.cs: SetDestinationThrottled(
+            // SearchLastKnown execution does (BlacksiteSoldierAI.Orders.cs: SetDestinationThrottled(
             // memberOrder.Destination, issuer: memberOrder.IssuerTag)). The order is asked for on every
             // pass: an unchanged one is answered by the motion owner's held request, a changed one is
             // the decision its Order event raises.
@@ -841,7 +852,9 @@ public static class BlacksiteSquadRouteChecks
             for (int i = 0; i < 6; i++)
                 Check(idleCounts[i] == 0,
                     $"I1: member {i} was issued {idleCounts[i]} destinations over a twenty-second window in which "
-                    + "the route never advanced. An idle soldier holds and sweeps; it issues nothing.");
+                    + "the route never advanced. An idle soldier holds and sweeps; it issues nothing. Issued in the window: "
+                    + string.Join(", ", Issues.Where(x => x.Member == i && x.At >= idleFrom && x.At < idleFrom + 20f)
+                        .Select(x => $"t={x.At:0.00} {x.Point.ToString("F1")} from body {x.Body.ToString("F1")} by {x.Issuer}")));
 
             // ---------------------------------------------------------------------------------
             // I2 and I3 (#957 S12A U4). Purposeful idle, read as facing rather than as
@@ -907,6 +920,21 @@ public static class BlacksiteSquadRouteChecks
             Check(published.Count >= 3,
                 $"I2: the sweep room publishes only {published.Count} target(s); a room a soldier can hold "
                 + "is a room with doorways and corners");
+            // #1305 J3 (R32): the sweep looks from the room-centre side, each target pulled CornerInsetMetres
+            // toward the corners' mean (never past it). No surface here is on the round's mask, so no look is
+            // refused at a wall and turned to the room side: every look is one of these pulled targets.
+            float inset = Convert.ToSingle(AccessTools.Field(assembly.GetType(Ns + "BlacksiteSquadRoutePlanner", true),
+                "CornerInsetMetres").GetRawConstantValue());
+            if (published.Count > publishedDoorways)
+            {
+                Vector3 roomCentre = Vector3.zero;
+                for (int p = publishedDoorways; p < published.Count; p++) roomCentre += published[p] / (published.Count - publishedDoorways);
+                for (int p = 0; p < published.Count; p++)
+                {
+                    Vector3 inward = roomCentre - published[p]; inward.y = 0f;
+                    published[p] += inward.magnitude <= inset ? inward : inward * (inset / inward.magnitude);
+                }
+            }
             bool Same(Vector3 a, Vector3 b) => Vector3.Distance(a, b) <= .05f;
 
             // Stand the squad in the sweep room, one metre apart, and arm the hold the way the idle
@@ -918,6 +946,9 @@ public static class BlacksiteSquadRouteChecks
                 soldiers[i].transform.position = spot;
                 clocks[i].Clear();
             }
+            // #1305 J3: the squad's first hold in the hallway, so no member has swept it yet (the drive above
+            // may have explored it); a repeat sweep's doorway-only list is not I2's or I3's question.
+            foreach (DictionaryEntry entry in duties) ((HashSet<int>)Get(entry.Value, "SweptTiles")).Clear();
             var sweepLooks = new List<(float At, int Member, bool Has, Vector3 Target)>();
             var startIndex = new int[6];
             float sweepFrom = SimNow;
@@ -966,11 +997,11 @@ public static class BlacksiteSquadRouteChecks
                             + " " + (r.From - sweepFrom).ToString("0.0") + "-" + (r.To - sweepFrom).ToString("0.0")
                             + " (" + (r.To - r.From).ToString("0.00") + "s)"))));
                 // Every point looked at is a target the room graph published for the room the
-                // member is standing in. Nothing invents a place to look.
+                // member is standing in, taken from its room-centre side. Nothing invents a place to look.
                 foreach (var run in runs)
                     Check(published.Any(p => Same(p, run.Target)),
                         $"I2: member {i} held a facing target {run.Target.ToString("F2")} that is not a doorway "
-                        + $"or corner the planner published for tile {SweepRoom}");
+                        + $"or corner the planner published for tile {SweepRoom}, pulled to its room-centre side");
                 int distinct = runs.Select(r => r.Target).Distinct(new PointComparer()).Count();
                 Check(distinct >= 3,
                     $"I2: member {i} visited {distinct} distinct planner target(s) over the twenty-second "
@@ -1052,6 +1083,17 @@ public static class BlacksiteSquadRouteChecks
             Check(worstShare <= 5f,
                 $"I3: {worstSharePair} held the same target at the same time for {worstShare:0.00} s of the "
                 + "twenty-second window; two seeded members are not supposed to shadow each other");
+            // #1305 J3 R32: a member who already swept this room and arms a NEW sweep in it (his last one
+            // ended) watches its doorways only.
+            int resweeper = Enumerable.Range(0, 6).Where(i => duties.Contains(ids[i])).DefaultIfEmpty(-1).First();
+            Check(resweeper >= 0, "#1305 J3 (b): no member in the sweep room has plan state to re-arm a sweep with");
+            Call(soldiers[resweeper], "EndFacingSweep");
+            beginIdleSweep.Invoke(idlePlanner, new object[] { soldiers[resweeper] });
+            int doorwaysOnly = published.Take(publishedDoorways).Distinct(new PointComparer()).Count();
+            int resweep = (int)Prop(soldiers[resweeper], "FacingSweepCount");
+            Check(published.Count > publishedDoorways && resweep == doorwaysOnly,
+                $"#1305 J3 (b): member {resweeper} re-armed a sweep in a room he already swept with {resweep} target(s); "
+                + $"expected its {doorwaysOnly} doorway(s) and none of its {published.Count - publishedDoorways} corner(s)");
 
             Debug.Log("PASS purposeful idle (#957 S12A U4): an idle member over a twenty-second window in "
                 + "which the committed route never advances is issued zero destinations; driven in the "

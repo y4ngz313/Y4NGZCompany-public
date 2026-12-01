@@ -17,6 +17,13 @@ public static class BlacksiteHandoffChecks
     private static object Get(object o,string f) => AccessTools.Field(o.GetType(),f).GetValue(o);
     private static void Set(object o,string f,object value) => AccessTools.Field(o.GetType(),f).SetValue(o,value);
     private static void Check(bool okay,string why) { if(!okay)throw new Exception(why); }
+    // #1702 S18 (-Check ScanNodes): the candidate LethalCCTV.dll named by -cctvAssembly, loaded from a fixture
+    // copy that resolves ahead of every profile DLL, so a deployed Gale copy never stands in. Null without it.
+    internal static Assembly CctvAssembly;
+    internal static string CctvCandidate;
+    // -Check TurretConsole: the candidate Y4NGZShipSystems.dll named by -shipSystemsAssembly, loaded the same way. Null without it.
+    internal static Assembly ShipSystemsAssembly;
+    internal static string ShipSystemsCandidate;
     public static Assembly PrepareFixture()
     {
         var args=Environment.GetCommandLineArgs();string path=args[Array.IndexOf(args,"-companyAssembly")+1];
@@ -24,8 +31,32 @@ public static class BlacksiteHandoffChecks
         int coreArgument=Array.IndexOf(args,"-coreAssembly");
         if(coreArgument<0||coreArgument+1>=args.Length)throw new ArgumentException("Pass -coreAssembly with the candidate's matching Y4NGZCore.dll.");
         string core=args[coreArgument+1];
+        int cctvArgument=Array.IndexOf(args,"-cctvAssembly");
+        string cctv=null;
+        if(cctvArgument>=0)
+        {
+            if(cctvArgument+1>=args.Length)throw new ArgumentException("Pass -cctvAssembly with the candidate LethalCCTV.dll.");
+            cctv=Path.GetFullPath(Path.Combine(Application.dataPath,"../fixture/LethalCCTV.dll"));
+            if(CctvAssembly==null)
+            {
+                CctvCandidate=Path.GetFullPath(args[cctvArgument+1]);
+                Directory.CreateDirectory(Path.GetDirectoryName(cctv));File.Copy(CctvCandidate,cctv,true);
+            }
+        }
+        int shipSystemsArgument=Array.IndexOf(args,"-shipSystemsAssembly");
+        string shipSystems=null;
+        if(shipSystemsArgument>=0)
+        {
+            if(shipSystemsArgument+1>=args.Length)throw new ArgumentException("Pass -shipSystemsAssembly with the candidate Y4NGZShipSystems.dll.");
+            shipSystems=Path.GetFullPath(Path.Combine(Application.dataPath,"../fixture/Y4NGZShipSystems.dll"));
+            if(ShipSystemsAssembly==null)
+            {
+                ShipSystemsCandidate=Path.GetFullPath(args[shipSystemsArgument+1]);
+                Directory.CreateDirectory(Path.GetDirectoryName(shipSystems));File.Copy(ShipSystemsCandidate,shipSystems,true);
+            }
+        }
         // Same-version playtest DLLs may predate the candidate's API. Prefer explicit build dependencies.
-        var libraries=new[]{core}.Concat(Directory.GetFiles(Path.GetDirectoryName(path),"*.dll")).Concat(Directory.GetFiles(profile,"*.dll",SearchOption.AllDirectories)).ToArray();
+        var libraries=new[]{cctv,shipSystems,core}.Where(p=>p!=null).Concat(Directory.GetFiles(Path.GetDirectoryName(path),"*.dll")).Concat(Directory.GetFiles(profile,"*.dll",SearchOption.AllDirectories)).ToArray();
         AppDomain.CurrentDomain.AssemblyResolve += (sender,eventArgs) => {
             string file=new AssemblyName(eventArgs.Name).Name+".dll";
             string found=libraries.FirstOrDefault(p=>string.Equals(Path.GetFileName(p),file,StringComparison.OrdinalIgnoreCase));
@@ -53,13 +84,19 @@ public static class BlacksiteHandoffChecks
                     method.Body.Instructions.Add(Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Ldc_I4_0));
                 method.Body.Instructions.Add(Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Ret));
             }
-            foreach(var ctor in module.MainModule.Types.Where(t=>t.Name=="BlacksiteSoldierAI" || t.Name=="WhistleblowerEnemyAI" || t.Name=="CongregantAI").SelectMany(t=>t.Methods).Where(m=>m.IsConstructor && m.HasBody))
+            // Constructor NavMeshPath allocations become null (the editor refuses them in a MonoBehaviour constructor;
+            // each group refills them). The Stranger's static path scratch is not: ModdedDoors builds it before any
+            // Stranger is constructed.
+            foreach(var ctor in module.MainModule.Types.Where(t=>t.Name=="BlacksiteSoldierAI" || t.Name=="WhistleblowerEnemyAI" || t.Name=="CongregantAI" || t.Name=="BundyAIBase").SelectMany(t=>t.Methods)
+                .Where(m=>m.IsConstructor && m.HasBody && !(m.IsStatic && m.DeclaringType.Name=="BundyAIBase")))
                 foreach(var instruction in ctor.Body.Instructions)
                     if(instruction.OpCode==Mono.Cecil.Cil.OpCodes.Newobj && instruction.Operand is Mono.Cecil.MethodReference called && called.DeclaringType.FullName=="UnityEngine.AI.NavMeshPath")
                     { instruction.OpCode=Mono.Cecil.Cil.OpCodes.Ldnull;instruction.Operand=null; }
             module.Write(fixture);
         }
         var assembly=Assembly.LoadFrom(fixture);
+        if(cctv!=null&&CctvAssembly==null)CctvAssembly=Assembly.LoadFrom(cctv);
+        if(shipSystems!=null&&ShipSystemsAssembly==null)ShipSystemsAssembly=Assembly.LoadFrom(shipSystems);
         // This DLL is loaded after Unity's runtime-initialization pass. Restore NGO registration
         // without replacing NetworkVariable setters or their equality/change notifications.
         var registration=typeof(Unity.Netcode.NetworkVariableSerializationTypes);
@@ -78,9 +115,19 @@ public static class BlacksiteHandoffChecks
         }
         return assembly;
     }
-    public static async Task Run(Harmony harmony, NutcrackerEnemyAI enemy)
+    // #1788 W2-S2: the boundaries every fixture that borrows the real soldier stands on, in one place so the
+    // All path (Run) and a focused group (-Check ObjectiveApproach) cannot drift: the registry's host gate and
+    // soldier collection, the soldier's Awake and threat-look transform, the round singleton nulled (production
+    // masks read ~0 without it), and the two real BlacksiteSoldierAI actors (old at x=4, next at x=6).
+    internal sealed class SoldierBoundaries
     {
-        var assembly = PrepareFixture();
+        internal Type Bridge;
+        internal EnemyAI Old, Next;
+        internal StartOfRound OldRound;
+        internal void Restore() => AccessTools.Property(typeof(StartOfRound),"Instance").SetValue(null,OldRound);
+    }
+    internal static SoldierBoundaries EstablishSoldierBoundaries(Harmony harmony,Assembly assembly)
+    {
         string ns="Y4NGZCompany.Escalations.BlacksiteRetrieval.";
         var registry=assembly.GetType(ns+"BlacksiteMonsterCombatAdapterRegistry",true);
         var bridge=assembly.GetType(ns+"BlacksiteVanillaMonsters",true);
@@ -92,6 +139,37 @@ public static class BlacksiteHandoffChecks
         var old=(EnemyAI)new GameObject("PreviousActualSoldier").AddComponent(soldierType);
         var next=(EnemyAI)new GameObject("NextActualSoldier").AddComponent(soldierType);
         old.transform.position=new Vector3(4,0,0);next.transform.position=new Vector3(6,0,0);
+        var oldRound=StartOfRound.Instance;AccessTools.Property(typeof(StartOfRound),"Instance").SetValue(null,null);
+        return new SoldierBoundaries { Bridge=bridge,Old=old,Next=next,OldRound=oldRound };
+    }
+    // #1788 W2-S2 (-Check ObjectiveApproach): the objective approach fixture and the lease fixture on the same
+    // boundaries and real soldier the All path hands them. All reaches them since #1788 W3-S2, past #1206's
+    // ride row at NavigatorChecks.cs:580, and runs green after the #1019 S5 margin follow-up.
+    // This group runs those rows alone for a quicker, isolated check.
+    // The round singleton is restored before they run, as it is on the All path (Run's finally restores it before
+    // its objective calls), so a row sees the same StartOfRound.Instance in both.
+    // One more boundary than Run's own: the mission's squad director exists only for a server, and on the All path an
+    // earlier fixture's NetworkBehaviour.IsServer prefix is still installed when these classes run (the approach
+    // checks never patch it themselves). Here it is installed on its own Harmony instance and removed in the finally.
+    private static bool Server(ref bool __result) { __result=true; return false; }
+    public static void RunObjectiveApproach(Harmony harmony,Assembly assembly)
+    {
+        var boundaries=EstablishSoldierBoundaries(harmony,assembly);
+        boundaries.Restore();
+        var host=new Harmony(harmony.Id+".objective-host");
+        try
+        {
+            host.Patch(AccessTools.PropertyGetter(typeof(Unity.Netcode.NetworkBehaviour),"IsServer"),prefix:new HarmonyMethod(typeof(BlacksiteHandoffChecks),nameof(Server)));
+            BlacksiteObjectiveApproachChecks.Run(assembly,harmony,boundaries.Next);
+            BlacksiteObjectiveLeaseChecks.Run(assembly,harmony,boundaries.Next);
+        }
+        finally { host.UnpatchSelf(); }
+    }
+    public static async Task Run(Harmony harmony, NutcrackerEnemyAI enemy)
+    {
+        var assembly = PrepareFixture();
+        var boundaries=EstablishSoldierBoundaries(harmony,assembly);
+        var bridge=boundaries.Bridge;var old=boundaries.Old;var next=boundaries.Next;
         // #1293 R5: the Nutcracker is the lease's since its registry adapter folded into it. The lease's own
         // handoff (NotifySoldierUnavailable, from KillEnemy) and its gun motor on the moved clocks; the
         // lease's host gate and the gun's two native RPCs are the boundaries.
@@ -99,7 +177,7 @@ public static class BlacksiteHandoffChecks
         local.Patch(AccessTools.Method(bridge,"Authority"),prefix:new HarmonyMethod(typeof(BlacksiteHandoffChecks),nameof(AllowServer)));
         local.Patch(AccessTools.Method(typeof(NutcrackerEnemyAI),"AimGunServerRpc"),prefix:new HarmonyMethod(typeof(BlacksiteHandoffChecks),nameof(Aim)));
         local.Patch(AccessTools.Method(typeof(NutcrackerEnemyAI),"FireGunClientRpc"),prefix:new HarmonyMethod(typeof(BlacksiteHandoffChecks),nameof(Fire)));
-        var oldRound=StartOfRound.Instance;AccessTools.Property(typeof(StartOfRound),"Instance").SetValue(null,null);
+        // The round singleton was nulled by EstablishSoldierBoundaries; the finally below restores it.
         void Configured(EnemyAI member,bool value){var spawn=Get(member,"_spawnState");var state=AccessTools.Property(spawn.GetType(),"Value").GetValue(spawn);Set(state,"IsConfigured",value);Set(spawn,"m_InternalValue",state);}
         var pursuits=(IDictionary)AccessTools.Field(bridge,"Pursuits").GetValue(null);
         var guns=(IDictionary)AccessTools.Field(bridge,"Guns").GetValue(null);
@@ -147,7 +225,7 @@ public static class BlacksiteHandoffChecks
             pursuits.Remove(enemy);guns.Remove(enemy);enemy.gun=null;enemy.ventAnimationFinished=vented;
             foreach(var member in new[]{old,next}){AccessTools.Method(bridge,"Unregister").Invoke(null,new object[]{member});Configured(member,false);}
             UnityEngine.Object.DestroyImmediate(gunObject);
-            AccessTools.Property(typeof(StartOfRound),"Instance").SetValue(null,oldRound);
+            boundaries.Restore();
             local.UnpatchSelf();
         }
         BlacksiteCombatContinuityChecks.Run(assembly, harmony, next, enemy);
@@ -160,6 +238,7 @@ public static class BlacksiteHandoffChecks
         await BlacksiteElevatorBoardingChecks.Run(assembly, harmony, next);
         BlacksiteElevatorFloorChoiceChecks.Run(assembly, harmony);
         BlacksiteObjectiveApproachChecks.Run(assembly, harmony, next);
+        BlacksiteObjectiveLeaseChecks.Run(assembly, harmony, next);
         // #950 S11H U2: the same container geometry, standing in rock outside the navmesh. Runs
         // straight after the approach fixture, whose shell and lock anchor it mirrors, and after
         // that fixture has unpatched the container getter it shares.

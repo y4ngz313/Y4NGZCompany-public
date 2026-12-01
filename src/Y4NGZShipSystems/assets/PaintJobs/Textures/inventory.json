@@ -1,0 +1,397 @@
+{
+  "bundle": "y4ngz-ship-paint.bundle",
+  "authoring": "Blender 5.1.1",
+  "companyStandard": "Runtime restores exact original material references; no donor asset.",
+  "sourceReferences": [
+    {
+      "family": "vinyl",
+      "file": "sharedassets3.assets",
+      "pathId": 778,
+      "name": "TexturesCom_FloorVinyl_512_roughness",
+      "dimensions": [
+        512,
+        512
+      ],
+      "sha256": "3b39a80ced32cf7912c282d8e40d7caeafebd00ff1e051c9a6708eb4cba43927",
+      "alphaExtrema": [
+        43,
+        118
+      ]
+    },
+    {
+      "family": "metal",
+      "file": "sharedassets1.assets",
+      "pathId": 654,
+      "name": "TexturesCom_Metal_GalvanizedSteel_Old_512_albedo",
+      "dimensions": [
+        512,
+        512
+      ],
+      "sha256": "3456cdfaf1bb7a788eeb113be957eb2872194aa71ebf582837a15137560a34c2",
+      "alphaExtrema": [
+        255,
+        255
+      ]
+    },
+    {
+      "family": "grate",
+      "file": "sharedassets1.assets",
+      "pathId": 707,
+      "name": "MetalGrate 3",
+      "dimensions": [
+        127,
+        256
+      ],
+      "sha256": "2b7f4f483564d66d5460d89924372a42d424d9be3348fbcac427847cb03e0ca9",
+      "alphaExtrema": [
+        0,
+        255
+      ]
+    }
+  ],
+  "colours": {
+    "hazard-orange": [
+      180,
+      87,
+      30
+    ],
+    "deep-navy": [
+      36,
+      57,
+      86
+    ],
+    "matte-black": [
+      37,
+      40,
+      43
+    ],
+    "forest-green": [
+      50,
+      84,
+      44
+    ],
+    "arctic-white": [
+      184,
+      192,
+      198
+    ],
+    "crimson-red": [
+      150,
+      30,
+      40
+    ],
+    "safety-yellow": [
+      194,
+      164,
+      30
+    ]
+  },
+  "maskChannels": [
+    "metallic",
+    "ambient occlusion",
+    "detail mask",
+    "smoothness"
+  ],
+  "imports": {
+    "opaque": "BC7 512x512",
+    "grate": "RGBA32 127x256: original NPOT layout and cutout pixels preserved",
+    "maxSize": 512,
+    "mipmaps": true,
+    "readable": false,
+    "albedoSrgb": true,
+    "maskSrgb": false
+  },
+  "runtimeCopy": {
+    "textures": [
+      "_BaseColorMap",
+      "_MaskMap"
+    ],
+    "baseColor": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "enableKeyword": "_MASKMAP",
+    "remaps": [
+      0,
+      1
+    ],
+    "preserve": "Original normal maps, UVs, cutout, shader and unrelated properties."
+  },
+  "materials": [
+    {
+      "scheme": "hazard-orange",
+      "family": "vinyl",
+      "address": "assets/y4ngz/shipsystems/paint/hazard-orange.mat",
+      "albedo": "hazard-orange-albedo.png",
+      "mask": "hazard-orange-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "4829f3afedee6ce56fa97d83212718d44246ed87816d9224e89f99b72b8b55a0",
+      "maskSha256": "b0b4e9f8b021521eb81a3e3f8ed435001f659a6615dc31673e06eb27415184dd"
+    },
+    {
+      "scheme": "deep-navy",
+      "family": "vinyl",
+      "address": "assets/y4ngz/shipsystems/paint/deep-navy.mat",
+      "albedo": "deep-navy-albedo.png",
+      "mask": "deep-navy-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "75eb02e9ba13938bba35f0693c2e9b950a459e76aacc0d7a57a064509d752fd4",
+      "maskSha256": "bd3ee1d529dfee303c81663b466a22405486a3cff7dd4a7bfc3914a3a20d60ac"
+    },
+    {
+      "scheme": "matte-black",
+      "family": "vinyl",
+      "address": "assets/y4ngz/shipsystems/paint/matte-black.mat",
+      "albedo": "matte-black-albedo.png",
+      "mask": "matte-black-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "2f5f6deebf9f47f67d4fbfb960433ff8f1760fdbc8b1a42af235ca68d592542f",
+      "maskSha256": "a9c613bcd1da2736d34731765cc8286ea1951fd3bf196c49a49b49af0f5d315c"
+    },
+    {
+      "scheme": "forest-green",
+      "family": "vinyl",
+      "address": "assets/y4ngz/shipsystems/paint/forest-green.mat",
+      "albedo": "forest-green-albedo.png",
+      "mask": "forest-green-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "032f4fa38cdb8df7a024846940cef9ac905888384e249241fd5e4a1ba84d2e09",
+      "maskSha256": "b91589ee969d8abf49d8802995ea8e8290a26fe16a7323dc36a1fa954f8010f8"
+    },
+    {
+      "scheme": "arctic-white",
+      "family": "vinyl",
+      "address": "assets/y4ngz/shipsystems/paint/arctic-white.mat",
+      "albedo": "arctic-white-albedo.png",
+      "mask": "arctic-white-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "df31f7c38e579590bdf7aa0e781f9b25f1a9d90ee2ef7987a7469ae2126321d5",
+      "maskSha256": "e2c8a927a084466f2668f9340c1557024f71fd1dadd972803deab58b887df4f4"
+    },
+    {
+      "scheme": "crimson-red",
+      "family": "vinyl",
+      "address": "assets/y4ngz/shipsystems/paint/crimson-red.mat",
+      "albedo": "crimson-red-albedo.png",
+      "mask": "crimson-red-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "2a0a917df6f117b98c1db9b76c067b28c44d3783997369e609bce7bbc877cd17",
+      "maskSha256": "b0b4e9f8b021521eb81a3e3f8ed435001f659a6615dc31673e06eb27415184dd"
+    },
+    {
+      "scheme": "safety-yellow",
+      "family": "vinyl",
+      "address": "assets/y4ngz/shipsystems/paint/safety-yellow.mat",
+      "albedo": "safety-yellow-albedo.png",
+      "mask": "safety-yellow-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "af144d355e5b1ec75858e211b90940010871714e71a25d4079a142e4d0724fa1",
+      "maskSha256": "b0b4e9f8b021521eb81a3e3f8ed435001f659a6615dc31673e06eb27415184dd"
+    },
+    {
+      "scheme": "hazard-orange",
+      "family": "metal",
+      "address": "assets/y4ngz/shipsystems/paint/hazard-orange-metal.mat",
+      "albedo": "hazard-orange-metal-albedo.png",
+      "mask": "hazard-orange-metal-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "313dee4151df7a49122e661037279312a90335da6b1cb36de324b6b9ae014de1",
+      "maskSha256": "0c6a500a6b0136eb7ab09773a15eaae05f6cf55301a2c4077ee1e76a8309751b"
+    },
+    {
+      "scheme": "deep-navy",
+      "family": "metal",
+      "address": "assets/y4ngz/shipsystems/paint/deep-navy-metal.mat",
+      "albedo": "deep-navy-metal-albedo.png",
+      "mask": "deep-navy-metal-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "b8d1eefa7c3f230b4fb1577f3ba23b38c6aefc5ba4ad26dc1748ee61e0f10dc6",
+      "maskSha256": "2a2b4c0c1224263467412856c080d76583bd8728012acc3e08be31e63ca81f44"
+    },
+    {
+      "scheme": "matte-black",
+      "family": "metal",
+      "address": "assets/y4ngz/shipsystems/paint/matte-black-metal.mat",
+      "albedo": "matte-black-metal-albedo.png",
+      "mask": "matte-black-metal-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "1df8a1f1d36698c0d4b1ad366a973e88ec447fcb1e4ba25900b9d01b4f6cbd64",
+      "maskSha256": "568d88dc62570ab1ac4d25e7c2794a9797753be53bcf8bfe66de1a432d48c03a"
+    },
+    {
+      "scheme": "forest-green",
+      "family": "metal",
+      "address": "assets/y4ngz/shipsystems/paint/forest-green-metal.mat",
+      "albedo": "forest-green-metal-albedo.png",
+      "mask": "forest-green-metal-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "bb74a83d25413bbcd4bd47f2882c6b1007c4a3d727edfc052564542e082bd270",
+      "maskSha256": "329c0096355516ebef259a2e5a71b5609b125cf15768c96ce7124dd4a294841c"
+    },
+    {
+      "scheme": "arctic-white",
+      "family": "metal",
+      "address": "assets/y4ngz/shipsystems/paint/arctic-white-metal.mat",
+      "albedo": "arctic-white-metal-albedo.png",
+      "mask": "arctic-white-metal-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "75ac3dc76e81acbbd57a790067060c9476edc2a0fd20e8ce528dcfb154b70301",
+      "maskSha256": "8d43b29c486ec5d5e8e28498a00cc9f8b61e1d8ac57b5006b3210d82a1118ea5"
+    },
+    {
+      "scheme": "crimson-red",
+      "family": "metal",
+      "address": "assets/y4ngz/shipsystems/paint/crimson-red-metal.mat",
+      "albedo": "crimson-red-metal-albedo.png",
+      "mask": "crimson-red-metal-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "326d9f90f60a07861eabaee1ac1d6b7de78a82e552fde686b2f369c33130efa9",
+      "maskSha256": "0c6a500a6b0136eb7ab09773a15eaae05f6cf55301a2c4077ee1e76a8309751b"
+    },
+    {
+      "scheme": "safety-yellow",
+      "family": "metal",
+      "address": "assets/y4ngz/shipsystems/paint/safety-yellow-metal.mat",
+      "albedo": "safety-yellow-metal-albedo.png",
+      "mask": "safety-yellow-metal-mask.png",
+      "dimensions": [
+        512,
+        512
+      ],
+      "albedoSha256": "78a22d7512f353cb7f55080d60e846a3e2e0014fae907127474c8d72bc7a1151",
+      "maskSha256": "0c6a500a6b0136eb7ab09773a15eaae05f6cf55301a2c4077ee1e76a8309751b"
+    },
+    {
+      "scheme": "hazard-orange",
+      "family": "grate",
+      "address": "assets/y4ngz/shipsystems/paint/hazard-orange-grate.mat",
+      "albedo": "hazard-orange-grate-albedo.png",
+      "mask": "hazard-orange-grate-mask.png",
+      "dimensions": [
+        127,
+        256
+      ],
+      "albedoSha256": "bd6b57a952ecf2fa4e0da73974062005fdec2754ceb3daeac50dc4a09ea45b91",
+      "maskSha256": "b0c8541780363c6b1fbfb6cc05e7636e9ac406a7240e8ddbc2735e9bef86cb37"
+    },
+    {
+      "scheme": "deep-navy",
+      "family": "grate",
+      "address": "assets/y4ngz/shipsystems/paint/deep-navy-grate.mat",
+      "albedo": "deep-navy-grate-albedo.png",
+      "mask": "deep-navy-grate-mask.png",
+      "dimensions": [
+        127,
+        256
+      ],
+      "albedoSha256": "94516e06c23b08619f502fd5ff7aa97bd39f5127564070b929d4e52cb63eb5b7",
+      "maskSha256": "acfbecc15c23eb2b0b3dcb777a8af835019b70f0f387db7215e4a40ec758e938"
+    },
+    {
+      "scheme": "matte-black",
+      "family": "grate",
+      "address": "assets/y4ngz/shipsystems/paint/matte-black-grate.mat",
+      "albedo": "matte-black-grate-albedo.png",
+      "mask": "matte-black-grate-mask.png",
+      "dimensions": [
+        127,
+        256
+      ],
+      "albedoSha256": "7fa2938c7472593aee48febe2102ef7d0d68bf6e9c4eb70664a19111022f819a",
+      "maskSha256": "3f83b8bfb63d53b14e749c00cef04730de5050186cb1d4cec5ee4994fa44855a"
+    },
+    {
+      "scheme": "forest-green",
+      "family": "grate",
+      "address": "assets/y4ngz/shipsystems/paint/forest-green-grate.mat",
+      "albedo": "forest-green-grate-albedo.png",
+      "mask": "forest-green-grate-mask.png",
+      "dimensions": [
+        127,
+        256
+      ],
+      "albedoSha256": "b9534f9e612141abd9e65750b1d7c02e96d5426b51dc2237a2690a6ec81b5506",
+      "maskSha256": "a6ec4d13a4067f8cd29d26dd360a9ad85bee2c0a85233d302109fdc5d4fc9fcb"
+    },
+    {
+      "scheme": "arctic-white",
+      "family": "grate",
+      "address": "assets/y4ngz/shipsystems/paint/arctic-white-grate.mat",
+      "albedo": "arctic-white-grate-albedo.png",
+      "mask": "arctic-white-grate-mask.png",
+      "dimensions": [
+        127,
+        256
+      ],
+      "albedoSha256": "99767d56b927b2a5963af325d579a5108a0d7d1a8c00b5c6a39ae2ee29d0c9c3",
+      "maskSha256": "c4ea676d30df278c0e466a60f60ac5a3df3f6b0e847153c8c5129063b282a3da"
+    },
+    {
+      "scheme": "crimson-red",
+      "family": "grate",
+      "address": "assets/y4ngz/shipsystems/paint/crimson-red-grate.mat",
+      "albedo": "crimson-red-grate-albedo.png",
+      "mask": "crimson-red-grate-mask.png",
+      "dimensions": [
+        127,
+        256
+      ],
+      "albedoSha256": "e049e6822579c3e5150c0ac2a1b1f6e976b1dc5edb1bbbfb3acec2b5f847ae8d",
+      "maskSha256": "b0c8541780363c6b1fbfb6cc05e7636e9ac406a7240e8ddbc2735e9bef86cb37"
+    },
+    {
+      "scheme": "safety-yellow",
+      "family": "grate",
+      "address": "assets/y4ngz/shipsystems/paint/safety-yellow-grate.mat",
+      "albedo": "safety-yellow-grate-albedo.png",
+      "mask": "safety-yellow-grate-mask.png",
+      "dimensions": [
+        127,
+        256
+      ],
+      "albedoSha256": "d4bf1bdd1a83cebf73ddaa85404dbb8fd7bcec1e1afabc3d5065b7ea2ff4c79d",
+      "maskSha256": "b0c8541780363c6b1fbfb6cc05e7636e9ac406a7240e8ddbc2735e9bef86cb37"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 ﻿using System;
 using Y4NGZCompany.Contracts.Payload;
+using static Checks;
 
 namespace PayloadCartMotionChecks
 {
@@ -22,6 +23,11 @@ namespace PayloadCartMotionChecks
             Run("a cart already on three wheels may not lose another", ThreeWheelCartMayNotLoseMore);
             Run("a diagonal cart keeps its two wheels and regains the rest", DiagonalCartSteps);
             Run("the rule is exactly the loss of a wheel that has floor", LedgeIsWheelLoss);
+            Run("a wheel that keeps its floor but finds it two metres lower is a ledge", WheelDropIsLedge);
+            Run("a ramp's per-step fall is not a ledge, however far apart its axles sit", RampStepIsNotLedge);
+            Run("a planner-length stride down a 40-degree slope is not a ledge, a two-metre drop over it is", PlannerStrideSlopeIsNotLedge);
+            Run("a wheel not fresh at the current pose never trips the drop test", UnmeasuredWheelNeverDrops);
+            Run("an unread pose demands four wheels and compares no height", UnreadPoseDemandsFourWheels);
             Run("support needs a diagonal, not an axle or a side", SupportNeedsDiagonal);
             Run("support rejects one wheel and no wheels", SupportRejectsSparseMasks);
             Run("grounding allows a step up only when already grounded", GroundingStepHeight);
@@ -39,12 +45,19 @@ namespace PayloadCartMotionChecks
             Run("a planned manoeuvre whose endpoints fit but whose swept rotation collides is refused", NpcSweptManoeuvreRefused);
             Run("a planned run whose endpoints fit but whose swept travel collides is refused", NpcSweptRunRefused);
             Run("a clear manoeuvre is admitted whole and keeps the handle under the pusher", NpcClearManoeuvreAdmitted);
-            Run("two blocked releases from the same pose with no cart route latch the stuck verdict, once", StuckVerdictLatchesOnTheSecondSamePoseRelease);
-            Run("a blocked release from a changed pose re-arms at the new pose instead of latching", StuckVerdictChangedPoseRearms);
-            Run("a proven cart route from the pose disarms the stuck verdict", StuckVerdictRouteProofDisarms);
-            Run("same XZ but different Y is a new pose and re-arms rather than latches", StuckVerdictVerticalChangeRearms);
             Run("a route leg is taken at whichever chassis heading is the smaller turn", RouteChassisYawPicksNearerAxis);
             Run("push look turns at most 100 degrees either side of facing the cart, and not while the cart is out of reach", PushLookClampsYawOnlyWithHandleInReach);
+            Run("a player's released drive coasts at rolling drag while a soldier's haul still brakes", PlayerDriveCoasts);
+            Run("a player's input against the motion brakes through zero, then accelerates", PlayerDriveBrakesAgainstMotion);
+            Run("a player's partial same-direction input slows at the coast rate and settles on its target", PlayerDrivePartialInputCoasts);
+            Run("a player's cart keeps its speed through a 90-degree turn at 3 m/s and 55 degrees a second", TurnCarryKeepsSpeed);
+            Run("the turn carry rotates the velocity by at most the lateral grip per step, toward the nearer axis direction", TurnCarryBoundedByGrip);
+            Run("a slow cart's velocity aligns with the chassis in one step", TurnCarryAlignsSlowCart);
+            Run("the default push is 4.6 x 0.65 m/s forward and 0.8 of that in reverse", DefaultDriveSpeeds);
+            Run("the magnet pull eases in from rest by its acceleration a step and cruises at the pull speed", MagnetPullEasesIn);
+            Run("the magnet pull eases out onto the dock radius, never below its arrival speed, and arrives", MagnetPullEasesOut);
+            Run("a cart rolling away from the dock is turned round at the pull's acceleration and a non-finite speed restarts from rest", MagnetPullTurnsRound);
+            Run("the magnet dock eases to its speed and stops on a 6.7 m dock path in about 1.5 s", MagnetDockEases);
 
             if (_failed == 0)
             {
@@ -54,6 +67,199 @@ namespace PayloadCartMotionChecks
 
             Console.Error.WriteLine($"Payload cart motion checks failed: passed={_passed} failed={_failed}.");
             return 1;
+        }
+
+        private static void PlayerDriveCoasts()
+        {
+            float dt = FixedStepSeconds;
+            float coasted = PayloadCartMotionMath.PlayerDriveSpeed(2f, 0f, dt);
+            Assert(Math.Abs(coasted - (2f - PayloadCartMotionMath.RollingDrag * dt)) < 1e-5f,
+                $"no input must slow a 2 m/s cart by rolling drag alone; got {coasted:0.0000}");
+            Assert(Math.Abs(PayloadCartMotionMath.RollingDrag - 1.2f) < 1e-6f, "the coast is the 1.2 m/s^2 rolling drag a released cart gets");
+            Assert(Math.Abs(PayloadCartMotionMath.PlayerDriveSpeed(-2f, 0f, dt) - (-2f + PayloadCartMotionMath.RollingDrag * dt)) < 1e-5f,
+                "a cart backing up coasts the same way");
+            float speed = 2f, travelled = 0f;
+            for (int step = 0; step < 500 && speed > 0f; step++)
+            {
+                speed = PayloadCartMotionMath.PlayerDriveSpeed(speed, 0f, dt);
+                travelled += speed * dt;
+            }
+            Assert(speed == 0f, $"a coasting cart comes to rest and stays there; {speed:0.0000}");
+            Assert(Math.Abs(travelled - 2f * 2f / (2f * PayloadCartMotionMath.RollingDrag)) < .05f,
+                $"a coast from 2 m/s runs v^2/2a = 1.67 m; ran {travelled:0.000}");
+            Assert(Math.Abs(PayloadCartMotionMath.DriveSpeed(2f, 0f, dt) - (2f - PayloadCartMotionMath.Braking * dt)) < 1e-5f,
+                "a soldier's haul with no command still brakes at 6 m/s^2");
+        }
+
+        private static void PlayerDriveBrakesAgainstMotion()
+        {
+            float dt = FixedStepSeconds;
+            float reverse = PayloadCartMotionMath.PlayerTargetSpeed(-1f, PayloadCartMotionMath.DefaultPushSpeedMultiplier,
+                PayloadCartMotionMath.DefaultReverseInputMultiplier);
+            Assert(Math.Abs(PayloadCartMotionMath.PlayerDriveSpeed(2f, reverse, dt) - (2f - PayloadCartMotionMath.Braking * dt)) < 1e-5f,
+                "reverse input against forward motion brakes at 6 m/s^2");
+            Assert(Math.Abs(PayloadCartMotionMath.PlayerDriveSpeed(-1f, 1f, dt) - (-1f + PayloadCartMotionMath.Braking * dt)) < 1e-5f,
+                "forward input against a backing cart brakes at 6 m/s^2");
+            float speed = 2f, previous = speed;
+            int step = 0;
+            for (; step < 100 && speed > 0f; step++)
+                speed = PayloadCartMotionMath.PlayerDriveSpeed(speed, reverse, dt);
+            Assert(speed <= 0f && speed >= -PayloadCartMotionMath.Braking * dt, $"the brake passes through zero; {speed:0.0000}");
+            Assert(step * dt < 2f / PayloadCartMotionMath.Braking + dt + 1e-4f, $"and stops a 2 m/s cart inside 1/3 s; took {step * dt:0.00} s");
+            previous = speed;
+            speed = PayloadCartMotionMath.PlayerDriveSpeed(speed, reverse, dt);
+            Assert(Math.Abs(speed - (previous - PayloadCartMotionMath.Acceleration * dt)) < 1e-5f,
+                $"past zero the cart accelerates backward at 3 m/s^2; {previous:0.0000} -> {speed:0.0000}");
+            Assert(Math.Abs(PayloadCartMotionMath.PlayerDriveSpeed(1f, 3f, dt) - (1f + PayloadCartMotionMath.Acceleration * dt)) < 1e-5f,
+                "a same-direction target above the current speed accelerates at 3 m/s^2");
+        }
+
+        private static void PlayerDrivePartialInputCoasts()
+        {
+            float dt = FixedStepSeconds;
+            Assert(Math.Abs(PayloadCartMotionMath.PlayerDriveSpeed(3f, 1.5f, dt) - (3f - PayloadCartMotionMath.RollingDrag * dt)) < 1e-5f,
+                "a half input below the current speed slows at the coast rate, not the brake");
+            Assert(Math.Abs(PayloadCartMotionMath.PlayerDriveSpeed(-2.4f, -1f, dt) - (-2.4f + PayloadCartMotionMath.RollingDrag * dt)) < 1e-5f,
+                "and so does a partial reverse");
+            float speed = 3f;
+            for (int step = 0; step < 200; step++)
+                speed = PayloadCartMotionMath.PlayerDriveSpeed(speed, 1.5f, dt);
+            Assert(Math.Abs(speed - 1.5f) < 1e-5f, $"the slowing cart settles on the partial target, not below it; {speed:0.0000}");
+        }
+
+        // Planar velocity in the suite's (x, z) plane, axis at yaw degrees: (sin, cos).
+        private static void Axis(double yawDegrees, out float x, out float z)
+        {
+            double radians = yawDegrees * Math.PI / 180d;
+            x = (float)Math.Sin(radians);
+            z = (float)Math.Cos(radians);
+        }
+
+        private static void TurnCarryKeepsSpeed()
+        {
+            float dt = FixedStepSeconds, vx = 0f, vz = 3f;
+            double yaw = 0d;
+            int steps = (int)Math.Ceiling(90f / (CartTurnRateDegreesPerSecond * dt));
+            for (int step = 0; step < steps; step++)
+            {
+                yaw = Math.Min(90d, yaw + CartTurnRateDegreesPerSecond * dt);
+                Axis(yaw, out float ax, out float az);
+                PayloadCartMotionMath.CarryAlongAxis(vx, vz, ax, az, dt, out float along, out float lateral);
+                along = PayloadCartMotionMath.PlayerDriveSpeed(along, 3f, dt);
+                vx = ax * along + az * lateral;
+                vz = az * along - ax * lateral;
+                float speed = (float)Math.Sqrt(vx * vx + vz * vz);
+                Assert(Math.Abs(speed - 3f) < 1e-3f, $"the carry kept 3 m/s through the turn; step {step} at {yaw:0.0} degrees gave {speed:0.0000}");
+            }
+            Assert(Math.Abs(vx - 3f) < 1e-3f && Math.Abs(vz) < 1e-3f, $"and leaves the cart travelling along its new heading; ({vx:0.0000}, {vz:0.0000})");
+        }
+
+        private static void TurnCarryBoundedByGrip()
+        {
+            float dt = FixedStepSeconds;
+            // 3 m/s across an axis a quarter turn away: one step turns it by exactly grip * dt / speed.
+            PayloadCartMotionMath.CarryAlongAxis(3f, 0f, 0f, 1f, dt, out float along, out float lateral);
+            double turned = Math.Atan2(along, lateral);
+            double bound = PayloadCartMotionMath.LateralGrip * dt / 3d;
+            Assert(Math.Abs(turned - bound) < 1e-4, $"a step turns the velocity by grip * dt / speed = {bound:0.0000} rad; turned {turned:0.0000}");
+            Assert(Math.Abs(Math.Sqrt(along * along + lateral * lateral) - 3d) < 1e-4, "and keeps its magnitude");
+            // A velocity 120 degrees off the axis is 60 degrees off its back end, and turns toward that.
+            Axis(120d, out float vx, out float vz);
+            PayloadCartMotionMath.CarryAlongAxis(vx * 3f, vz * 3f, 0f, 1f, dt, out along, out lateral);
+            double offBack = Math.Atan2(Math.Abs(lateral), -along) * 180d / Math.PI;
+            Assert(along < 0f && Math.Abs(offBack - (60d - bound * 180d / Math.PI)) < 1e-2,
+                $"a velocity nearer the axis's back end turns toward it; {offBack:0.000} degrees off it");
+            Assert(Math.Abs(Math.Sqrt(along * along + lateral * lateral) - 3d) < 1e-4, "and keeps its magnitude");
+            PayloadCartMotionMath.CarryAlongAxis(float.NaN, 0f, 0f, 1f, dt, out along, out lateral);
+            Assert(along == 0f && lateral == 0f, "an unreadable velocity carries nothing");
+        }
+
+        private static void TurnCarryAlignsSlowCart()
+        {
+            Axis(80d, out float vx, out float vz);
+            PayloadCartMotionMath.CarryAlongAxis(vx * .05f, vz * .05f, 0f, 1f, FixedStepSeconds, out float along, out float lateral);
+            Assert(lateral == 0f && Math.Abs(along - .05f) < 1e-6f, $"a 0.05 m/s cart 80 degrees off its axis aligns in one step; along {along:0.0000}, lateral {lateral:0.0000}");
+        }
+
+        private static void DefaultDriveSpeeds()
+        {
+            float push = PayloadCartMotionMath.DefaultPushSpeedMultiplier, reverse = PayloadCartMotionMath.DefaultReverseInputMultiplier;
+            Assert(push == .65f && reverse == .8f && PayloadCartMotionMath.DefaultUphillMinimumSpeedMultiplier == .75f,
+                "the [Payload] defaults are 0.65 push, 0.8 reverse and 0.75 uphill minimum");
+            float forward = PayloadCartMotionMath.PlayerTargetSpeed(1f, push, reverse);
+            Assert(Math.Abs(forward - 4.6f * .65f) < 1e-5f && Math.Abs(forward - 3f) < .02f, $"a full push asks for 4.6 x 0.65 = 2.99 m/s; got {forward:0.000}");
+            float back = PayloadCartMotionMath.PlayerTargetSpeed(-1f, push, reverse);
+            Assert(Math.Abs(back + 4.6f * .65f * .8f) < 1e-5f, $"a full reverse asks for 0.8 of that, -2.392 m/s; got {back:0.000}");
+            Assert(Math.Abs(PayloadCartMotionMath.PlayerTargetSpeed(.5f, push, reverse) - forward * .5f) < 1e-5f,
+                "a half input asks for half the push");
+        }
+
+        private static float Pull(float current, float remaining) => PayloadCartMotionMath.EasedSpeed(current, remaining,
+            PayloadCartMotionMath.MagnetPullSpeed, PayloadCartMotionMath.MagnetPullAcceleration, PayloadCartMotionMath.MagnetPullArrivalSpeed, FixedStepSeconds);
+
+        // Integrates an eased approach over a path from rest, step by step, as the motor and the dock do.
+        private static float IntegrateEased(float path, float maxSpeed, float acceleration, float arrivalSpeed, out float peak, out float arrival)
+        {
+            float dt = FixedStepSeconds, speed = 0f, travelled = 0f, seconds = 0f;
+            peak = 0f;
+            while (travelled < path && seconds < 30f)
+            {
+                float next = PayloadCartMotionMath.EasedSpeed(speed, path - travelled, maxSpeed, acceleration, arrivalSpeed, dt);
+                Assert(Math.Abs(next - speed) <= acceleration * dt + 1e-5f, $"the speed changed by more than the acceleration allows: {speed:0.000} -> {next:0.000}");
+                Assert(next <= Math.Max(arrivalSpeed, (float)Math.Sqrt(2f * acceleration * (path - travelled))) + acceleration * dt + 1e-4f,
+                    $"the speed {next:0.000} m/s outran the stop {path - travelled:0.000} m ahead");
+                speed = next;
+                travelled += speed * dt;
+                seconds += dt;
+                peak = Math.Max(peak, speed);
+            }
+            arrival = speed;
+            return seconds;
+        }
+
+        private static void MagnetPullEasesIn()
+        {
+            float dt = FixedStepSeconds, a = PayloadCartMotionMath.MagnetPullAcceleration;
+            Assert(a == 1.5f && PayloadCartMotionMath.MagnetPullSpeed == 3f, "the pull eases at 1.5 m/s² up to 3 m/s");
+            float first = Pull(0f, 10f);
+            Assert(Math.Abs(first - a * dt) < 1e-6f, $"from rest the first step is a * dt = {a * dt:0.000} m/s; got {first:0.0000}");
+            float speed = 0f;
+            for (int step = 0; step < 150; step++) speed = Pull(speed, 10f);
+            Assert(Math.Abs(speed - 3f) < 1e-5f, $"far from the dock the pull settles on 3 m/s; got {speed:0.000}");
+            Assert(Math.Abs(Pull(1f, 10f) - (1f + a * dt)) < 1e-6f, "a cart already rolling toward the dock eases in from its own speed");
+        }
+
+        private static void MagnetPullEasesOut()
+        {
+            float seconds = IntegrateEased(8f, PayloadCartMotionMath.MagnetPullSpeed, PayloadCartMotionMath.MagnetPullAcceleration,
+                PayloadCartMotionMath.MagnetPullArrivalSpeed, out float peak, out float arrival);
+            Assert(Math.Abs(peak - 3f) < 1e-4f, $"8 m out the pull reaches 3 m/s; peak {peak:0.000}");
+            Assert(seconds > 4.3f && seconds < 4.9f, $"8 m from rest takes about 4.6 s (2 s up, 0.67 s cruising, 1.9 s down); took {seconds:0.00} s");
+            Assert(arrival >= PayloadCartMotionMath.MagnetPullArrivalSpeed - 1e-5f && arrival < .6f,
+                $"the pull arrives at the dock radius slowly but never stops short; arrived at {arrival:0.000} m/s");
+            Assert(Math.Abs(Pull(0f, 0f) - PayloadCartMotionMath.MagnetPullAcceleration * FixedStepSeconds) < 1e-6f && Pull(.3f, 0f) == .3f,
+                "at the dock radius a resting cart still eases toward the arrival speed and holds it");
+        }
+
+        private static void MagnetPullTurnsRound()
+        {
+            float dt = FixedStepSeconds, a = PayloadCartMotionMath.MagnetPullAcceleration;
+            Assert(Math.Abs(Pull(-2f, 5f) - (-2f + a * dt)) < 1e-6f, "a cart rolling away at 2 m/s loses a * dt of it a step");
+            Assert(Math.Abs(Pull(float.NaN, 5f) - a * dt) < 1e-6f && Math.Abs(Pull(float.PositiveInfinity, 5f) - a * dt) < 1e-6f,
+                "a non-finite speed restarts from rest");
+        }
+
+        private static void MagnetDockEases()
+        {
+            Assert(PayloadCartMotionMath.MagnetDockSpeed == 6f && PayloadCartMotionMath.MagnetDockAcceleration == 16f,
+                "the dock eases at 16 m/s² up to 6 m/s");
+            Assert(Math.Abs(PayloadCartMotionMath.EasedSpeed(0f, 5f, 6f, 16f, .5f, FixedStepSeconds) - 16f * FixedStepSeconds) < 1e-6f,
+                "the dock starts from rest by 16 m/s² * dt");
+            float seconds = IntegrateEased(6.7f, PayloadCartMotionMath.MagnetDockSpeed, PayloadCartMotionMath.MagnetDockAcceleration,
+                PayloadCartMotionMath.MagnetDockArrivalSpeed, out float peak, out float arrival);
+            Assert(Math.Abs(peak - 6f) < 1e-4f && seconds > 1.4f && seconds < 1.6f,
+                $"a 6.7 m dock path reaches 6 m/s and takes about 1.5 s (0.375 s up, 0.74 s at speed, 0.375 s down); peak {peak:0.00}, {seconds:0.00} s");
+            Assert(arrival < 1f, $"the dock eases out onto the magnet; arrived at {arrival:0.00} m/s");
         }
 
         // #1219 D1: the cart travels along -local Z with the handle trailing, or backs along +Z. A
@@ -76,71 +282,6 @@ namespace PayloadCartMotionChecks
                     $"leg bearing {deg} asked for more than a quarter turn ({turned})");
             }
             Assert(Yaw(42f, 0f, 0f) == 42f, "a zero-length leg keeps the yaw");
-        }
-
-        // #1219 D3: half a chassis, the same-pose measure the cart passes. The rule never reads the
-        // cart's own extents, so any positive value exercises it.
-        private const float HalfChassis = .7f;
-
-        private static void StuckVerdictLatchesOnTheSecondSamePoseRelease()
-        {
-            var verdict = new PayloadCartStuckVerdict();
-            Assert(!verdict.Latched && !verdict.Armed && verdict.Token == "none", "a fresh cart has no verdict");
-            Assert(!verdict.NoteBlockedRelease(11.7f, 0f, -70.9f, HalfChassis, false), "one blocked release is not a verdict");
-            Assert(verdict.Armed && !verdict.Latched && verdict.Token == "armed", "the first blocked release arms the pose");
-            Assert(verdict.NoteBlockedRelease(11.7f + .3f, 0f, -70.9f - .2f, HalfChassis, false),
-                "the second blocked release within half a chassis latches, and says so");
-            Assert(verdict.Latched && !verdict.Armed && verdict.Token == "latched", "the verdict is latched");
-            Assert(!verdict.NoteBlockedRelease(11.7f, 0f, -70.9f, HalfChassis, false) && verdict.Latched,
-                "a latched verdict reports its transition once and stays latched");
-            Assert(!verdict.NoteBlockedRelease(40f, 0f, 40f, HalfChassis, true) && verdict.Latched,
-                "a latched verdict is sticky: neither a new pose nor a proven route clears it");
-            var edge = new PayloadCartStuckVerdict();
-            edge.NoteBlockedRelease(0f, 0f, 0f, HalfChassis, false);
-            Assert(edge.NoteBlockedRelease(HalfChassis, 0f, 0f, HalfChassis, false), "exactly half a chassis apart is the same pose");
-        }
-
-        private static void StuckVerdictChangedPoseRearms()
-        {
-            var verdict = new PayloadCartStuckVerdict();
-            verdict.NoteBlockedRelease(0f, 0f, 0f, HalfChassis, false);
-            float moved = HalfChassis + .01f;
-            Assert(!verdict.NoteBlockedRelease(moved, 0f, 0f, HalfChassis, false) && !verdict.Latched && verdict.Armed,
-                "a blocked release just past half a chassis away is a new pose, not the second release of the old one");
-            Assert(!verdict.NoteBlockedRelease(0f, 0f, 0f, HalfChassis, false) && !verdict.Latched,
-                "the first pose was replaced, so going back there counts as a new pose again");
-            Assert(verdict.NoteBlockedRelease(0f, 0f, .5f, HalfChassis, false) && verdict.Latched,
-                "and the second blocked release at the re-armed pose latches");
-        }
-
-        private static void StuckVerdictRouteProofDisarms()
-        {
-            var verdict = new PayloadCartStuckVerdict();
-            verdict.NoteBlockedRelease(0f, 0f, 0f, HalfChassis, false);
-            Assert(!verdict.NoteBlockedRelease(0f, 0f, 0f, HalfChassis, true) && !verdict.Latched && !verdict.Armed,
-                "a blocked release with a cart route proved from the same pose neither latches nor keeps the pose armed");
-            Assert(!verdict.NoteBlockedRelease(0f, 0f, 0f, HalfChassis, false) && verdict.Armed && !verdict.Latched,
-                "the next no-route release there is the first of a new pair");
-            Assert(verdict.NoteBlockedRelease(0f, 0f, 0f, HalfChassis, false) && verdict.Latched,
-                "and the one after it latches");
-            var proven = new PayloadCartStuckVerdict();
-            for (int i = 0; i < 5; i++) proven.NoteBlockedRelease(0f, 0f, 0f, HalfChassis, true);
-            Assert(!proven.Latched && !proven.Armed, "blocked releases from a pose with a proven route never latch; A4's budget bounds them");
-        }
-
-        private static void StuckVerdictVerticalChangeRearms()
-        {
-            var verdict = new PayloadCartStuckVerdict();
-            // A blocked release at y=0 arms there. A second one at the same XZ but y=3 (elevator, portal) is a
-            // different floor: the step has not been refused on it, so it must re-arm, not latch.
-            verdict.NoteBlockedRelease(10f, 0f, 20f, HalfChassis, false);
-            Assert(!verdict.Latched && verdict.Armed,
-                "the first blocked release at the lower floor arms the verdict there");
-            Assert(!verdict.NoteBlockedRelease(10f, 3f, 20f, HalfChassis, false) && !verdict.Latched && verdict.Armed,
-                "a blocked release at the same XZ three metres higher is a different floor, not the second release of the lower one");
-            // The higher pose is now armed. A second release there latches.
-            Assert(verdict.NoteBlockedRelease(10f, 3f, 20f, HalfChassis, false) && verdict.Latched,
-                "and the second blocked release at the higher pose latches");
         }
 
         private static void NpcAlignment()
@@ -242,7 +383,7 @@ namespace PayloadCartMotionChecks
         // softened that still had a brake band and a jam ladder behind it.
         private static void NpcCoupledHaulSpeedLaw()
         {
-            const float push = 2.07f;   // PayloadCartController.NpcPushSpeed at the shipped multiplier.
+            const float push = 2.07f;   // PayloadCartController.NpcPushSpeed: the Blacksite haul's fixed 4.6 x 0.45.
             float turn = CartTurnRateDegreesPerSecond * FixedStepSeconds;
             // A square cart transmits the whole haul. A quarter-turn error transmits nothing
             // if this step cannot turn; otherwise the completed part of the turn is credited.
@@ -473,26 +614,33 @@ namespace PayloadCartMotionChecks
             return travelled;
         }
 
+        // The loss rule's rows ask about masks only, so every wheel they keep stands on level floor.
+        private static PayloadCartMotionMath.WheelContacts Level(int mask)
+            => new PayloadCartMotionMath.WheelContacts(mask, 0f, 0f, 0f, 0f);
+
+        private static bool Ledge(int current, bool nextSampled, int next)
+            => PayloadCartMotionMath.IsLedgeAhead(Level(current), nextSampled, Level(next), DriveStepMetres);
+
         private static void UnsampledPoseIsLedge()
         {
-            Assert(PayloadCartMotionMath.IsLedgeAhead(15, false, 0), "A pose with no ground sample at all must read as a ledge.");
+            Assert(Ledge(15, false, 0), "A pose with no ground sample at all must read as a ledge.");
             // A stale mask cannot rescue a failed sample.
-            Assert(PayloadCartMotionMath.IsLedgeAhead(15, false, PayloadCartMotionMath.AllWheelsMask),
+            Assert(Ledge(15, false, PayloadCartMotionMath.AllWheelsMask),
                 "An unsampled pose must read as a ledge even with a full mask.");
-            Assert(PayloadCartMotionMath.IsLedgeAhead(0, false, 0), "An unsampled pose is a ledge whatever the cart stands on.");
+            Assert(Ledge(0, false, 0), "An unsampled pose is a ledge whatever the cart stands on.");
         }
 
         private static void AllWheelsIsNotLedge()
         {
             Assert(PayloadCartMotionMath.AllWheelsMask == 15, "FL|FR|RL|RR should be 15.");
-            Assert(!PayloadCartMotionMath.IsLedgeAhead(15, true, 15), "Four wheels to four wheels is floor, not a ledge.");
+            Assert(!Ledge(15, true, 15), "Four wheels to four wheels is floor, not a ledge.");
         }
 
         private static void SingleMissingWheelIsLedge()
         {
             // 7 = no RR, 11 = no RL, 13 = no FR, 14 = no FL.
             foreach (int mask in new[] { 7, 11, 13, 14 })
-                Assert(PayloadCartMotionMath.IsLedgeAhead(15, true, mask), $"Stepping from four wheels to mask {mask} drops one over air.");
+                Assert(Ledge(15, true, mask), $"Stepping from four wheels to mask {mask} drops one over air.");
         }
 
         private static void ThreeWheelCartMayStep()
@@ -500,23 +648,23 @@ namespace PayloadCartMotionChecks
             // 13 = FL+RL+RR, the front-right already hanging. This is a legal resting state, so the
             // cart must be able to hold its ground and to walk back onto full floor.
             Assert(PayloadCartMotionMath.HasStableSupport(13), "Mask 13 contains the FL+RR diagonal and can be stood on.");
-            Assert(!PayloadCartMotionMath.IsLedgeAhead(13, true, 13), "Holding the same three wheels is not a ledge.");
-            Assert(!PayloadCartMotionMath.IsLedgeAhead(13, true, 15), "Reversing back onto four wheels must never be refused.");
+            Assert(!Ledge(13, true, 13), "Holding the same three wheels is not a ledge.");
+            Assert(!Ledge(13, true, 15), "Reversing back onto four wheels must never be refused.");
         }
 
         private static void ThreeWheelCartMayNotLoseMore()
         {
             // 9 = FL+RR: the rear-left the cart had at mask 13 is gone, so this step costs a wheel.
-            Assert(PayloadCartMotionMath.IsLedgeAhead(13, true, 9), "Losing the rear-left from mask 13 is a ledge.");
-            Assert(PayloadCartMotionMath.IsLedgeAhead(13, true, 5), "Losing the rear-right from mask 13 is a ledge.");
+            Assert(Ledge(13, true, 9), "Losing the rear-left from mask 13 is a ledge.");
+            Assert(Ledge(13, true, 5), "Losing the rear-right from mask 13 is a ledge.");
         }
 
         private static void DiagonalCartSteps()
         {
             Assert(PayloadCartMotionMath.HasStableSupport(9), "FL+RR is a supporting diagonal.");
-            Assert(!PayloadCartMotionMath.IsLedgeAhead(9, true, 9), "Holding a diagonal is not a ledge.");
-            Assert(!PayloadCartMotionMath.IsLedgeAhead(9, true, 15), "Recovering from a diagonal onto four wheels is not a ledge.");
-            Assert(PayloadCartMotionMath.IsLedgeAhead(9, true, 1), "Dropping the rear-right off a diagonal is a ledge.");
+            Assert(!Ledge(9, true, 9), "Holding a diagonal is not a ledge.");
+            Assert(!Ledge(9, true, 15), "Recovering from a diagonal onto four wheels is not a ledge.");
+            Assert(Ledge(9, true, 1), "Dropping the rear-right off a diagonal is a ledge.");
         }
 
         private static void LedgeIsWheelLoss()
@@ -525,13 +673,97 @@ namespace PayloadCartMotionChecks
                 for (int next = 0; next < 16; next++)
                 {
                     bool lost = (current & ~next & 15) != 0;
-                    Assert(PayloadCartMotionMath.IsLedgeAhead(current, true, next) == lost,
-                        $"Mask {current} to {next}: the rule must fire exactly when a wheel with floor loses it.");
+                    Assert(Ledge(current, true, next) == lost,
+                        $"Mask {current} to {next}: on level floor the rule must fire exactly when a wheel with floor loses it.");
                     // Gaining wheels is never a ledge, whatever the cart is standing on.
                     if ((current & ~next) == 0)
-                        Assert(!PayloadCartMotionMath.IsLedgeAhead(current, true, next),
+                        Assert(!Ledge(current, true, next),
                             $"Mask {current} to {next} keeps every wheel and must be allowed.");
                 }
+        }
+
+        // #1422: the wheel probe reaches 2.5 m below the wheel, so the Facility catwalk's lower
+        // walkway, 2 m down, reads as floor and every bit survives the step off the upper one. The
+        // loss rule alone let a held cart drive off it.
+        private static PayloadCartMotionMath.WheelContacts WithWheel(int wheel, float y)
+            => new PayloadCartMotionMath.WheelContacts(15, wheel == 1 ? y : 0f, wheel == 2 ? y : 0f,
+                wheel == 4 ? y : 0f, wheel == 8 ? y : 0f);
+
+        // One motor step at the drive's full 4.6 m/s command (UpdatePlayerDriveServer at multiplier 1).
+        private const float DriveStepMetres = 4.6f * FixedStepSeconds;
+        // PayloadCartController.NpcPlanRunMetres, the motion box's half length: the run between
+        // two poses the NPC planner asks CartPoseClear about.
+        private const float PlannerStrideMetres = .70f;
+
+        private static void WheelDropIsLedge()
+        {
+            foreach (int wheel in new[] { 1, 2, 4, 8 })
+                Assert(PayloadCartMotionMath.IsLedgeAhead(Level(15), true, WithWheel(wheel, -2f), DriveStepMetres),
+                    $"Wheel {wheel} keeping its bit but landing 2 m lower over one motor step must read as a ledge.");
+            // With no run the allowance is LedgeDropHeight exactly.
+            float drop = PayloadCartMotionMath.LedgeDropHeight;
+            Assert(PayloadCartMotionMath.IsLedgeAhead(Level(15), true, WithWheel(1, -(drop + .01f)), 0f),
+                "A wheel falling just past LedgeDropHeight in place is a ledge.");
+            Assert(!PayloadCartMotionMath.IsLedgeAhead(Level(15), true, WithWheel(1, -drop), 0f),
+                "A wheel falling exactly LedgeDropHeight in place is not a ledge; the rule is strictly past it.");
+            // Over a motor step the slope term adds its run times MaxGroundGrade, and no more.
+            float allowed = drop + DriveStepMetres * PayloadCartMotionMath.MaxGroundGrade;
+            Assert(PayloadCartMotionMath.IsLedgeAhead(Level(15), true, WithWheel(1, -(allowed + .01f)), DriveStepMetres),
+                "A wheel falling just past the allowance over one motor step is a ledge.");
+            Assert(!PayloadCartMotionMath.IsLedgeAhead(WithWheel(1, -2f), true, Level(15), DriveStepMetres),
+                "Climbing back up off the lower floor is a rise, not a drop.");
+        }
+
+        private static void RampStepIsNotLedge()
+        {
+            // A 40-degree ramp (the motor's pitch clamp) under a 1.13 m wheelbase: the front axle
+            // sits 0.95 m below the rear, nearly twice LedgeDropHeight, and every wheel falls
+            // 0.08 m over a 0.095 m step. Per wheel, never averaged, so the spread is never a drop.
+            var here = new PayloadCartMotionMath.WheelContacts(15, -.95f, -.95f, 0f, 0f);
+            var next = new PayloadCartMotionMath.WheelContacts(15, -1.03f, -1.03f, -.08f, -.08f);
+            Assert(!PayloadCartMotionMath.IsLedgeAhead(here, true, next, .095f), "An 8 cm per-step fall on a steep ramp read as a ledge.");
+            Assert(!PayloadCartMotionMath.IsLedgeAhead(next, true, here, .095f), "Climbing the same ramp read as a ledge.");
+        }
+
+        // #1422: the NPC planner asks about poses a planner stride apart, so down a 40-degree slope
+        // every wheel falls 0.70 * tan 40 = 0.59 m between two of them - past LedgeDropHeight on
+        // its own, and still a slope. The catwalk's 2 m drop over the same stride is not.
+        private static void PlannerStrideSlopeIsNotLedge()
+        {
+            float fall = PlannerStrideMetres * (float)Math.Tan(40d * Math.PI / 180d);
+            var here = new PayloadCartMotionMath.WheelContacts(15, -.95f, -.95f, 0f, 0f);
+            var down = new PayloadCartMotionMath.WheelContacts(15, -.95f - fall, -.95f - fall, -fall, -fall);
+            Assert(!PayloadCartMotionMath.IsLedgeAhead(here, true, down, PlannerStrideMetres),
+                $"A {fall:0.00} m per-wheel fall over a {PlannerStrideMetres} m planner stride down a 40-degree slope read as a ledge.");
+            Assert(PayloadCartMotionMath.IsLedgeAhead(here, true, down, DriveStepMetres),
+                $"The same {fall:0.00} m fall over one motor step is a drop, not a slope.");
+            var offTheEdge = new PayloadCartMotionMath.WheelContacts(15, -2f, -2f, 0f, 0f);
+            Assert(PayloadCartMotionMath.IsLedgeAhead(Level(15), true, offTheEdge, PlannerStrideMetres),
+                "Front wheels landing 2 m lower over a planner stride is the catwalk's lower walkway, not a slope.");
+        }
+
+        private static void UnmeasuredWheelNeverDrops()
+        {
+            // 13 = FR hanging at the current pose; its height there is fill, here a stale 5 m.
+            var here = new PayloadCartMotionMath.WheelContacts(13, 0f, 5f, 0f, 0f);
+            var next = new PayloadCartMotionMath.WheelContacts(15, 0f, -2f, 0f, 0f);
+            Assert(!PayloadCartMotionMath.IsLedgeAhead(here, true, next, DriveStepMetres),
+                "A wheel with no reading at the current pose has nothing to drop from.");
+            // Nor is a hanging wheel's fill ever compared, however far it moves between two poses
+            // that both lack its reading.
+            var stillHanging = new PayloadCartMotionMath.WheelContacts(13, 0f, -9f, 0f, 0f);
+            Assert(!PayloadCartMotionMath.IsLedgeAhead(here, true, stillHanging, DriveStepMetres),
+                "A wheel with no reading at either pose has nothing to drop from or to.");
+        }
+
+        private static void UnreadPoseDemandsFourWheels()
+        {
+            var unread = PayloadCartMotionMath.WheelContacts.Unread;
+            Assert(!PayloadCartMotionMath.IsLedgeAhead(unread, true, new PayloadCartMotionMath.WheelContacts(15, -40f, -40f, -40f, -40f), DriveStepMetres),
+                "An unread pose has no height to drop from, so four wheels at any height are allowed.");
+            foreach (int mask in new[] { 7, 9, 13, 14 })
+                Assert(PayloadCartMotionMath.IsLedgeAhead(unread, true, Level(mask), DriveStepMetres),
+                    $"An unread pose demands all four wheels of the next step; mask {mask} must be a ledge.");
         }
 
         private static void SupportNeedsDiagonal()
@@ -801,12 +1033,6 @@ namespace PayloadCartMotionChecks
                 _failed++;
                 Console.Error.WriteLine($"FAIL {name}: {error.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new InvalidOperationException(message);
         }
 
         // #1283: pushing in first person, vanilla mouse look turned the head a full circle and the

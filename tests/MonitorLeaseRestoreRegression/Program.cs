@@ -32,6 +32,7 @@ internal static class Program
         UnsampledEmissionIsNeutralisedSoContentIsVisible();
         PerSurfaceLeasePaintsEachSurfaceAndRestoresAll();
         UpdateTexturesClearsThePerSurfaceMap();
+        MonitorWallLookupChecks.Run();
 
         if (_failures > 0)
         {
@@ -333,7 +334,7 @@ internal static class Program
             Assert(IsHandedBackToGi(renderer), $"'{renderer.name}' is handed back to GI");
     }
 
-    private static void Assert(bool condition, string description)
+    internal static void Assert(bool condition, string description)
     {
         if (condition)
         {

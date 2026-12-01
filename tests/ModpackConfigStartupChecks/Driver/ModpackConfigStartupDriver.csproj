@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>ModpackConfigStartupDriver</AssemblyName>
+    <RootNamespace>ModpackConfigStartupDriver</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Keep the real ConfigFile serializer at runtime; BepInEx's build assets suppress copying it. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+    <!-- Plugins are built against HarmonyX 2.10.2; the runtime refuses a lower 0Harmony than the plugin asks for. -->
+    <PackageReference Include="HarmonyX" Version="2.10.2" />
+  </ItemGroup>
+</Project>

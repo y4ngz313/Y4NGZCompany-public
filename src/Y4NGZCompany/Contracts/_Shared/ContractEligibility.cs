@@ -20,8 +20,7 @@ namespace Y4NGZCompany.Contracts._Shared
         ConstellationDataUnavailable,
         InteriorDenied,
         InteriorNotAllowed,
-        CapabilityUnavailable,
-        DebugOverride
+        CapabilityUnavailable
     }
 
     internal readonly struct ContractEligibilityDecision
@@ -38,17 +37,16 @@ namespace Y4NGZCompany.Contracts._Shared
         }
     }
 
-    // #694: every contract's selection controls live in that contract's own plain
-    // config section, next to its balance values, instead of a shared numbered
-    // "01 - Contract Selection" section with dotted key prefixes.
+    // Every contract's selection controls live in that contract's own plain
+    // config section, next to its balance values.
     internal sealed class ContractSelectionProfile
     {
         internal readonly MoonContractType Contract;
         internal readonly ConfigEntry<bool> Enabled;
         internal readonly ConfigEntry<int> Weight;
         internal readonly ConfigEntry<int> UnlockAtCompletedQuota;
-        internal readonly ConfigEntry<int> RewardPercentOverride;
-        internal readonly ConfigEntry<int> FailurePenaltyPercentOverride;
+        internal readonly ConfigEntry<string> RewardEffectsOverride;
+        internal readonly ConfigEntry<string> PenaltyEffectsOverride;
         internal readonly ConfigEntry<string> MoonAllowList;
         internal readonly ConfigEntry<string> MoonDenyList;
         internal readonly ConfigEntry<string> ConstellationAllowList;
@@ -56,14 +54,7 @@ namespace Y4NGZCompany.Contracts._Shared
         internal readonly ConfigEntry<string> InteriorAllowList;
         internal readonly ConfigEntry<string> InteriorDenyList;
 
-        internal ContractSelectionProfile(
-            ConfigFile config,
-            MoonContractType contract,
-            int defaultWeight,
-            string moonAllow,
-            string moonDeny,
-            string interiorAllow,
-            string interiorDeny)
+        internal ContractSelectionProfile(ConfigFile config, MoonContractType contract, int defaultWeight)
         {
             Contract = contract;
 
@@ -89,27 +80,33 @@ namespace Y4NGZCompany.Contracts._Shared
                 new ConfigDescription(
                     "Host only. Completed quota count required before this contract can roll. Zero means immediately available.",
                     new AcceptableValueRange<int>(0, 99)));
-            RewardPercentOverride = config.Bind(section, "Reward Percent Override", -1,
-                new ConfigDescription(
-                    "Host only. Quota reduction percent when this contract succeeds. -1 uses the shared " +
-                    "Reward And Penalty Percent By Risk table in the Contracts section.",
-                    new AcceptableValueRange<int>(-1, 100)));
-            FailurePenaltyPercentOverride = config.Bind(section, "Failure Penalty Percent Override", -1,
-                new ConfigDescription(
-                    "Host only. Quota increase percent when this contract fails. -1 uses the shared " +
-                    "Reward And Penalty Percent By Risk table in the Contracts section.",
-                    new AcceptableValueRange<int>(-1, 100)));
-            MoonAllowList = config.Bind(section, "Moon Allow List", moonAllow ?? string.Empty,
+            RewardEffectsOverride = config.Bind(section, "Reward Effects Override", string.Empty,
+                "Host only. Success rewards for this contract. Blank inherits Reward Effects By Risk from " +
+                "Contracts; none disables rewards. Same format as the shared table, packages included: " +
+                "T=60@effect,effect|40@effect;T=effect or an all-tier list without T=; a tier listed here replaces " +
+                "that tier's packages. Kinds: quota_percent, quota_flat, credits, " +
+                "next_landing_item:Name[:quantity], ship_upgrade:UpgradeId and xp:N (1-2000 XP for every player, " +
+                "needs Y4NGZ Upgrades). At most 8 effects per package.");
+            PenaltyEffectsOverride = config.Bind(section, "Penalty Effects Override", string.Empty,
+                "Host only. Ordered, stacking failure penalties. Blank inherits Penalty Effects By Risk from " +
+                "Contracts; none disables penalties. Same format as the shared table: T=effect, effect;T=effect " +
+                "or an all-tier list without T=; a list with | or a weight@ prefix uses its first package and logs a " +
+                "warning. Allowed kinds: quota_percent, quota_flat and credits; xp is refused. At most 8 effects per list.");
+            MoonContractState.GetCachedContractEffectTable(
+                RewardEffectsOverride, Y4NGZCore.Modules.Quota.ContractEffectDirection.Reward);
+            MoonContractState.GetCachedContractEffectTable(
+                PenaltyEffectsOverride, Y4NGZCore.Modules.Quota.ContractEffectDirection.Penalty);
+            MoonAllowList = config.Bind(section, "Moon Allow List", string.Empty,
                 "Comma-separated moon names. Empty allows every otherwise eligible moon.");
-            MoonDenyList = config.Bind(section, "Moon Deny List", moonDeny ?? string.Empty,
+            MoonDenyList = config.Bind(section, "Moon Deny List", string.Empty,
                 "Comma-separated moon names that always reject this contract.");
             ConstellationAllowList = config.Bind(section, "Constellation Allow List", string.Empty,
                 "Comma-separated constellation names. Empty allows every constellation.");
             ConstellationDenyList = config.Bind(section, "Constellation Deny List", string.Empty,
                 "Comma-separated constellation names that always reject this contract.");
-            InteriorAllowList = config.Bind(section, "Interior Allow List", interiorAllow ?? string.Empty,
+            InteriorAllowList = config.Bind(section, "Interior Allow List", string.Empty,
                 "Comma-separated DungeonFlow names. Empty allows every otherwise eligible interior.");
-            InteriorDenyList = config.Bind(section, "Interior Deny List", interiorDeny ?? string.Empty,
+            InteriorDenyList = config.Bind(section, "Interior Deny List", string.Empty,
                 "Comma-separated DungeonFlow names that always reject this contract.");
         }
 
@@ -122,11 +119,10 @@ namespace Y4NGZCompany.Contracts._Shared
                 case MoonContractType.ShadowRaid: return ContractedConfigSections.ShadowRaid;
                 case MoonContractType.ContainmentBreach: return ContractedConfigSections.ContainmentBreach;
                 case MoonContractType.Survey: return ContractedConfigSections.Survey;
-                case MoonContractType.Defuse: return ContractedConfigSections.Defuse;
                 case MoonContractType.Payload: return ContractedConfigSections.Payload;
                 case MoonContractType.PestControl: return ContractedConfigSections.PestControl;
                 case MoonContractType.WasteDisposal: return ContractedConfigSections.WasteDisposal;
-                // #803: LGU-backed directives.
+                // LGU-backed directives.
                 case MoonContractType.LguDataRetrieval: return ContractedConfigSections.DataRetrieval;
                 case MoonContractType.LguExtermination: return ContractedConfigSections.Extermination;
                 case MoonContractType.LguExtraction: return ContractedConfigSections.Extraction;
@@ -145,7 +141,7 @@ namespace Y4NGZCompany.Contracts._Shared
         internal IReadOnlyList<string> InteriorAllows => Split(InteriorAllowList?.Value);
         internal IReadOnlyList<string> InteriorDenies => Split(InteriorDenyList?.Value);
 
-        private static IReadOnlyList<string> Split(string value)
+        internal static IReadOnlyList<string> Split(string value)
         {
             return (value ?? string.Empty)
                 .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
@@ -158,7 +154,7 @@ namespace Y4NGZCompany.Contracts._Shared
 
     internal sealed class ContractSelectionConfig
     {
-        private static readonly MoonContractType[] SelectableContracts =
+        internal static readonly MoonContractType[] SelectableContracts =
         {
             MoonContractType.None,
             MoonContractType.Whistleblower,
@@ -166,11 +162,10 @@ namespace Y4NGZCompany.Contracts._Shared
             MoonContractType.ShadowRaid,
             MoonContractType.ContainmentBreach,
             MoonContractType.Survey,
-            MoonContractType.Defuse,
             MoonContractType.Payload,
             MoonContractType.PestControl,
             MoonContractType.WasteDisposal,
-            // #803: LGU-backed directives. They bind the same selection profile as every other
+            // LGU-backed directives. They bind the same selection profile as every other
             // contract; LGU's presence and per-type availability are a runtime capability gate
             // applied at eligibility time, not a reason to skip binding the config.
             MoonContractType.LguDataRetrieval,
@@ -189,14 +184,7 @@ namespace Y4NGZCompany.Contracts._Shared
             {
                 MoonContractType contract = SelectableContracts[i];
                 int defaultWeight = contract == MoonContractType.None ? 2 : 1;
-                _profiles[contract] = new ContractSelectionProfile(
-                    config,
-                    contract,
-                    defaultWeight,
-                    string.Empty,
-                    string.Empty,
-                    string.Empty,
-                    string.Empty);
+                _profiles[contract] = new ContractSelectionProfile(config, contract, defaultWeight);
             }
         }
 
@@ -223,7 +211,6 @@ namespace Y4NGZCompany.Contracts._Shared
             IReadOnlyList<string> constellations,
             bool constellationDataAvailable,
             string interiorName = null,
-            bool debugOverride = false,
             bool capabilityAvailable = true,
             bool includeWeight = true)
         {
@@ -233,8 +220,6 @@ namespace Y4NGZCompany.Contracts._Shared
                 return Allow();
             if (!profile.IsEnabled)
                 return Deny(ContractEligibilityReason.Disabled, "disabled in config");
-            if (debugOverride)
-                return new ContractEligibilityDecision(true, ContractEligibilityReason.DebugOverride, "Diagnostics override bypassed normal eligibility.");
             if (completedQuotas < Math.Max(0, profile.UnlockAtCompletedQuota.Value))
                 return Deny(ContractEligibilityReason.QuotaLocked, $"requires quota {profile.UnlockAtCompletedQuota.Value}");
             if (includeWeight && profile.Weight.Value <= 0)
@@ -262,6 +247,35 @@ namespace Y4NGZCompany.Contracts._Shared
             if (!capabilityAvailable)
                 return Deny(ContractEligibilityReason.CapabilityUnavailable, "required runtime capability is unavailable");
             return Allow();
+        }
+
+        /// <summary>
+        /// The entries of a configured list that <see cref="Evaluate"/>'s matcher pairs with none of
+        /// <paramref name="knownNames"/>: they can never allow or deny anything.
+        /// </summary>
+        internal static List<string> UnmatchedEntries(IReadOnlyList<string> configured, IReadOnlyCollection<string> knownNames)
+        {
+            var unmatched = new List<string>();
+            if (configured == null || knownNames == null)
+                return unmatched;
+
+            for (int i = 0; i < configured.Count; i++)
+            {
+                bool matched = false;
+                foreach (string known in knownNames)
+                {
+                    if (ContractConfigRules.NameMatches(known, configured[i]))
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+
+                if (!matched)
+                    unmatched.Add(configured[i]);
+            }
+
+            return unmatched;
         }
 
         private static bool MatchesAny(string actual, IReadOnlyList<string> configured)

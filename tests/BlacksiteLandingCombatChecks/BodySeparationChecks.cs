@@ -624,11 +624,11 @@ public static class BlacksiteBodySeparationChecks
                 case "host-death": Call(actor, "KillBySeraphimServer"); break;
                 case "client-death": actor.KillEnemy(); break;
                 case "host-execution": Call(actor, "BeginSeraphimExecutionServer"); break;
-                case "phase-only": Call(actor, "SyncPhaseClientRpc", executionPhase, false, 0UL); break;
+                case "phase-only": Call(actor, "SyncPhaseClientRpc", executionPhase, false, 0UL, 0); break;
                 default:
                     Call(actor, "SyncStateClientRpc", Convert.ToInt32(role),
                         transition == "late-dead" ? livingPhase : executionPhase,
-                        root.transform.position, root.transform.position, 0, false, 0UL, transition == "late-dead", false);
+                        root.transform.position, root.transform.position, 0, false, 0UL, transition == "late-dead", false, 0);
                     break;
             }
             Check(!body.enabled, row + ": transition disables physical presence immediately");

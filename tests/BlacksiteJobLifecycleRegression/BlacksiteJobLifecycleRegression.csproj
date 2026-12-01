@@ -18,9 +18,8 @@
     <!-- #1305 S: ArmsFollowers reads the column spacing (Unity-free). -->
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteEntranceColumn.cs" Link="EntranceColumn.cs" />
     <!-- #1018 S4: the assignment record itself. It is Unity-bound only through Vector3 and through
-         the order types whose arities the native fixtures pin, so UnityEngineStubs.cs beside this
-         file supplies the Vector3/Mathf surface those types use - the same pattern
-         tests/BlacksiteMotionStallRegression and tests/BlacksiteTierTwoThreeRegression use - and the
+         the order types whose arities the native fixtures pin, so the shared Vector3 and Mathf
+         stubs supply the surface those types use, and the
          real BlacksiteSquadOrder.cs is linked so ToMemberOrder() projects the PRODUCTION wire shape
          rather than a copy of it that could drift. BlacksiteArrivalPolicy and BlacksiteMotionPolicy
          come with it: BlacksiteApproachProfile.SettleSlack is the arrival contract's own value and
@@ -37,6 +36,8 @@
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteObjectiveCloseCause.cs" Link="ObjectiveCloseCause.cs" />
     <!-- #1271 S2: BlacksiteObjectivePolicy.StandRefusal reads the route verdict's reach (Unity-free). -->
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteReachability.Verdict.cs" Link="ReachabilityVerdict.cs" />
+    <!-- #1305 K2: the release decision reads the cart's blocker kind (Vector3 from the shared stub). -->
+    <Compile Include="../../src/Y4NGZCompany/Contracts/Payload/PayloadCartBlocker.cs" Link="PayloadCartBlocker.cs" />
     <!-- #1283 S6: the squad focus rule a refused-from-afar stand turns into a search (phase stub beside this file). -->
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteSquadFocusPolicy.cs" Link="SquadFocusPolicy.cs" />
     <!-- #1293 R1: the squad's one world model (WorldModelChecks.cs beside this file). Unity-free but for
@@ -50,5 +51,6 @@
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteThreatResponse.cs" Link="ThreatResponse.cs" />
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteMonsterSupportLevel.cs" Link="MonsterSupportLevel.cs" />
     <Compile Include="../../src/Y4NGZCompany/Escalations/BlacksiteRetrieval/BlacksiteBehaviourSelector.cs" Link="BehaviourSelector.cs" />
-    <!-- #1233 S1: the cart's stuck verdict (Unity-free), for the round-1 portal replay row. -->
-    <Compile Include="../../src/Y4NGZCompany/Contracts/Payload/PayloadCartStuckVerdict.cs" Link="PayloadCartStuckVerdict.cs" /></ItemGroup></Project>
+    <Compile Include="../_Shared/UnityVector3.cs" Link="_Shared/UnityVector3.cs" />
+    <Compile Include="../_Shared/UnityMathf.cs" Link="_Shared/UnityMathf.cs" />
+    <Compile Include="../_Shared/Checks.cs" Link="_Shared/Checks.cs" /></ItemGroup></Project>

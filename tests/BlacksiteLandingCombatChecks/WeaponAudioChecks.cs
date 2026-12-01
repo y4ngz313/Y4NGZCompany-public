@@ -60,12 +60,12 @@ public static class BlacksiteWeaponAudioChecks
         return field == null ? fallback : (float)field.GetValue(null);
     }
 
-    private static AudioClip Synth(string name, float peak, int frames, int frequency, int channels)
+    private static AudioClip Synth(string name, float peak, int frames, int frequency, int channels, int seed = 4211)
     {
         var clip = AudioClip.Create(name, frames, channels, frequency, stream: false);
         OwnedAssets.Add(clip);
         var data = new float[frames * channels];
-        var random = new System.Random(4211);
+        var random = new System.Random(seed);
         for (int i = 0; i < data.Length; i++)
         {
             float envelope = Mathf.Exp(-(i / (float)data.Length) * 5f);
@@ -256,6 +256,8 @@ public static class BlacksiteWeaponAudioChecks
                     Check((AudioClip)normalize.Invoke(null, new object[] { null }) == null,
                         "normalizing a null clip is a no-op rather than a throw on the fire path");
                 }
+                HostedShotCache(policy);
+                HostedShotStaging(policy);
             }
 
             if (Failures.Count > 0) throw new Exception("#929 weapon audio: " + string.Join(" | ", Failures));
@@ -272,6 +274,199 @@ public static class BlacksiteWeaponAudioChecks
             for (int i = OwnedAssets.Count - 1; i >= 0; i--) if (OwnedAssets[i] != null) UnityEngine.Object.DestroyImmediate(OwnedAssets[i]);
             Owned.Clear(); OwnedAssets.Clear();
             harmony.UnpatchSelf();
+        }
+    }
+
+    private static void HostedShotCache(Type policy)
+    {
+        var normalize = AccessTools.Method(policy, "NormalizedHostedShots");
+        var reset = AccessTools.Method(policy, "ResetRunState");
+        AudioClip[] Read(AudioClip[] sources)
+        {
+            var clips = (AudioClip[])normalize.Invoke(null, new object[] { sources });
+            if (clips != null)
+                foreach (var clip in clips)
+                    if (clip != null && !OwnedAssets.Contains(clip)) OwnedAssets.Add(clip);
+            return clips;
+        }
+
+        reset.Invoke(null, null);
+        try
+        {
+            var first = Synth("HostedShot", .25f, 4800, 48000, 1);
+            var replacement = Synth("HostedShot", .5f, 4800, 48000, 1);
+            var sources = new[] { first, (AudioClip)null };
+            var shared = Read(sources);
+            Check(!ReferenceEquals(shared, sources) && ReferenceEquals(sources[0], first) && sources[1] == null,
+                "#1478: normalizing hosted shots never mutates the BetterArmory-owned array");
+            Check(Mathf.Abs(PeakOf(first) - .25f) < 1e-3f && Mathf.Abs(PeakOf(shared[0]) - ConstF(policy, "ShotPeakCeiling", -1f)) < 1e-3f,
+                "#1478: hosted shots reach the ceiling without changing the source PCM");
+            Check(ReferenceEquals(shared, Read(new[] { first, (AudioClip)null })),
+                "#1478: fresh bridge arrays containing the same ordered clip identities share one normalized set");
+            Check(shared[1] == null, "#1478: a missing variation remains missing in the normalized set");
+
+            sources[0] = replacement;
+            var changed = Read(sources);
+            Check(!ReferenceEquals(changed, shared) && !ReferenceEquals(changed[0], shared[0]),
+                "#1478: replacing a source with a same-named clip invalidates the hosted set by identity");
+            Check(ReferenceEquals(sources[0], replacement) && Mathf.Abs(PeakOf(shared[0]) - ConstF(policy, "ShotPeakCeiling", -1f)) < 1e-3f,
+                "#1478: rebuilding the cache changes neither the external array nor an earlier soldier's published set");
+
+            reset.Invoke(null, null);
+            var nextRound = Read(sources);
+            Check(!ReferenceEquals(nextRound, changed) && !ReferenceEquals(nextRound[0], changed[0]),
+                "#1478: round reset retires both the hosted array and the per-clip normalized copies");
+        }
+        finally
+        {
+            reset.Invoke(null, null);
+        }
+    }
+
+    // #1788 R5: the staging invariants, not its pace. A variation's load, measure and scale are separate lane units now and the
+    // number of frames a set takes depends on the lane's measured prices, so no frame count is pinned. What is pinned: a set
+    // publishes atomically and only after every variation is prepared, a changed source set restarts, and the published
+    // clips are exactly what the synchronous path produces. Every frame given to the policy here is a synthetic one the shared
+    // budget has already spent, which admits at most one unit per frame, so a half-prepared set is observable by construction.
+    private static void HostedShotStaging(Type policy)
+    {
+        var prepare = AccessTools.Method(policy, "PrepareHostedShotsStep");
+        var ready = AccessTools.Method(policy, "TryGetPreparedHostedShots");
+        var reset = AccessTools.Method(policy, "ResetRunState");
+        var normalize = AccessTools.Method(policy, "NormalizedHostedShots");
+        var nextShot = AccessTools.Field(policy, "_nextShot");
+        var pendingSources = AccessTools.Field(policy, "_pendingShotSources");
+        Type budgetType = policy.Assembly.GetType("Y4NGZCompany.Contracts._Shared.ContractRuntimeFrameBudget", true);
+        object budget = AccessTools.Field(budgetType, "Shared").GetValue(null);
+        var charge = AccessTools.Method(budgetType, "Charge");
+        int frame = 50000000;
+        bool Step(AudioClip[] sources)
+        {
+            frame++;
+            charge.Invoke(budget, new object[] { frame, 10.0 });
+            return (bool)prepare.Invoke(null, new object[] { sources, frame });
+        }
+        int Prepared() => (int)nextShot.GetValue(null);
+        AudioClip[] ReadReady(AudioClip[] sources)
+        {
+            var args = new object[] { sources, null };
+            if (!(bool)ready.Invoke(null, args)) return null;
+            var clips = (AudioClip[])args[1];
+            foreach (var clip in clips)
+                if (clip != null && !OwnedAssets.Contains(clip)) OwnedAssets.Add(clip);
+            return clips;
+        }
+        // Steps frames until the set is published, or (stopAt > 0) until that many variations are prepared and it is not.
+        // leaked: a step that returned false while the set was already readable; highest: most variations seen prepared unpublished.
+        bool Drive(AudioClip[] sources, int stopAt, out bool leaked, out int highest)
+        {
+            leaked = false; highest = 0;
+            for (int n = 0; n < 400; n++)
+            {
+                if (Step(sources)) return true;
+                int prepared = Prepared();
+                if (prepared > highest) highest = prepared;
+                if (ReadReady(sources) != null) leaked = true;
+                if (stopAt > 0 && prepared >= stopAt) return false;
+            }
+            return false;
+        }
+        float[] Samples(AudioClip clip)
+        {
+            var samples = new float[clip.samples * clip.channels];
+            clip.GetData(samples, 0);
+            return samples;
+        }
+        bool MatchesScaledSource(AudioClip clip, float[] source)
+        {
+            float[] samples = Samples(clip);
+            if (samples.Length != source.Length) return false;
+            float gain = ConstF(policy, "ShotPeakCeiling", -1f) / source.Max(Mathf.Abs);
+            for (int i = 0; i < samples.Length; i++)
+                if (Mathf.Abs(samples[i] - source[i] * gain) > 1e-5f) return false;
+            return true;
+        }
+
+        reset.Invoke(null, null);
+        try
+        {
+            var first = Synth("StagedShot", .25f, 4800, 48000, 1);
+            var second = Synth("StagedShot", .5f, 4800, 48000, 1, seed: 4212);
+            var third = Synth("StagedShot", .6f, 4800, 48000, 1, seed: 4214);
+            var replacement = Synth("StagedShot", .75f, 4800, 48000, 1, seed: 4213);
+            float[] firstSamples = Samples(first);
+            float[] secondSamples = Samples(second);
+            float[] thirdSamples = Samples(third);
+            float[] replacementSamples = Samples(replacement);
+
+            // Atomic publication: nothing is readable while any variation is unprepared.
+            var sources = new[] { first, second, (AudioClip)null };
+            bool done = Drive(sources, 0, out bool leaked, out int highest);
+            Check(done && !leaked && highest >= 1,
+                "#1788 R5: a hosted set is unreadable (TryGetPreparedHostedShots false, Step false) until every variation is prepared, then readable at once; "
+                + "a prepared prefix is never exposed (highest prefix seen unpublished: " + highest + ")");
+            var published = ReadReady(sources);
+            Check(published != null && published.Length == 3 && published[2] == null
+                && Mathf.Abs(PeakOf(published[0]) - ConstF(policy, "ShotPeakCeiling", -1f)) < 1e-3f
+                && Mathf.Abs(PeakOf(published[1]) - ConstF(policy, "ShotPeakCeiling", -1f)) < 1e-3f
+                && MatchesScaledSource(published[0], firstSamples) && MatchesScaledSource(published[1], secondSamples)
+                && Samples(first).SequenceEqual(firstSamples) && Samples(second).SequenceEqual(secondSamples),
+                "#1788 R5: staged publication keeps variation order, missing entries, the ceiling and source PCM");
+            var retained = (AudioClip[])published.Clone();
+            float[] retainedFirstSamples = Samples(published[0]);
+            float[] retainedSecondSamples = Samples(published[1]);
+
+            // Equivalence: the same sources through the synchronous path, in a fresh policy state, give the same PCM.
+            reset.Invoke(null, null);
+            var synchronous = (AudioClip[])normalize.Invoke(null, new object[] { sources });
+            foreach (var clip in synchronous) if (clip != null && !OwnedAssets.Contains(clip)) OwnedAssets.Add(clip);
+            bool equal = synchronous != null && synchronous.Length == published.Length;
+            for (int i = 0; equal && i < published.Length; i++)
+                equal = (published[i] == null) == (synchronous[i] == null)
+                    && (published[i] == null || (Samples(published[i]).SequenceEqual(Samples(synchronous[i]))
+                        && published[i].channels == synchronous[i].channels && published[i].frequency == synchronous[i].frequency
+                        && published[i].samples == synchronous[i].samples));
+            Check(equal, "#1788 R5: the staged set's clips equal the synchronous path's, sample for sample, with the same format");
+
+            // A changed source set restarts: its pending state is the new identities, and nothing of the old set is ever published.
+            reset.Invoke(null, null);
+            var original = new[] { first, second, third };
+            var changed = new[] { first, second, replacement };
+            bool partial = !Drive(original, 2, out leaked, out highest) && Prepared() == 2 && !leaked;
+            Check(partial, "#1788 R5: two of three variations prepared leaves the set unpublished (prepared " + Prepared() + ")");
+            bool restarted = Step(changed);
+            var pending = (AudioClip[])pendingSources.GetValue(null);
+            Check(!restarted && ReadReady(changed) == null && ReadReady(original) == null
+                && pending != null && pending.SequenceEqual(changed) && !ReferenceEquals(pending, changed),
+                "#1788 R5: a changed ordered source set restarts staging on a snapshot of the new identities and publishes nothing");
+            done = Drive(changed, 0, out leaked, out highest);
+            var replaced = ReadReady(changed);
+            Check(done && !leaked && replaced != null && ReadReady(original) == null
+                && MatchesScaledSource(replaced[0], firstSamples) && MatchesScaledSource(replaced[1], secondSamples)
+                && MatchesScaledSource(replaced[2], replacementSamples)
+                && !ReferenceEquals(replaced[2], published[1]),
+                "#1788 R5: the restarted set publishes only the changed identities, each scaled from its own PCM, never the old set's third variation");
+            // The earlier set published two clips and its missing third entry (asserted null above), so "every
+            // published clip is still alive" is the two published variations; retained[2] is the missing entry.
+            Check(retained.Take(2).All(c => c != null) && ReferenceEquals(published[0], retained[0]) && ReferenceEquals(published[1], retained[1])
+                && published[2] == null
+                && Samples(published[0]).SequenceEqual(retainedFirstSamples)
+                && Samples(published[1]).SequenceEqual(retainedSecondSamples)
+                && Samples(third).SequenceEqual(thirdSamples),
+                "#1788 R5: replacing the current set leaves an earlier soldier's published clips and every source's PCM intact");
+
+            // Round reset retires the published set and the per-clip copies: the next round prepares afresh.
+            reset.Invoke(null, null);
+            Check(ReadReady(changed) == null && !ReferenceEquals(pendingSources.GetValue(null), pending),
+                "#1788 R5: round reset retires publication and the pending set");
+            done = Drive(changed, 0, out leaked, out highest);
+            var nextRound = ReadReady(changed);
+            Check(done && !leaked && nextRound != null && !ReferenceEquals(nextRound[0], replaced[0]) && MatchesScaledSource(nextRound[0], firstSamples),
+                "#1788 R5: the new round prepares afresh and does not retain the previous round's normalized Unity clips");
+        }
+        finally
+        {
+            reset.Invoke(null, null);
         }
     }
 

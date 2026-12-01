@@ -1,0 +1,148 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\_Shared\Checks.cs" Link="_Shared\Checks.cs" />
+    <Compile Include="..\_Shared\RepoRoot.cs" Link="_Shared\RepoRoot.cs" />
+    <Compile Include="..\_Shared\UnityVector3.cs" Link="_Shared\UnityVector3.cs" />
+    <Compile Include="..\_Shared\UnityColor.cs" Link="_Shared\UnityColor.cs" />
+    <!-- #1301 gib deaths. The real plain-BCL sources, not copies: the cause allow-list, the host
+         claim ledger, the client dedupe, the seeded piece layout, the join snapshot model and the
+         claim/outcome/snapshot codecs were kept out of the Unity side for exactly this reason.
+
+         BloodFXGibNetwork.cs, BloodFXGibPieces.cs, BloodFXGibPatches.cs, BloodFXGibImpactProbe.cs
+         and BloodFXGibCauses.cs are deliberately NOT linked: they name PlayerControllerB,
+         StartOfRound, Rigidbody, CauseOfDeath and Harmony. Body removal, piece physics, ship
+         parenting and host/client delivery need an in-game check; source spelling is not evidence
+         of those effects. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWire.cs" Link="BloodFXWire.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWireWriter.cs" Link="BloodFXWireWriter.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXWireReader.cs" Link="BloodFXWireReader.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXCauseMask.cs" Link="BloodFXCauseMask.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibCauseList.cs" Link="BloodFXGibCauseList.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibVec3.cs" Link="BloodFXGibVec3.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibClaim.cs" Link="BloodFXGibClaim.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibOutcome.cs" Link="BloodFXGibOutcome.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibLayout.cs" Link="BloodFXGibLayout.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibLedger.cs" Link="BloodFXGibLedger.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibDedupe.cs" Link="BloodFXGibDedupe.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibSnapshot.cs" Link="BloodFXGibSnapshot.cs" />
+    <!-- #1301 phase 2: piece counts, the manifest and its optional-category plan, the blood cloud
+         and the gib sound gates. The Unity halves (BloodFXAssets, BloodFXDirector, BloodFXGibAudio)
+         are not linked; mixer routing, 3D falloff and the look of the cloud need an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibCounts.cs" Link="BloodFXGibCounts.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPrefabContract.cs" Link="BloodFXGibPrefabContract.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXManifest.cs" Link="BloodFXManifest.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibCloudPlan.cs" Link="BloodFXGibCloudPlan.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibAudioPlan.cs" Link="BloodFXGibAudioPlan.cs" />
+    <!-- #1301: the explosion-driven launch (origin from the outcome's body velocity, the blast
+         post-pass over the layout and the body-frame rotation). The Unity side that turns it into
+         Rigidbody launches, the burst ring and the telemetry needs an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibBlast.cs" Link="BloodFXGibBlast.cs" />
+    <!-- #1301 G2: the blast wall pass geometry and the per-death gib decal share. The raycasts,
+         surface repair and whether wall blood shows need an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibWallPass.cs" Link="BloodFXGibWallPass.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibDecalShare.cs" Link="BloodFXGibDecalShare.cs" />
+    <!-- #1301 G4: the decal bank's rent/return/fill rules and its per-prefab targets. The Unity
+         facade (BloodFXDecalBank: projector state restore, the inactive root) needs an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXInstanceBank.cs" Link="BloodFXInstanceBank.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXDecalBankPlan.cs" Link="BloodFXDecalBankPlan.cs" />
+    <!-- #1301 G4: the gib prewarm's bank targets and top-up rule. The banking, the warm draw and
+         whether the first gib still hitches need an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPrewarmPlan.cs" Link="BloodFXGibPrewarmPlan.cs" />
+    <!-- #1439 W10-1: the creature blood prewarm's plan (order, per-frame budget, gates, what is
+         already warm). Whether the off-screen activations remove the first-cut hitch, and whether
+         the returned wound set and slash slots play as before, need an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXCreaturePrewarmPlan.cs" Link="BloodFXCreaturePrewarmPlan.cs" />
+    <!-- #1414 gib rules: kinds and their handler table, the killer source table, the pending
+         source tag, the rules and their Policy.v2 carrier, the deterministic roll, the resolver,
+         the once-per-round notice, the creature API and its gate, and the rule config keys.
+         BloodFXGibSources.cs (the Harmony killer patches and the Unity API host) and
+         BloodFXGibFullHandler.cs are not linked; whether a vanilla killer's tag reaches KillPlayer
+         and what a Full outcome shows need an in-game check. PlayerControllerBStub.cs stands in
+         for the one game type BloodFXGibApi.cs names. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibKind.cs" Link="BloodFXGibKind.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibKindRegistry.cs" Link="BloodFXGibKindRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibSourceTable.cs" Link="BloodFXGibSourceTable.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPending.cs" Link="BloodFXGibPending.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibLimbs.cs" Link="BloodFXGibLimbs.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibRules.cs" Link="BloodFXGibRules.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibImpactRules.cs" Link="BloodFXGibImpactRules.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibRoll.cs" Link="BloodFXGibRoll.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibResolver.cs" Link="BloodFXGibResolver.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibKindNotice.cs" Link="BloodFXGibKindNotice.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibApiGate.cs" Link="BloodFXGibApiGate.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibApi.cs" Link="BloodFXGibApi.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibRuleConfig.cs" Link="BloodFXGibRuleConfig.cs" />
+    <!-- 'Gore Deaths': the section names, the host's choice and the gore inputs it gives the real
+         policy decision, the impact tear keys and the schema-1 move table (with the shared values
+         file it writes through). Whether BloodFXNet reads the choice, and re-issues the policy when
+         it changes, needs a host. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXConfigSections.cs" Link="BloodFXConfigSections.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGoreDeaths.cs" Link="BloodFXGoreDeaths.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibImpactConfig.cs" Link="BloodFXGibImpactConfig.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXPolicyDecision.cs" Link="BloodFXPolicyDecision.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXCapabilityRegistry.cs" Link="BloodFXCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXConfigMigration.cs" Link="BloodFXConfigMigration.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Configuration\ConfigValuesFile.cs" Link="ConfigValuesFile.cs" />
+    <!-- The BloodVFXTweaks warning: the add-on id it asks for and the line it writes. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXTweaksWarning.cs" Link="BloodFXTweaksWarning.cs" />
+    <!-- #1571 velocity gib rules: the death facts (velocity, yaw, sliced flag) the resolver judges
+         the velocity rules on, shared by the victim and the host. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibMotion.cs" Link="BloodFXGibMotion.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXPolicy.cs" Link="BloodFXPolicy.cs" />
+    <!-- y4ngz313/Y4NGZPerformance#48: the API gate's victim rule accepts a host debug dummy through
+         the host's own slot-claim rule. Whether BloodFXGibApiHost.Describe gathers the slot facts
+         a live dummy really has needs an in-game check on the host. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXSlotClaim.cs" Link="BloodFXSlotClaim.cs" />
+    <!-- #1414 S3 Spill: the GibSpill.v1 codec, the chunk layout and origin rule, the anchor track
+         and the Spill kind handler with its queue. The Unity side (BloodFXGibSpillPieces,
+         BloodFXGibSpillNetwork, BloodFXGibSpillHooks) is not linked; whether the chunks leave the
+         giant's mouth or the bloom and what peers see need an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibSpill.cs" Link="BloodFXGibSpill.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibSpillLayout.cs" Link="BloodFXGibSpillLayout.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibSpillTrack.cs" Link="BloodFXGibSpillTrack.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibSpillHandler.cs" Link="BloodFXGibSpillHandler.cs" />
+    <!-- #1414 S2 kind gating and claim stash: the Hello codec and its kind capability bits (the
+         kinds a victim announces are the host's ExpectedKind input), and the host's per-slot
+         stash of a partial claim's roll inputs. Whether BloodFXNet reads the right peer's Hello
+         for a claim needs a host and clients. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXHello.cs" Link="BloodFXHello.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialClaimStash.cs" Link="BloodFXGibPartialClaimStash.cs" />
+    <!-- #1414 S2 Partial outcomes: limbs and the seeded plans, the ragdoll variants by name, the
+         tear chain over a flattened rig, the GibPartial.v1 codec, the host join records and the
+         client wait queue, the dog tear timeline and the per-peer action decision. Whether bones
+         hide, pieces fly and blood shows on a live ragdoll, and the dog/Barber hooks that feed
+         these, need an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialLimbs.cs" Link="BloodFXGibPartialLimbs.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialPlan.cs" Link="BloodFXGibPartialPlan.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialVariants.cs" Link="BloodFXGibPartialVariants.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialRig.cs" Link="BloodFXGibPartialRig.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialMessage.cs" Link="BloodFXGibPartialMessage.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialRecords.cs" Link="BloodFXGibPartialRecords.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialDogTimeline.cs" Link="BloodFXGibPartialDogTimeline.cs" />
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialApply.cs" Link="BloodFXGibPartialApply.cs" />
+    <!-- The head crush's blast plan: its heading, tune, landing probe, stale-death check and
+         corpse-bound pool ledger. The cone, the speed and where the pool shows need an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXHeadBurstPlan.cs" Link="BloodFXHeadBurstPlan.cs" />
+    <!-- #1414 S2 kind handlers: the real Partial, Split and Tear handlers (the owner's ragdoll
+         pick, the host's one message per certified death). Their Unity sink, the GibPartial.v1
+         delivery and what a peer does to the corpse need an in-game check. -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGibPartialHandlers.cs" Link="BloodFXGibPartialHandlers.cs" />
+    <!-- #1789 W4-F -->
+    <Compile Include="..\..\src\Y4NGZBloodFX\BloodFXGoreSignal.cs" Link="BloodFXGoreSignal.cs" />
+    <!-- #1882: cross-project link to the UI's binding of the signal above (src/Y4NGZUI), run against the real type. -->
+    <Compile Include="..\..\src\Y4NGZUI\Hud\VisorBloodSplashBinding.cs" Link="VisorBloodSplashBinding.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- #1414: the rule config keys bind into the real BepInEx ConfigFile, so key names, defaults,
+         ranges and choice lists are BepInEx's own. The package's build targets are excluded
+         because they strip BepInEx.dll from the output, which this console needs at run time. -->
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="build" />
+  </ItemGroup>
+</Project>

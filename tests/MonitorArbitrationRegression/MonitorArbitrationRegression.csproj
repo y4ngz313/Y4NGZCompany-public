@@ -21,5 +21,11 @@
     <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorArbiter.cs" Link="MonitorArbiter.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Monitor\MonitorClaimProbes.cs" Link="MonitorClaimProbes.cs" />
     <Compile Include="..\..\src\Y4NGZCore\Modules\Hud\RefCountedSuppression.cs" Link="RefCountedSuppression.cs" />
+    <!-- The arbiter subscribes its disconnect sweep to the round events, which run on the tick
+         registry's owner and fault rules. -->
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\RoundEvents.cs" Link="RoundEvents.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleTickRegistry.cs" Link="ModuleTickRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\Lifecycle\ModuleHarmonyIds.cs" Link="ModuleHarmonyIds.cs" />
+    <Compile Include="..\_Shared\TestRun.cs" Link="_Shared\TestRun.cs" />
   </ItemGroup>
 </Project>

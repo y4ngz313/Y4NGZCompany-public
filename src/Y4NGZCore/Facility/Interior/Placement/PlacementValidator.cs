@@ -25,7 +25,20 @@ namespace Y4NGZCompany.Facility.Interior.Placement
         internal const float DoorwayApproachInwardMeters = 1f;
         internal const float DoorwayApproachSampleRadiusMeters = 1.5f;
 
+        /// <summary>
+        /// How far the NavMesh may lie from a fixture's front spot (<see cref="FrontSpot"/>), vertical
+        /// included, for the doorway approach and the player route to end there. A player route also
+        /// starts no further than this from its origin.
+        /// </summary>
+        internal const float FrontSpotToleranceMeters = 0.5f;
+
         private static bool DetailedLogging => CoreDiagnostics.DetailedPlacementRejectLogging;
+
+        /// <summary>The detailed text's name for a floor-judged entrance measure; empty for the shared estimates (null).</summary>
+        private static string EntranceMeasureText(string entranceMeasure)
+        {
+            return entranceMeasure != null ? " measure=" + entranceMeasure : string.Empty;
+        }
 
         internal static bool ValidateCheap(
             InteriorPlacementRequest request,
@@ -36,6 +49,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             Vector3 interactionPoint,
             IReadOnlyList<Vector3> entrances,
             float provisionalEntranceDistance,
+            string entranceMeasure,
             out PlacementValidationResult result,
             out Collider wallCollider)
         {
@@ -52,6 +66,7 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             bool forcedPreferred = request.ForcePreferredTile
                 && request.PreferredTile != null
                 && ReferenceEquals(tile, request.PreferredTile);
+            bool freeStanding = request.Role == InteriorPlacementRole.FreeStandingFloorProp;
 
             // ---- arithmetic only -------------------------------------------
             if (request.MustDifferFromTile != null && ReferenceEquals(tile, request.MustDifferFromTile))
@@ -66,24 +81,36 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             if (forward.sqrMagnitude < 1e-6f)
                 return Reject(ref list, PlacementCheck.Facing, "facing-fail zero-forward", out result);
 
-            Vector3 toCenter = bounds.center - position;
-            toCenter.y = 0f;
-            float dotCenter = toCenter.sqrMagnitude > 1e-6f ? Vector3.Dot(forward, toCenter.normalized) : 0f;
-            if (dotCenter < -0.35f)
+            if (freeStanding)
             {
-                return Reject(
-                    ref list,
-                    PlacementCheck.Facing,
-                    list.WantsDetail ? $"facing-fail away-from-room dot={dotCenter:0.00}" : null,
-                    out result);
+                // A free-standing prop sits on (or a nudge away from) the very centre this test
+                // measures against and faces a doorway, so "faces into the room" means nothing.
+                list.Skip(PlacementCheck.Facing, "facing-skipped free-standing");
             }
-            list.Pass(PlacementCheck.Facing, list.WantsDetail ? $"facing-ok dot={dotCenter:0.00}" : null);
+            else
+            {
+                Vector3 toCenter = bounds.center - position;
+                toCenter.y = 0f;
+                float dotCenter = toCenter.sqrMagnitude > 1e-6f ? Vector3.Dot(forward, toCenter.normalized) : 0f;
+                if (dotCenter < -0.35f)
+                {
+                    return Reject(
+                        ref list,
+                        PlacementCheck.Facing,
+                        list.WantsDetail ? $"facing-fail away-from-room dot={dotCenter:0.00}" : null,
+                        out result);
+                }
+                list.Pass(PlacementCheck.Facing, list.WantsDetail ? $"facing-ok dot={dotCenter:0.00}" : null);
+            }
 
             if (BlocksDoorway(tile, position))
                 return Reject(ref list, PlacementCheck.DoorwayBlocking, "doorway-blocking-fail", out result);
             list.Pass(PlacementCheck.DoorwayBlocking, "doorway-blocking-ok");
 
-            if (!forcedPreferred && !request.AllowEntranceRoom && IsEntranceTile(tile, entrances))
+            // A floor-judged free-standing request applied the main-entrance rule in its tile gate.
+            if (!forcedPreferred
+                && FreeStandingTileRules.AppliesEveryEntranceRule(InteriorPlacementService.JudgesByFloor(request), request.AllowEntranceRoom)
+                && IsEntranceTile(tile, entrances))
                 return Reject(ref list, PlacementCheck.EntranceRoom, "entrance-room-fail", out result);
             list.Pass(PlacementCheck.EntranceRoom, "entrance-room-ok");
 
@@ -93,13 +120,13 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                     ref list,
                     PlacementCheck.EntranceDistance,
                     list.WantsDetail
-                        ? $"entrance-distance-provisional-fail {provisionalEntranceDistance:0.0}<{request.MinEntranceDistance:0.0}"
+                        ? $"entrance-distance-provisional-fail {provisionalEntranceDistance:0.0}<{request.MinEntranceDistance:0.0}{EntranceMeasureText(entranceMeasure)}"
                         : null,
                     out result);
             }
             list.Pass(
                 PlacementCheck.EntranceDistance,
-                list.WantsDetail ? $"entrance-distance-provisional-ok {provisionalEntranceDistance:0.0}" : null);
+                list.WantsDetail ? $"entrance-distance-provisional-ok {provisionalEntranceDistance:0.0}{EntranceMeasureText(entranceMeasure)}" : null);
 
             if (FixtureReservationRegistry.TryGetConflict(
                     request.Footprint,
@@ -193,9 +220,29 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 }
             }
 
-            if (!HasFrontClearance(request, position, rotation, forward))
-                return Reject(ref list, PlacementCheck.FrontClearance, "front-clearance-fail", out result);
-            list.Pass(PlacementCheck.FrontClearance, "front-clearance-ok");
+            if (freeStanding)
+            {
+                // No front and no back wall: one box, the footprint grown by the clearance ring,
+                // stands in for the front and body checks (the service turns body clearance off).
+                if (!HasFreeStandingClearance(request, position, rotation))
+                {
+                    return Reject(
+                        ref list,
+                        PlacementCheck.FreeStandingClearance,
+                        list.WantsDetail ? $"free-standing-clearance-fail ring={request.FreeStandingClearanceRadiusMeters:0.00}" : null,
+                        out result);
+                }
+                list.Pass(
+                    PlacementCheck.FreeStandingClearance,
+                    list.WantsDetail ? $"free-standing-clearance-ok ring={request.FreeStandingClearanceRadiusMeters:0.00}" : null);
+                list.Skip(PlacementCheck.FrontClearance, "front-clearance-skipped");
+            }
+            else
+            {
+                if (!HasFrontClearance(request, position, rotation, forward))
+                    return Reject(ref list, PlacementCheck.FrontClearance, "front-clearance-fail", out result);
+                list.Pass(PlacementCheck.FrontClearance, "front-clearance-ok");
+            }
 
             if (request.RequireBodyClearance)
             {
@@ -265,11 +312,13 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             out float entranceDistance,
             out PlacementValidationResult result,
             ApproachScratch scratch,
-            out DoorwayApproachResult approach)
+            out DoorwayApproachResult approach,
+            out PlayerRouteResult route)
         {
             var list = new Checklist(DetailedLogging ? new List<string>(4) : null);
             entranceDistance = 0f;
             approach = new DoorwayApproachResult(null, NavMeshPathStatus.PathInvalid, 0f);
+            route = default;
 
             if (request == null)
                 return Reject(ref list, PlacementCheck.Request, "request=null", out result);
@@ -296,35 +345,57 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             bool forcedPreferred = request.ForcePreferredTile
                 && request.PreferredTile != null
                 && ReferenceEquals(tile, request.PreferredTile);
-            entranceDistance = InteriorAnchorService.EstimateNearestPathDistance(entrances, position);
+            // A floor-judged free-standing request measures from its validated main entrance alone
+            // and never through the shared estimates or their cache.
+            string entranceMeasure = null;
+            if (FreeStandingTileRules.UsesSharedEntranceDistance(InteriorPlacementService.JudgesByFloor(request)))
+            {
+                entranceDistance = InteriorAnchorService.EstimateNearestPathDistance(entrances, position);
+            }
+            else
+            {
+                entranceDistance = InteriorAnchorService.MainEntranceDistance(request.MainEntranceAnchor, position, out bool pathComplete);
+                entranceMeasure = FreeStandingTileRules.EntranceMeasure(pathComplete);
+            }
+
             if (!forcedPreferred && entranceDistance < request.MinEntranceDistance)
             {
                 return Reject(
                     ref list,
                     PlacementCheck.EntranceDistance,
                     list.WantsDetail
-                        ? $"entrance-distance-fail {entranceDistance:0.0}<{request.MinEntranceDistance:0.0}"
+                        ? $"entrance-distance-fail {entranceDistance:0.0}<{request.MinEntranceDistance:0.0}{EntranceMeasureText(entranceMeasure)}"
                         : null,
                     out result);
             }
             list.Pass(
                 PlacementCheck.EntranceDistance,
-                list.WantsDetail ? $"entrance-distance-ok {entranceDistance:0.0}" : null);
+                list.WantsDetail ? $"entrance-distance-ok {entranceDistance:0.0}{EntranceMeasureText(entranceMeasure)}" : null);
 
-            // #1156: the tile-level gate pathed to the tile centre, which a tile tens of metres
-            // tall can answer from a NavMesh island the fixture's interaction point is not on. A
-            // pose outside the elevation band of the validated entrance anchors is the case that
-            // verdict cannot carry, so it must show a complete route from a facility entrance to
-            // the point the player stands on. In-band poses early out on the band comparison and
-            // pay no extra pathfinding, which is every pose in a facility interior.
-            bool needsEntranceRoute = InteriorAnchorService.NeedsEntranceRouteProof(position, entrances);
-            if (request.RequireReachableInteractionPoint || needsEntranceRoute)
+            // The tile-level gate pathed to the tile centre, which a tile tens of metres tall can
+            // answer from a NavMesh island the fixture's interaction point is not on. A pose
+            // outside the elevation band of the validated entrance anchors is the case that verdict
+            // cannot carry, so it must show a complete route to the point the player stands on,
+            // from a facility entrance or, unless the request is entrance-only, from a usable
+            // mineshaft lift landing (HasEntranceRoute). In-band poses early out on the band
+            // comparison and pay no extra pathfinding, which is every pose in a facility interior.
+            // A request that requires a player route proves that walk instead, at every elevation,
+            // as its last check.
+            InteriorEntranceAnchorPolicy.RouteProof routeProof = InteriorEntranceAnchorPolicy.DecideRouteProof(
+                request.RequirePlayerRoute,
+                !InteriorAnchorService.NeedsEntranceRouteProof(position, entrances));
+            bool needsEntranceRoute = routeProof == InteriorEntranceAnchorPolicy.RouteProof.EntranceRoute;
+            if (routeProof == InteriorEntranceAnchorPolicy.RouteProof.PlayerRoute)
+            {
+                list.Skip(PlacementCheck.Reachability, "reachability-skipped player-route");
+            }
+            else if (request.RequireReachableInteractionPoint || needsEntranceRoute)
             {
                 if (!Reachable(position, interactionPoint))
                     return Reject(ref list, PlacementCheck.Reachability, "reachability-fail", out result);
 
                 if (needsEntranceRoute
-                    && !InteriorAnchorService.TryGetEntrancePathDistance(interactionPoint, out float routeDistance, entrances))
+                    && !HasEntranceRoute(request, interactionPoint, entrances, out float routeDistance))
                 {
                     return Reject(
                         ref list,
@@ -352,22 +423,53 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 list.Pass(PlacementCheck.DoorwayApproachPath, "doorway-approach-path-ok");
             }
 
+            if (request.RequirePlayerRoute)
+            {
+                Vector3 frontSpot = FrontSpot(request, position, GetFixtureForward(request, rotation));
+                if (!InteriorAnchorService.TryProvePlayerRoute(frontSpot, out route))
+                {
+                    return Reject(ref list, PlacementCheck.PlayerRoute,
+                        list.WantsDetail ? $"no-player-route {route.Describe()}" : null, out result);
+                }
+                list.Pass(PlacementCheck.PlayerRoute, list.WantsDetail ? $"player-route-ok {route.Describe()}" : null);
+            }
+
             result = list.Build();
             return true;
         }
 
+        /// <summary>
+        /// The off-band route proof in <paramref name="request"/>'s scope
+        /// (<see cref="InteriorEntranceAnchorPolicy.OriginsFor"/>): an entrance-only request walks
+        /// from the entrances alone, any other may also start at a usable mineshaft lift landing.
+        /// </summary>
+        private static bool HasEntranceRoute(
+            InteriorPlacementRequest request,
+            Vector3 interactionPoint,
+            IReadOnlyList<Vector3> entrances,
+            out float routeDistance)
+        {
+            return InteriorEntranceAnchorPolicy.OriginsFor(request.EntranceReachabilityOnly)
+                == InteriorEntranceAnchorPolicy.ReachabilityOrigins.EntrancesOnly
+                    ? InteriorAnchorService.TryGetEntrancePathDistance(interactionPoint, out routeDistance, entrances)
+                    : InteriorAnchorService.HasEntranceOrLiftRoute(interactionPoint, entrances, out routeDistance);
+        }
+
         // The authored profile deliberately evaluates every check even after a
         // failure: it runs a handful of times per round, and the complete
-        // reason list is what AUTHORED_RELAXED_REJECT reports.
+        // reason list is what AUTHORED_RELAXED_REJECT reports. The player route,
+        // the costliest check, runs only on a pose every other check passed.
         internal static bool ValidateAuthoredRelaxed(
             InteriorPlacementRequest request,
             Tile tile,
             Vector3 position,
             Quaternion rotation,
             out Vector3 snappedPosition,
-            out PlacementValidationResult result)
+            out PlacementValidationResult result,
+            out PlayerRouteResult route)
         {
             snappedPosition = position;
+            route = default;
             var list = new Checklist(new List<string>(6));
 
             if (request == null)
@@ -423,6 +525,16 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                 list.Pass(PlacementCheck.ReservationConflict, "reservation-conflict-ok");
             }
 
+            if (request.RequirePlayerRoute)
+            {
+                if (list.HasFailure)
+                    list.Skip(PlacementCheck.PlayerRoute, "player-route-skipped");
+                else if (!InteriorAnchorService.TryProvePlayerRoute(FrontSpot(request, snappedPosition, forward), out route))
+                    list.Fail(PlacementCheck.PlayerRoute, $"no-player-route {route.Describe()}");
+                else
+                    list.Pass(PlacementCheck.PlayerRoute, $"player-route-ok {route.Describe()}");
+            }
+
             result = list.Build();
             return result.Passed;
         }
@@ -444,7 +556,8 @@ namespace Y4NGZCompany.Facility.Interior.Placement
                    || request.Role == InteriorPlacementRole.MainframeStandingBackToWall
                    || request.Role == InteriorPlacementRole.VaultWallOrFloorSafe
                    || request.Role == InteriorPlacementRole.BreachRoomProp
-                   || request.Role == InteriorPlacementRole.LargeFloorFixtureBackToWall;
+                   || request.Role == InteriorPlacementRole.LargeFloorFixtureBackToWall
+                   || request.Role == InteriorPlacementRole.FreeStandingFloorProp;
         }
 
         private static string FormatReservationConflict(FixtureReservationConflict conflict)
@@ -480,6 +593,12 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             if (fallback.sqrMagnitude >= 1e-6f) return fallback.normalized;
 
             return Vector3.forward;
+        }
+
+        /// <summary>Where a player stands to use a fixture backed to a wall, <paramref name="front"/> being its facing.</summary>
+        private static Vector3 FrontSpot(InteriorPlacementRequest request, Vector3 position, Vector3 front)
+        {
+            return position + front * (request.Footprint.FrontClearance * 0.55f);
         }
 
         private static bool Reachable(Vector3 position, Vector3 interactionPoint)
@@ -906,11 +1025,20 @@ namespace Y4NGZCompany.Facility.Interior.Placement
 
             int mask = ResolveStaticMask();
             Vector3 front = GetFixtureForward(request, rotation);
-            Vector3 target = position + front * (request.Footprint.FrontClearance * 0.55f);
+            // A free-standing prop is walked up to from any side, so its route ends at the prop
+            // itself, and the NavMesh may be found anywhere inside its clear ring; every other
+            // role is approached at its front.
+            bool freeStanding = request.Role == InteriorPlacementRole.FreeStandingFloorProp;
+            Vector3 target = freeStanding
+                ? position
+                : FrontSpot(request, position, front);
+            float targetSampleRadius = freeStanding
+                ? Mathf.Max(0.5f, request.FreeStandingClearanceRadiusMeters)
+                : FrontSpotToleranceMeters;
             if (!TryGroundApproachPoint(target, mask, out target)
-                || !NavMesh.SamplePosition(target, out NavMeshHit targetNav, 0.5f, NavMesh.AllAreas))
+                || !NavMesh.SamplePosition(target, out NavMeshHit targetNav, targetSampleRadius, NavMesh.AllAreas))
             {
-                reason = "front-off-navmesh";
+                reason = freeStanding ? "centre-off-navmesh" : "front-off-navmesh";
                 return false;
             }
 
@@ -1071,6 +1199,26 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             return !Physics.CheckBox(checkCenter, halfExtents, clearanceRotation, mask, QueryTriggerInteraction.Ignore);
         }
 
+        // The free-standing prop's whole envelope: its footprint box grown by the requested ring
+        // on every horizontal side. The pose height is the NavMesh surface, which may sit a few
+        // centimetres under the floor collider, so the box starts 5 cm above whichever is higher,
+        // the pose or the floor right under it; otherwise the floor itself would block the box.
+        private static bool HasFreeStandingClearance(InteriorPlacementRequest request, Vector3 position, Quaternion rotation)
+        {
+            int mask = ResolveStaticMask();
+            float baseY = position.y;
+            InteriorAnchorService.RecordPhysicsQuery();
+            if (Physics.Raycast(position + Vector3.up * 0.3f, Vector3.down, out RaycastHit floor, 0.6f, mask, QueryTriggerInteraction.Ignore))
+                baseY = Mathf.Max(baseY, floor.point.y);
+
+            Vector3 size = request.Footprint.Size;
+            float ring = Mathf.Max(0f, request.FreeStandingClearanceRadiusMeters);
+            var center = new Vector3(position.x, baseY + size.y * 0.5f + 0.05f, position.z);
+            var halfExtents = new Vector3(size.x * 0.5f + ring, size.y * 0.5f, size.z * 0.5f + ring);
+            InteriorAnchorService.RecordPhysicsQuery();
+            return !Physics.CheckBox(center, halfExtents, rotation, mask, QueryTriggerInteraction.Ignore);
+        }
+
         private static bool HasBodyClearance(
             InteriorPlacementRequest request,
             Bounds roomBounds,
@@ -1173,6 +1321,8 @@ namespace Y4NGZCompany.Facility.Interior.Placement
             }
 
             internal bool WantsDetail => _detail != null;
+
+            internal bool HasFailure => _failed != PlacementCheck.None;
 
             internal void Pass(PlacementCheck check, string reason)
             {

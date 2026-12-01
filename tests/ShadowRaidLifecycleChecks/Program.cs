@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Y4NGZCompany.Contracts.ShadowRaid;
+using static Checks;
 
 namespace ShadowRaidLifecycleChecks
 {
@@ -32,6 +33,12 @@ namespace ShadowRaidLifecycleChecks
             Run("L2 only this round's objects are live", OnlyThisRoundsObjectsAreLive);
             Run("L3 the reward stage never reaches a container this round did not place", RewardStageIgnoresTheOrphan);
             Run("L4 an empty reset is empty and the token never goes backwards", EmptyResetsNeverDecrement);
+            Run("L5 raid bugs retire without inventing ambient enemies", RaidBugRetirement);
+            Run("L6 door opening before stocking waits for eligibility", EarlyDoorOpening);
+            Run("L7 objective and stale doors never roll", IneligibleDoors);
+            Run("L8 zero and hundred percent are exact and opening is idempotent", ChanceAndRepeatedOpening);
+            Run("L9 two doors drain on distinct frames and reset cancels pending work", ThrottleAndReset);
+            Run("L10 configured copy counts survive retries and release exactly once", CopyCounts);
 
             if (_failed == 0)
             {
@@ -148,6 +155,103 @@ namespace ShadowRaidLifecycleChecks
             Assert(ShadowRaidRoundRegistry.CurrentRound == afterDrain + 2,
                 $"The round token decremented or stalled (round={ShadowRaidRoundRegistry.CurrentRound}, expected={afterDrain + 2}).");
         }
+        private static void RaidBugRetirement()
+        {
+            ShadowRaidRoundRegistry.BeginNewRound();
+            ShadowRaidRoundRegistry.Register(800, ShadowRaidObjectKind.HoardingBug);
+            ShadowRaidRoundRegistry.Register(801, ShadowRaidObjectKind.Drive);
+            ShadowRaidRoundRegistry.Register(802, ShadowRaidObjectKind.Drill);
+            Assert(ShadowRaidRoundRegistry.TryGetKind(800, out var kind) && kind == ShadowRaidObjectKind.HoardingBug,
+                "Owned bug lost its classification.");
+            var stale = ShadowRaidRoundRegistry.BeginNewRound();
+            Assert(stale.Count == 3 && stale.HoardingBugs.Count == 1 && stale.HoardingBugs[0] == 800,
+                "Purge inventory must include only the registered bug.");
+            Assert(stale.Drives.Count == 1 && stale.Drills.Count == 1, "Existing kinds changed.");
+            Assert(!ShadowRaidRoundRegistry.IsLive(800) && !ShadowRaidRoundRegistry.IsLive(900),
+                "Old or ambient bug became live.");
+            Assert(ShadowRaidRoundRegistry.BeginNewRound().Count == 0, "Double reset retained an enemy.");
+        }
+
+        private static void EarlyDoorOpening()
+        {
+            var policy = new ShadowRaidContainerEncounters();
+            policy.Open(1);
+            Assert(!policy.Roll(1, true, 100, 0), "Unstocked door rolled.");
+            policy.Stock(1, false);
+            Assert(policy.Roll(1, true, 100, 1), "Stocking did not resolve the pending open.");
+            Assert(policy.TryTake(1, true, out var id) && id == 1, "Eligible door lost its request.");
+        }
+
+        private static void IneligibleDoors()
+        {
+            var policy = new ShadowRaidContainerEncounters();
+            policy.Open(1);
+            policy.Stock(1, true);
+            policy.Open(2);
+            policy.Stock(2, false);
+            Assert(!policy.Roll(1, true, 100, 0), "Objective requested a bug.");
+            Assert(!policy.Roll(2, false, 100, 0), "Stale container requested a bug.");
+            Assert(!policy.TryTake(1, true, out _), "Ineligible door left queued work.");
+        }
+
+        private static void ChanceAndRepeatedOpening()
+        {
+            var policy = new ShadowRaidContainerEncounters();
+            policy.Stock(1, false);
+            policy.Open(1);
+            Assert(!policy.Roll(1, true, 0, 0), "Zero percent spawned.");
+            Assert(!policy.Roll(1, true, 100, 0), "Failed roll was repeated.");
+            policy.Stock(2, false);
+            policy.Open(2);
+            Assert(policy.Roll(2, true, 100, 1), "Hundred percent failed at upper roll boundary.");
+            policy.Open(2);
+            policy.Stock(2, false);
+            Assert(!policy.Roll(2, true, 100, 0), "Repeated door or override spawned twice.");
+            Assert(policy.TryTake(1, true, out var id) && id == 2, "Wrong door queued.");
+            Assert(!policy.TryTake(2, true, out _), "Duplicate request remained.");
+            policy.Stock(3, false); policy.Open(3);
+            policy.Stock(4, false); policy.Open(4);
+            Assert(policy.Roll(3, true, 25, 0.2499), "Roll below percentage boundary failed.");
+            Assert(!policy.Roll(4, true, 25, 0.25), "Roll at exclusive percentage boundary succeeded.");
+        }
+
+        private static void ThrottleAndReset()
+        {
+            var policy = new ShadowRaidContainerEncounters();
+            for (ulong id = 1; id <= 2; id++)
+            {
+                policy.Stock(id, false); policy.Open(id); policy.Roll(id, true, 100, 0);
+            }
+            Assert(!policy.TryTake(1, false, out _), "Inactive/client/departing runtime consumed work.");
+            Assert(policy.TryTake(1, true, out var first) && first == 1, "First request missing.");
+            Assert(!policy.TryTake(1, true, out _), "Two enemies drained in one frame.");
+            Assert(policy.TryTake(2, true, out var second) && second == 2, "Second request missing next frame.");
+            policy.Stock(3, false); policy.Open(3); policy.Roll(3, true, 100, 0);
+            policy.Reset(); policy.Reset();
+            Assert(!policy.TryTake(3, true, out _), "Reset retained queued work.");
+            Assert(!policy.NeedsRoll(3, true), "Reset retained stocking/open state.");
+        }
+
+        private static void CopyCounts()
+        {
+            var copies = new ShadowRaidLootCopies();
+            copies.Configure(3);
+            copies.Configure(20);
+            Assert(copies.Remaining == 2, "Retry changed the selected count or counted the slot twice.");
+            copies.CommitSpawn();
+            Assert(copies.Remaining == 1 && copies.Released == 1, "One spawn did not consume exactly one copy.");
+            copies.CommitSpawn(); copies.CommitSpawn();
+            Assert(copies.Remaining == 0 && copies.Released == 2, "Copy release duplicated or underflowed.");
+            var large = new ShadowRaidLootCopies();
+            large.Configure(int.MaxValue);
+            Assert(large.Remaining == int.MaxValue - 1, "Large configured count was truncated.");
+            large.CommitSpawn(); large.Cancel();
+            Assert(large.Remaining == 0 && large.Released == 1, "Despawn cancellation created or retained copies.");
+            var single = new ShadowRaidLootCopies();
+            single.Configure(1);
+            Assert(single.Configured && single.Remaining == 0, "Single-copy loot scheduled an extra.");
+        }
+
 
         private static void Run(string name, Action check)
         {
@@ -162,12 +266,6 @@ namespace ShadowRaidLifecycleChecks
                 _failed++;
                 Console.Error.WriteLine($"FAIL {name}: {ex.Message}");
             }
-        }
-
-        private static void Assert(bool condition, string message)
-        {
-            if (!condition)
-                throw new Exception(message);
         }
     }
 }

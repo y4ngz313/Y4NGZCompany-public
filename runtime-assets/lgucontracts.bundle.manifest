@@ -1,15 +1,15 @@
 ManifestFileVersion: 0
-CRC: 3396953214
+CRC: 55902466
 Hashes:
   AssetFileHash:
     serializedVersion: 2
-    Hash: 912ba34ac57bceae478b9aac729d708a
+    Hash: e654ecd6b7f2b753aefdc95a92d9eacb
   TypeTreeHash:
     serializedVersion: 2
-    Hash: 57f545b8ca341cc181c385f4d4b8e221
+    Hash: 9ae00724be2e93c2718c019362471892
   IncrementalBuildHash:
     serializedVersion: 2
-    Hash: 912ba34ac57bceae478b9aac729d708a
+    Hash: e654ecd6b7f2b753aefdc95a92d9eacb
 HashAppended: 0
 ClassTypes:
 - Class: 1
@@ -63,15 +63,7 @@ ClassTypes:
 - Class: 114
   Script: {fileID: 11500000, guid: 1f664f9a675c7ff4689df5ab3302c58a, type: 3}
 - Class: 114
-  Script: {fileID: 11500000, guid: 7ab9caf6fbb14f2daf1fb0a4c86bea77, type: 3}
-- Class: 114
-  Script: {fileID: 11500000, guid: db08735561a38424182823d8d175333b, type: 3}
-- Class: 114
-  Script: {fileID: 11500000, guid: 59b62015c442b5d4aa2e61a0db5552f8, type: 3}
-- Class: 114
   Script: {fileID: 11500000, guid: ee2d51cd96616d7418f4bdf22e018f4a, type: 3}
-- Class: 114
-  Script: {fileID: 11500000, guid: 474bcb49853aa07438625e644c072ee6, type: 3}
 - Class: 115
   Script: {instanceID: 0}
 - Class: 120
@@ -128,386 +120,232 @@ SerializeReferenceClassIdentifiers:
 - AssemblyName: UnityEngine.UI
   ClassName: UnityEngine.UI.MaskableGraphic/CullStateChangedEvent
 Assets:
-- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultStab.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Foley/Gear_05.wav
-- Assets/Y4NGZ/Contracts/WasteDisposal/Textures/5_Emissive.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/reportpositions.mp3
+- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Mat.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/weaponsoffsafeprepforcontact.wav
 - Assets/Y4NGZ/Contracts/Whistleblower/Textures/WhistleblowerVanilla_BaseColor.png
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Rust_Normal.png
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_BoxingBackward.anim
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Rust_Mask.png
 - Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_StatusLight.mat
 - Assets/Y4NGZ/Contracts/Breach/Drill/Materials/BreachDrillScreen.mat
 - Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Textures/ContainmentLockdownDoorsTrim_Normal.png
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_BreathingIdle.anim
-- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/Data_Tape_1001_albedo.jpeg
 - Assets/AngelDemon/Sounds/Seraphim_Voice4.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_normal.png
 - Assets/Y4NGZ/Contracts/Breach/Drill/Source/BreachDrill.fbx
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_BodyHit.anim
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Standing
-  Aiming Hit Reaction Quick.fbx
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_WarningPlate_BaseColor.png
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Source/BreachHardDrive.fbx
+- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Mesh.mat
 - Assets/Y4NGZ/Contracts/Breach/Drill/Materials/BreachDrillBody.mat
-- Assets/AngelDemon/Textures/T_Eye_Albedo2.tga
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Textures/SurveyBeacon_Screen.png
-- Assets/AngelDemon/Textures/Ring/T_var1_AlbedoTransparency.tga
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/delivered.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_06.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/designatetargetas.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/targetcompromisedmovein.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_alert1.wav
 - Assets/Y4NGZ/Contracts/Breach/Drill/Generated/BreachDrillRotatingBit.asset
+- Assets/AngelDemon/Sounds/Seraphim_Voice10.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Helicopter/blades.mp3
-- Assets/Y4NGZ/Contracts/WasteDisposal/Textures/5_Base_color.png
+- Assets/Y4NGZ/Contracts/Survey/Beacon/Textures/SurveyBeacon_Screen.png
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Hit_02.wav
 - Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_Arrow.mat
 - Assets/Y4NGZ/Contracts/Whistleblower/Prefabs/WhistleblowerRuntimeVisual.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/unitisinbound.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteInsurgentGasMask.mat
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/visualonexogens.wav
 - Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Meshes/ContainmentBarsGeometry.asset
-- Assets/Y4NGZ/Contracts/PestControl/Textures/GalvanizedSteel_roughness.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/onedown.wav
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_TreadPlate_Normal.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/weareinaninfestationzone.wav
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/SeraphimExecutionImpact.mp3
 - Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_metallic.jpeg
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Not Aiming/Backwards
-  Rifle Walk Not Aiming.fbx
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Insurgent/Head.png
-- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_Emission.png
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Prefabs/ContainmentLockdownDoors.prefab
+- Assets/Y4NGZ/Contracts/PestControl/Prefabs/PestControlTrapArtKit.prefab
+- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 40 Foot.prefab
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_05.wav
+- Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_TipLight.mat
+- Assets/Y4NGZ/Contracts/Survey/Beacon/Textures/SurveyBeacon_BaseColor.png
 - Assets/AngelDemon/Sounds/Seraphim_Voice7.wav
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_WarningPlate_Mask.png
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_SteelDrab_BaseColor.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/thatsitwrapitup.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/isfinalteamunitbackup.wav
-- Assets/AngelDemon/Textures/T_feathers_Normal.png
-- Assets/Y4NGZ/Contracts/InteriorSupport/Alarm/Source/SCI-FI_Lever.fbx
-- Assets/Y4NGZ/Contracts/PestControl/Textures/PipeRusted_roughness.png
+- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Frame.mat
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_albedo.jpg
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Source/ContainmentLockdownDoors.fbx
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Plastic_BaseColor.png
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Hazard_Mask.png
 - Assets/Y4NGZ/Contracts/Breach/Drill/Textures/drill_small_df.png
-- Assets/Y4NGZ/Contracts/InteriorSupport/Prefabs/CCTVAlarmSupport.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/sectorissecurenovison.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/combine-one-down-1.mp3
 - Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Textures/ContainmentLockdownDoors_Mask.png
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Generated/S9/BlacksiteBatonVictimImpact.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Doors/universfield-opening-metal-door-199581.mp3
 - Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultRitual.wav
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/character.fbx
 - Assets/AngelDemon/Sounds/Seraphim_Voice2.wav
 - Assets/Y4NGZ/Contracts/Breach/Gate/Textures/Diffuse.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/stand_collapse.fbx
-- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_FP_Pull.anim
+- Assets/Keypad/Sounds/sfx_keypadDeniedd.wav
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Materials/BreachHardDriveScreen.mat
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteCargoCrate.prefab
-- Assets/Y4NGZ/Contracts/CultEscalation/Controllers/CultistRed.controller
+- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_FP_Pull.anim
 - Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Accent.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteSoldier.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Rifle Idle.fbx
 - Assets/Y4NGZ/Contracts/WasteDisposal/Materials/INC_ButtonStartMat.mat
-- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistWhiteMat.mat
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteInsurgentChaos.mat
 - Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Decal.mat
+- Assets/Effects/FreeQuickEffectsVol1/Prefabs/vfx_Sparks_01.prefab
 - Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_04.wav
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Walking.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Generated/BlacksiteCrateBody.asset
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteMuzzleFlash.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/covering.mp3
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Walking.anim
+- Assets/Y4NGZ/Contracts/WasteDisposal/Materials/INC_ScreenMat.mat
 - Assets/Y4NGZ/Contracts/WasteDisposal/WasteDisposalIncinerator.fbx
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Foley/Gear_02.wav
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_GetUpBack.anim
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/stab_and_go.fbx
-- Assets/Y4NGZ/Contracts/PestControl/Textures/GalvanizedSteel_mask.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Prefabs/CultistBlack.prefab
-- Assets/AngelDemon/Sounds/Seraphim_HolyChant.wav
+- Assets/AngelDemon/Sounds/SeraphimVoice5.wav
 - Assets/Y4NGZ/Contracts/Payload/Animations/Y4NGZ_Body_Push_Loop.anim
+- Assets/AngelDemon/Sounds/Seraphim_HolyChant.wav
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_PaintYellow_BaseColor.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteCrateMat.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_07.wav
+- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Rubber.mat
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Foley/Gear_01.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_03.wav
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_PaintYellow_Mask.png
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteInsurgentHelmet.mat
 - Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_02.wav
-- Assets/AngelDemon/Textures/T_Eye_Albedo.tga
-- Assets/Y4NGZ/Contracts/PestControl/Textures/CorrugatedPlatesAlbedo.png
+- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_03.wav
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_albedo.jpeg
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/engaging.wav
 - Assets/Y4NGZ/Contracts/CompanyStash/Textures/armored-cabinet-normal.png
 - Assets/Y4NGZ/Contracts/Survey/Beacon/Icon/SurveyBeacon_Icon.png
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_FallingDown.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/copythat.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Generated/BlacksiteCrateLid.asset
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_02.wav
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_StepBack.anim
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_FallingDown.anim
 - Assets/Y4NGZ/Contracts/CompanyStash/Materials/CompanyStashCabinet.mat
+- Assets/Y4NGZ/Contracts/Payload/Prefabs/PayloadCart.prefab
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/readyweaponshostilesinbound.wav
+- Assets/Y4NGZ/Contracts/WasteDisposal/Materials/INC_ButtonStopMat.mat
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/combine-stay-alert.mp3
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_BoxingForward.anim
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_callcontactparasitics.wav
 - Assets/Keypad/Sounds/sfx_keypadClick.wav
-- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/glass_1001_albedo.jpeg
-- Assets/Y4NGZ/Contracts/PestControl/Textures/WireMeshAlbedoThick.png
-- Assets/Y4NGZ/Contracts/CompanyStash/Textures/armored-cabinet-occlusion-roughness-metallic.png
-- Assets/AngelDemon/Sounds/Seraphim_Voice11.wav
-- Assets/Y4NGZ/Contracts/Breach/Drill/Prefabs/BreachDrill.prefab
-- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistBlackMat.mat
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_FallFlat.anim
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/combine-move-in.mp3
-- Assets/Y4NGZ/Contracts/Breach/Gate/Source/BreachGate.fbx
-- Assets/Y4NGZ/Contracts/CompanyStash/Textures/CompanyStashCabinet_MaskMap.png
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_GetUpFront.anim
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Insurgent/Gas_mask.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/pray_kneel.fbx
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Stumble.anim
-- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistBlackCleanDiffuse.png
-- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/Data_Tape_1001_emissive.jpeg
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_opacity.jpeg
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Materials/ContainmentLockdownDoorsTrim.mat
-- Assets/Sounds/CombatMagicSpellsVIISFX/Heal1/SFX_SpellCast01Heal.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Rifle Turn
-  Idle.fbx
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_BoxingLeft.anim
-- Assets/AngelDemon/Textures/T_Eyelashes_Base_Color.png
-- Assets/Effects/100BestEffectPack/Effects/HolyEffect/HolyEffect5.prefab
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/stab_and_go.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_affirmative2.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/stayalertreportsightlines.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/overwatchsectoroverrun.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/coverme.wav
-- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt03.wav
-- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_PlayerMetarig.controller
-- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Briefcase_IED_Color.png
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_PunchLeft.anim
-- Assets/Y4NGZ/Contracts/WasteDisposal/Materials/FurnaceBody.mat
-- Assets/Y4NGZ/Contracts/Breach/HardDrive/Materials/BreachHardDrive.mat
-- Assets/AngelDemon/Animations/Ophanim.controller
-- Assets/AngelDemon/Textures/Eye_var2/T_eye_var2_Normal.tga
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteHelicopterMat.mat
-- Assets/Y4NGZ/Contracts/CultEscalation/Prefabs/CultistWhite.prefab
-- Assets/Y4NGZ/Contracts/Breach/Gate/Textures/Diffuse_Normal.png
-- Assets/AngelDemon/Sounds/Seraphim_Voice1.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/grenade.ogg
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/cover.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Walk Right
-  Aiming.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_04.wav
-- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_LED.mat
-- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_MaskMap.png
-- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_Metallic.png
-- Assets/Keypad/Textures/Panel_normale.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/lostcontact.mp3
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/closing.wav
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Running.anim
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/combine-negative-movement.mp3
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Textures/ContainmentLockdownDoors_Normal.png
-- Assets/AngelDemon/Textures/Eye_var2/T_eye_var2_Emission.tga
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/readyweapons.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_affirmativewegothimnow.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Hit_03.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/hasnegativemovement.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Turn 180.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Walk Forward
-  Aiming Rifle Death.fbx
-- Assets/Y4NGZ/Contracts/Breach/Gate/Textures/Diffuse_Glossyness.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/takehimdown.mp3
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Hit_01.wav
-- Assets/Y4NGZ/Contracts/CompanyStash/Materials/CompanyStashKeypadButton.mat
-- Assets/Y4NGZ/Contracts/Payload/Animations/PayloadPushController.controller
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/outbreak.mp3
-- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistRedCleanDiffuse.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteInsurgentPouches.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_confirmsectornotsterile.wav
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Textures/SurveyBeacon_MetallicRoughness.png
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Materials/ContainmentLockdownBarsSides.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_roughness.jpg
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Materials/ContainmentLockdownBars.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Controllers/BlacksiteInsurgentRuntime.controller
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/unitismovingin.wav
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Prefabs/SurveyBeacon.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Run Forward.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Walk Backward Aiming.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/heavyresistance.wav
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_BoxingRight.anim
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Prefabs/ContainmentLockdownBars.prefab
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Source/SurveyBeacon.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Run Forward
-  Idle Rifle.fbx
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_Body.mat
-- Assets/Effects/100BestEffectPack/Effects/HolyEffect/HolyEffect.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_callcontacttarget1.wav
-- Assets/Y4NGZ/Contracts/PestControl/Textures/PipeRusted_albedo.png
-- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_TP_Push.anim
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/stand_collapse.fbx
-- Assets/AngelDemon/Textures/Body/T_Ophaim_var2_AlbedoTransparency.tga
-- Assets/Y4NGZ/Contracts/CompanyStash/Prefabs/CompanyStash.prefab
-- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_FP_Push.anim
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Meshes/ContainmentLockdownDoorRight.asset
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Insurgent/Pouches.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Prefabs/CultistRed.prefab
-- Assets/Y4NGZ/Contracts/PestControl/Textures/SteelBattered_roughness.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/fixsightlinesmovein.wav
-- Assets/Keypad/Textures/Button_normal.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/casual_stand.fbx
-- Assets/AngelDemon/Sounds/Seraphim_Voice9.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteInsurgentBackpack.mat
-- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt05.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/gunshot_3_round_burst.ogg
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Turn.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch To Stand.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteHelicopter.prefab
-- Assets/AngelDemon/Sounds/Seraphim_Voice5.wav
-- Assets/Y4NGZ/Contracts/CompanyStash/Materials/CompanyStashKeypadPanel.mat
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Materials/ContainmentLockdownDoors.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteSoldierVanilla.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Throw Grenade.fbx
-- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Num_Pad_Display_Emissive.png
-- Assets/Y4NGZ/Contracts/CompanyStash/Textures/armored-cabinet-albedo-opacity.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultDetectionSuspense.wav
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_HeadHit.anim
-- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Galv.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/containmentproceeding.wav
-- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 10 Foot.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/antiseptic.wav
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_NervousIdle.anim
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Foley/Gear_03.wav
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Textures/ContainmentLockdownDoorsTrim_Mask.png
-- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/Data_Tape_1001_normal.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/MilitaryCrate/crate.fbx
-- Assets/Y4NGZ/Contracts/PestControl/Textures/YellowStripes.png
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Source/Metal_fence.fbx
-- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_05.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Run Forward
-  Fire Rifle.fbx
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_Ring.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Generated/CrouchIdlePose.anim
-- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_LampGlass.mat
-- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_TP_Pull.anim
-- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 20 Foot.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/reportpositions.mp3
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/weaponsoffsafeprepforcontact.wav
-- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Mat.mat
-- Assets/AngelDemon/Textures/Ring/T_Ring_var2_AlbedoTransparency.tga
-- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistWhiteCleanDiffuse.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_normal.png
-- Assets/AngelDemon/Textures/Body/T_Ophaim_var1_AlbedoTransparency.tga
-- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Mesh.mat
-- Assets/Y4NGZ/Contracts/Breach/Gate/Materials/BreachGate.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Walk Right Aiming.fbx
-- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVAlarmBox.mat
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Textures/SurveyBeacon_Body_MaskMap_HDRP.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/delivered.wav
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/pray_kneel.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_06.wav
-- Assets/Y4NGZ/Contracts/PestControl/Textures/SteelBattered_mask.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt01.wav
-- Assets/AngelDemon/Sounds/Seraphim_Voice10.wav
-- Assets/Y4NGZ/Contracts/WasteDisposal/Textures/5_MaskMap_HDRP.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Walk Forward
-  Right Aiming.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/unitisinbound.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/weareinaninfestationzone.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/onedown.wav
-- Assets/Y4NGZ/Contracts/CultEscalation/Audio/SeraphimExecutionImpact.mp3
-- Assets/Effects/FullOpaqueFire/Prefabs/VFX/VFX_FullOpaqueFire.prefab
-- Assets/Y4NGZ/Contracts/PestControl/Textures/SteelBattered_normal.png
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Prefabs/ContainmentLockdownDoors.prefab
-- Assets/Y4NGZ/Contracts/PestControl/Prefabs/PestControlTrapArtKit.prefab
-- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt04.wav
-- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 40 Foot.prefab
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Textures/SurveyBeacon_BaseColor.png
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_TipLight.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/thatsitwrapitup.wav
-- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Frame.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Standing
-  Aiming Turn 45 Degrees Left.fbx
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Source/ContainmentLockdownDoors.fbx
-- Assets/AngelDemon/Prefabs/URP_HDRP/Ophaim_fullmesh (1).prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/sectorissecurenovison.wav
-- Assets/AngelDemon/Textures/Ring/T_Ring_var2_Normal.tga
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Doors/universfield-opening-metal-door-199581.mp3
-- Assets/Y4NGZ/Contracts/Breach/Gate/Prefabs/BreachGate.prefab
-- Assets/Keypad/Sounds/sfx_keypadDeniedd.wav
-- Assets/AngelDemon/Textures/Eye_var2/T_eye_var2_AlbedoTransparency.tga
-- Assets/Y4NGZ/Contracts/InteriorSupport/Materials/CCTVAlarmLever.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteSoldier.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Rifle Idle.fbx
-- Assets/Effects/FreeQuickEffectsVol1/Prefabs/vfx_Sparks_01.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/covering.mp3
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Generated/BlacksiteCrateBody.asset
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/MilitaryCrate/military_crate_AO.jpg
-- Assets/Y4NGZ/Contracts/WasteDisposal/Materials/INC_ScreenMat.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Foley/Gear_02.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Walk Forward
-  Firing Rifle.fbx
-- Assets/Y4NGZ/Contracts/PestControl/Textures/PipeRusted_normal.png
-- Assets/AngelDemon/Sounds/SeraphimVoice5.wav
-- Assets/Y4NGZ/Contracts/PestControl/Textures/CorrugatedPlatesNormal.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteCrateMat.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_07.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Walk Forward Aiming.fbx
-- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Rubber.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Walk Forward
-  Aiming Rifle Throw Grenade.fbx
-- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_03.wav
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_albedo.jpeg
-- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultFootstepDirt02.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/copythat.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Generated/BlacksiteCrateLid.asset
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_02.wav
-- Assets/Y4NGZ/Contracts/Payload/Prefabs/PayloadCart.prefab
-- Assets/Y4NGZ/Contracts/WasteDisposal/Materials/INC_ButtonStopMat.mat
-- Assets/AngelDemon/Textures/T_Normal Map from Mesh feathers.png
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/BreachHardDrive_Normal.png
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Hazard_BaseColor.png
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_affirmative.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/sectorisnotsecure.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/callhotpoint.wav
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Evade.anim
+- Assets/AngelDemon/Sounds/Seraphim_Voice11.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Insurgent/Chaos.fbx
-- Assets/AngelDemon/Textures/Body/T_Ophaim_var2_Normal.tga
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/BreachHardDrive_Screen.png
+- Assets/Y4NGZ/Contracts/Breach/Drill/Prefabs/BreachDrill.prefab
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_FallFlat.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/combine-move-in.mp3
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Evade.anim
+- Assets/Y4NGZ/Contracts/CompanyStash/Textures/CompanyStashCabinet_MaskMap.png
 - Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_Screen.mat
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/character.fbx
-- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Rust.mat
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_GetUpFront.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Insurgent/Gas_mask.png
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_CrawlBackwards.anim
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/casual_idle.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Quick Strafing
-  Aiming Rifle.fbx
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_PaintYellow_Normal.png
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_WarningPlate_Normal.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Stumble.anim
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Plastic_Normal.png
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Plastic_Mask.png
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_opacity.jpeg
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Materials/ContainmentLockdownDoorsTrim.mat
+- Assets/Sounds/CombatMagicSpellsVIISFX/Heal1/SFX_SpellCast01Heal.wav
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_BoxingLeft.anim
 - Assets/Y4NGZ/Contracts/Breach/Drill/Generated/BreachDrillBodyWithoutBit.asset
+- Assets/Effects/100BestEffectPack/Effects/HolyEffect/HolyEffect5.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_affirmative2.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/stayalertreportsightlines.wav
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/BreachHardDrive_Emissive.png
 - Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Rope.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/overwatchsectoroverrun.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/coverme.wav
 - Assets/DeadDrop/Prefabs/P_DeadDrop_BombPreview.prefab
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/overwatchrequestreserveactivation.wav
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/blackcultist_stumblerun.fbx
-- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_Roughness.png
-- Assets/Y4NGZ/Contracts/Breach/HardDrive/Source/model.dae
+- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_PlayerMetarig.controller
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Briefcase_IED_Color.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_PunchLeft.anim
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Materials/BreachHardDrive.mat
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Lens_BaseColor.png
 - Assets/Y4NGZ/Contracts/Whistleblower/Materials/WhistleblowerVanillaMat.mat
 - Assets/AngelDemon/Sounds/Seraphim_Voice6.wav
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/pray_kneel.fbx
-- Assets/Y4NGZ/Contracts/Breach/Gate/Textures/Diffuse_AO.png
-- Assets/Y4NGZ/Contracts/PestControl/Textures/GalvanizedSteel_albedo.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/grenade.ogg
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/BreachHardDrive_BaseColor.png
+- Assets/AngelDemon/Sounds/Seraphim_Voice1.wav
 - Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_01.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/cover.wav
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_CombatIdle.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_04.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Foley/Gear_04.wav
 - Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Textures/ContainmentLockdownDoorsTrim_BaseColor.png
-- Assets/AngelDemon/Textures/T_Eye_Normal.tga
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Cable_BaseColor.png
+- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_LED.mat
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_WireMesh_Mask.png
 - Assets/Y4NGZ/Contracts/Breach/Drill/Textures/payday-2-drill-screen-12-0-s-307x512.jpeg
-- Assets/Y4NGZ/Contracts/PestControl/Textures/PipeRusted_mask.png
+- Assets/Keypad/Textures/Panel_normale.png
 - Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_normal.png
 - Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_Deployed.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/lostcontact.mp3
 - Assets/Keypad/Textures/Button_albedo.png
-- Assets/Effects/48 Particle Effect Pack/Effect/Sparking3.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/closing.wav
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Running.anim
 - Assets/Keypad/Sounds/sfx_keypadGranted.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Reload.fbx
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/combine-negative-movement.mp3
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/priority1objective.wav
 - Assets/Keypad/Prefabs/KeypadStandard.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Standing
-  Aiming Hit Reaction.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Walk Forward
-  Left Aiming.fbx
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Textures/ContainmentLockdownDoors_Normal.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/readyweapons.wav
 - Assets/AngelDemon/Sounds/Seraphim_Voice8.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Standing
-  Firing Rifle.fbx
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_affirmativewegothimnow.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Hit_03.wav
+- Assets/Y4NGZ/Contracts/PestControl/Zap/Prefabs/PestControlZapKit.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/hasnegativemovement.wav
+- Assets/Y4NGZ/Contracts/CompanyStash/Materials/CompanyStashKeypadButton.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/takehimdown.mp3
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Hit_01.wav
 - Assets/Y4NGZ/Contracts/Breach/HardDrive/Prefabs/BreachHardDrive.prefab
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Insurgent/Chaos.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/stab_and_go.fbx
+- Assets/Y4NGZ/Contracts/Payload/Animations/PayloadPushController.controller
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/outbreak.mp3
 - Assets/Y4NGZ/Contracts/Whistleblower/Controllers/WhistleblowerVisual.controller
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_TreadPlate_Mask.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteInsurgentPouches.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_confirmsectornotsterile.wav
 - Assets/Y4NGZ/Contracts/Whistleblower/Materials/WhistleblowerMat.mat
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteMagazine.mat
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Lens_Normal.png
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Materials/ContainmentLockdownBarsSides.mat
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/overwatchconfirmhvtcontained.wav
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Red/redcultist_stumblerun.fbx
 - Assets/Y4NGZ/Contracts/Whistleblower/Prefabs/WhistleblowerRuntimeVisualVanilla.prefab
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Materials/ContainmentLockdownBars.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Controllers/BlacksiteInsurgentRuntime.controller
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_SteelDrab_Normal.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/unitismovingin.wav
+- Assets/Y4NGZ/Contracts/Survey/Beacon/Prefabs/SurveyBeacon.prefab
 - Assets/Y4NGZ/Contracts/Breach/HardDrive/Materials/BreachHardDriveGlass.mat
-- Assets/Y4NGZ/Contracts/PestControl/Textures/SteelBattered_albedo.png
 - Assets/AngelDemon/Sounds/Seraphim_Voice3.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/heavyresistance.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/closing2.wav
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Walk Forward
-  Reload.fbx
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_BoxingRight.anim
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Prefabs/ContainmentLockdownBars.prefab
 - Assets/Effects/100BestEffectPack/Effects/BloodEffect/BloodEffect3.prefab
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Walk Forward
-  Quick Death.fbx
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/Fire In The hole.wav
+- Assets/Y4NGZ/Contracts/Survey/Beacon/Source/SurveyBeacon.fbx
 - Assets/Y4NGZ/Contracts/Survey/Beacon/Textures/SurveyBeacon_Phosphor.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Materials/CultistRedMat.mat
-- Assets/AngelDemon/Textures/Body/T_Ophaim_var1_Normal.tga
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_PunchRight.anim
+- Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_Body.mat
+- Assets/Effects/100BestEffectPack/Effects/HolyEffect/HolyEffect.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/chatter_callcontacttarget1.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/Helicopter/BlacksiteHelicopter.fbx
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Reactions/Death_01.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/gunshot02.ogg
@@ -515,44 +353,65 @@ Assets:
 - Assets/ASGS_Briefcase_IED/Materials/Textures/T_Briefcase_IED_Normal_OGL.png
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/overwatchrequestreinforcement.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Insurgent/BackPack.png
+- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_TP_Push.anim
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/contained.mp3
 - Assets/ASGS_Briefcase_IED/Materials/Textures/T_Num_Pad_Display_Color.png
-- Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_Normal.png
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/DefaultMaterial_1001_roughness.jpeg
-- Assets/Y4NGZ/Contracts/WasteDisposal/Textures/5_Normal_OpenGL.png
-- Assets/Y4NGZ/Contracts/Survey/Beacon/Textures/SurveyBeacon_Normal.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Standing
-  Aiming Idle Rifle.fbx
+- Assets/Y4NGZ/Contracts/CompanyStash/Prefabs/CompanyStash.prefab
+- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_FP_Push.anim
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_TreadPlate_BaseColor.png
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Meshes/ContainmentLockdownDoorRight.asset
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_SteelDrab_Mask.png
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_WireMesh_Normal.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Textures/Insurgent/Pouches.png
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Rust_BaseColor.png
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteInsurgentHead.mat
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Dying (1).fbx
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/executingfullresponse.wav
+- Assets/Y4NGZ/Contracts/Breach/HardDrive/Textures/BreachHardDrive_Mask.png
 - Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Meshes/ContainmentLockdownDoorLeft.asset
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/fixsightlinesmovein.wav
+- Assets/Keypad/Textures/Button_normal.png
 - Assets/Keypad/Textures/Panel_albedoo.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Rapid Fire.fbx
-- Assets/Y4NGZ/Contracts/PestControl/Textures/GalvanizedSteel_normal.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Controllers/CultistBlack.controller
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/Black/casual_idle.fbx
+- Assets/AngelDemon/Sounds/Seraphim_Voice9.wav
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Materials/BlacksiteInsurgentBackpack.mat
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Cable_Mask.png
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/gunshot_3_round_burst.ogg
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/targetblackout.wav
-- Assets/AngelDemon/Prefabs/URP_HDRP/Ophaim_fullmesh.prefab
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteHelicopter.prefab
+- Assets/AngelDemon/Sounds/Seraphim_Voice5.wav
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Cable_Normal.png
+- Assets/Y4NGZ/Contracts/CompanyStash/Materials/CompanyStashKeypadPanel.mat
 - Assets/Y4NGZ/Contracts/Whistleblower/Textures/Whistleblower_BaseColor.png
 - Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Hazard.mat
-- Assets/AngelDemon/Textures/T_feathers_Base_Color.png
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Materials/ContainmentLockdownDoors.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Prefabs/BlacksiteSoldierVanilla.prefab
+- Assets/ASGS_Briefcase_IED/Materials/Textures/T_Num_Pad_Display_Emissive.png
+- Assets/Y4NGZ/Contracts/CompanyStash/Textures/armored-cabinet-albedo-opacity.png
+- Assets/Y4NGZ/Contracts/CultEscalation/Audio/CultDetectionSuspense.wav
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_HeadHit.anim
+- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_Galv.mat
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/containmentproceeding.wav
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_WireMesh_BaseColor.png
 - Assets/Y4NGZ/Contracts/CompanyStash/Source/armored-cabinet.fbx
+- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 10 Foot.prefab
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Lens_Mask.png
 - Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_Death.anim
-- Assets/AngelDemon/Textures/T_feathers_Base_Color alpha.png
-- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_RibHit.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/antiseptic.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/prioritytwoescapee.wav
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_RibHit.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Foley/Gear_03.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/targetsterlized.mp3
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Crouch Movement/Rifle
-  Crouch Death.fbx
-- Assets/Y4NGZ/Contracts/CultEscalation/Controllers/CultistWhite.controller
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Textures/ContainmentLockdownDoorsTrim_Mask.png
+- Assets/Y4NGZ/Contracts/Whistleblower/Animations/Sanitized/Whistleblower_NervousIdle.anim
+- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Models/MilitaryCrate/crate.fbx
+- Assets/Y4NGZ/Contracts/PestControl/Textures/PestRig_Hazard_Normal.png
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Military2/gunshot01.ogg
 - Assets/Y4NGZ/Contracts/WasteDisposal/Materials/INC_EmberMat.mat
-- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Textures/ContainmentLockdownBars_AlbedoAlpha.png
-- Assets/Y4NGZ/Contracts/CultEscalation/Source/White/character.fbx
+- Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownBars/Source/Metal_fence.fbx
+- Assets/Sounds/Footstep Sounds/Concrete/Footstep Concrete Running 1_05.wav
 - Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Sounds/Insurgent/Voice/copy.wav
+- Assets/Y4NGZ/Contracts/Survey/Beacon/Materials/M_SurveyBeacon_Ring.mat
 - Assets/Y4NGZ/Contracts/ContainmentBreach/LockdownDoors/Textures/ContainmentLockdownDoors_BaseColor.png
-- Assets/Y4NGZ/Contracts/BlacksiteRetrieval/Animations/Insurgent/Aiming/Standing
-  Aiming Rifle Into Crouch.fbx
+- Assets/Y4NGZ/Contracts/PestControl/Animations/Y4NGZ_PestLever_TP_Pull.anim
+- Assets/Y4NGZ/Contracts/PestControl/Materials/Trap_LampGlass.mat
+- Assets/HQ Shipping Container (Modular)/Prefab/Shipping Container 20 Foot.prefab
 Dependencies: []

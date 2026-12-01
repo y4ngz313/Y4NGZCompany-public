@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- #1702 S2b: the contract effect engine and its owed-effect ledger are BCL + Core only, so
+         these rows execute the real sources against a fake IContractEffectHost. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectPipeline.cs" Link="ContractEffectPipeline.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectLedger.cs" Link="ContractEffectLedger.cs" />
+    <!-- The reflection bridge that asks Y4NGZUpgrades whether it can pay reward XP, bound to stand-in types. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractRewardXpBridge.cs" Link="ContractRewardXpBridge.cs" />
+    <!-- Core's effect DTOs and the reward broker they name, with the registry closure the broker needs. -->
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\ContractEffects.cs" Link="ContractEffects.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\Quota\QuotaRewards.cs" Link="QuotaRewards.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilities.cs" Link="ModuleCapabilities.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleCapabilityRegistry.cs" Link="ModuleCapabilityRegistry.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Modules\ModuleDiagnostics.cs" Link="ModuleDiagnostics.cs" />
+    <!-- The effect-list parser and the QuotaOverhaul swap, so a swapped list settles on the fake host. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectConfig.cs" Link="ContractEffectConfig.cs" />
+    <!-- The weighted packages, the per-assignment roll that picks one, and the summary text built from it. -->
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectOffer.cs" Link="ContractEffectOffer.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectRoll.cs" Link="ContractEffectRoll.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\ContractEffectSummaryText.cs" Link="ContractEffectSummaryText.cs" />
+    <Compile Include="..\..\src\Shared\ContractEffectSummaryFit.cs" Link="ContractEffectSummaryFit.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractEffectSummarySnapshot.cs" Link="MoonContractEffectSummarySnapshot.cs" />
+    <Compile Include="..\..\src\Y4NGZCompany\Contracts\_Shared\MoonContractType.cs" Link="MoonContractType.cs" />
+    <Compile Include="..\..\src\Y4NGZCore\Core\WeightedLootPool.cs" Link="WeightedLootPool.cs" />
+  </ItemGroup>
+</Project>
